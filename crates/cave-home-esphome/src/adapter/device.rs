@@ -194,9 +194,18 @@ impl<D: Dial> Device<D> {
     async fn open(&mut self) -> Result<(Channel<D::Stream>, Introduction), End> {
         let mut key = self.config.key.clone();
         let mut opened = self.connect(key.as_ref()).await;
-        if let Err(End::Trouble(Trouble::HasAnotherKey(mac))) = opened {
+        let other = match opened {
+            Err(End::Trouble(Trouble::HasAnotherKey(mac))) => self.claims.key_of(mac),
+            // Two devices have swapped their addresses before, say, and the
+            // settings do not know.
+            Err(End::Trouble(Trouble::WrongKey)) => {
+                self.mac.and_then(|mac| self.claims.key_of(mac))
+            }
+            _ => None,
+        };
+        if let Some(other) = other.filter(|other| Some(other) != key.as_ref()) {
             // The key is in the first message, so it takes another connection.
-            key = self.claims.key_of(mac);
+            key = Some(other);
             opened = self.connect(key.as_ref()).await;
         }
         let (channel, introduction) = opened?;
@@ -281,8 +290,11 @@ impl<D: Dial> Device<D> {
             }
             _ => {}
         }
+        // For the device that was here last, or that the settings name, the key in
+        // the settings comes first: somebody may have given it a new one, and the
+        // old one can still be that of another device.
         let right = self.claims.key_of(mac);
-        if key.is_some() && right.is_some() && right.as_ref() != key {
+        if !is_the_same && key.is_some() && right.is_some() && right.as_ref() != key {
             return Err(Trouble::HasAnotherKey(mac));
         }
         Ok(())

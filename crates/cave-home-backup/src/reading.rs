@@ -19,6 +19,9 @@ use tar::{Archive, Entry, EntryType};
 const LONGEST_LIST: u64 = 512 << 20;
 const LONGEST_HEAD: u64 = 1 << 20;
 
+/// How every file in the `age` format begins.
+const BEGINS: &[u8] = b"age-encryption.org/v1\n";
+
 /// Where the files of a copy go while it is read.
 pub trait Sink {
     fn folder(&mut self, path: &Path) -> io::Result<()>;
@@ -91,6 +94,27 @@ pub fn open(file: &Path) -> Result<File, BackupError> {
         return Err(failed(io::ErrorKind::IsADirectory.into()));
     }
     Ok(opened)
+}
+
+/// Look whether `file` can be read and begins like a copy, which needs no key.
+///
+/// # Errors
+/// [`BackupError::Copy`] and [`BackupError::NotACopy`].
+pub fn look_at(file: &Path) -> Result<(), BackupError> {
+    let mut begins = Vec::new();
+    let read = open(file)?
+        .take(BEGINS.len() as u64)
+        .read_to_end(&mut begins);
+    read.map_err(|reason| BackupError::Copy {
+        file: file.to_owned(),
+        reason,
+    })?;
+    if begins != BEGINS {
+        return Err(BackupError::NotACopy {
+            file: file.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Read the copy `input`, which is called `file` in the messages, into `sink`.

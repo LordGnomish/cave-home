@@ -30,7 +30,7 @@ use cave_home_hub::{Attributes, Command, ControlError};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde_json::{Value, json};
 
-pub use naming::{Identity, describe, unique_id_apart};
+pub use naming::{Identity, describe, is_called, unique_id_apart};
 
 const UNKNOWN: &str = "unknown";
 

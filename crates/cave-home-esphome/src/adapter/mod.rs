@@ -45,9 +45,9 @@
 //! device tells all who are connected.
 //!
 //! A device that is gone is `unavailable`. A device that sleeps most of the
-//! time and has said that it goes to sleep keeps its states. The hub does not
-//! remember that a device sleeps, so after a start of the hub such a device is
-//! `unavailable` until it has been awake once.
+//! time and has said that it goes to sleep keeps its states. After a start of the
+//! hub such a device is `unavailable` until it has been awake once: how it was is
+//! not remembered, only that it sleeps ([`Esphome::start_in`]).
 //!
 //! The state of a text that is a password is `unknown`, because a state is on
 //! the page and in the history.
@@ -129,7 +129,8 @@ pub struct DeviceConfig {
     /// device with another name is left alone.
     pub name: Option<String>,
     /// If this is set, every other device is left alone. Without it the device
-    /// that answers first is the one, until the hub starts again.
+    /// that answers first is the one, until the hub starts again, or longer if
+    /// the hub remembers it ([`Esphome::start_in`]).
     pub mac: Option<MacAddress>,
     /// The MAC address of the device that this one stands in for, because that
     /// one is broken say. Its entities keep their ids, their names and their

@@ -79,6 +79,13 @@ pub fn unique_id_apart(listed: &Listed, who: Identity) -> String {
     format!("{}/{}/{kind}/{name}", who.known_as, listed.device_id())
 }
 
+/// Whether the home has known `listed`, which is `entity` there, by the name
+/// `before`. The device may have had another name then, and that stands in front.
+pub fn is_called(listed: &Listed, entity: &NewEntity, before: &str) -> bool {
+    let name = one_line(listed.name());
+    name.map_or(entity.name == before, |name| before.ends_with(&name))
+}
+
 /// The name of a device that has none for people: `garage_door` is
 /// `Garage Door` (`friendly_name` in `entry_data.py`).
 fn title(name: &str) -> String {

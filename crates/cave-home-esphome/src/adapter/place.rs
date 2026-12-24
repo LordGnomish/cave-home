@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The things of one device in the home: which there are, and how they are.
 
-use super::entities::{Identity, Thing, ThingKey, describe, unique_id_apart};
+use super::entities::{Identity, Thing, ThingKey, describe, is_called, unique_id_apart};
 use super::line::{Line, Way};
 use super::session::Introduction;
 use super::{PLATFORM, TARGET};
@@ -85,21 +85,38 @@ impl Place {
         let mut names = BTreeSet::new();
         let mut found = Vec::new();
         let own = self.home.own_entities(PLATFORM);
-        let is_there = |domain: &str, id: &str| {
+        let known = |domain: &str, id: &str| {
             let mut own = own.iter();
-            own.any(|own| own.domain() == domain && own.unique_id() == id)
+            own.find(|own| own.domain() == domain && own.unique_id() == id)
         };
-        for listed in introduction.things {
-            if listed.is_disabled_by_default() {
-                continue;
+        let things = introduction.things.into_iter();
+        let things = things.filter(|listed| !listed.is_disabled_by_default());
+        let things: Vec<_> = things
+            .map(|listed| {
+                let entity = describe(&listed, &introduction.info, who);
+                let apart = unique_id_apart(&listed, who);
+                (listed, entity, apart)
+            })
+            .collect();
+        // Several of them can come to the same id. The home knows one of them by
+        // it, and that one need not be the first in the list.
+        let mut owners = BTreeMap::new();
+        for (listed, entity, apart) in &things {
+            let before = known(&entity.domain, &entity.unique_id).and_then(OwnEntity::name);
+            if before.is_some_and(|before| is_called(listed, entity, &before)) {
+                let name = (entity.domain.clone(), entity.unique_id.clone());
+                owners.entry(name).or_insert_with(|| apart.clone());
             }
-            let mut entity = describe(&listed, &introduction.info, who);
-            let apart = unique_id_apart(&listed, who);
+        }
+        for (listed, mut entity, apart) in things {
             let name = (entity.domain.clone(), entity.unique_id.clone());
+            let is_of_another = owners.get(&name).is_some_and(|owner| *owner != apart);
             let is_alone = names.insert(apart.clone());
             // It keeps that id, also when the other one is gone. Which of two
             // with one name is which, nobody knows.
-            if unique.contains(&name) && is_alone || is_there(&entity.domain, &apart) {
+            if (unique.contains(&name) || is_of_another) && is_alone
+                || known(&entity.domain, &apart).is_some()
+            {
                 entity.unique_id = apart;
             }
             if unique.insert((entity.domain.clone(), entity.unique_id.clone())) {

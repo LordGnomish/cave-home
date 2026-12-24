@@ -841,3 +841,77 @@ async fn a_key_is_remembered_after_a_start() -> TestResult {
     }
     Ok(())
 }
+
+/// Two devices have the same key, as with one line in `secrets.yaml` for both, and
+/// the valve gets one of its own: in the device and in the settings. The home has
+/// written down the old one, which is still that of the fan.
+async fn the_valve_gets_a_key_of_its_own(with_mac: bool) -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let one = device("valve", VALVE).with_key([1; 32]).plug_in().await?;
+    let two = device("fan", FAN).with_key([1; 32]).plug_in().await?;
+    let mut entries = [with_key(&one, [1; 32]), with_key(&two, [1; 32])];
+    if with_mac {
+        entries[0].mac = Some(VALVE.parse()?);
+        entries[1].mac = Some(FAN.parse()?);
+    }
+    let hub = Hub::start_again(&scratch, entries.to_vec())?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    hub.stop().await?;
+
+    let (_, address) = one.unplug().await?;
+    let one = device("valve", VALVE).with_key([9; 32]);
+    let _one = one.plug_in_at(address).await?;
+    entries[0].key = Some([9; 32].into());
+    // The second time it is the new one that is written down.
+    for _ in 0..2 {
+        let hub = Hub::start_again(&scratch, entries.to_vec())?;
+        hub.until_it_is("switch.valve", "unknown").await?;
+        hub.until_it_is("switch.fan", "unknown").await?;
+        hub.stop().await?;
+    }
+    assert!(log.lines().is_empty(), "{:?}", log.lines());
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_of_two_with_the_same_key_gets_a_new_one() -> TestResult {
+    the_valve_gets_a_key_of_its_own(false).await
+}
+
+#[tokio::test]
+async fn one_of_two_with_the_same_key_and_its_address_gets_a_new_one() -> TestResult {
+    the_valve_gets_a_key_of_its_own(true).await
+}
+
+/// Each of them is made anew with the key of the other one, and the settings say so.
+#[tokio::test]
+async fn two_boards_change_their_keys() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let one = device("valve", VALVE).with_key([1; 32]).plug_in().await?;
+    let two = device("fan", FAN).with_key([2; 32]).plug_in().await?;
+    let mut entries = [with_key(&one, [1; 32]), with_key(&two, [2; 32])];
+    let hub = Hub::start_again(&scratch, entries.to_vec())?;
+    hub.until_it_is("switch.valve", "unknown").await?;
+    hub.until_it_is("switch.fan", "unknown").await?;
+    hub.stop().await?;
+
+    let (_, first) = one.unplug().await?;
+    let (_, second) = two.unplug().await?;
+    let one = device("valve", VALVE).with_key([2; 32]);
+    let two = device("fan", FAN).with_key([1; 32]);
+    let _one = one.plug_in_at(first).await?;
+    let _two = two.plug_in_at(second).await?;
+    entries[0].key = Some([2; 32].into());
+    entries[1].key = Some([1; 32].into());
+    for _ in 0..2 {
+        let hub = Hub::start_again(&scratch, entries.to_vec())?;
+        hub.until_it_is("switch.valve", "unknown").await?;
+        hub.until_it_is("switch.fan", "unknown").await?;
+        hub.stop().await?;
+    }
+    assert!(log.lines().is_empty(), "{:?}", log.lines());
+    Ok(())
+}

@@ -4,7 +4,8 @@
 //!
 //! What is remembered is in a file for its owner only: the address of the
 //! network at which a device was, its MAC address, and a print of its key. The
-//! key itself stands in the settings and nowhere else.
+//! key itself stands in the settings and nowhere else. The file has the number of
+//! its form. One that a later cave-home has written stays as it is.
 
 use super::key::Key;
 use super::mac::MacAddress;
@@ -22,6 +23,9 @@ use std::path::{Path, PathBuf};
 
 /// The name of the file, in the data folder of the home.
 pub const FILE_NAME: &str = "esphome-devices.json";
+
+/// The number of the form that the file has.
+const VERSION: u64 = 1;
 
 /// How many devices are remembered. A home does not have nearly as many.
 const MOST: usize = 4096;
@@ -72,8 +76,9 @@ pub struct Claims {
     state: Mutex<State>,
     /// Where it is remembered, if it is.
     file: Option<PathBuf>,
-    /// Held while the file is written.
-    writing: Mutex<()>,
+    /// Held while the file is written. Whether the log says that this does not
+    /// work at the moment.
+    writing: Mutex<bool>,
 }
 
 impl Claims {
@@ -88,22 +93,27 @@ impl Claims {
         let place =
             |device: &DeviceConfig| format!("{} {}", device.host.to_lowercase(), device.port);
         let places: Vec<String> = devices.iter().map(place).collect();
-        let file = folder.map(|folder| folder.join(FILE_NAME));
-        let state = file.as_deref().map_or_else(State::default, |file| {
-            read(file, &places).unwrap_or_else(|_| {
-                tracing::warn!(
-                    target: TARGET,
-                    "what your home remembers of your ESPHome devices cannot be read, so each \
-                     device that answers first is the right one"
-                );
-                State::default()
-            })
+        let mut file = folder.map(|folder| folder.join(FILE_NAME));
+        let state = file.as_deref().map(|file| read(file, &places));
+        let state = state.transpose().unwrap_or_else(|error| {
+            let why = if error.kind() == ErrorKind::Unsupported {
+                file = None;
+                "is from a later cave-home and stays as it is"
+            } else {
+                "cannot be read"
+            };
+            tracing::warn!(
+                target: TARGET,
+                "what your home remembers of your ESPHome devices {why}, so each device that \
+                 answers first is the right one"
+            );
+            None
         });
         Self {
             places,
             keys: devices.iter().filter_map(|one| one.key.clone()).collect(),
             named,
-            state: Mutex::new(state),
+            state: Mutex::new(state.unwrap_or_default()),
             file,
             writing: Mutex::default(),
         }
@@ -176,21 +186,24 @@ impl Claims {
     }
 
     /// Write down what there is to remember, if that is another thing than
-    /// before. It takes its time.
+    /// before. It takes its time. That it does not work is one line in the log
+    /// until it has worked again.
     pub fn save(&self) {
         let Some(file) = &self.file else { return };
-        let _alone = self.writing.lock();
+        let mut is_said = self.writing.lock();
         let text = self.to_text();
         if fs::read_to_string(file).is_ok_and(|before| before == text) {
             return;
         }
-        if write(file, &text).is_err() {
+        let written = write(file, &text);
+        if let Some(error) = written.as_ref().err().filter(|_| !*is_said) {
             tracing::warn!(
                 target: TARGET,
-                "your home cannot write down which ESPHome devices it has reached; check that \
-                 there is room on its disk"
+                "your home cannot write down which ESPHome devices it has reached ({error}); check \
+                 that there is room on its disk, and that it may write into its own folder"
             );
         }
+        *is_said = written.is_err();
     }
 
     fn to_text(&self) -> String {
@@ -208,12 +221,13 @@ impl Claims {
             last.filter_map(|(place, mac)| Some((place.clone(), json!(mac.as_ref()?.to_string()))));
         let last: serde_json::Map<String, Value> = last.collect();
         drop(state);
-        format!("{:#}\n", json!({ "devices": devices, "last": last }))
+        let content = json!({ "version": VERSION, "devices": devices, "last": last });
+        format!("{content:#}\n")
     }
 }
 
 /// What is in `file`, for the entries at `places`. A file that is not there says
-/// nothing.
+/// nothing. One of a later form is [`ErrorKind::Unsupported`].
 fn read(file: &Path, places: &[String]) -> io::Result<State> {
     let text = match fs::read_to_string(file) {
         Ok(text) => text,
@@ -222,6 +236,10 @@ fn read(file: &Path, places: &[String]) -> io::Result<State> {
     };
     let content: Value = serde_json::from_str(&text)?;
     let wrong = || io::Error::from(ErrorKind::InvalidData);
+    let version = content["version"].as_u64().ok_or_else(wrong)?;
+    if version > VERSION {
+        return Err(ErrorKind::Unsupported.into());
+    }
     let mac = |value: &Value| {
         let mac = value.as_str().and_then(|text| text.parse().ok());
         mac.ok_or_else(wrong)
@@ -251,19 +269,31 @@ fn read(file: &Path, places: &[String]) -> io::Result<State> {
     })
 }
 
+/// Where `file` is while it is written. The home has the same kind of name for
+/// all of its files, and a copy of the home leaves them out.
+fn unfinished(file: &Path) -> PathBuf {
+    file.with_file_name(format!(".{FILE_NAME}.unfinished"))
+}
+
 /// Have `text` in `file`, or what was there before if that fails.
 fn write(file: &Path, text: &str) -> io::Result<()> {
-    let new = file.with_extension("new");
-    match fs::remove_file(&new) {
-        // From a time when there was no room, say.
+    let unfinished = unfinished(file);
+    match fs::remove_file(&unfinished) {
+        // From a time when the power failed, say.
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let mut written = cave_home_files::create(&new)?;
-    written.write_all(text.as_bytes())?;
-    written.sync_all()?;
-    fs::rename(&new, file)
+    let mut new = cave_home_files::create(&unfinished)?;
+    let written = new
+        .write_all(text.as_bytes())
+        .and_then(|()| new.sync_all())
+        .and_then(|()| fs::rename(&unfinished, file));
+    if written.is_err() {
+        // It would only take up room.
+        let _ = fs::remove_file(&unfinished);
+    }
+    written
 }
 
 fn to_text(print: Print) -> String {
@@ -276,7 +306,7 @@ fn from_text(text: &str) -> Option<Print> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Claims, FILE_NAME, from_text, to_text};
+    use super::{Claims, FILE_NAME, from_text, to_text, unfinished};
     use crate::adapter::trouble::Trouble;
     use crate::adapter::{DeviceConfig, Key, MacAddress};
     use std::fs;
@@ -379,13 +409,14 @@ mod tests {
             "",
             "{}",
             "[1]",
-            r#"{"devices": [{"mac": "x"}], "last": {}}"#,
-            r#"{"devices": [{"mac": "00:00:5E:00:53:01", "key": "1"}], "last": {}}"#,
-            r#"{"devices": [], "last": {"a 6053": 1}}"#,
+            r#"{"devices": [], "last": {}}"#,
+            r#"{"version": 1, "devices": [{"mac": "x"}], "last": {}}"#,
+            r#"{"version": 1, "devices": [{"mac": "00:00:5E:00:53:01", "key": "1"}], "last": {}}"#,
+            r#"{"version": 1, "devices": [], "last": {"a 6053": 1}}"#,
         ] {
             fs::write(&file, text)?;
-            // Left over from a time when there was no room.
-            fs::write(file.with_extension("new"), "half")?;
+            // Left over from a time when the power failed.
+            fs::write(unfinished(&file), "half")?;
             let claims = Claims::of(&[device("a", None)], Some(&folder.0));
             assert_eq!(claims.last(0), None, "{text}");
             assert_eq!(claims.claim(0, [mac, mac], None, false), Ok(()));
@@ -393,6 +424,24 @@ mod tests {
             let claims = Claims::of(&[device("a", None)], Some(&folder.0));
             assert_eq!(claims.last(0), Some(mac), "{text}");
         }
+        Ok(())
+    }
+
+    /// Somebody has gone back to an earlier cave-home. The later one finds
+    /// everything as it was.
+    #[test]
+    fn a_file_of_a_later_form_stays_as_it_is() -> TestResult {
+        let folder = Folder::new("later")?;
+        let mac: MacAddress = "00:00:5E:00:53:01".parse()?;
+        let file = folder.0.join(FILE_NAME);
+        let text = r#"{"version": 2, "devices": [], "last": {"a 6053": "00:00:5E:00:53:01"}}"#;
+        fs::write(&file, text)?;
+        let claims = Claims::of(&[device("a", None)], Some(&folder.0));
+        assert_eq!(claims.last(0), None);
+        assert_eq!(claims.claim(0, [mac, mac], None, false), Ok(()));
+        claims.save();
+        assert_eq!(claims.last(0), Some(mac));
+        assert_eq!(fs::read_to_string(&file)?, text);
         Ok(())
     }
 }

@@ -7,7 +7,7 @@ use super::{Claims, Device, Dial, TARGET};
 use crate::adapter::channel::Channel;
 use crate::adapter::entities::ThingKey;
 use crate::adapter::line::Way;
-use crate::adapter::{DeviceConfig, Key, Password};
+use crate::adapter::{DeviceConfig, FILE_NAME, Key, Password};
 use crate::messages::{
     DeviceInfoRequest, DeviceInfoResponse, DisconnectRequest, DisconnectResponse, FromDevice,
     HelloRequest, HelloResponse, ListEntitiesDoneResponse, ListEntitiesRequest,
@@ -383,7 +383,6 @@ async fn a_device_that_sleeps_is_found_when_it_wakes_up() -> TestResult {
     bench.end().await
 }
 
-/// Each byte is there in time, and all of them together are not.
 /// The home has started again while it slept. It is awake for some seconds only,
 /// so there is no time for long pauses.
 #[tokio::test(start_paused = true)]
@@ -406,6 +405,7 @@ async fn a_device_that_sleeps_is_known_after_a_start() -> TestResult {
     Ok(())
 }
 
+/// Each byte is there in time, and all of them together are not.
 #[tokio::test(start_paused = true)]
 async fn a_device_that_is_too_slow_is_given_up() -> TestResult {
     let mut bench = Bench::new("slow", None)?;
@@ -593,6 +593,48 @@ async fn the_log_says_a_reason_again_after_a_good_minute() -> TestResult {
         assert_eq!(log.news().len(), count, "{minutes}");
     }
     bench.end().await
+}
+
+/// Each connection writes down which device it was, and the disk does not take it.
+/// That is one line, and another one only when it has worked in between.
+#[test]
+fn what_cannot_be_written_down_is_told_once() -> TestResult {
+    everybody_listens();
+    let log = Log::default();
+    let _listening = set_default(log.clone());
+    let name = format!("cave-home-esphome-unwritten-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    // No file can be written where a folder is.
+    let in_the_way = folder.join(format!(".{FILE_NAME}.unfinished"));
+    std::fs::create_dir_all(&in_the_way)?;
+    let claims = Claims::of(&[DeviceConfig::new("plug.example.com")], Some(&folder));
+    for (last, works, lines) in [
+        (1, false, 1),
+        (2, false, 0),
+        (3, true, 0),
+        (4, false, 1),
+        (5, false, 0),
+    ] {
+        if works {
+            std::fs::remove_dir(&in_the_way)?;
+        } else if !in_the_way.exists() {
+            std::fs::create_dir(&in_the_way)?;
+        }
+        // Another one each time, so that there is something to write down.
+        let mac = format!("00:00:5E:00:53:0{last}").parse()?;
+        let claimed = claims.claim(0, [mac, mac], None, false);
+        claimed.map_err(|trouble| format!("{trouble:?}"))?;
+        claims.save();
+        let news = log.news();
+        assert_eq!(news.len(), lines, "{last}: {news:?}");
+        assert!(news.iter().all(|line| line.contains("cannot write down")));
+    }
+    // What was written down is there in full.
+    let text = std::fs::read_to_string(folder.join(FILE_NAME))?;
+    assert!(text.contains("00:00:5E:00:53:03") && !text.contains("00:00:5E:00:53:04"));
+    std::fs::remove_dir_all(&folder)?;
+    Ok(())
 }
 
 /// It answers, and says goodbye each time before it has said who it is.

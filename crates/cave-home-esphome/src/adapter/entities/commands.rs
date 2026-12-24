@@ -177,6 +177,7 @@ pub fn alarm(
             Alarm::ArmHome => 2,
             Alarm::ArmNight => 3,
             Alarm::ArmVacation => 4,
+            Alarm::ArmCustom => 5,
             Alarm::Trigger => 6,
         },
         code: code.map_or_else(String::new, |code| code.as_str().to_owned()),

@@ -4,7 +4,7 @@
 //! `replaces` is the home's own: Home Assistant asks whether a new device stands in
 //! for another one.
 //!
-//! Home Assistant 2026.5.2 asks for them in a dialogue, and `host`, `port` and
+//! Home Assistant 2026.12.3 asks for them in a dialogue, and `host`, `port` and
 //! `password` are its names. The key stands behind `encryption` and `key`, as in
 //! the settings of the device itself, from where somebody copies it.
 //!

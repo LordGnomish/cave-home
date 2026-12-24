@@ -656,3 +656,56 @@ async fn names_with_other_letters_are_told_apart() -> TestResult {
     assert_eq!(unique_id(castle), None);
     hub.stop().await
 }
+
+/// The device gets another light with such a name, and lists it first. The roof is
+/// the one it was all the same, whatever a person calls it, also after a start.
+#[tokio::test]
+async fn a_new_thing_does_not_get_the_id_of_an_old_one() -> TestResult {
+    let light = |key, name: &str| ListEntitiesSwitchResponse {
+        key,
+        name: name.into(),
+        ..ListEntitiesSwitchResponse::default()
+    };
+    let is = |key, state| SwitchStateResponse {
+        key,
+        state,
+        ..SwitchStateResponse::default()
+    };
+    let (roof, castle) = ("switch.weather_station_cati", "switch.station_sati");
+    for starts_again in [false, true] {
+        let scratch = Scratch::new()?;
+        let node = station().with(&light(1, "Çatı")).plug_in().await?;
+        let entries = vec![at(&node)];
+        let hub = Hub::start(&scratch, entries.clone())?;
+        hub.until_it_is(roof, "unknown").await?;
+        hub.home.entities().rename(roof, Some("Attic"))?;
+        let (_, address) = node.unplug().await?;
+        hub.until_it_is(roof, "unavailable").await?;
+        let hub = if starts_again {
+            hub.stop().await?;
+            None
+        } else {
+            Some(hub)
+        };
+
+        // The device itself has another name now as well.
+        let mut both = station().with(&light(2, "Şatı")).with(&light(1, "Çatı"));
+        both.info.friendly_name = "Station".into();
+        let _node = both
+            .being(&is(1, true))
+            .being(&is(2, false))
+            .plug_in_at(address)
+            .await?;
+        let hub = match hub {
+            Some(hub) => hub,
+            None => Hub::start(&scratch, entries)?,
+        };
+        hub.until_it_is(roof, "on").await?;
+        hub.until_it_is(castle, "off").await?;
+        let name = hub.home.entities().get(roof).and_then(|entity| entity.name);
+        assert_eq!(name.as_deref(), Some("Attic"));
+        assert_eq!(hub.ids().len(), 2);
+        hub.stop().await?;
+    }
+    Ok(())
+}

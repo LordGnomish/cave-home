@@ -18,12 +18,15 @@
 //! - [`label`] — EN / DE / TR status label + advice per state (Charter §6.3,
 //!   ADR-007).
 //!
-//! The **vendor I/O adapters** (Nuki, `SwitchBot`, August/Yale, Aqara, `ESPHome`,
-//! and the Zigbee/Z-Wave/Matter lock-domain bindings), **real cryptographic PIN
-//! hashing**, and **cave-home-core entity/state integration** are network /
-//! hardware / crypto-bound and deferred to Phase 1b — each is enumerated in
-//! `parity.manifest.toml` `[[unmapped]]` with an ADR-016 disposition. They map
-//! their wire formats onto this engine and reuse it unchanged.
+//! - `home` — locks and Openers of Nuki in the running home, over the message
+//!   broker of the home or behind a bridge. It is a feature that is on by default;
+//!   without it (`--no-default-features`) the crate has no dependency and no
+//!   network.
+//!
+//! The adapters for `SwitchBot`, August/Yale and Aqara and a **cryptographic
+//! hash** for a PIN that is kept are missing. `ESPHome`, Zigbee, Z-Wave and Matter
+//! locks come into the home through the crates of those families. Each of them is
+//! in `parity.manifest.toml` `[[unmapped]]` with its reason.
 //!
 //! # Example
 //!
@@ -45,6 +48,8 @@
 //! ```
 
 pub mod code;
+#[cfg(feature = "home")]
+pub mod home;
 pub mod label;
 pub mod machine;
 pub mod state;

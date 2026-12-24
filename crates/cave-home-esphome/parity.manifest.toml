@@ -92,7 +92,7 @@ ours     = "src/adapter/device.rs::Device::pause. Other than there, a connection
 
 [[mapped]]
 upstream = "aioesphomeapi: model.py::build_device_unique_id; homeassistant/components/esphome/entity.py::EsphomeEntity._on_static_info_update — unique id, name, picture, what is disabled by default"
-ours     = "src/adapter/entities/naming.rs::describe, src/adapter/place.rs. What is disabled by default is left out, because the hub has no such entry. The unique ids are those of version 1, because the hub cannot change the one of an entity it knows; a second thing with the same one gets that of version 3, with its whole name"
+ours     = "src/adapter/entities/naming.rs::describe, src/adapter/place.rs. What is disabled by default is left out, because the hub has no such entry. The unique ids are those of version 1, because the hub cannot change the one of an entity it knows; of two things that would have the same one, the one that the home does not know by it gets that of version 3, with its whole name"
 
 [[mapped]]
 upstream = "homeassistant/components/esphome/manager.py::_async_setup_device_registry — the device and those behind it: name, maker, model, version, room"

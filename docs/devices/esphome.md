@@ -108,15 +108,17 @@ the names. What is `disabled_by_default` in the settings of the device is not th
 
 - A device that sleeps most of the time keeps what it said last. After a start
   of your home it is not available until it has been awake once.
-- Temperatures are in degrees Celsius, also when the device counts in Fahrenheit.
+- Heating and water heaters are in degrees Celsius, also when the device counts in
+  Fahrenheit. The temperature of a sensor is in the unit that the device has for it.
 - A text that is a password can be set, and your home shows `unknown` for it, so
   that it is neither on the page nor in the history.
 - What changes many times in a second is shown once a second. Something that
   happens, such as somebody who rings, counts each time.
-- If your router gives two devices the address of one another, both are the same
-  as before, if both have a key or neither has one. A device with `mac`, `name` or
-  `password` waits for you instead: correct the addresses, and start your home
-  again.
+- If your router gives two devices the address of one another, your home finds both
+  again by itself, if neither has a key, or if both have one and their software is
+  from April 2025 or later (ESPHome 2025.4). With older software and a key, or with
+  `mac`, `name` or `password`, a device waits for you instead: correct the addresses,
+  and start your home again.
 
 ## If you replace a board
 

@@ -203,6 +203,9 @@ before_the_restart() {
     grep --quiet data-events= /tmp/page || fail "the page of the home does not open"
     if phone --max-time 2 "http://198.51.100.1:6443/healthz" 2>/dev/null; then fail "the home's own port is open to others"; fi
 
+    follow "Protect the page"
+    said "$where/certificate"
+
     follow "Add the first lamp"
     said "$(password)"
     password > /trial/password
@@ -245,6 +248,11 @@ before_the_restart() {
     same "$(systemctl show --property Result --value cave-home)" success "the end of the program"
     systemctl start cave-home
     soon answers
+
+    step "A command of root reaches the home that runs"
+    # There is no stick here, and only the home itself can say so.
+    asked() { { cave-home zigbee devices 2>&1 || true; } | grep --quiet "runs without this part"; }
+    soon asked
 
     step "A rule of the household"
     cat > "$data/automations.yaml" <<'RULE'

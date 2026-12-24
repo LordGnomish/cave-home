@@ -13,10 +13,8 @@ upstream    = "home-assistant/core (unifi integration) + Ubiquiti public local N
 port-method = "spec-based (HA semantics + public API shape)"
 adr         = "ADR-009"
 
-# Phase 1 ships a pure-logic, std-only domain model + control engine. The
-# UniFi controller REST + WebSocket transport is network-bound and deferred to
-# Phase 1b (see parity.manifest.toml [[unmapped]]); it brings its own async /
-# serde deps when it lands, so none are needed here yet.
+# Rules without input or output, so nothing is needed here. Talking to a console
+# is in cave-home-unifi.
 
 [dependencies]
 

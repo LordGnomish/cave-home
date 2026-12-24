@@ -93,7 +93,7 @@ fn a_device_has_a_name_and_a_room() -> TestResult {
 }
 
 /// An entity without a room of its own is where its device is (Home
-/// Assistant, `helpers/target.py`, release 2026.5.2).
+/// Assistant, `helpers/target.py`).
 #[test]
 fn an_entity_is_in_its_own_room_or_in_that_of_its_device() -> TestResult {
     let scratch = Scratch::new()?;
@@ -256,7 +256,7 @@ fn there_is_no_name_and_no_room_for_what_is_not_there() -> TestResult {
 }
 
 /// Home Assistant takes up the room a device suggests when the device is new,
-/// and not again (`helpers/device_registry.py`, release 2026.5.2).
+/// and not again (`helpers/device_registry.py`).
 #[test]
 fn a_new_device_goes_to_the_room_it_suggests() -> TestResult {
     let scratch = Scratch::new()?;
