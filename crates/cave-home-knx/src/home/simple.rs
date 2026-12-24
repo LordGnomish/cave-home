@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Things with one value: switches, sensors and scenes
-//! (`components/knx/{switch,sensor,binary_sensor,scene}.py`, release 2026.5.2).
+//! (`components/knx/{switch,sensor,binary_sensor,scene}.py`).
 
 use super::point::{Content, Heard, Point, Say, bit, byte, say_bit, say_byte};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes, on_or_off};

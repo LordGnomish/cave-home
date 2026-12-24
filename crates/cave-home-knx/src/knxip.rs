@@ -11,7 +11,7 @@
 //! [`Frame`] has the services a home needs to find an interface, to have a
 //! tunnel to it and to take part in routing. The frames of KNX IP Secure are
 //! recognised, not read. Sources are the public KNX specification (3/8/1 to
-//! 3/8/5) and xknx 3.15.0 (`xknx/knxip/`, MIT).
+//! 3/8/5) and xknx (`xknx/knxip/`, MIT).
 
 use crate::address::IndividualAddress;
 use crate::error::{KnxError, Result};

@@ -2,7 +2,7 @@
 //! Lamps.
 //!
 //! What a lamp shows and is told is as in Home Assistant
-//! (`components/knx/light.py`, release 2026.5.2), with these differences:
+//! (`components/knx/light.py`), with these differences:
 //!
 //! - A dimmer without a group for its state is on when it was told a brightness.
 //!   There it stays off in the home and burns in the room.

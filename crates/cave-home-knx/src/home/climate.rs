@@ -2,9 +2,9 @@
 //! Thermostats.
 //!
 //! What a thermostat shows and is told is as in Home Assistant
-//! (`components/knx/climate.py` and `components/climate/__init__.py`, release
-//! 2026.5.2) and in xknx (`xknx/devices/climate.py` and `climate_mode.py`, MIT).
-//! What nobody has said yet is unknown here; there it is a guess.
+//! (`components/knx/climate.py` and `components/climate/entity.py`) and in xknx
+//! (`xknx/devices/climate.py` and `climate_mode.py`, MIT). What nobody has said yet
+//! is unknown here; there it is a guess.
 
 use super::point::{Heard, Point, Say, bit, byte, percent, say_bit, say_byte};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes};
