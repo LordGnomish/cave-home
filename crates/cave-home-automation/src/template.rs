@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Template environment — port of `homeassistant/helpers/template/__init__.py`.
 //!
 //! Uses [`minijinja`] (Rust crate) as the Jinja2-class engine and

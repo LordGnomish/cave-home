@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.loader` + the `homeassistant.setup` ordering logic.
 //!
 //! An [`Integration`] is a plugin: a [`Manifest`] (domain, friendly name, hard

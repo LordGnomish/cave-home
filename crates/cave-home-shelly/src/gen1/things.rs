@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant/core@2026.5.2 homeassistant/components/shelly/{sensor,binary_sensor,switch,light,cover,climate,event,number,update,entity,utils,const}.py
 //! What a device of the first generation has, as things of the home: which

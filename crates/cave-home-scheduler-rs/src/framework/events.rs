@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Cluster-event vocabulary used by the scheduling queue to decide which
 //! unschedulable pods are worth re-queueing after a cluster mutation.
 //!
