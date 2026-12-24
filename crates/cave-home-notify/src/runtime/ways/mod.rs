@@ -186,11 +186,13 @@ impl Ways {
     }
 
     /// `message` without the buttons that answer: whoever has one of those
-    /// can press it, and other servers are not to.
+    /// can press it, and other servers are not to. A picture of the home stays there
+    /// as well.
     fn for_others(&self, message: &Message) -> Message {
         let answer = format!("{}{}", self.address, server::ANSWER_PATH);
         let mut message = message.clone();
         message.actions.retain(|action| action.url != answer);
+        message.forget_picture();
         message
     }
 

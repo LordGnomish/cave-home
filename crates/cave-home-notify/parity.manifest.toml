@@ -152,6 +152,10 @@ upstream = "companion.home-assistant.io, Notifications — tag, clear_notificati
 ours     = "src/runtime/services.rs::Data"
 
 [[mapped]]
+upstream = "companion.home-assistant.io, Attachments and dynamic content — image with /api/camera_proxy/<camera>, entity_id with a camera; ntfy docs/config.md, Attachments — an address of three hours, and type, size and expires in the message"
+ours     = "src/runtime/pictures.rs, src/runtime/services.rs::Data::picture. The picture is one of the moment, also where an iPhone would show the camera live"
+
+[[mapped]]
 upstream = "first-party — notifications.yaml and notifications-secrets.yaml, with the line of every mistake"
 ours     = "src/runtime/{settings,yaml}.rs"
 
@@ -176,9 +180,9 @@ priority = "phase-1b"
 note     = "ADR-007: a phone is set up from a text file; a QR code on the Portal is what the household should see. Notifications::renew_sign_in is what it would call"
 
 [[unmapped]]
-area     = "Attachments that are kept on the hub"
+area     = "Files that somebody sends to a topic"
 priority = "phase-2"
-note     = "ntfy docs/publish.md, Attach local file: a picture of the doorbell needs a place and limits of its own. An address of a picture works"
+note     = "ntfy docs/publish.md, Attach local file: they need a place and limits of their own. An address of a file works, and so does a picture of a camera of the home"
 
 [[unmapped]]
 area     = "Times in words (`tomorrow, 10am`) and the parameter `timezone`"
@@ -269,6 +273,10 @@ ours         = "tests/phone/limits.rs, tests/decisions/pace.rs"
 [[spec_test]]
 designed_for = "The services of Home Assistant, and a rule from the text of an automations.yaml that asks and waits"
 ours         = "tests/phone/home.rs"
+
+[[spec_test]]
+designed_for = "A picture of a camera with a message: fetched by its address, which ends; never on the disk or on another server"
+ours         = "tests/phone/picture.rs"
 
 [[spec_test]]
 designed_for = "Other ways out and iPhones, against a web server and a mail server of the tests"

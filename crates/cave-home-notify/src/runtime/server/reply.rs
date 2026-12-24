@@ -35,8 +35,8 @@ pub fn json(value: &impl Serialize) -> Reply {
 }
 
 /// A body that is there already.
-fn full(text: String) -> Body {
-    Full::new(Bytes::from(text)).boxed_unsync()
+pub fn full(content: impl Into<Bytes>) -> Body {
+    Full::new(content.into()).boxed_unsync()
 }
 
 pub fn empty() -> Body {

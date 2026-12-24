@@ -55,7 +55,11 @@ impl Post {
         let mut board = Board::new(topics, room);
         for line in journal::read(&path)? {
             // One that is not whole was being written when the power failed.
-            if let Ok(record) = serde_json::from_str(&line) {
+            if let Ok(mut record) = serde_json::from_str(&line) {
+                if let Record::Written { message, .. } = &mut record {
+                    // The picture was in the memory of the last run.
+                    Arc::make_mut(message).forget_picture();
+                }
                 board.happen(record);
             }
         }

@@ -8,6 +8,7 @@ mod journal;
 mod limits;
 mod message;
 mod notifications;
+mod pictures;
 mod post;
 mod secrets;
 mod server;
@@ -22,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub use accounts::{AccountsError, FILE_NAME as ACCOUNTS_FILE, NOTE_NAME as SIGN_IN_FILE, SignIn};
 pub use limits::Limits;
 pub use notifications::{Notifications, NotifyError};
+pub use pictures::TakePicture;
 pub use post::FILE_NAME as MESSAGES_FILE;
 pub use settings::{
     FILE_NAME as SETTINGS_FILE, Problem, SECRETS_NAME as SECRETS_FILE, Settings, SettingsError,

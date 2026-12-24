@@ -11,6 +11,7 @@
 
 use super::board::Answer;
 use super::message::{Action, Attachment, Event, Message};
+use super::pictures::Pictures;
 use super::post::Post;
 use super::settings::{self, FAMILY, Person};
 use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, now, secrets, server};
@@ -30,6 +31,7 @@ use std::time::Instant;
 use time::OffsetDateTime;
 use time::format_description::well_known::Iso8601;
 use time::format_description::well_known::iso8601::{self, FormattedComponents};
+use tokio::sync::OnceCell;
 
 /// The domain of the services and of their entities.
 const NOTIFY: &str = "notify";
@@ -69,6 +71,7 @@ const NO_MATTER: [&str; 6] = [
 pub struct Speaker {
     home: Home,
     post: Arc<Post>,
+    pictures: Arc<Pictures>,
     /// Where the phones find the hub.
     address: String,
     people: Vec<Listed>,
@@ -104,7 +107,7 @@ impl Speaker {
     pub fn begin(
         home: &Home,
         post: Arc<Post>,
-        address: String,
+        pictures: Arc<Pictures>,
         people: Vec<Person>,
         no_repeats_within: u64,
     ) -> Result<Arc<Self>, Refused> {
@@ -117,7 +120,8 @@ impl Speaker {
         let speaker = Arc::new(Self {
             home: home.clone(),
             post,
-            address,
+            address: pictures.address.clone(),
+            pictures,
             people: listed,
             family,
             began: Instant::now(),
@@ -383,7 +387,10 @@ impl Speaker {
     /// cannot have it, the others have it all the same.
     async fn tell(&self, to: &[String], wish: &Wish) -> Result<(), String> {
         let shared = (to.len() > 1).then(|| self.shared.fetch_add(1, Ordering::Relaxed));
-        let told = to.iter().map(|person| self.tell_one(person, wish, shared));
+        let picture = OnceCell::new();
+        let told = to
+            .iter()
+            .map(|person| self.tell_one(person, wish, shared, &picture));
         let told = join_all(told).await;
         if to.len() > 1 {
             for (person, told) in to.iter().zip(&told) {
@@ -402,7 +409,14 @@ impl Speaker {
         Ok(())
     }
 
-    async fn tell_one(&self, person: &str, wish: &Wish, shared: Option<u64>) -> Result<(), String> {
+    /// `picture` is that of the message, once the first of them needs it.
+    async fn tell_one(
+        &self,
+        person: &str,
+        wish: &Wish,
+        shared: Option<u64>,
+        picture: &OnceCell<Option<Attachment>>,
+    ) -> Result<(), String> {
         if !self.may_say(person, wish)? {
             tracing::info!(
                 target: "cave_home_notify",
@@ -410,13 +424,35 @@ impl Speaker {
             );
             return Ok(());
         }
-        let (message, answers) = self.written(person, wish, now())?;
+        let picture = picture.get_or_init(|| self.picture(person, wish)).await;
+        let (message, answers) = self.written(person, wish, picture.clone(), now())?;
         let published = self.post.publish_to_several(message, answers, shared).await;
         published.map_err(|_| "has no room for one more message".to_owned())?;
         if let Some(listed) = self.people.iter().find(|it| it.person.id == person) {
             self.note(&listed.entity);
         }
         Ok(())
+    }
+
+    /// The picture for `wish`, whose first reader is `person`.
+    async fn picture(&self, person: &str, wish: &Wish) -> Option<Attachment> {
+        let data = self.data(person, wish);
+        if wish.text == CLEAR && data.text("tag").is_some() {
+            return None;
+        }
+        let (field, camera) = match data.picture()? {
+            Source::Elsewhere(url) => {
+                return Some(Attachment::elsewhere("image".to_owned(), url));
+            }
+            Source::Camera(field, camera) => (field, camera),
+        };
+        match self.pictures.take(&camera).await {
+            Ok(picture) => Some(picture),
+            Err(why) => {
+                data.leave_out(field, &cut(&why, 200));
+                None
+            }
+        }
     }
 
     const fn data<'a>(&'a self, person: &'a str, wish: &'a Wish) -> Data<'a> {
@@ -486,6 +522,7 @@ impl Speaker {
         &self,
         person: &str,
         wish: &Wish,
+        picture: Option<Attachment>,
         now: u64,
     ) -> Result<(Message, Vec<Answer>), String> {
         let id = || secrets::id().map_err(|error| format!("could not make up an id ({error})"));
@@ -504,10 +541,7 @@ impl Speaker {
         message.tags = data.tags();
         message.click = data.link(&["url", "clickAction", "click"]);
         message.icon = data.link(&["icon_url"]);
-        message.attachment = data.link(&["image"]).map(|url| Attachment {
-            name: "image".to_owned(),
-            url,
-        });
+        message.attachment = picture;
         let mut answers = Vec::new();
         for (name, label, uri) in data.buttons() {
             let mut button = Action {
@@ -659,6 +693,24 @@ fn sequence(tag: &str) -> String {
     }
 }
 
+/// Where the picture of a message is.
+enum Source {
+    /// At this address.
+    Elsewhere(String),
+    /// What this camera sees now, and the field that names it.
+    Camera(&'static str, String),
+}
+
+/// The camera whose picture Home Assistant has at the path `path`.
+fn camera_at(path: &str) -> Option<String> {
+    let camera = path.strip_prefix("/api/camera_proxy/")?;
+    is_camera(camera).then(|| camera.to_owned())
+}
+
+fn is_camera(id: &str) -> bool {
+    id.starts_with("camera.") && id.len() <= 255 && valid_entity_id(id)
+}
+
 /// What a call has in `data`.
 struct Data<'w> {
     fields: &'w Map<String, Value>,
@@ -741,6 +793,24 @@ impl Data<'_> {
         None
     }
 
+    /// The picture: `image`, or the camera an iPhone would show live.
+    fn picture(&self) -> Option<Source> {
+        if let Some(image) = self.text("image") {
+            if let Some(camera) = camera_at(&image) {
+                return Some(Source::Camera("image", camera));
+            }
+            if image.starts_with('/') {
+                let why = "of the paths of your home it takes only `/api/camera_proxy/` with a \
+                           camera behind it, such as `camera.front_door`";
+                self.leave_out("image", why);
+                return None;
+            }
+            return self.link(&["image"]).map(Source::Elsewhere);
+        }
+        let camera = self.text("entity_id")?;
+        is_camera(&camera).then_some(Source::Camera("entity_id", camera))
+    }
+
     /// The buttons: what each is called in a rule, what stands on it, and the
     /// address it opens if it does not answer.
     fn buttons(&self) -> Vec<(String, String, Option<String>)> {
@@ -794,6 +864,9 @@ impl Data<'_> {
             "actions",
         ];
         for name in self.fields.keys() {
+            if name == "entity_id" && self.text(name).is_some_and(|id| is_camera(&id)) {
+                continue;
+            }
             if !KNOWN.contains(&name.as_str()) && !NO_MATTER.contains(&name.as_str()) {
                 self.leave_out(&cut(name, 40), "the app on the phone cannot show it");
             }

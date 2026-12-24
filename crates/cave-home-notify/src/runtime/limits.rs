@@ -42,6 +42,14 @@ pub struct Limits {
     /// The pause after a message that another server has not taken. Each
     /// further one is twice as long, up to ten minutes.
     pub first_pause: Duration,
+    /// How long a message waits for the picture of a camera. After that it goes
+    /// out without one.
+    pub picture_patience: Duration,
+    /// How long a picture can be fetched.
+    pub picture_kept: Duration,
+    /// The bytes of all pictures together. The oldest makes room for a new one,
+    /// and one alone can have a quarter.
+    pub picture_bytes: usize,
 }
 
 impl Default for Limits {
@@ -58,6 +66,9 @@ impl Default for Limits {
             waiting_messages: 50,
             delivery_patience: Duration::from_secs(20),
             first_pause: Duration::from_secs(5),
+            picture_patience: Duration::from_secs(5),
+            picture_kept: Duration::from_secs(3 * 60 * 60),
+            picture_bytes: 32 * 1024 * 1024,
         }
     }
 }

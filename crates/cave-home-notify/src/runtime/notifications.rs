@@ -3,6 +3,7 @@
 
 use super::accounts::{Accounts, AccountsError, SignIn};
 use super::limits::Limits;
+use super::pictures::{Pictures, TakePicture};
 use super::post::{FILE_NAME, Post};
 use super::server::Server;
 use super::services::Speaker;
@@ -12,14 +13,20 @@ use cave_home_hub::{Context, Event, EventOrigin, Home, Refused};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
+use tokio::time::sleep;
 
 /// The event of a button that was pressed, as the app of Home Assistant has
 /// it.
 const EVENT_PRESSED: &str = "mobile_app_notification_action";
+
+/// How often the pictures that have ended leave the memory. Nobody can fetch them
+/// meanwhile.
+const FORGET_EVERY: Duration = Duration::from_secs(60);
 
 /// Why the messages of a home do not start. The sentences are for the person
 /// at the hub.
@@ -101,24 +108,31 @@ impl Notifications {
             });
             is_heard
         });
+        let pictures = Arc::new(Pictures::new(settings.address, &limits));
         let speaker = Speaker::begin(
             home,
             post.clone(),
-            settings.address.clone(),
+            pictures.clone(),
             settings.people,
             settings.no_repeats_within,
         )?;
         let server = Arc::new(Server::new(
-            settings.address,
             post.clone(),
             accounts,
             settings.access,
             limits,
             answered,
+            pictures.clone(),
             closes,
         ));
         let mut tasks = JoinSet::new();
         tasks.spawn(async move { post.look_after_time().await });
+        tasks.spawn(async move {
+            loop {
+                sleep(FORGET_EVERY).await;
+                pictures.forget_old();
+            }
+        });
         for run in ways.runs() {
             tasks.spawn(run);
         }
@@ -130,6 +144,12 @@ impl Notifications {
             closing,
             tasks,
         })
+    }
+
+    /// From now on take the pictures for messages with `take`, in the place of what
+    /// took them before. Without it a message comes without the picture of a camera.
+    pub fn pictures_from(&self, take: TakePicture) {
+        self.server.pictures.take_with(take);
     }
 
     /// Give `name` a new password and a new token, when a phone is lost or a

@@ -388,7 +388,7 @@ fn attachment(attach: Option<String>, name: Option<String>) -> Result<Option<Att
     };
     let name = name.or_else(|| last_name(&url));
     let name = name.unwrap_or_else(|| "attachment".to_owned());
-    Ok(Some(Attachment { name, url }))
+    Ok(Some(Attachment::elsewhere(name, url)))
 }
 
 /// The last name in the path of the address `url`, as people write it.
