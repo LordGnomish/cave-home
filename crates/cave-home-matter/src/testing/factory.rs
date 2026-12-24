@@ -3,10 +3,10 @@
 //! certificates a real one has, with keys that are made here and thrown away
 //! with the test.
 
-use crate::TestResult;
-use cave_home_matter::crypto::{KeyPair, PublicKey, SignatureBytes};
-use cave_home_matter::der::{self, item};
-use cave_home_matter::tlv::Value;
+use super::TestResult;
+use crate::crypto::{KeyPair, PublicKey, SignatureBytes};
+use crate::der::{self, item};
+use crate::tlv::Value;
 
 /// A device as it leaves the factory, and who vouches for it.
 pub struct Product {
@@ -137,6 +137,8 @@ fn declaration(maker: u16, product: u16, key: &KeyPair) -> TestResult<Vec<u8>> {
 }
 
 impl Product {
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn new(maker: u16, product: u16) -> TestResult<Self> {
         Self::with_middle(maker, product, None, (true, false))
     }
@@ -144,6 +146,9 @@ impl Product {
     /// One whose maker's certificate is only for the product `middle_for`, if
     /// there is one. `may_sign` says whether the maker and the device may sign
     /// certificates of others.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn with_middle(
         maker: u16,
         product: u16,
@@ -155,6 +160,9 @@ impl Product {
 
     /// The same. If there is `root_for`, the authority says that it is only for
     /// that maker.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn made(
         (maker, product): (u16, u16),
         root_for: Option<u16>,
@@ -184,6 +192,9 @@ impl Product {
     }
 
     /// What the device answers when somebody asks who it is, and its signature.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn answer(
         &self,
         nonce: &[u8; 32],
@@ -200,6 +211,9 @@ impl Product {
     }
 
     /// Sign `elements` for the session that has `challenge`.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn sign(&self, elements: &[u8], challenge: &[u8; 16]) -> TestResult<SignatureBytes> {
         Ok(self.key.sign(&[elements, challenge].concat())?)
     }

@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A device made of the parts of this crate: it waits to be added to a home,
-//! joins it, answers questions, does what it is told and says what changes. It
-//! keeps to the Matter core specification where the hub could notice.
+//! A device made of the parts of this crate.
+//!
+//! It waits to be added to a home, joins it, answers questions, does what it is
+//! told and says what changes. It keeps to the Matter core specification where
+//! the hub could notice.
 
-use crate::factory::Product;
-use crate::{TestError, TestResult};
-use cave_home_matter::case::{Answer, Responder, Resumption};
-use cave_home_matter::client::PATIENCE;
-use cave_home_matter::crypto::KeyPair;
-use cave_home_matter::der::{self, item};
-use cave_home_matter::discovery::{Announcement, Kind, Network};
-use cave_home_matter::error::MatterError;
-use cave_home_matter::handshake::{ESTABLISHED, opcode as steps};
-use cave_home_matter::identity::Membership;
-use cave_home_matter::im::{Attribute, Command, INTERACTION, opcode, status_of, status_response};
-use cave_home_matter::link::{Exchange, Link, NewSession, SECURE_CHANNEL, STATUS_REPORT, Session};
-use cave_home_matter::message::Payload;
-use cave_home_matter::pase::{Device as Waiting, PbkdfParameters};
-use cave_home_matter::session::Timing;
-use cave_home_matter::spake2p::Knowledge;
-use cave_home_matter::tlv::Value;
+use super::factory::Product;
+use super::{TestError, TestResult};
+use crate::case::{Answer, Responder, Resumption};
+use crate::client::PATIENCE;
+use crate::crypto::KeyPair;
+use crate::der::{self, item};
+use crate::discovery::{Announcement, Kind, Network};
+use crate::error::MatterError;
+use crate::handshake::{ESTABLISHED, opcode as steps};
+use crate::identity::Membership;
+use crate::im::{Attribute, Command, INTERACTION, opcode, status_of, status_response};
+use crate::link::{Exchange, Link, NewSession, SECURE_CHANNEL, STATUS_REPORT, Session};
+use crate::message::Payload;
+use crate::pase::{Device as Waiting, PbkdfParameters};
+use crate::session::Timing;
+use crate::spake2p::Knowledge;
+use crate::tlv::Value;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::SocketAddr;
@@ -45,6 +47,7 @@ const QUICK: Timing = Timing {
 };
 
 /// One of many attributes of an endpoint.
+#[must_use]
 pub const fn at(endpoint: u16, cluster: u32, attribute: u32) -> Attribute {
     Attribute {
         endpoint,
@@ -67,6 +70,8 @@ pub enum Habit {
     Slow,
     /// It belongs to the home, and its first word about that gets lost.
     LosesLastAnswer,
+    /// When it is asked for that word once more, it has no time.
+    BusyAfterThat,
 }
 
 /// What a device keeps when it is without power.
@@ -91,6 +96,8 @@ pub struct Memory {
     /// Whether it is in the home of somebody else as well. That is number 1 of
     /// its homes, and ours number 2.
     pub has_other_home: bool,
+    /// The number it is told by while it waits ([`DISCRIMINATOR`]).
+    pub discriminator: u16,
 }
 
 struct State {
@@ -98,6 +105,8 @@ struct State {
     /// Whether it waits for somebody who knows its code.
     is_waiting: bool,
     sessions: HashMap<u16, Session>,
+    /// The one that was opened with the code.
+    opened: Option<Session>,
     subscriptions: HashMap<u32, Session>,
     heard: Vec<(Command, Value)>,
     written: Vec<(Attribute, Value)>,
@@ -140,6 +149,9 @@ fn device_types(types: &[u32]) -> Value {
 
 impl Memory {
     /// A device without anything but itself.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn new(maker: u16, model: u16) -> TestResult<Self> {
         let attributes = BTreeMap::from([
             (at(0, 0x1D, 0), device_types(&[0x16])),
@@ -169,10 +181,12 @@ impl Memory {
             seen_at: None,
             hides: Vec::new(),
             has_other_home: true,
+            discriminator: DISCRIMINATOR,
         })
     }
 
     /// With one more endpoint, which is of the kinds `types`.
+    #[must_use]
     pub fn with(
         mut self,
         endpoint: u16,
@@ -194,6 +208,9 @@ impl Memory {
     }
 
     /// A lamp with brightness, colours and white.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn lamp() -> TestResult<Self> {
         Ok(Self::new(0xFFF1, 0x8000)?.with(
             1,
@@ -218,12 +235,14 @@ impl Memory {
 
     /// The same, and it says something every second, so that a test need not
     /// wait for a minute to notice that it does not.
+    #[must_use]
     pub fn talkative(self) -> Self {
         Self { latest: 1, ..self }
     }
 
     /// The same, and whoever gets no answer has to wait for long before he
     /// tries again.
+    #[must_use]
     pub fn patient(self) -> Self {
         Self {
             pause_ms: 5000,
@@ -231,6 +250,7 @@ impl Memory {
         }
     }
 
+    #[must_use]
     pub fn product(&self) -> &Product {
         &self.product
     }
@@ -252,12 +272,16 @@ impl State {
 
 impl Device {
     /// Switch it on. `network` is where it says that it is there.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub async fn start(memory: Memory, network: &Network) -> TestResult<Self> {
         let (link, calls) = Link::open(LOCAL.parse()?).await?;
         let state = State {
             is_waiting: memory.member.is_none(),
             memory,
             sessions: HashMap::new(),
+            opened: None,
             subscriptions: HashMap::new(),
             heard: Vec::new(),
             written: Vec::new(),
@@ -284,6 +308,9 @@ impl Device {
     }
 
     /// Cut its power. What it keeps can be started again, somewhere else.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub async fn stop(self) -> TestResult<Memory> {
         self.running.abort();
         let _ = self.running.await;
@@ -291,6 +318,7 @@ impl Device {
         for _ in 0..500 {
             // Nobody who still waits for the hub holds it for ever.
             shared.state.lock().sessions.clear();
+            shared.state.lock().opened = None;
             shared.state.lock().subscriptions.clear();
             match Arc::try_unwrap(shared) {
                 Ok(shared) => return Ok(shared.state.into_inner().memory),
@@ -301,6 +329,7 @@ impl Device {
         Err("somebody still uses the device".into())
     }
 
+    #[must_use]
     pub fn get(&self, at: Attribute) -> Option<Value> {
         self.shared.state.lock().memory.attributes.get(&at).cloned()
     }
@@ -323,12 +352,14 @@ impl Device {
     }
 
     /// The commands it was given, without those of whoever adds it to a home.
+    #[must_use]
     pub fn heard(&self) -> Vec<(Command, Value)> {
         let state = self.shared.state.lock();
         let is_use = |(command, _): &&(Command, Value)| command.endpoint != 0;
         state.heard.iter().filter(is_use).cloned().collect()
     }
 
+    #[must_use]
     pub fn written(&self) -> Vec<(Attribute, Value)> {
         self.shared.state.lock().written.clone()
     }
@@ -341,28 +372,35 @@ impl Device {
     }
 
     /// Whether it belongs to a home.
+    #[must_use]
     pub fn is_member(&self) -> bool {
         self.shared.state.lock().memory.member.is_some()
     }
 
     /// How often somebody has said that he knows the code, and how often
     /// whoever did has given up.
+    #[must_use]
     pub fn tries(&self) -> (usize, usize) {
         let state = self.shared.state.lock();
         (state.asked, state.given_up)
     }
 
     /// What it was told when somebody had another code.
+    #[must_use]
     pub fn was_told(&self) -> Option<Vec<u8>> {
         self.shared.state.lock().told.clone()
     }
 
     /// Where it really is.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub fn address(&self) -> TestResult<SocketAddr> {
         Ok(self.shared.link.address()?)
     }
 
     /// Whether it is still in the home of somebody else.
+    #[must_use]
     pub fn has_other_home(&self) -> bool {
         self.shared.state.lock().memory.has_other_home
     }
@@ -378,11 +416,15 @@ impl Device {
     }
 
     /// How many seconds it may be silent.
+    #[must_use]
     pub fn may_be_silent(&self) -> u16 {
         self.shared.state.lock().wanted
     }
 
     /// Say something for a subscription that nobody has asked for.
+    ///
+    /// # Errors
+    /// It cannot be done, and the test is over.
     pub async fn say_unasked(&self, at: Attribute, value: Value) -> TestResult {
         let all = self.shared.state.lock().subscriptions.clone();
         let (id, session) = all.into_iter().next().ok_or("nobody listens")?;
@@ -393,6 +435,7 @@ impl Device {
 
     /// How many sessions were made with certificates, and how many went on from
     /// an earlier one.
+    #[must_use]
     pub fn sessions(&self) -> (usize, usize) {
         let state = self.shared.state.lock();
         (state.full, state.resumed)
@@ -524,8 +567,9 @@ impl Shared {
             self.announce_member(&member)?;
         }
         if let Some(product) = waiting {
+            let number = self.state.lock().memory.discriminator;
             let text = BTreeMap::from([
-                ("D".to_owned(), DISCRIMINATOR.to_string()),
+                ("D".to_owned(), number.to_string()),
                 ("CM".to_owned(), "1".to_owned()),
                 (
                     "VP".to_owned(),
@@ -609,6 +653,7 @@ impl Shared {
             address,
             timing: QUICK,
         });
+        self.state.lock().opened = Some(session.clone());
         self.state.lock().sessions.insert(session.id(), session);
         call.send(SECURE_CHANNEL, STATUS_REPORT, ESTABLISHED.to_vec())
             .await?;
@@ -637,7 +682,7 @@ impl Shared {
         };
         let own_node = member.node();
         let address = call.address().ok_or("no address")?;
-        let new = |established: &cave_home_matter::case::Established| NewSession {
+        let new = |established: &crate::case::Established| NewSession {
             keys: established.keys.clone(),
             is_initiator: false,
             peer_session: established.peer_session,
@@ -845,6 +890,9 @@ impl Shared {
         let refused = self.state.lock().refuses.get(&name).copied();
         // A door is opened only by a command that was announced.
         let too_slow = command.cluster == 0x101 && !is_timed;
+        let has_lost = !self.has(Habit::LosesLastAnswer);
+        let is_busy = name == (0x30, 4) && has_lost && self.has(Habit::BusyAfterThat);
+        let refused = refused.or_else(|| is_busy.then_some(0x9C));
         let refused = refused.or_else(|| too_slow.then_some(0xC6));
         if name == (0x3E, 4) && self.has(Habit::Slow) {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -952,6 +1000,11 @@ impl Shared {
             }
             (0x30, 4) => {
                 self.state.lock().stay();
+                // The code opens nothing any more.
+                let opened = self.state.lock().opened.take();
+                if let Some(session) = opened {
+                    tokio::spawn(async move { session.close().await });
+                }
                 self.announce()?;
                 self.network.is_gone(Kind::Waiting, &self.waits_as()?);
                 (5, fine())
