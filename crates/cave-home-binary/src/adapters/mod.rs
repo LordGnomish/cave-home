@@ -45,6 +45,7 @@ mod vacuums;
 mod wled;
 mod zigbee;
 
+pub use finder::where_it_is_off;
 pub use unifi::to_ask as unifi_console;
 
 use crate::Component;
@@ -198,12 +199,16 @@ impl AtHome {
 
 /// An adapter in the list of all of them.
 struct Entry {
+    #[cfg(test)]
+    name: &'static str,
     component: Component,
     read: fn(&mut Reading, &HomeSettings) -> Option<Box<dyn Part>>,
 }
 
 const fn entry<A: Adapter>() -> Entry {
     Entry {
+        #[cfg(test)]
+        name: A::NAME,
         component: A::COMPONENT,
         read: |reading, home| {
             let settings = A::read(reading, home)?;
@@ -414,12 +419,78 @@ fn about(name: &str, started: &Result<(), NotNow>, told: &mut Option<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cave_home_finder::{Found, Kind, Language, Notice, Standing, Step};
     use cave_home_hub::HomeConfig;
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Mutex, PoisonError};
     use tokio::time::advance;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// What the finder finds for each adapter. A new one has its line here, and
+    /// its step in `cave_home_finder::Notice`: until then a person reads of the
+    /// device that the home cannot take it in yet.
+    const FINDS: [(&str, &[Kind]); 26] = [
+        ("the history of your home", &[]),
+        ("the sun, the zones and the people of your home", &[]),
+        ("the calendars of your home", &[]),
+        ("your devices with Tasmota", &[Kind::Tasmota]),
+        ("your Nuki locks", &[]),
+        ("your devices that introduce themselves", &[]),
+        ("your Hue bridge", &[Kind::HueBridge]),
+        ("your KNX installation", &[Kind::KnxGateway]),
+        (
+            "your Zigbee stick",
+            &[Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick],
+        ),
+        ("your light strips", &[Kind::Wled]),
+        ("your OpenSprinkler", &[]),
+        ("your inverters and meters with SunSpec", &[]),
+        ("evcc with your wallboxes", &[]),
+        ("your inverters behind OpenDTU", &[]),
+        ("your ESPHome devices", &[Kind::EspHome]),
+        ("your Somfy box", &[]),
+        ("your garage door", &[]),
+        ("your free@home system", &[Kind::FreeAtHome]),
+        ("your robot vacuums", &[]),
+        (
+            "your UniFi console",
+            &[Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell],
+        ),
+        ("the forecast for your roofs", &[]),
+        ("the energy of your home", &[]),
+        ("the messages to your phones", &[]),
+        ("the part with your timers, scenes and scripts", &[]),
+        ("the part with your groups", &[]),
+        ("the search for new devices", &[]),
+    ];
+
+    #[test]
+    fn whatever_the_home_can_take_in_has_a_step_that_leads_there() -> TestResult {
+        let names: Vec<_> = ALL.iter().map(|entry| entry.name).collect();
+        assert_eq!(names, FINDS.map(|(name, _)| name));
+        let address = "192.0.2.21:80".parse()?;
+        for kind in Kind::ALL {
+            let found = Found {
+                id: "a:1".to_owned(),
+                kind,
+                name: None,
+                model: None,
+                unique_id: "1".to_owned(),
+                place: cave_home_finder::Place::Network(vec![address]),
+                details: BTreeMap::new(),
+                also: Vec::new(),
+                standing: Standing::New,
+                is_here: true,
+            };
+            let step = Notice::of(&found, Language::English, "").step;
+            let leads_there = !matches!(step, Step::NotYet | Step::Nothing);
+            let has_an_adapter = FINDS.iter().any(|(_, kinds)| kinds.contains(&kind));
+            assert_eq!(leads_there, has_an_adapter, "{kind:?}: {step:?}");
+        }
+        Ok(())
+    }
 
     /// What has happened, and when, in seconds from the start of the test.
     #[derive(Clone)]
