@@ -110,6 +110,7 @@ mod connection;
 mod cookies;
 mod device;
 mod door;
+mod energy;
 mod entrance;
 mod error;
 mod events;
@@ -141,6 +142,7 @@ mod view;
 mod wish;
 mod words;
 
+pub use energy::EnergySource;
 pub use entrance::{Entrance, Known, KnownNames, Plain, Trust};
 pub use error::PortalError;
 pub use portal::{Portal, PreparedPortal};
