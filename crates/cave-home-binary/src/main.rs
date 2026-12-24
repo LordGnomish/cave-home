@@ -10,21 +10,25 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
-use std::io;
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
+use cave_home_binary::certificate;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
+use cave_home_binary::found;
 use cave_home_binary::log;
+use cave_home_binary::memory;
 use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
-use cave_home_binary::pairing;
+use cave_home_binary::pairing::{self, Person};
+use cave_home_binary::phones;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -88,15 +92,34 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::CheckConfig { flags } => check_config(flags),
-        Command::PairHue { address, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
+        Command::Certificate { language, flags } => match the_home(flags) {
+            Ok(cfg) => say(certificate::explain(&cfg, *language)),
             Err(code) => code,
         },
+        Command::Found { wanted, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
+            Err(code) => code,
+        },
+        Command::PairHue { flags, .. }
+        | Command::FindHue { flags, .. }
+        | Command::ForgetHue { flags, .. } => match resolve(Some(flags)) {
+            Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
+            Err(code) => code,
+        },
+        Command::UnifiPhones { flags } => unifi_phones(flags),
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
             Ok(cfg) => {
                 let folder = Path::new(&cfg.data_dir);
                 say(orders::give(folder, to, words, |line| println!("{line}")))
             }
+            Err(code) => code,
+        },
+        Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
+            Err(code) => code,
+        },
+        Command::HistoryRename { from, to, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::rename(Path::new(&cfg.data_dir), from, to)),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -116,7 +139,8 @@ fn dispatch(command: &Command) -> ExitCode {
         ),
         Command::Backup { flags, .. }
         | Command::BackupCheck { flags, .. }
-        | Command::BackupNewKey { flags }
+        | Command::BackupNewKey { flags, .. }
+        | Command::BackupKeep { flags, .. }
         | Command::BackupStatus { flags }
         | Command::Restore { flags, .. } => match resolve(Some(flags)) {
             Ok(cfg) => say(about_copies(command, &cfg)),
@@ -125,17 +149,51 @@ fn dispatch(command: &Command) -> ExitCode {
     }
 }
 
+/// Where a new key is shown: a person sees it on a terminal, or `is_wanted`.
+fn screen(out: &mut io::Stdout, is_wanted: bool) -> copies::Screen<'_> {
+    let is_seen = is_wanted || out.is_terminal();
+    copies::Screen { out, is_seen }
+}
+
+/// Do what `command` says about the Hue bridges of the home with its data in
+/// `folder`.
+fn about_bridges(command: &Command, folder: &Path) -> ExitCode {
+    match command {
+        Command::PairHue {
+            address, ask_hue, ..
+        } => pair_hue(folder, address.as_deref(), *ask_hue),
+        Command::ForgetHue { bridge, .. } => {
+            say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
+        }
+        _ => {
+            let ask_hue = matches!(command, Command::FindHue { ask_hue: true, .. });
+            at_the_bridge(async |mut say| pairing::find_hue(folder, ask_hue, &mut say).await)
+        }
+    }
+}
+
 /// Do what `command` says about the copies of the home.
 fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
     let (data_dir, home) = (Path::new(&cfg.data_dir), &cfg.node_name);
     match command {
         Command::BackupCheck { file, .. } => copies::check(file, &mut io::stdin().lock()),
-        Command::BackupNewKey { .. } => copies::new_key(data_dir, home),
+        Command::BackupKeep { keep, .. } => copies::keep(data_dir, home, *keep),
+        Command::BackupNewKey { print_key, .. } => {
+            copies::new_key(data_dir, home, screen(&mut io::stdout(), *print_key))
+        }
         Command::Restore { src, replace, .. } => {
             copies::restore(data_dir, src, *replace, &mut io::stdin().lock())
         }
-        Command::Backup { dest, .. } => {
-            copies::make(data_dir, home, dest.as_deref(), &mut io::stdout())
+        Command::Backup {
+            dest, print_key, ..
+        } => {
+            let mut out = io::stdout();
+            copies::make(
+                data_dir,
+                home,
+                dest.as_deref(),
+                screen(&mut out, *print_key),
+            )
         }
         _ => copies::status(data_dir, home),
     }
@@ -187,6 +245,15 @@ fn of_the_household() -> Result<Config, ExitCode> {
     Config::from_layers(&[ConfigLayer::defaults(), flags]).map_err(|error| failed(&error))
 }
 
+/// The home that `flags` mean: that of the service, unless they name another one.
+fn the_home(flags: &ConfigLayer) -> Result<Config, ExitCode> {
+    if flags.data_dir.is_none() {
+        of_the_household()
+    } else {
+        resolve(Some(flags))
+    }
+}
+
 /// Resolve the layered config. File and environment layers are empty here (the
 /// loaders are Phase 1b); CLI flags are merged on top of the built-in defaults.
 fn resolve(flags: Option<&ConfigLayer>) -> Result<Config, ExitCode> {
@@ -214,33 +281,63 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match role {
+    let begins = match role {
         // Also what `run` prints: nothing about roles for the household.
-        ServeRole::Server => println!("Starting your home (Ctrl-C to stop)…"),
-        ServeRole::Agent | ServeRole::Etcd => println!(
+        ServeRole::Server => "Starting your home (Ctrl-C to stop)…".to_owned(),
+        ServeRole::Agent | ServeRole::Etcd => format!(
             "Starting your home as an {} node (Ctrl-C to stop)…",
             role.as_str()
         ),
-    }
+    };
+    // Where there is no room for it, as in a file on a full disk, this line is
+    // lost like those of the log, and the home starts.
+    let _ = writeln!(io::stdout(), "{begins}");
     let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
     log::close();
     match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cave-home: {e}");
+            let _ = writeln!(io::stderr(), "cave-home: {e}");
             ExitCode::FAILURE
         }
     }
 }
 
 /// Make a Hue bridge a part of the home, with somebody at the bridge.
-fn pair_hue(folder: &Path, address: &str) -> ExitCode {
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(error) => return say(Err(format!("cave-home cannot ask the bridge: {error}"))),
+fn pair_hue(folder: &Path, address: Option<&str>, ask_hue: bool) -> ExitCode {
+    at_the_bridge(async |mut say| {
+        if let Some(address) = address {
+            return pairing::pair_hue_at(folder, address, &mut say).await;
+        }
+        pairing::pair_hue(folder, ask_hue, &mut Person { say, ask }).await
+    })
+}
+
+/// Ask the person at the command something.
+fn ask(question: &str) -> Option<String> {
+    println!("{question}");
+    pairing::typed()
+}
+
+/// Do something with Hue bridges, and print what comes of it. `work` is given
+/// the way to tell somebody something meanwhile.
+fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> ExitCode {
+    match tokio::runtime::Runtime::new() {
+        Ok(runtime) => say(runtime.block_on(work(|words| println!("{words}")))),
+        Err(error) => say(Err(format!("cave-home cannot ask the bridge: {error}"))),
+    }
+}
+
+/// Ask the `UniFi` console of the home which phones there are.
+fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
     };
-    let ask = |what: &str| println!("{what}");
-    say(runtime.block_on(pairing::pair_hue(folder, address, ask)))
+    match tokio::runtime::Runtime::new() {
+        Ok(runtime) => say(runtime.block_on(phones::list(Path::new(&cfg.data_dir)))),
+        Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
+    }
 }
 
 /// Print what a command has found out. What a person has to do something about

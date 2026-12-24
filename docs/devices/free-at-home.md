@@ -9,7 +9,9 @@ It has not been tried with a real free@home system yet.
 ## In the free@home app
 
 You need a System Access Point 2.0, the central unit of your system, with at
-least version 2.6.0.
+least version 2.6.0. The documentation of the manufacturer names no other one: if
+you have the newer 3.0, look first whether the app has the page about the local
+API.
 
 1. Switch on the local API: *More → free@home Settings → Local API*.
 2. Write down the name on that page. It is not the one you sign in with. The
@@ -81,4 +83,4 @@ a name or a room that you have chosen in your home stays.
 
 - Start a scene: the local API of free@home cannot do that.
 - Colours, fans, music, energy.
-- More than one free@home system in a home, and finding it by itself.
+- More than one free@home system in a home.

@@ -761,6 +761,16 @@ async fn something_remembered_that_cannot_be_is_no_damage() -> TestResult {
             "light.desk",
         ),
         (
+            "an id with nothing behind the dot",
+            with("light.tasmota", "light."),
+            "light.desk",
+        ),
+        (
+            "an id with only signs behind the dot",
+            with("light.tasmota", "light.?!"),
+            "light.desk",
+        ),
+        (
             "one twice, of which the last counts",
             with("switch.tasmota_2", "light.night").replace("lamp-2", "lamp-1"),
             "light.night",

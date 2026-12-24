@@ -158,6 +158,16 @@ fn around_the_house() -> Vec<Thing> {
             json!({ "supported_features": 8240, "fan_speed_list": ["soft"] }),
             json!({ "fan_speed": "soft", "battery_level": 80 }),
         ),
+        (
+            "weather",
+            "rainy",
+            json!({
+                "supported_features": 3, "temperature_unit": "°C", "pressure_unit": "hPa",
+                "wind_speed_unit": "km/h", "visibility_unit": "km", "precipitation_unit": "mm",
+                "attribution": "Somebody",
+            }),
+            json!({ "temperature": 4.5, "humidity": 80, "last_answer": "2027-01-05" }),
+        ),
         // `min` and `max` are how cold and how warm it was today.
         (
             "sensor",

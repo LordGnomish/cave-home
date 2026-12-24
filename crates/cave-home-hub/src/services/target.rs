@@ -7,7 +7,9 @@
 //! way is left out, however the call has found it.
 //!
 //! A room has the entities that are placed in it and those of its devices that
-//! have no room of their own.
+//! have no room of their own. What only sets a device up
+//! ([`Home::add_setting`](crate::Home::add_setting)) is not among them, but who
+//! leaves out a room leaves it out as well.
 
 use crate::home::Inner;
 use crate::known::Known;
@@ -182,13 +184,16 @@ impl Target {
     pub fn found(&self, home: &Inner) -> Found {
         let everything = self.these.is_none().then(|| home.everything());
         let mut entities = everything.unwrap_or_default();
+        let named = self.these.as_ref();
+        let named = named.map(|these| home.without_groups(&these.entities));
         let known = home.known.read();
         let mut lost = Lost::default();
         let these = self.these.as_ref().map(|these| {
-            entities.extend(these.in_places(&known).into_iter().map(|id| (id, false)));
-            entities.extend(these.entities.iter().map(|id| (id.clone(), true)));
+            let there = these.in_places(&known, false).into_iter();
+            entities.extend(there.map(|id| (id, false)));
             these.known(&known, &mut lost)
         });
+        entities.extend(named.into_iter().flatten().map(|id| (id, true)));
         let Lost {
             what: missing,
             mut by_name,
@@ -201,9 +206,12 @@ impl Target {
             .extend(but.entities.iter().filter(is_gone).cloned());
         but.entities.retain(|id| !is_gone(&id));
         by_name.append(&mut lost.by_name);
-        let mut others = but.in_places(&known);
+        let mut others = but.in_places(&known, true);
         drop(known);
         others.extend(but.entities.iter().cloned());
+        home.each_once(&mut entities);
+        let others = home.with_members(others);
+        home.take_apart(&mut entities, &others);
         let others = others.into_iter();
         let left_out = others.filter(|id| entities.remove(id).is_some());
         let left_out = left_out.collect();
@@ -276,13 +284,15 @@ impl Things {
         self.entities.is_empty() && self.rooms.is_empty() && self.devices.is_empty()
     }
 
-    /// The entities that are in its rooms or belong to its devices.
-    fn in_places(&self, known: &Known) -> BTreeSet<String> {
+    /// The entities that are in its rooms or belong to its devices, and those that
+    /// set up what is there if there shall be `settings` (`_include_entry`).
+    fn in_places(&self, known: &Known, settings: bool) -> BTreeSet<String> {
         if self.rooms.is_empty() && self.devices.is_empty() {
             return BTreeSet::new();
         }
         let is_meant = |ids: &[String], id: Option<&String>| id.is_some_and(|id| ids.contains(id));
         let entities = known.entities.list().into_iter();
+        let entities = entities.filter(|entity| settings || entity.entity_category.is_none());
         let there = entities.filter(|entity| {
             let room = known.area_of(&entity.entity_id).map(|room| room.id);
             is_meant(&self.rooms, room.as_ref())
@@ -315,6 +325,106 @@ impl Things {
             entities: self.entities.clone(),
             rooms,
             devices,
+        }
+    }
+}
+
+/// Whoever adds an entity that stands for several others
+/// (`components/group/`), with their ids in its attribute `entity_id`.
+const GROUP: &str = "group";
+
+/// Whether a group with this id can be asked itself. One of anything cannot, and
+/// neither can one of locks.
+fn can_be_asked(id: &str) -> bool {
+    !(id.starts_with("group.") || id.starts_with("lock."))
+}
+
+impl Inner {
+    /// What the group `id` has in it, `None` if it is none.
+    fn in_group(&self, id: &str) -> Option<Vec<String>> {
+        let known = self.known.read().entities.get(id)?;
+        if known.platform != GROUP {
+            return None;
+        }
+        let state = self.states.get(id)?;
+        let members = state.attributes.get(ENTITY_ID)?.as_array()?.iter();
+        Some(
+            members
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    /// `ids` with what is in a group in the place of the group, each once, for
+    /// those groups that cannot be asked themselves (`expand_entity_ids`,
+    /// `helpers/group.py`).
+    fn without_groups(&self, ids: &[String]) -> BTreeSet<String> {
+        let (mut found, mut seen) = (BTreeSet::new(), BTreeSet::new());
+        let mut next = ids.to_vec();
+        while let Some(id) = next.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            match self.in_group(&id).filter(|_| !can_be_asked(&id)) {
+                Some(members) => next.extend(members),
+                None => {
+                    found.insert(id);
+                }
+            }
+        }
+        found
+    }
+
+    /// Leave out the groups in `found` that nobody has named and whose members are
+    /// all in there: a lamp that hangs in a room with its group would be asked
+    /// twice, and a toggle would do nothing.
+    fn each_once(&self, found: &mut Named) {
+        let groups: Vec<String> = found
+            .iter()
+            .filter(|(id, is_named)| {
+                let members = (!**is_named).then(|| self.in_group(id)).flatten();
+                members.is_some_and(|members| members.iter().all(|id| found.contains_key(id)))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in groups {
+            found.remove(&id);
+        }
+    }
+
+    /// `ids` with all there is in the groups among them, also in those that are in
+    /// another one.
+    fn with_members(&self, ids: BTreeSet<String>) -> BTreeSet<String> {
+        let mut all = BTreeSet::new();
+        let mut next: Vec<String> = ids.into_iter().collect();
+        while let Some(id) = next.pop() {
+            if all.insert(id.clone()) {
+                next.extend(self.in_group(&id).unwrap_or_default());
+            }
+        }
+        all
+    }
+
+    /// Have those in a group asked by themselves if one of them is among those that
+    /// are `left_out`: the group would ask that one as well. In Home Assistant it
+    /// does.
+    fn take_apart(&self, found: &mut Named, left_out: &BTreeSet<String>) {
+        let mut next: Vec<(String, bool)> = found.clone().into_iter().collect();
+        let mut seen = BTreeSet::new();
+        while let Some((id, is_named)) = next.pop() {
+            if left_out.contains(&id) || !seen.insert(id.clone()) {
+                continue;
+            }
+            let members = self.in_group(&id).filter(|_| can_be_asked(&id));
+            let members = members.unwrap_or_default();
+            let all = self.with_members(members.iter().cloned().collect());
+            if all.is_disjoint(left_out) {
+                *found.entry(id).or_default() |= is_named;
+            } else {
+                found.remove(&id);
+                next.extend(members.into_iter().map(|id| (id, is_named)));
+            }
         }
     }
 }

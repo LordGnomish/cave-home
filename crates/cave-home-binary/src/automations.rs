@@ -6,8 +6,9 @@
 //! `configuration.yaml` ([`crate::configuration`]), which can be in several
 //! files. [`Rules`] knows where. [`follow_those`] has the running home do what
 //! they say, once at every start: what changes in the files counts from the next
-//! start on. [`rest`] ends that before the home stops. [`check`] reads a file in
-//! the same way without a home.
+//! start on. The home ends that itself before it stops
+//! ([`Home::stop_automations`]), and [`say_what_ends`] names what is not done
+//! then. [`check`] reads a file in the same way without a home.
 //!
 //! # A mistake in the file
 //!
@@ -35,6 +36,7 @@ mod missing;
 
 use crate::configuration::Text;
 use crate::kept::keep;
+use crate::log::one_line;
 use cave_home_automation::automation::AutomationEngine;
 use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule, RuleFile};
 use cave_home_automation::{EventBus, InMemoryEventBus, ServiceRegistry, StateMachine};
@@ -58,7 +60,8 @@ pub const COPY_NAME: &str = "automations.last-good.yaml";
 /// tells a file that is too long from the longest one.
 const MOST: u64 = MAX_BYTES as u64 + 1;
 
-/// How many lines there are at most about what the home does not have.
+/// How many lines there are at most about what the home does not have, or what
+/// does nothing in it. How many more there would be is one more.
 const MOST_MISSING: usize = 50;
 
 /// Where the rules of a home stand.
@@ -154,9 +157,25 @@ impl Lines<'_> {
         }
     }
 
-    fn missing(&self, missing: &Missing) -> String {
-        let (line, what) = missing.line_and_rest();
-        self.say(line, &what)
+    /// A line for each of `missing`, and one about those that are too many.
+    fn all_missing(&self, missing: &[Missing]) -> Vec<String> {
+        let mut said: Vec<String> = missing
+            .iter()
+            .take(MOST_MISSING)
+            .map(|missing| {
+                let (line, what) = missing.line_and_rest();
+                self.say(line, &what)
+            })
+            .collect();
+        let more = missing.len().saturating_sub(MOST_MISSING);
+        if more > 0 {
+            let of = match self {
+                Self::File(name) => format!("{name}: "),
+                Self::Parts(_) => String::new(),
+            };
+            said.push(format!("{of}{more} more like these are left out here"));
+        }
+        said
     }
 }
 
@@ -396,15 +415,20 @@ fn instead_of_them<L: FnMut(&str)>(
     (none(), nodes)
 }
 
-/// Have `home` follow no rule any more, because it is about to stop.
+/// Give `log` a line for each rule of `home` that is in the middle of its steps.
 ///
-/// What is heard of its devices from now on comes from the stop, and is no
-/// reason to switch anything. What a rule has begun goes on until the home
-/// stops.
-pub fn rest(home: &Home) {
-    let automations = home.automations();
-    for rule in automations.list() {
-        let _ = automations.remove(&rule.config.id);
+/// It ends there with the home, and does not go on after the next start: one that
+/// has opened a door and was to close it later leaves it open.
+pub fn say_what_ends<L: FnMut(&str)>(home: &Home, mut log: L) {
+    for rule in home.states().all(Some("automation")) {
+        let runs = rule.attributes.get("current");
+        if runs.and_then(serde_json::Value::as_u64) > Some(0) {
+            log(&format!(
+                "the rule \"{}\" ends in the middle of its steps, because your home stops: look \
+                 whether it has left something open or on",
+                one_line(&rule.name(), 100)
+            ));
+        }
     }
 }
 
@@ -516,8 +540,7 @@ fn about(file: &RuleFile, lines: &Lines<'_>) -> (Vec<String>, bool) {
         about.extend(lines.note(note));
     }
     let in_vain = missing::in_every_home(&file.rules);
-    let those = in_vain.iter().take(MOST_MISSING);
-    about.extend(those.map(|missing| lines.missing(missing)));
+    about.extend(lines.all_missing(&in_vain));
     (about, !in_vain.is_empty())
 }
 
@@ -546,18 +569,7 @@ fn follow_rules(home: &Home, file: RuleFile, lines: &Lines<'_>) -> Result<Follow
     for note in &file.notes {
         about.extend(lines.note(note));
     }
-    let those = missing.iter().take(MOST_MISSING);
-    about.extend(those.map(|missing| lines.missing(missing)));
-    let more = missing.len().saturating_sub(MOST_MISSING);
-    if more > 0 {
-        let of = match lines {
-            Lines::File(name) => format!("{name}: "),
-            Lines::Parts(_) => String::new(),
-        };
-        about.push(format!(
-            "{of}{more} more of what these rules name is not in your home"
-        ));
-    }
+    about.extend(lines.all_missing(&missing));
     Ok(Followed { about, on, off })
 }
 
@@ -820,7 +832,8 @@ mod tests {
         Ok(())
     }
 
-    /// A rule has no place for an answer yet, and so this ends it each time.
+    /// A rule that has no place for the answer ends there each time. One that keeps it
+    /// goes on.
     #[test]
     fn an_action_that_only_answers_is_said_at_the_start() -> TestResult {
         let place = Place::new()?;
@@ -837,16 +850,46 @@ mod tests {
   actions:
     - { action: light.keep, target: { entity_id: none } }
     - { action: light.hours, target: { entity_id: none } }
+- triggers: { trigger: time, at: "08:00:00" }
+  actions:
+    - { action: light.hours, target: { entity_id: none }, response_variable: hours }
 "#;
         fs::write(place.folder.join(FILE_NAME), text)?;
         let mut said = Vec::new();
         follow(&place.home, &place.folder, |line| {
             said.push(line.to_owned());
         });
-        let hours = "automations.yaml, line 2, rule 1: `light.hours` only gives an answer, which \
-                     a rule cannot use yet, and the rule stops at that step";
+        let hours = "automations.yaml, line 2, rule 1: `light.hours` only gives an answer, and \
+                     the rule stops at that step unless a `response_variable` keeps it";
         assert_eq!(said.first().map(String::as_str), Some(hours), "{said:#?}");
         assert_eq!(said.len(), 2, "{said:#?}");
+        Ok(())
+    }
+
+    /// With the lamps of the hall goes the rule that would put them on again. It is in
+    /// no room, and is told of none.
+    #[test]
+    fn a_rule_that_goes_off_with_a_room_is_no_mistake() -> TestResult {
+        let place = Place::new()?;
+        place.home.areas().create("Hall")?;
+        let text = r#"
+- alias: Hall
+  triggers: { trigger: time, at: "07:00:00" }
+  actions: [ { action: light.turn_on, target: { area_id: hall } } ]
+- alias: Bed
+  triggers: { trigger: time, at: "23:00:00" }
+  actions:
+    - { action: homeassistant.turn_off, target: { entity_id: automation.hall, area_id: hall } }
+"#;
+        fs::write(place.folder.join(FILE_NAME), text)?;
+        let mut said = Vec::new();
+        follow(&place.home, &place.folder, |line| {
+            said.push(line.to_owned());
+        });
+        let stops = said
+            .iter()
+            .filter(|line| line.contains("stops at that step"));
+        assert_eq!(stops.count(), 0, "{said:#?}");
         Ok(())
     }
 
