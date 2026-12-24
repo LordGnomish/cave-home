@@ -21,16 +21,16 @@ const HOUR: Duration = Duration::from_secs(3600);
 
 /// A broker without a listener, a home, the adapter, and somebody who hears
 /// what devices are asked and speaks for them.
-struct Silence {
+pub struct Silence {
     _server: Server,
-    home: Home,
+    pub home: Home,
     adapter: Tasmota,
-    ear: LocalClient,
+    pub ear: LocalClient,
     _scratch: Scratch,
 }
 
 impl Silence {
-    async fn new() -> Result<Self, TestError> {
+    pub async fn new() -> Result<Self, TestError> {
         Self::on(broker()).await
     }
 
@@ -50,7 +50,7 @@ impl Silence {
         })
     }
 
-    async fn says(&self, topic: &str, payload: &str) -> TestResult {
+    pub async fn says(&self, topic: &str, payload: &str) -> TestResult {
         let publisher = self.ear.publisher();
         let payload = payload.to_owned();
         publisher.publish(topic, payload, QoS::AtMostOnce).await?;
@@ -90,7 +90,7 @@ impl Silence {
         Ok(questions)
     }
 
-    async fn stop(self) -> TestResult {
+    pub async fn stop(self) -> TestResult {
         within("the stop of the adapter", self.adapter.stop()).await?;
         Ok(self.home.stop().await?)
     }
