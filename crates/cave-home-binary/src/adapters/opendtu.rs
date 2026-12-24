@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `opendtu:`: microinverters behind an `OpenDTU`. It is no part of Home
-//! Assistant 2026.5.2; the fields are named as in its other parts.
+//! Assistant; the fields are named as in its other parts.
 
 use super::house::{self, Addresses};
 use super::{Adapter, NotNow, With};

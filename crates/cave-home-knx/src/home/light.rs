@@ -2,7 +2,7 @@
 //! Lamps.
 //!
 //! What a lamp shows and is told is as in Home Assistant
-//! (`components/knx/light.py`, release 2026.5.2), with these differences:
+//! (`components/knx/light.py`), with these differences:
 //!
 //! - A dimmer without a group for its state is on when it was told a brightness.
 //!   There it stays off in the home and burns in the room.
@@ -14,8 +14,8 @@
 
 use super::color::{Paint, Shade, Whites};
 use super::point::{Heard, Point, Say, bit, byte, say_bit, say_byte};
-use super::thing::{Answer, Refusal, Thing, Wish, attributes, on_or_off};
-use crate::installation::{Light, Sync};
+use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes, on_or_off};
+use crate::installation::Light;
 use crate::{GroupAddress, GroupTelegram};
 use cave_home_hub::Attributes;
 use cave_home_hub::command::Color;
@@ -123,11 +123,11 @@ impl Thing for Lamp {
         plain.chain(whites).chain(paint).collect()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
-        self.states().map(|state| (state, Sync::DEFAULT)).collect()
+    fn questions(&self) -> Vec<GroupAddress> {
+        self.states().collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, now: Instant) -> Heard {
         let mut heard = self.switch.hear(telegram);
         let brightness = self.brightness.hear(telegram);
         // What a lamp without a group for its state is told makes it on or off.
@@ -237,7 +237,7 @@ impl Thing for Lamp {
         Vec::new()
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.switch.value = None;
         self.brightness.value = None;
         if let Some(whites) = &mut self.whites {

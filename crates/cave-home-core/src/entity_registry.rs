@@ -8,7 +8,7 @@
 //! entry can be disabled, hidden, named over, and linked to a device/area.
 
 use crate::entity::EntityCategory;
-use crate::util::{ensure_unique_string, slugify};
+use crate::util::slugify;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -130,18 +130,20 @@ impl EntityRegistry {
         }
 
         // Allocate an entity_id: slug of the suggested object id (or the unique
-        // id), made unique *within the domain* with `_2`/`_3` suffixes.
-        let object_base = opts
+        // id), made unique *within the domain* with `_2`/`_3` suffixes. Each
+        // one is looked up: a set of all ids there are, for every new entity,
+        // takes a home with thousands of them seconds at each start.
+        let object_id = opts
             .suggested_object_id
             .as_deref()
             .map_or_else(|| slugify(unique_id), slugify);
-        let taken: std::collections::HashSet<String> = guard
-            .entries
-            .keys()
-            .filter_map(|eid| eid.strip_prefix(&format!("{domain}.")).map(str::to_owned))
-            .collect();
-        let object_id = ensure_unique_string(&object_base, &taken);
-        let entity_id = format!("{domain}.{object_id}");
+        let preferred = format!("{domain}.{object_id}");
+        let mut entity_id = preferred.clone();
+        let mut tries = 1_u32;
+        while guard.entries.contains_key(&entity_id) {
+            tries += 1;
+            entity_id = format!("{preferred}_{tries}");
+        }
 
         let entry = RegistryEntry {
             entity_id: entity_id.clone(),
@@ -205,6 +207,9 @@ impl EntityRegistry {
         if let Some(hidden_by) = changes.hidden_by {
             entry.hidden_by = hidden_by;
         }
+        if let Some(entity_category) = changes.entity_category {
+            entry.entity_category = entity_category;
+        }
         let updated = entry.clone();
         drop(guard);
         Ok(updated)
@@ -256,6 +261,7 @@ pub struct EntityUpdate {
     pub area_id: Option<Option<String>>,
     pub disabled_by: Option<Option<DisabledBy>>,
     pub hidden_by: Option<Option<HiddenBy>>,
+    pub entity_category: Option<Option<EntityCategory>>,
 }
 
 #[cfg(test)]
@@ -418,9 +424,21 @@ mod tests {
         assert_eq!(again.entity_id, "light.lamp");
     }
 
-    #[allow(dead_code)]
-    fn _uses() {
-        let _ = ensure_unique_string("x", &std::collections::HashSet::new());
-        let _ = slugify("y");
+    #[test]
+    fn the_first_number_that_is_free_is_taken() {
+        let reg = EntityRegistry::new();
+        let lamp = |unique_id: &str| {
+            let opts = EntityCreate {
+                suggested_object_id: Some("lamp".into()),
+                ..EntityCreate::default()
+            };
+            reg.get_or_create("light", "hue", unique_id, opts).entity_id
+        };
+        assert_eq!(lamp("u1"), "light.lamp");
+        assert_eq!(lamp("u2"), "light.lamp_2");
+        assert_eq!(lamp("u3"), "light.lamp_3");
+        let _ = reg.remove("light.lamp_2");
+        assert_eq!(lamp("u4"), "light.lamp_2");
+        assert_eq!(lamp("u5"), "light.lamp_4");
     }
 }

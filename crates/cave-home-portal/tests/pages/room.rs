@@ -146,10 +146,7 @@ fn a_room_with_something_that_no_page_shows_says_so() -> TestResult {
             Lang::De,
             "In diesem Raum ist etwas, das hier noch keine Seite hat.",
         ),
-        (
-            Lang::Tr,
-            "Bu odada burada henüz sayfası olmayan bir şey var.",
-        ),
+        (Lang::Tr, "Bu odada henüz sayfası olmayan bir şey var."),
     ] {
         let theme = Theme::default_in(lang);
         let page = html::document(&pages(&theme, lang).room(&RoomView {

@@ -402,11 +402,11 @@ fn what_is_in_a_segment_is_not_taken_from_the_log_again() -> TestResult {
     let content = disk.content(log).ok_or("no content")?;
     history.tidy(START + HOUR, true)?;
     drop(history);
-    assert!(logs(&disk).is_empty());
+    assert_eq!(logs(&disk), [""; 0]);
     // The power failed before it was removed.
     disk.put(log, &content);
     open(&disk)?;
-    assert!(logs(&disk).is_empty());
+    assert_eq!(logs(&disk), [""; 0]);
     Ok(())
 }
 
@@ -600,7 +600,7 @@ fn nothing_goes_because_of_its_age_when_nobody_is_sure_of_the_time() -> TestResu
     let states = || history.states(&["sensor.bath"], START, START + 3 * DAY);
     assert_eq!(states(), before);
     history.tidy(START + 9_000 * DAY, true)?;
-    assert!(states()[0].changes.is_empty());
+    assert_eq!(states()[0].changes, []);
     Ok(())
 }
 
@@ -647,6 +647,6 @@ fn reading_goes_on_while_the_files_change() -> TestResult {
         Ok::<(), Box<dyn std::error::Error>>(())
     })?;
     let days = history.statistics(&["light.hall"], START, i64::MAX, Period::Day, &Zone::utc());
-    assert!(days[0].1.is_empty());
+    assert_eq!(days[0].1, []);
     Ok(())
 }

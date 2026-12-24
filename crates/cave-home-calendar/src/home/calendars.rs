@@ -2,10 +2,10 @@
 //! From the start to the stop: the calendars in the home, and what keeps them
 //! up to date.
 
-use super::address::Address;
+use super::address::{Address, mark};
 use super::fetch::{self, Answer, Failure, Marks};
 use super::kept::{Kept, Shelf};
-use super::service::{answer, get_events, said_to_rules};
+use super::service::{answer, get_events, said_later};
 use super::{CalendarConfig, CalendarError, CalendarsConfig, OFTEN, Source};
 use crate::feed::{Calendar, Event, MAX_BYTES, Problem, Read};
 use cave_home_hub::service::ServiceHandle;
@@ -89,6 +89,8 @@ impl fmt::Debug for Calendars {
 #[derive(Default)]
 struct Found {
     calendar: Option<Arc<Calendar>>,
+    /// The mark of its text, if it is from the internet.
+    content: String,
     /// When the file was changed that this is of.
     stamp: Option<Stamp>,
     marks: Marks,
@@ -152,6 +154,23 @@ impl Calendars {
         Ok(Self(inner))
     }
 
+    /// Take everything out of `home` that an earlier start has left there: its
+    /// calendars, and what was kept of them on the disk. This is for a home that
+    /// has no calendars any more, while none are started.
+    ///
+    /// # Errors
+    /// The home has stopped, or there is no Tokio runtime here.
+    pub async fn forget(home: &Home) -> Result<(), CalendarError> {
+        tokio::runtime::Handle::try_current().map_err(|_| CalendarError::NoRuntime)?;
+        for entity in home.own_entities(PLATFORM) {
+            entity.remove()?;
+        }
+        let folder = home.file_path().parent().map(Path::to_owned);
+        let shelf = Shelf::below(&folder.unwrap_or_default());
+        let forgotten = spawn_blocking(move || shelf.forget_others(&[])).await;
+        forgotten.map_err(|_| CalendarError::Stopped)
+    }
+
     /// Stop, and wait until nothing goes on any more. The calendars are not
     /// available from then on, and rules hear nothing of them. A second stop
     /// does nothing.
@@ -204,7 +223,7 @@ impl cave_home_hub::Calendars for Rules {
         let event = |event: &Event| CalendarEvent {
             start: event.start,
             end: event.end,
-            said: said_to_rules(event),
+            said: said_later(event),
         };
         Some(events.iter().map(event).collect())
     }
@@ -433,6 +452,8 @@ async fn follow(calendars: Weak<Inner>, place: usize, found: Found) {
                 config: &config,
                 address,
                 marks: found.marks,
+                content: found.content,
+                told: Vec::new(),
                 has_one,
                 shelf,
                 clock: &clock,
@@ -481,6 +502,7 @@ fn first_look(config: &CalendarConfig, shelf: &Shelf, clock: &Clock) -> Found {
             let pause = since.ok().and_then(|since| every.checked_sub(since));
             Found {
                 calendar: Some(Arc::new(calendar)),
+                content: mark(&bytes),
                 marks,
                 pause: pause.unwrap_or_default(),
                 ..Found::default()
@@ -611,6 +633,10 @@ struct Asker<'c> {
     config: &'c CalendarConfig,
     address: &'c Address,
     marks: Marks,
+    /// The mark of the text that the home goes by.
+    content: String,
+    /// What was wrong with it, which was told.
+    told: Vec<Problem>,
     /// Whether there is an older one to go by.
     has_one: bool,
     shelf: Shelf,
@@ -678,8 +704,9 @@ impl Asker<'_> {
             self.shelf.clone(),
         );
         let (name, clock) = (self.config.name.clone(), self.clock.clone());
+        let (had, told) = (self.content.clone(), self.told.clone());
         let read = spawn_blocking(move || {
-            let (bytes, marks, read) = match answer {
+            let (bytes, mut marks, read) = match answer {
                 Answer::Same if has_one => (None, marks, None),
                 Answer::Same => return Err("it does not send it".to_owned()),
                 Answer::New { bytes, marks } => {
@@ -687,24 +714,33 @@ impl Asker<'_> {
                     (Some(bytes), marks, Some(read))
                 }
             };
-            if let Err(error) = place.put(&id, &address, bytes.as_deref(), &marks, asked) {
+            let content = bytes.as_deref().map_or_else(|| had.clone(), mark);
+            let put = place.put(&id, &address, bytes.as_deref(), &content, &marks, asked);
+            if let Err(error) = put {
                 tracing::warn!(
                     target: "cave_home_calendar",
                     "the calendar `{name}` cannot be kept for the next start of your home ({error})"
                 );
+                // The next answer is a whole one, and is written then.
+                marks = Marks::default();
             }
-            let calendar = read.map(|Read { calendar, problems }| {
+            let Some(Read { calendar, problems }) = read else {
+                return Ok((None, marks, content, told));
+            };
+            // A server that does not know what the home has sends it each time.
+            if problems != told {
                 tell(&name, &problems);
+            }
+            if content != had {
                 tell_if_too_much(&name, &calendar, &clock);
-                calendar
-            });
-            Ok((calendar, marks))
+            }
+            Ok((Some(calendar), marks, content, problems))
         });
         let read = read
             .await
             .unwrap_or_else(|_| Err("your home has stopped".to_owned()));
-        let (calendar, marks) = read.map_err(|why: String| (why, None))?;
-        self.marks = marks;
+        let (calendar, marks, content, told) = read.map_err(|why: String| (why, None))?;
+        (self.marks, self.content, self.told) = (marks, content, told);
         self.has_one = true;
         Ok(calendar)
     }

@@ -1216,3 +1216,16 @@ html:has(.notice:not(:empty)) {
     }
   }
 }
+
+/* The page about the encrypted connection. */
+code {
+  word-break: break-all;
+}
+
+.card details {
+  margin: 0.75rem 0;
+}
+
+.card li {
+  margin: 0.5rem 0;
+}

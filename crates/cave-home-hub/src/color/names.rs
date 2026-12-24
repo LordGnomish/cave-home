@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The colours that have a name: those of CSS 3 and one of Home Assistant's own
-//! (`COLORS`, `util/color.py`, release 2026.5.2).
+//! (`COLORS`, `util/color.py`).
 
 /// In the order of the names, each as `0x00rr_ggbb`.
 pub const NAMES: [(&str, u32); 149] = [
