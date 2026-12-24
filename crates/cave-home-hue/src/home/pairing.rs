@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue aiohue/util.py (create_app_key)
 // Source: home-assistant-libs/aiohue aiohue/discovery.py (is_hue_bridge, is_v2_bridge)

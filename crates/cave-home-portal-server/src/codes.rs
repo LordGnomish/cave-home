@@ -52,6 +52,14 @@ impl Codes {
         drop(locks);
         takes_one
     }
+
+    /// Whether the lock `id` has just had the last code that it takes for a while.
+    pub fn has_had_enough(&self, id: &str) -> bool {
+        let locks = self.0.lock();
+        locks
+            .get(id)
+            .is_some_and(|past| past.codes >= CODES_IN_A_ROW)
+    }
 }
 
 #[cfg(test)]

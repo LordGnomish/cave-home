@@ -15,8 +15,14 @@ pub struct Report {
     pub steady: i64,
     /// `None` when the entity was removed.
     pub state: Option<Arc<str>>,
-    /// Whether it says that its state is a password. Then that is not in here.
-    pub is_password: bool,
+    /// Whether it says that it is nobody's business: a password, or who is at
+    /// home. Then the state is not in here.
+    pub is_private: bool,
+    /// What a group is made of. It is as private as the most private of them.
+    pub members: Vec<Arc<str>>,
+    /// Whether there is to be a history of it. One that is not wanted is in
+    /// here for what it says about others, or about what is written already.
+    pub is_wanted: bool,
     pub description: Arc<Description>,
     /// The attributes that are kept, as far as it has them.
     pub parts: Vec<(&'static str, Value)>,

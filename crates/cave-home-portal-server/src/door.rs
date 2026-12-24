@@ -22,11 +22,11 @@
 //! page. It is treated like one that has no address, `null`.
 
 use crate::answer::{self, Answer};
-use crate::entrance::{Entrance, Known, Plain};
+use crate::entrance::{Entrance, Known, Plain, Trust};
 use crate::forwarded;
 use crate::guests::counted_as;
 use crate::language;
-use crate::sessions::{NAME, Way};
+use crate::sessions::{Cookie, NAME, PlainCookies, Way};
 use crate::settings::Log;
 use crate::site::Site;
 use crate::words;
@@ -141,13 +141,19 @@ impl Door {
         if let Some(elsewhere) = self.led_on(&caller, &request) {
             return elsewhere;
         }
-        if let Some(answer) = self.trust(&caller, &known, &request) {
+        if let Some(answer) = self.trust(&caller, &request) {
             return answer;
         }
         let headers = request.headers_mut();
         if let Ok(host) = HeaderValue::from_str(&caller.host) {
             headers.insert(HOST, host);
         }
+        // Whoever signs out on the encrypted page wants to be out on the plain one too.
+        let on_the_plain_page: PlainCookies = Cookie::of(headers)
+            .into_iter()
+            .filter(|cookie| caller.is_encrypted && cookie.way() == Way::Plain)
+            .collect::<Vec<_>>()
+            .into();
         bring_in(headers, caller.is_encrypted);
         if caller.is_encrypted && headers.get_all(ORIGIN).iter().any(is_plain) {
             headers.insert(ORIGIN, HeaderValue::from_static("null"));
@@ -158,11 +164,15 @@ impl Door {
             Way::Plain
         };
         request.extensions_mut().insert(way);
+        request.extensions_mut().insert(on_the_plain_page);
         let address = counted_as(caller.address);
         let mut answer = self.site.answer(address, request).await;
         if caller.is_encrypted {
             send_out(answer.headers_mut());
-            let is_vouched_for = caller.is_for_a_proxy || known.is_vouched_for;
+            // They would not let anybody past the warning about another certificate.
+            let name = Name::before_the_port(&caller.host).ok();
+            let is_vouched_for = caller.is_for_a_proxy
+                || name.is_some_and(|name| known.vouched_for.iter().any(|one| one.covers(&name)));
             if let Some(remembers) = self.entrance.remembers_https.filter(|_| is_vouched_for) {
                 let value = if remembers { REMEMBERS } else { FORGETS };
                 let value = HeaderValue::from_static(value);
@@ -287,32 +297,42 @@ impl Door {
     }
 
     /// The page about the authority of the home, and its file.
-    fn trust<B>(&self, caller: &Caller, known: &Known, request: &Request<B>) -> Option<Answer> {
+    fn trust<B>(&self, caller: &Caller, request: &Request<B>) -> Option<Answer> {
         let trust = self.entrance.trust.as_ref()?;
-        if known.is_vouched_for || !matches!(*request.method(), Method::GET | Method::HEAD) {
+        if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return None;
         }
-        match request.uri().path() {
-            serving::TRUST_FILE => Some(answer::bytes(
-                serving::TRUST_FILE_TYPE,
-                trust.certificate.clone(),
-            )),
-            serving::TRUST => {
-                let says = request.headers().get(USER_AGENT);
-                let says = says.and_then(|says| says.to_str().ok());
-                let address = format!("https://{}/", caller.host);
-                let html = self.with_pages(request.headers(), |pages| {
-                    pages.trust(TrustView {
-                        title: &trust.title,
-                        fingerprint: &trust.fingerprint,
-                        address: &address,
-                        system: says.and_then(System::of),
-                    })
-                });
-                Some(answer::page(StatusCode::OK, html))
-            }
-            _ => None,
+        let path = request.uri().path();
+        if path != serving::TRUST && path != serving::TRUST_FILE {
+            return None;
         }
+        let Trust::Kept {
+            certificate,
+            title,
+            fingerprint,
+            thumbprint,
+        } = trust.as_ref()
+        else {
+            let html = self.with_pages(request.headers(), |pages| pages.no_trust());
+            return Some(answer::page(StatusCode::SERVICE_UNAVAILABLE, html));
+        };
+        if path == serving::TRUST_FILE {
+            let answer = answer::bytes(serving::TRUST_FILE_TYPE, certificate.clone());
+            return Some(answer);
+        }
+        let says = request.headers().get(USER_AGENT);
+        let says = says.and_then(|says| says.to_str().ok());
+        let address = format!("https://{}/", caller.host);
+        let html = self.with_pages(request.headers(), |pages| {
+            pages.trust(TrustView {
+                title,
+                fingerprint,
+                thumbprint,
+                address: &address,
+                system: says.and_then(System::of),
+            })
+        });
+        Some(answer::page(StatusCode::OK, html))
     }
 
     /// What `make` makes of the pages for whoever has sent `headers`.
@@ -322,6 +342,7 @@ impl Door {
             theme: &self.site.theme(lang),
             lang,
             form_token: "",
+            alarms: &[],
             refused: None,
         })
     }
@@ -380,6 +401,10 @@ fn send_out(headers: &mut HeaderMap) {
         let prefix = if is_for_all { FOR_ALL } else { FOR_A_PART };
         if let Ok(cookie) = HeaderValue::from_str(&format!("{prefix}{cookie}; Secure")) {
             headers.append(SET_COOKIE, cookie);
+        }
+        // The one of the plain page goes with it.
+        if cookie == Cookie::for_nobody() {
+            headers.extend(HeaderValue::from_str(cookie).map(|cookie| (SET_COOKIE, cookie)));
         }
     }
 }

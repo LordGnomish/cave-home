@@ -314,6 +314,8 @@ mod tests {
             device("knx_gateway", 30, "Office", "new"),
             device("esp_home", 31, "Boiler", "new"),
             device("esp_home", 32, "Garage", "new"),
+            device("solar_inverter", 33, "Roof", "new"),
+            device("solar_inverter", 34, "Barn", "new"),
         ];
         let home = Home::new(&all.join(","))?;
         let notices = notices(&home.0)?.unwrap_or_default();
@@ -324,7 +326,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 5);
         let settings = home.0.join("configuration.yaml");
         std::fs::write(&settings, lines.concat())?;
         for path in [&home.0, &settings] {

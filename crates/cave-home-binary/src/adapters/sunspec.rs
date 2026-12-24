@@ -9,9 +9,11 @@ use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::Field;
+use cave_home_finder::{Kind, Known};
 use cave_home_solar_sunspec::home::{Place, SunSpec, SunSpecConfig};
 use cave_home_solar_sunspec::modbus::PORT;
 use std::future::{Future, ready};
+use std::path::Path;
 
 pub struct Inverters;
 
@@ -35,6 +37,12 @@ impl Adapter for Inverters {
         }
         let started = SunSpec::start(settings.clone(), &with.home);
         ready(started.map_err(|error| NotNow::Never(error.to_string())))
+    }
+
+    fn known(settings: &SunSpecConfig, _: &Path) -> Vec<Known> {
+        let places = settings.places.iter();
+        let known = places.map(|place| house::known(Kind::SolarInverter, place.address.host()));
+        known.collect()
     }
 
     async fn stop(running: SunSpec) {
@@ -153,6 +161,35 @@ mod tests {
         let (settings, told) = read("[]")?;
         assert!(settings.is_none());
         assert_eq!(told, [""; 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn the_finder_hears_which_inverters_are_there() -> TestResult {
+        let section =
+            "[{host: 192.0.2.10, port: 1502}, {host: Roof.local}, {host: \"[2001:db8::1]\"}]";
+        let (settings, _) = read(section)?;
+        let known = Inverters::known(&settings.ok_or("no inverter")?, Path::new("/"));
+        let kind = Some(Kind::SolarInverter);
+        let at = |address: &str| address.parse().into_iter().collect();
+        let expected = [
+            Known {
+                kind,
+                addresses: at("192.0.2.10"),
+                ..Known::default()
+            },
+            Known {
+                kind,
+                id: Some("roof.local".to_owned()),
+                ..Known::default()
+            },
+            Known {
+                kind,
+                addresses: at("2001:db8::1"),
+                ..Known::default()
+            },
+        ];
+        assert_eq!(known, expected);
         Ok(())
     }
 

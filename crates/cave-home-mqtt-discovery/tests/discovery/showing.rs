@@ -11,18 +11,21 @@ async fn a_lamp_that_introduces_itself_is_in_the_home() -> TestResult {
     let scratch = Scratch::new()?;
     let hub = Hub::start(&scratch).await?;
     let lamp = plug_in(&hub, "reading").await?;
-    assert_eq!(hub.ids(), ["light.reading"]);
-    assert_eq!(hub.attribute("light.reading", "friendly_name"), "reading");
+    assert_eq!(hub.ids(), ["light.hall_reading"]);
+    assert_eq!(
+        hub.attribute("light.hall_reading", "friendly_name"),
+        "reading"
+    );
     let entity = hub
         .home
         .entities()
-        .get("light.reading")
+        .get("light.hall_reading")
         .ok_or("no entity")?;
     assert_eq!(
         (&*entity.platform, &*entity.unique_id),
         ("mqtt", "reading-light")
     );
-    let room = hub.home.entities().area_of("light.reading");
+    let room = hub.home.entities().area_of("light.hall_reading");
     assert_eq!(room.map(|room| room.name).as_deref(), Some("Hall"));
     let device = hub
         .home
@@ -38,8 +41,8 @@ async fn a_lamp_that_introduces_itself_is_in_the_home() -> TestResult {
 
     lamp.say("reading/state", json!({ "state": "ON", "brightness": 77 }))
         .await?;
-    hub.until_it_is("light.reading", "on").await?;
-    assert_eq!(hub.attribute("light.reading", "brightness"), 77);
+    hub.until_it_is("light.hall_reading", "on").await?;
+    assert_eq!(hub.attribute("light.hall_reading", "brightness"), 77);
     hub.stop().await
 }
 
@@ -57,7 +60,7 @@ async fn what_the_broker_has_kept_counts_whenever_it_was_said() -> TestResult {
         .say_for_later(&place("reading"), lamp("reading"))
         .await?;
     hub.listen().await?;
-    hub.until_it_is("light.reading", "on").await?;
+    hub.until_it_is("light.hall_reading", "on").await?;
     hub.stop().await
 }
 
@@ -152,11 +155,13 @@ async fn a_thing_can_move_to_another_announcement() -> TestResult {
     let scratch = Scratch::new()?;
     let hub = Hub::start(&scratch).await?;
     let device = plug_in(&hub, "reading").await?;
-    hub.home.entities().rename("light.reading", Some("Moon"))?;
+    hub.home
+        .entities()
+        .rename("light.hall_reading", Some("Moon"))?;
     device
         .say_for_later(&place("reading"), json!({ "migrate_discovery": true }))
         .await?;
-    hub.until_it_is("light.reading", "unavailable").await?;
+    hub.until_it_is("light.hall_reading", "unavailable").await?;
     let mut part = lamp("reading");
     part["platform"] = json!("light");
     let whole = json!({
@@ -166,15 +171,15 @@ async fn a_thing_can_move_to_another_announcement() -> TestResult {
     device
         .say_for_later("homeassistant/device/reading/config", whole)
         .await?;
-    hub.until_it_is("light.reading", "off").await?;
+    hub.until_it_is("light.hall_reading", "off").await?;
     // The first place is cleared, which is none of its business any more.
     device.say_for_later(&place("reading"), "").await?;
     device
         .say("reading/state", json!({ "state": "ON" }))
         .await?;
-    hub.until_it_is("light.reading", "on").await?;
-    assert_eq!(hub.ids(), ["light.reading"]);
-    assert_eq!(hub.attribute("light.reading", "friendly_name"), "Moon");
+    hub.until_it_is("light.hall_reading", "on").await?;
+    assert_eq!(hub.ids(), ["light.hall_reading"]);
+    assert_eq!(hub.attribute("light.hall_reading", "friendly_name"), "Moon");
     hub.stop().await
 }
 

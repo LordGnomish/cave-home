@@ -1024,7 +1024,7 @@ mod tests {
             let own = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
             let (cert, key) = (folder.join("own.crt"), folder.join("own.key"));
             std::fs::write(&cert, own.cert.pem())?;
-            std::fs::write(&key, own.key_pair.serialize_pem())?;
+            std::fs::write(&key, own.signing_key.serialize_pem())?;
             let acceptor = acceptor(&TlsConfig::new(cert, key))?;
             std::fs::remove_dir_all(&folder)?;
             let mut roots = RootCertStore::empty();

@@ -605,10 +605,6 @@ fn features(device: &Device, kind: &Kind) -> u32 {
     if speeds(device, kind).is_some() {
         features |= can::SPEED;
     }
-    if kind.open == ONE_BUTTON {
-        // The same button.
-        features |= has(Some(ONE_BUTTON), can::STOP);
-    }
     if features & can::OPEN != 0 {
         features |= has(Some("stop"), can::STOP);
     }
@@ -783,13 +779,10 @@ pub fn order(device: &Device, wish: &Wish, command: &Command) -> Result<Order, C
         (Command::Cover(command), Some(kind)) if kind.moves => {
             let slats = kind.slats.as_ref();
             let raw = |goal: u8| kind.place.as_ref().map(|axis| axis.turned(goal));
-            if kind.open == ONE_BUTTON {
-                // Nobody knows which way it goes. While it goes, the button stops
-                // it.
-                let is_stop = matches!(command, Cover::Stop);
-                let does = is_stop || matches!(command, Cover::Open | Cover::Close);
-                let press = plain(does.then_some((ONE_BUTTON, &[])), None);
-                return ready(device, press.map(|press| Order { is_stop, ..press }));
+            if kind.open == ONE_BUTTON && matches!(command, Cover::Open | Cover::Close) {
+                // Nobody knows which way it goes. It has no stop: the button would
+                // move it if it stands still already.
+                return ready(device, plain(Some((ONE_BUTTON, &[])), None));
             }
             let whole = |goal: u8, order| for_part(Part::Whole(raw(goal)), goes_to(goal, order));
             match command {

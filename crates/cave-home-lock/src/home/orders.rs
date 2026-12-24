@@ -5,6 +5,7 @@
 //! somebody has asked for it. An order that is too old is not carried out: a
 //! door that locks or opens minutes later does so when nobody expects it.
 
+use super::LOG;
 use super::codes::{Action, CONTINUOUS, Kind, NukiId};
 use super::words::NotDone;
 use crate::code::{CodeCredential, CodeVerdict, LockCode};
@@ -106,7 +107,12 @@ impl Handle {
         }
         let given = Instant::now();
         if wish.lets_in() {
-            self.guard.check(code, given)?;
+            self.guard.check(code, given).inspect_err(|why| {
+                if *why == NotDone::NotFromHere {
+                    // Whoever asks hears only that it cannot be done.
+                    tracing::warn!(target: LOG, "{why}");
+                }
+            })?;
         }
         let (answer, answered) = oneshot::channel();
         let order = Order {

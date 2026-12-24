@@ -91,7 +91,8 @@ somfy:
 "Open" and "close" then both press the button. Your home does not know where the
 gate is, so a rule that is to close it can open it. After a press, one in the app as
 well, it waits half a minute before the next one, which would stop the gate half way.
-"Stop" is that press: it works in this half minute, and does nothing after it.
+There is no "stop": the button would start a gate that stands still already, and your
+home does not know when it does.
 
 ## What is in your home then
 

@@ -3,7 +3,7 @@
 //! did not.
 
 use crate::devices::{AWNING, WIND, awning, device, shutter, wind};
-use crate::support::{House, TestError, TestResult, call, within};
+use crate::support::{House, TestError, TestResult};
 use crate::tahoma::Obeys;
 use cave_home_cover::somfy::Wish;
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ async fn a_gate_with_one_button_is_not_moved_without_a_word_of_the_household() -
 async fn a_gate_with_one_button_is_pressed_once() -> TestResult {
     let house = with_one_button(Duration::from_secs(3600)).await?;
     let id = "cover.drive";
-    assert_eq!(house.attribute(id, "supported_features"), json!(11));
+    assert_eq!(house.attribute(id, "supported_features"), json!(3));
     house.call("cover.close_cover", id, Value::Null).await?;
     let said = house.refused("cover.close_cover", id).await?;
     assert!(said.contains("may still move"), "{said}");
@@ -86,56 +86,21 @@ async fn a_press_counts_from_the_moment_the_box_has_taken_it() -> TestResult {
     house.stop().await
 }
 
-/// Somebody sees that something is in the way. The button stops the gate while
-/// it moves, and would move it while it stands still.
+/// The button would stop it while it moves, and move it while it stands still. A
+/// gate that was opened a moment ago may be there already, and whoever says "stop"
+/// does not want it to close.
 #[tokio::test]
-async fn a_gate_with_one_button_can_be_stopped_while_it_moves() -> TestResult {
+async fn a_gate_with_one_button_has_no_stop() -> TestResult {
     let house = with_one_button(Duration::from_secs(3600)).await?;
     let id = "cover.drive";
-    house.call("cover.stop_cover", id, Value::Null).await?;
-    assert_eq!(house.tahoma.orders(), []);
-    house.call("cover.close_cover", id, Value::Null).await?;
-    for _ in 0..2 {
-        house.call("cover.stop_cover", id, Value::Null).await?;
-        assert_eq!(house.tahoma.commands(), ["cycle", "cycle"]);
+    for commands in [&[][..], &["cycle"]] {
+        let said = house.refused("cover.stop_cover", id).await?;
+        assert!(said.contains("cannot do that"), "{said}");
+        assert_eq!(house.tahoma.commands(), commands);
+        if commands.is_empty() {
+            house.call("cover.open_cover", id, Value::Null).await?;
+        }
     }
-    // It stands still, so it can be moved again.
-    house.call("cover.open_cover", id, Value::Null).await?;
-    assert_eq!(house.tahoma.commands(), ["cycle", "cycle", "cycle"]);
-    house.stop().await?;
-
-    let house = with_one_button(Duration::from_millis(50)).await?;
-    house.call("cover.close_cover", id, Value::Null).await?;
-    tokio::time::sleep(Duration::from_millis(60)).await;
-    house.call("cover.stop_cover", id, Value::Null).await?;
-    assert_eq!(house.tahoma.commands(), ["cycle"]);
-    house.stop().await
-}
-
-/// The box is still busy, so the gate has not moved, and a press would move it.
-#[tokio::test]
-async fn a_stop_before_the_press_has_gone_out_takes_it_back() -> TestResult {
-    let house = House::set_up(vec![one_button()], |config| {
-        let wish = Wish {
-            one_button: true,
-            ..Wish::default()
-        };
-        config.wishes.insert("Drive".to_owned(), wish);
-        // The stop comes while the press waits to be tried again.
-        config.pace.busy_pause = Duration::from_secs(1);
-    })
-    .await?;
-    let id = "cover.drive";
-    house.tahoma.behave(|manners| manners.busy_orders = 1);
-    let home = house.home.clone();
-    let press = tokio::spawn(async move { call(&home, "cover.open_cover", id, Value::Null).await });
-    house
-        .until("it was tried", || house.tahoma.asked("exec/apply") > 0)
-        .await?;
-    house.call("cover.stop_cover", id, Value::Null).await?;
-    within(press).await???;
-    house.until_heard().await?;
-    assert_eq!(house.tahoma.orders(), []);
     house.stop().await
 }
 

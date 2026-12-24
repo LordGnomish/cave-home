@@ -147,6 +147,8 @@ async fn the_air_has_five_sensors() -> TestResult {
     ] {
         assert_eq!(house.state(id), state, "{id}");
         assert_eq!(house.attribute(id, "device_class"), json!("gas"), "{id}");
+        // Somebody opens a window, and nobody has to leave the house.
+        assert_eq!(house.attribute(id, "danger"), json!(false), "{id}");
     }
     house.point.says("Bedroom", 1576, "1")?;
     house

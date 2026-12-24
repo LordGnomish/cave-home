@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of flannel (Apache-2.0): copyright 2015-2024 flannel authors
 //! VTEP MAC generation — port of flannel `pkg/mac/mac.go::NewHardwareAddr`.
 //!
 //! flannel gives every node's `flannel.<vni>` device a MAC that is *locally

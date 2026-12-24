@@ -11,10 +11,10 @@ use super::files;
 use super::orders::{MoreHeat, NotDone};
 use super::point::{Point, Readings, Takes, Value, What, number, text};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -261,6 +261,11 @@ impl Records {
         self.known().get(device).cloned()
     }
 
+    /// Whether there is one for a device that is not among `others`.
+    pub fn is_any_but(&self, others: &BTreeSet<String>) -> bool {
+        self.known().keys().any(|device| !others.contains(device))
+    }
+
     /// Keep `record` for `device`, or none.
     pub fn keep(&self, device: &str, record: Option<Record>) -> io::Result<()> {
         let mut known = self.known();
@@ -281,6 +286,29 @@ impl Records {
         drop(known);
         Ok(())
     }
+}
+
+/// After so many seconds somebody has long set the hot water as they want it.
+const LONG_AGO: i64 = 7 * A_DAY;
+
+/// Whether extra heat was on, and somebody may still have to set the water by hand.
+///
+/// That is what the file in `folder` says at `now`, in seconds since 1970. It is so
+/// for a week, and for as long as the file does not say when it was.
+#[must_use]
+pub fn is_left_warmer(folder: &Path, now: i64) -> bool {
+    let Ok(content) = files::read(&folder.join(FILE_NAME)) else {
+        return true;
+    };
+    let Some(content) = content else {
+        return false;
+    };
+    let known: Option<BTreeMap<String, Record>> = serde_json::from_slice(&content).ok();
+    let known = known.filter(|known| !known.is_empty());
+    known.is_none_or(|known| {
+        let mut all = known.values();
+        all.any(|record| now < record.until.saturating_add(LONG_AGO))
+    })
 }
 
 /// `time` in whole seconds.

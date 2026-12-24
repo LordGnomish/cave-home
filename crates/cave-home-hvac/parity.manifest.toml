@@ -124,7 +124,7 @@ note     = "ADR-012: `cave-home run` starts the way by the maker (`vicare:`, `ca
 [[unmapped]]
 area     = "HA vicare water_heater"
 priority = "phase-1b"
-note     = "ADR-012: the hub has the domain since #91, and the adapter does not use it yet: hot water is sensors, a number and buttons."
+note     = "ADR-012: the hub has the domain since #91, and the adapter does not use it yet: hot water is sensors, a number and buttons. In release 2026.12.3 there is one for each circuit, with the temperature of the water, the one it is to have between 10 and 60 °C, and a state that says whether hot water is on (`components/vicare/water_heater.py`)."
 
 [[unmapped]]
 area     = "HA vicare: heating curve, hysteresis and second temperature of the hot water as numbers, dhw_operating_mode and operating_mode as a select, schedules and circulation schedule, holiday programmes and their sensors, set_vicare_mode"

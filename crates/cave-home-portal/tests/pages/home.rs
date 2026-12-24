@@ -2,7 +2,9 @@
 //! The page of the home.
 
 use crate::html::{self, Element};
-use crate::{DEVICE_SIGN_IN, FORM_TOKEN, States, TestResult, furnished, page_of, pages};
+use crate::{
+    DEVICE_SIGN_IN, FORM_TOKEN, States, TestResult, furnished, page_of, page_of_a_room, pages,
+};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::card::Card;
@@ -13,7 +15,7 @@ use cave_home_portal::page::HomeView;
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
-use cave_home_portal::viewmodel::{ActionKind, EntityState};
+use cave_home_portal::viewmodel::{ActionKind, EntityState, UNHEARD};
 use cave_home_portal::words;
 
 /// The section whose heading says `heading`.
@@ -107,7 +109,8 @@ fn every_room_is_a_section_with_its_devices() -> TestResult {
         ["Favourites", "Scenes", "Zimmer-A", "Zimmer-B", "Other"]
     );
     let living = section(&page, "Zimmer-A")?;
-    assert_eq!(living.all("li").len(), 7);
+    // Its scene is above, with all others.
+    assert_eq!(living.all("li").len(), 6);
     assert_eq!(status(tile(living, "Ding-1")?), "On");
     assert_eq!(status(tile(living, "Ding-2")?), "Off");
     assert_eq!(status(tile(living, "Ding-4")?), "Locked");
@@ -123,6 +126,41 @@ fn every_room_is_a_section_with_its_devices() -> TestResult {
         "Ding-15",
         "its room does not exist"
     );
+    Ok(())
+}
+
+/// A scene has its place above the rooms. In its room it is a second button for
+/// the same thing, unless the room has nothing else: then nothing else would
+/// lead to that room.
+#[test]
+fn a_scene_is_on_the_page_once() -> TestResult {
+    let mut home = Home::new();
+    home.add_area(Area::new("living", "Zimmer-A", "sofa"));
+    home.add_area(Area::new("bed", "Zimmer-B", "bed"));
+    for (id, name, domain, room) in [
+        ("light.a", "Ding-1", Domain::Light, "living"),
+        ("scene.a", "Ding-2", Domain::Scene, "living"),
+        ("scene.b", "Ding-3", Domain::Scene, "bed"),
+    ] {
+        home.add_entity(Entity::new(id, name, domain, Some(room)));
+    }
+    let page = page_of(&home, &States::new(), Lang::En)?;
+    assert_eq!(headings(&page), ["Scenes", "Zimmer-A", "Zimmer-B"]);
+    for (heading, names) in [
+        ("Scenes", &["Ding-2", "Ding-3"][..]),
+        ("Zimmer-A", &["Ding-1"]),
+        ("Zimmer-B", &["Ding-3"]),
+    ] {
+        let tiles = section(&page, heading)?.all("li").into_iter();
+        let tiles: Vec<String> = tiles.map(Element::words).collect();
+        assert_eq!(tiles.len(), names.len(), "{heading}: {tiles:?}");
+        for (tile, name) in tiles.iter().zip(names) {
+            assert!(tile.contains(name), "{heading}: {tiles:?}");
+        }
+    }
+    // The page of the room has everything that is in it.
+    let room = page_of_a_room(&home, &States::new(), "living", Lang::En)?;
+    assert_eq!(room.all("li").len(), 2);
     Ok(())
 }
 
@@ -149,12 +187,12 @@ fn every_button_is_a_form_of_its_own() -> TestResult {
         let page = page_of(&home, &states, lang)?;
         let places = page.all("li").into_iter();
         let forms: Vec<&Element> = places.flat_map(|place| place.all("form")).collect();
-        // Nine devices, one of them among the favourites as well, and the
-        // scene in the strip above the rooms.
-        assert_eq!(forms.len(), 11);
+        // Nine devices, one of them among the favourites as well. The scene is
+        // one of them, and only above the rooms.
+        assert_eq!(forms.len(), 10);
         // And the button for all lights.
-        assert_eq!(page.all("form").len(), 12);
-        assert_eq!(page.all("button").len(), 12);
+        assert_eq!(page.all("form").len(), 11);
+        assert_eq!(page.all("button").len(), 11);
         for form in forms {
             assert_eq!(form.get("method"), Some("post"));
             let (address, _) = form
@@ -336,6 +374,26 @@ fn a_tile_says_no_more_than_the_device() -> TestResult {
     Ok(())
 }
 
+/// "Unknown" alone looks as if something were broken.
+#[test]
+fn a_device_that_was_never_heard_of_says_so() -> TestResult {
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        let entity = Entity::new("x", "Ding", Domain::Light, None::<String>);
+        let hints = |state: &EntityState| -> Result<Vec<String>, String> {
+            let tile = html::fragment(&pages(&theme, lang).tile(&entity, Some(state)))?;
+            let hints = tile.all_with_class("hint").into_iter();
+            Ok(hints.map(Element::words).collect())
+        };
+        let [never, power] = [words::NEVER_HEARD, words::CHECK_POWER].map(|one| one.text(lang));
+        let unheard = |state: &str| EntityState::on_off(state).with_string(UNHEARD, "yes");
+        assert_eq!(hints(&unheard("unknown"))?, [never]);
+        assert_eq!(hints(&unheard("unavailable"))?, [never, power]);
+        assert_eq!(hints(&EntityState::on_off("unknown"))?, [""; 0]);
+    }
+    Ok(())
+}
+
 /// The colour of a tile only repeats what its words say.
 #[test]
 fn no_state_is_shown_by_colour_alone() -> TestResult {
@@ -480,6 +538,7 @@ fn what_the_home_does_not_have_is_not_on_the_page() -> TestResult {
         dashboard: &dashboard,
         states: &states,
         mode: ViewMode::default(),
+        has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
     });
     assert!(!page.contains("gone"));
@@ -511,6 +570,7 @@ fn nothing_for_developers_is_on_the_page_of_a_household() -> TestResult {
                 dashboard,
                 states: &states,
                 mode,
+                has_energy: false,
                 device_sign_in: DEVICE_SIGN_IN,
             })
         };

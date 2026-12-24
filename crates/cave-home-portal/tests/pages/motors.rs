@@ -47,7 +47,8 @@ fn a_form_for_something_with_a_motor_says_so() -> TestResult {
         (Domain::Switch, state("unknown"), false),
         (Domain::Climate, state("heat"), false),
         (Domain::MediaPlayer, player, false),
-        (Domain::Scene, state("unknown"), false),
+        // There may be a lock in it.
+        (Domain::Scene, state("unknown"), true),
     ] {
         let device = Entity::new("a.b", "Ding", domain, None::<String>);
         let pages = pages(&theme, Lang::En);

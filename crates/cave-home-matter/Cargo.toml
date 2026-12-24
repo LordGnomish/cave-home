@@ -25,6 +25,8 @@ subpath = "src/"
 default = ["hub"]
 # The devices in the running home. Without it this crate is the protocol alone.
 hub = ["dep:cave-home-hub", "dep:time"]
+# Devices that are made of the parts of this crate, for tests.
+testing = []
 
 [dependencies]
 # The running home: its entities, their states and the way to ask a device.
@@ -56,6 +58,7 @@ tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", 
 tracing     = "0.1"
 
 [dev-dependencies]
+cave-home-matter = { path = ".", default-features = false, features = ["testing"] }
 hex         = "0.4"
 mdns-sd     = "0.23"
 parking_lot = "0.12"

@@ -70,8 +70,8 @@ pub struct Runs {
     problems: HashMap<String, (String, Option<u8>)>,
     /// When the buttons of a device were pressed last, by their keys.
     pressed: HashMap<String, BTreeMap<String, String>>,
-    /// The last press for each door or gate with a single button.
-    moved: HashMap<String, Press>,
+    /// When a door or a gate with a single button was moved last.
+    moved: HashMap<String, Instant>,
 }
 
 /// What somebody else has the box do with one device.
@@ -79,14 +79,6 @@ struct Other {
     device: String,
     way: Option<Way>,
     since: Instant,
-}
-
-/// Somebody wants a door or a gate with a single button to move.
-#[derive(Clone, Copy)]
-struct Press {
-    since: Instant,
-    /// Whether the box has it. Before that, the door stands still.
-    is_out: bool,
 }
 
 struct Run {
@@ -199,11 +191,7 @@ impl Runs {
         }
         if command == ONE_BUTTON {
             // Whoever has pressed it, the next press would stop it.
-            let press = Press {
-                since: Instant::now(),
-                is_out: true,
-            };
-            self.moved.insert(device.to_owned(), press);
+            self.moved.insert(device.to_owned(), Instant::now());
         }
         self.others.entry(id.to_owned()).or_default().push(Other {
             device: device.to_owned(),
@@ -316,7 +304,7 @@ impl Shared {
     ) -> Result<(), ControlError> {
         let device = self.device(url)?.1;
         let mut order = make(&device, &self.wish(&device))?;
-        if order.command == ONE_BUTTON && !order.is_stop {
+        if order.command == ONE_BUTTON {
             self.may_press(url)?;
         }
         let mut number = self.runs.lock().wanted(url, order.part);
@@ -391,14 +379,10 @@ impl Shared {
     /// it.
     fn may_press(&self, url: &str) -> Result<(), ControlError> {
         let mut runs = self.runs.lock();
-        let press = runs.moved.get(url);
-        let may_move = press.is_some_and(|press| press.since.elapsed() < self.pace.one_button);
+        let pressed = runs.moved.get(url);
+        let may_move = pressed.is_some_and(|then| then.elapsed() < self.pace.one_button);
         if !may_move {
-            let press = Press {
-                since: Instant::now(),
-                is_out: false,
-            };
-            runs.moved.insert(url.to_owned(), press);
+            runs.moved.insert(url.to_owned(), Instant::now());
         }
         drop(runs);
         if may_move {
@@ -408,29 +392,14 @@ impl Shared {
         Ok(())
     }
 
-    /// Whether a door or a gate with a single button moves, as far as anybody
-    /// knows, so that a press stops it.
-    fn moves(&self, url: &str) -> bool {
-        let press = self.runs.lock().moved.get(url).copied();
-        press.is_some_and(|press| press.is_out && press.since.elapsed() < self.pace.one_button)
-    }
-
-    /// Remember what has become of a press.
-    fn note(&self, url: &str, order: &Order, result: Result<(), &Refusal>) {
+    /// Remember what has become of the press of a single button.
+    fn note(&self, url: &str, result: Result<(), &Refusal>) {
         let moved = &mut self.runs.lock().moved;
-        match (order.is_stop, result) {
-            // Nobody knows whether it has stopped, or it goes on.
-            (true, Err(_)) => {}
+        match result {
             // It may move from now on.
-            (false, Ok(()) | Err(Refusal::Lost(_))) => {
-                let press = Press {
-                    since: Instant::now(),
-                    is_out: true,
-                };
-                moved.insert(url.to_owned(), press);
-            }
+            Ok(()) | Err(Refusal::Lost(_)) => drop(moved.insert(url.to_owned(), Instant::now())),
             // It stands still, so the next press is the first.
-            (true, Ok(())) | (false, Err(_)) => drop(moved.remove(url)),
+            Err(_) => drop(moved.remove(url)),
         }
     }
 
@@ -452,7 +421,7 @@ impl Shared {
                 }
                 Err(refusal) => {
                     if order.command == ONE_BUTTON {
-                        self.note(url, order, Err(&refusal));
+                        self.note(url, Err(&refusal));
                     }
                     return Err(refusal);
                 }
@@ -499,10 +468,6 @@ impl Shared {
         if !self.runs.lock().is_last(url, order.part, number) {
             return Err(Refusal::Late);
         }
-        if order.command == ONE_BUTTON && order.is_stop && !self.moves(url) {
-            // A press would move it.
-            return Err(Refusal::Late);
-        }
         let id = line.apply(&device, order.command, &order.parameters).await;
         let id = id.map_err(|failed| match failed {
             Failed::Busy => Refusal::Busy,
@@ -514,7 +479,7 @@ impl Shared {
             ))),
         })?;
         if order.command == ONE_BUTTON {
-            self.note(url, order, Ok(()));
+            self.note(url, Ok(()));
         }
         let (tell, answer) = oneshot::channel();
         let run = Run {

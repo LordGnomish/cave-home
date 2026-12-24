@@ -2,6 +2,7 @@
 //! Which request is answered with what (`cave_home_portal::serving`).
 
 mod device;
+mod energy;
 mod room;
 mod sign_out;
 
@@ -9,6 +10,7 @@ use crate::answer::{self, Answer};
 use crate::asked::{self, Done};
 use crate::changes::Changes;
 use crate::codes::Codes;
+use crate::energy::EnergySource;
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
@@ -21,11 +23,11 @@ use crate::settings::HubAddress;
 use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
-use crate::view::View;
+use crate::view::{self, View};
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
-use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem, Time};
 use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
@@ -54,6 +56,7 @@ pub struct Site {
     pub tries: Tries,
     pub origins: Origins,
     pub refusals: Refusals,
+    pub energy: Option<Arc<dyn EnergySource>>,
     /// How many codes each lock has had.
     pub codes: Codes,
 }
@@ -101,9 +104,10 @@ impl Site {
                         Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                         None => reader.problem(Problem::NoPage),
                     },
-                    path => match Address::of(path) {
-                        Some(Address::Device(id)) => self.device(&reader, &id),
-                        Some(Address::Room(id)) => self.room(&reader, &id),
+                    path => match (Address::of(path), Time::of(path)) {
+                        (Some(Address::Device(id)), _) => self.device(&reader, &id),
+                        (Some(Address::Room(id)), _) => self.room(&reader, &id),
+                        (_, Some(time)) => self.energy(&reader, time).await,
                         _ => serving::file(path)
                             .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
                     },
@@ -159,14 +163,20 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        let view = View::of(&self.home);
+        let view = View::of(&self.home).with(&self.changes);
         let hub_address = self.hub_address.get();
         let token = signed_in.cookie.form_token();
-        let html = reader.pages(&token).home(&HomeView {
+        let alarms = &view::alarms(&self.home, &self.changes);
+        let pages = Pages {
+            alarms,
+            ..reader.pages(&token)
+        };
+        let html = pages.home(&HomeView {
             home: &view.home,
             dashboard: &auto_dashboard(&view.home, reader.lang),
             states: &view.states,
             mode: ViewMode::resident(Surface::Portal),
+            has_energy: self.energy_source().is_some(),
             device_sign_in: DeviceSignIn {
                 address: &found_at(host, &hub_address),
                 name: &self.device_name,
@@ -309,6 +319,7 @@ impl Reader {
             theme: &self.theme,
             lang: self.lang,
             form_token,
+            alarms: &[],
             refused: match self.message {
                 Some(Message::Refused(problem)) => Some(problem),
                 _ => None,
