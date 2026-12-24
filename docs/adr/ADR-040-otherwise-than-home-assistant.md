@@ -82,6 +82,8 @@ own and is not compared here.
 | What | There | Here, and why | Where |
 |---|---|---|---|
 | A rule for every change, and two rules for each other's entities | start themselves without an end | the first does not hear of runs, and what follows from a run does not start the same rule again | `automation/src/automation/{cause,watch}.rs` |
+| A rule that starts itself by what it switches | goes on without an end | rests for a second after twenty starts in a row, and after thirty of these rests for a minute each: a lamp that flickers all night helps nobody. One that waits a second or more is left alone | `automation/src/automation/circles.rs` |
+| A template with very much to do | takes as long as it takes | ends with an error after a million steps, or after two million things in lists: the whole home waits for its answer | `automation/src/template/work.rs` |
 | A slip in one rule | this rule is set aside, the others run | the whole file counts as it was when it was last in order: a home that runs half of what a person wrote does something nobody has written | `automation/src/rules/mod.rs`, `binary/src/automations.rs` |
 | A clock that is set forward | what is due comes late by as much | noticed within a minute; what was due in between is not made up for, unless it is less than a minute late | `automation/src/clock/alarms.rs`, `helpers/src/kinds/schedule.rs`, `presence/src/sun.rs` |
 | A day without a sunrise or a sunset | the condition ends in an error | the bound that is not there is not met; where the clocks are a day ahead of the sun, it is today's sunset and not tomorrow's | `automation/src/automation/places.rs` |
