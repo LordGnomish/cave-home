@@ -61,7 +61,7 @@ async fn every_entity_is_the_one_of_home_assistant() -> TestResult {
     {
         // A home of its own for each, as there: the ids are those of a new one.
         let hub = Hub::new()?;
-        assert_eq!(hub.stations.hear(&answer.message), Heard::Taken);
+        assert_eq!(hub.ear.hear(&answer.message), Heard::Taken);
         let ours = there(&hub, text(&answer.all["message"]["PASSKEY"]))?;
         let theirs = answer.entities.as_object().ok_or("no entities")?;
         let keys: Vec<&String> = ours.keys().collect();
@@ -110,7 +110,7 @@ async fn the_weather_feels_as_in_home_assistant() -> TestResult {
                 "5E005301".clone_into(value);
             }
         }
-        assert_eq!(hub.stations.hear(&message), Heard::Taken);
+        assert_eq!(hub.ear.hear(&message), Heard::Taken);
         let ours = there(&hub, "5E005301")?;
         let theirs = answer.states.as_object().ok_or("no states")?;
         assert_eq!(ours.len(), theirs.len());

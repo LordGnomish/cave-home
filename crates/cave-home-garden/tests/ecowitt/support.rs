@@ -2,8 +2,8 @@
 //! What the tests share: a home in a folder of its own, and the answers of Home
 //! Assistant (`tests/tools/ecowitt.py`).
 
-use cave_home_garden::ecowitt::{Heard, Stations, StationsConfig};
-use cave_home_hub::{Event, Home, HomeConfig};
+use cave_home_garden::ecowitt::{Heard, Listener, Stations, StationsConfig};
+use cave_home_hub::{Clock, Event, Home, HomeConfig};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,6 +43,8 @@ impl Drop for Scratch {
 pub struct Hub {
     pub home: Home,
     pub stations: Stations,
+    /// Whoever has the address.
+    pub ear: Listener,
     config: StationsConfig,
     scratch: Scratch,
 }
@@ -56,15 +58,30 @@ impl Hub {
         Self::start(config, Scratch::new()?)
     }
 
-    fn start(config: StationsConfig, scratch: Scratch) -> Result<Self, TestError> {
+    fn start_with(
+        clock: Clock,
+        config: StationsConfig,
+        scratch: Scratch,
+    ) -> Result<Self, TestError> {
         let data_dir = scratch.0.clone();
-        let home = Home::start(HomeConfig { data_dir })?;
+        let home = Home::prepare(HomeConfig { data_dir })?;
+        let home = home.with_clock(clock).start();
+        let stations = Stations::start(config.clone(), &home);
         Ok(Self {
-            stations: Stations::start(config.clone(), &home),
+            ear: stations.listener(),
+            stations,
             home,
             config,
             scratch,
         })
+    }
+
+    fn start(config: StationsConfig, scratch: Scratch) -> Result<Self, TestError> {
+        Self::start_with(Clock::system(), config, scratch)
+    }
+
+    pub fn by_the_clock(config: StationsConfig, clock: Clock) -> Result<Self, TestError> {
+        Self::start_with(clock, config, Scratch::new()?)
     }
 
     /// Stop everything, and start it again with what the home knows.
@@ -80,7 +97,7 @@ impl Hub {
     }
 
     pub fn hear(&self, fields: &[(&str, &str)]) -> Heard {
-        self.stations.hear(&owned(fields))
+        self.ear.hear(&owned(fields))
     }
 
     pub fn state(&self, id: &str) -> Option<String> {

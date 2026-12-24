@@ -24,6 +24,7 @@ name             = "cave-home-garden"
 upstream_repo    = "home-assistant/core (husqvarna_automower, worx_landroid, weather integrations)"
 port_method      = "spec-based (care engine) + line-by-line (vendor adapters, deferred)"
 upstream_license = "Apache-2.0"
+upstream_release = "home-assistant/core 2026.12.3 (ecowitt), aioecowitt 2026.6.0, meteocalc 1.1.0"
 spec_sources     = [
     "Frost-tenderness plant classes (tender / half-hardy / hardy) — standard horticultural guidance",
     "Daylight illuminance references (full sun outdoors ≈ 100 000 lux; bright/indirect/shade bands)",
@@ -89,6 +90,10 @@ ours = "src/advice.rs::advise"
 spec = "Grandma-friendly EN/DE/TR care messages + single most-actionable headline (ADR-007, §6.3)"
 ours = "src/advice.rs::CareAdvice::headline"
 
+[[mapped]]
+spec = "Weather stations of Ecowitt: every entity of the component `ecowitt` of Home Assistant 2026.12.3 with aioecowitt 2026.6.0 (both Apache-2.0) in a home with metric units, with its id, name, unit, class and state, and what it works out by itself (dew point, wind chill, how warm it feels, lux); not available after eleven minutes without news. Behavioural reimplementation after reading the source, names in EN/DE/TR"
+ours = "src/ecowitt/*"
+
 # ---- unmapped (NOT in this crate; ADR-029 Phase 1b disposition) ------------
 
 [[unmapped]]
@@ -97,9 +102,14 @@ priority = "phase-1b"
 note     = "ADR-029: outdoor probes report over Zigbee/BLE/ESPHome bridges. Hardware/BLE-bound; each maps its reading onto this engine's Conditions inputs (soil %, lux/band, °C) then reuses the engine unchanged. No new decision logic."
 
 [[unmapped]]
-area     = "Live weather-forecast feed (Davis Vantage, Ecowitt, Netatmo Weather)"
+area     = "Live weather-forecast feed; stations of Davis Vantage and Netatmo"
 priority = "phase-1b"
 note     = "ADR-029: the engine takes the forecast overnight minimum as a plain input. Wiring a live feed (HA Apache-2.0 weather integrations, line-by-line) is network-bound and deferred; it feeds forecast_min_c into FrostRisk::classify."
+
+[[unmapped]]
+area     = "Ecowitt: a home that counts in inches and °F; the raw values of the sensors in the soil"
+priority = "phase-1b"
+note     = "Home Assistant shows the units of the station itself in a home with US units: the home core has no such choice yet. It has the raw values (soilad1) too, switched off until somebody wants them; there is no switched-off entity here, so they are left out."
 
 [[unmapped]]
 area     = "Plant-database import (species → CareProfile)"
@@ -132,6 +142,10 @@ priority = "permanent"
 note     = "Charter §7 always-latest + §8 no-backcompat: cave-home ships current horticultural thresholds only; no historical-snapshot or legacy-compat mode."
 
 # ---- spec_test (designed from spec / reference values) ---------------------
+
+[[spec_test]]
+designed_for = "155 messages of Ecowitt stations and what Home Assistant 2026.12.3 makes of them, asked with tests/tools/ecowitt.py: three that aioecowitt has recorded, two with every field it knows, 150 with weather of all kinds; messages that are not as they should be; stations that fall silent; the rules on docs/devices/weather-station.md"
+ours         = "tests/ecowitt/*"
 
 [[spec_test]]
 designed_for = "Frost-risk thresholds at each band boundary, per frost-tenderness class"

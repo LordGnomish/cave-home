@@ -4,7 +4,7 @@
 //! A station measures, and sends what it has to an address in the house, a form over
 //! HTTP, every minute or so. Nobody asks it for anything, and nothing leaves the
 //! house. Whoever has the address hands the fields of each message to
-//! [`Stations::hear`]; this module knows what they mean, and which entities of the
+//! a [`Listener`]; this module knows what they mean, and which entities of the
 //! home they are.
 //!
 //! They are those that Home Assistant 2026.12.3 has in a home with metric units, with
@@ -20,7 +20,7 @@ mod stations;
 mod worked_out;
 
 pub use message::Heard;
-pub use stations::{MOST_STATIONS, SILENT_AFTER, Stations, StationsConfig};
+pub use stations::{Listener, MOST_STATIONS, SILENT_AFTER, Stations, StationsConfig};
 
 /// What the home calls this family.
 const PLATFORM: &str = "ecowitt";

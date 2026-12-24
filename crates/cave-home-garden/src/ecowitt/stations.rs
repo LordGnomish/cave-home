@@ -50,11 +50,15 @@ pub struct Stations {
     watching: JoinHandle<()>,
 }
 
+/// Takes what the stations send, wherever that arrives.
+#[derive(Clone)]
+pub struct Listener(Arc<Shared>);
+
 struct Shared {
     home: Home,
     config: StationsConfig,
-    /// By their keys.
-    stations: Mutex<BTreeMap<String, Shown>>,
+    /// By their keys. `None` when nobody listens any more.
+    stations: Mutex<Option<BTreeMap<String, Shown>>>,
     /// Something is available that was not.
     news: Notify,
 }
@@ -71,7 +75,7 @@ impl Stations {
         let shared = Arc::new(Shared {
             home: home.clone(),
             config,
-            stations: Mutex::new(known.map(|key| (key, Shown::default())).collect()),
+            stations: Mutex::new(Some(known.map(|key| (key, Shown::default())).collect())),
             news: Notify::new(),
         });
         Self {
@@ -80,6 +84,25 @@ impl Stations {
         }
     }
 
+    /// Who takes what they send. There can be several.
+    #[must_use]
+    pub fn listener(&self) -> Listener {
+        Listener(self.shared.clone())
+    }
+
+    /// Hear nothing any more. What the stations have said is not available then.
+    pub async fn stop(self) {
+        self.watching.abort();
+        let _ = self.watching.await;
+        let stations = self.shared.stations.lock().take();
+        for mut shown in stations.into_iter().flat_map(BTreeMap::into_values) {
+            // A home that has stopped already shows nothing.
+            let _ = shown.hide();
+        }
+    }
+}
+
+impl Listener {
     /// A message has come, a form with these `fields`.
     ///
     /// What of it cannot be read is unknown, and the rest counts. Nothing of the message
@@ -90,9 +113,12 @@ impl Stations {
             return Heard::NoStation;
         };
         let readings = message::readings(fields);
-        let Shared { home, config, .. } = &*self.shared;
+        let Shared { home, config, .. } = &*self.0;
         let name = config.name.as_deref().unwrap_or(&station.model);
-        let mut stations = self.shared.stations.lock();
+        let mut there = self.0.stations.lock();
+        let Some(stations) = &mut *there else {
+            return Heard::Stopped;
+        };
         if !stations.contains_key(&station.key) && stations.len() >= MOST_STATIONS {
             return Heard::TooMany;
         }
@@ -105,22 +131,24 @@ impl Stations {
             readings,
             Instant::now(),
         );
-        drop(stations);
-        self.shared.news.notify_one();
+        drop(there);
+        self.0.news.notify_one();
         if done.is_ok() {
             Heard::Taken
         } else {
             Heard::Stopped
         }
     }
+}
 
-    /// Hear nothing any more. What the stations have said is not available then.
-    pub async fn stop(self) {
-        self.watching.abort();
-        let _ = self.watching.await;
-        let mut stations = self.shared.stations.lock();
-        // A home that has stopped already shows nothing.
-        let _ = stations.values_mut().try_for_each(Shown::hide);
+impl Shared {
+    /// When the first of all that is available was heard.
+    fn first(&self) -> Option<Instant> {
+        let stations = self.stations.lock();
+        let all = stations.iter().flat_map(BTreeMap::values);
+        let first = all.filter_map(Shown::first).min();
+        drop(stations);
+        first
     }
 }
 
@@ -128,12 +156,7 @@ impl Stations {
 async fn watch(shared: Arc<Shared>) {
     let so_long = shared.config.silent_after;
     loop {
-        let first = shared
-            .stations
-            .lock()
-            .values()
-            .filter_map(Shown::first)
-            .min();
+        let first = shared.first();
         let Some(first) = first else {
             shared.news.notified().await;
             continue;
@@ -143,7 +166,8 @@ async fn watch(shared: Arc<Shared>) {
         let now = Instant::now();
         let mut stations = shared.stations.lock();
         let hidden = stations
-            .values_mut()
+            .iter_mut()
+            .flat_map(BTreeMap::values_mut)
             .try_for_each(|shown| shown.hide_silent(now, so_long));
         drop(stations);
         if hidden == Err(Refused::Stopped) {

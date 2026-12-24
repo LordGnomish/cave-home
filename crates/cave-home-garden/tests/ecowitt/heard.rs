@@ -208,3 +208,22 @@ async fn a_long_name_is_cut() -> TestResult {
     assert_eq!(json!(model), json!(format!("GW2000{}", "A".repeat(58))));
     hub.stop().await
 }
+
+/// Somebody can be in the middle of a message when the home stops.
+#[tokio::test]
+async fn nobody_listens_any_more_after_the_stop() -> TestResult {
+    let hub = Hub::new()?;
+    let message = with(&[("windgustmph", "0.00")]);
+    assert_eq!(hub.hear(&message), Heard::Taken);
+    let (home, ear) = (hub.home.clone(), hub.ear.clone());
+    let state = |home: &cave_home_hub::Home| {
+        let state = home.states().get("sensor.gw2000a_wind_gust");
+        state.map(|state| state.state)
+    };
+    hub.stations.stop().await;
+    assert_eq!(state(&home).as_deref(), Some("unavailable"));
+    assert_eq!(ear.hear(&crate::support::owned(&message)), Heard::Stopped);
+    assert_eq!(state(&home).as_deref(), Some("unavailable"));
+    home.stop().await?;
+    Ok(())
+}

@@ -23,6 +23,8 @@ tokio         = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing       = "0.1"
 
 [dev-dependencies]
+# Rules from the text of a page.
+cave-home-automation = { path = "../cave-home-automation" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [lints]
