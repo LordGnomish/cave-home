@@ -206,6 +206,33 @@ async fn whoever_wants_something_of_a_device_during_the_stop_gets_an_answer() ->
     Ok(())
 }
 
+/// The devices are still there when a rule for the stop has its time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_for_the_stop_reaches_its_lamp() -> TestResult {
+    let folder = Scratch::new()?;
+    let rule = r#"
+- alias: "Reading lamp off when the home stops"
+  triggers:
+    - trigger: homeassistant
+      event: shutdown
+  actions:
+    - action: light.turn_off
+      target:
+        entity_id: light.reading_lamp
+"#;
+    std::fs::write(folder.path().join("automations.yaml"), rule)?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut lamp = reading_lamp();
+    lamp.is_on = true;
+    let lamp = lamp.plug_in(&hub.access).await?;
+    hub.until_it_is("light.reading_lamp", "on").await?;
+    let _ = hub.stop.send(());
+    within("the stop of the hub", hub.running).await???;
+    let lamp = lamp.wait_for_the_end().await?;
+    assert!(!lamp.is_on, "nobody has told the lamp to go off");
+    Ok(())
+}
+
 /// When a home stops, its devices go one after the other. That is no reason for
 /// a rule to switch anything on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

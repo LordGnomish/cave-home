@@ -1070,7 +1070,9 @@ async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
         std::net::UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;
         let ended = within("the end of the hub", running).await??;
         let error = ended.err().ok_or("the hub stopped without an error")?;
-        assert!(error.to_string().contains(says), "{error}");
+        let error = error.to_string();
+        assert!(error.contains(says), "{error}");
+        assert!(error.ends_with("restart your hub"), "{error}");
         // It has stopped in order: what it knew is saved.
         assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
         assert!(data_dir.path().join(cave_home_hub::FILE_NAME).exists());
