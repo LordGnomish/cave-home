@@ -312,3 +312,41 @@ async fn the_battery_among_the_strings_of_a_fronius() -> TestResult {
     adapter.stop().await;
     home.stop().await
 }
+
+/// A home that took the battery of a Fronius for two more strings does not keep
+/// those.
+#[tokio::test]
+async fn what_was_taken_for_strings_goes_when_it_is_a_battery() -> TestResult {
+    let four = [(1500, 90_000), (500, 30_000), (0, 40_000), (700, 35_000)];
+    let chain = || {
+        Chain::new()
+            .who("Fronius", "Gen24", "F-1")
+            .model(103, &inverter(2600, 100_000, RUNNING))
+            .model(160, &modules(&four))
+    };
+    let device = Device::plug_in().await?;
+    device.put(1, BASE, &chain().end());
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_it_is("sensor.gen24_string_4_power", "700")
+        .await?;
+    adapter.stop().await;
+    let mut storage = vec![0xFFFF; 24];
+    storage[6] = 55;
+    storage[20] = 0;
+    device.put(1, BASE, &chain().model(124, &storage).end());
+    let adapter = look_after(&home, vec![place(&device, &[1])?])?;
+    home.until_they_are(&[
+        ("sensor.gen24_battery_power", "700"),
+        ("sensor.gen24_string_2_power", "500"),
+    ])
+    .await?;
+    for string in [1, 2, 3, 4] {
+        for what in ["power", "energy", "voltage", "current"] {
+            let id = format!("sensor.gen24_string_{string}_{what}");
+            assert_eq!(home.state(&id).is_some(), string < 3, "{id}");
+        }
+    }
+    adapter.stop().await;
+    home.stop().await
+}

@@ -331,12 +331,12 @@ fn an_address_has_its_name_in_every_form() -> TestResult {
     let folder = Folder::with(&[
         (
             "configuration.yaml",
-            "x: [!secret a, !secret b, !secret c, !secret d, !secret e, !secret f, !secret g, !secret h]\n",
+            "x: [!secret a, !secret b, !secret c, !secret d, !secret e, !secret f, !secret g, !secret h, !secret i, !secret j]\n",
         ),
         (
             "secrets.yaml",
             "a: Gateway.example\nb: http://192.0.2.7/\nc: ' https://Roof.example:8080/ '\n\
-             d: Hub:3671\ne: '[2001:DB8:0::1]:502'\nf: http://\ng: localhost:80\nh: 'fd00::1:7'\n",
+             d: Attic:3671\ne: '[2001:DB8:0::1]:502'\nf: http://\ng: localhost:80\nh: 'fd00::1:7'\ni: http://hub:80/\nj: http://bridge/\n",
         ),
     ])?;
     let home = folder.read()?;
@@ -347,9 +347,12 @@ fn an_address_has_its_name_in_every_form() -> TestResult {
         ("at roof.example:8080", "at the secret c"),
         ("at roof.example alone", "at the secret c alone"),
         ("at Roof.example", "at the secret c"),
-        ("at hub:3671", "at the secret d"),
-        ("at hub", "at the secret d"),
-        ("at the hubs", "at the hubs"),
+        ("at attic:3671", "at the secret d"),
+        ("at attic", "at the secret d"),
+        ("at the attics", "at the attics"),
+        // The home says these itself.
+        ("your hub at hub:80", "your hub at the secret i"),
+        ("your bridge", "your bridge"),
         ("at [2001:db8:0::1]:502", "at the secret e"),
         ("at 2001:db8:0::1", "at the secret e"),
         ("at 2001:db8::1", "at the secret e"),

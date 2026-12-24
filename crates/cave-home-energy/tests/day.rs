@@ -288,3 +288,32 @@ fn a_small_counter_that_is_back_where_it_was_has_not_counted_its_life() {
     }
     assert!((counter.sum() - 31.0).abs() < 1e-9, "{}", counter.sum());
 }
+
+/// An inverter tells what it has made on this day, and is not heard for nine
+/// hours of it. That is no counter that is back where it was yesterday.
+#[test]
+fn a_counter_of_the_day_that_was_not_heard_has_counted() {
+    let evening = datetime!(2021-06-01 21:00 UTC);
+    let mut counter = Counter::from(60.0, evening);
+    counter.hear(0.0, evening + time::Duration::hours(8));
+    counter.hear(2.0, evening + time::Duration::hours(11));
+    counter.hear(55.0, evening + time::Duration::hours(20));
+    assert!((counter.sum() - 55.0).abs() < 1e-9, "{}", counter.sum());
+}
+
+/// A file from before has no word of when the counter said something new last.
+#[test]
+fn a_counter_from_an_older_file_has_a_limit_too() -> TestResult {
+    let noon = datetime!(2021-06-01 12:00 UTC);
+    let mut older = serde_json::to_value(Counter::from(1000.0, noon))?;
+    let fields = older.as_object_mut().ok_or("no fields")?;
+    for name in ["changed", "peak"] {
+        assert!(fields.remove(name).is_some(), "{name}");
+    }
+    let mut counter: Counter = serde_json::from_value(older)?;
+    counter.hear(5000.0, noon + time::Duration::seconds(10));
+    assert!(counter.sum().abs() < 1e-9, "{}", counter.sum());
+    counter.hear(5001.0, noon + time::Duration::seconds(20));
+    assert!((counter.sum() - 1.0).abs() < 1e-9, "{}", counter.sum());
+    Ok(())
+}
