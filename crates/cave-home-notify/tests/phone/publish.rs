@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writing a message, in each of the ways ntfy documents.
 
-use crate::support::{Hub, TestResult, good, json, refused, send, texts};
+use crate::support::{HOUSEHOLD, Hub, Scratch, TestResult, good, json, refused, send, texts, wide};
+use cave_home_notify::Lang;
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 
@@ -258,5 +259,45 @@ async fn a_topic_for_several() -> TestResult {
         texts(&[anna.message().await?, ben.message().await?]),
         ["Somebody rang"; 2]
     );
+    Ok(())
+}
+
+/// What the home says by itself is in the language of the family. Whoever sends a
+/// message says it in their own words.
+#[tokio::test]
+async fn the_home_speaks_the_language_of_the_family() -> TestResult {
+    for (language, file, nothing, new) in [
+        (
+            Lang::En,
+            "You received a file: a.jpg",
+            "triggered",
+            "New message",
+        ),
+        (
+            Lang::De,
+            "Eine Datei ist da: a.jpg",
+            "Es gibt etwas Neues",
+            "Neue Nachricht",
+        ),
+        (
+            Lang::Tr,
+            "Bir dosya geldi: a.jpg",
+            "Yeni bir şey var",
+            "Yeni mesaj",
+        ),
+    ] {
+        let hub = Hub::start_in(language, Scratch::new()?, HOUSEHOLD, wide()).await?;
+        let topic = "/weather";
+        let with_file = hub.post("anna", topic)?;
+        let with_file = with_file.header("Attach", "https://example.org/a.jpg");
+        assert_eq!(json(with_file).await?["message"], file);
+        assert_eq!(json(hub.post("anna", topic)?).await?["message"], nothing);
+        let as_json = hub.post("anna", "/")?.body(r#"{"topic":"weather"}"#);
+        assert_eq!(json(as_json).await?["message"], nothing);
+        let poll = hub.post("anna", topic)?.header("X-Poll-ID", "abcdefghijkl");
+        assert_eq!(json(poll).await?["message"], new);
+        let said = hub.post("anna", topic)?.body("Hello");
+        assert_eq!(json(said).await?["message"], "Hello");
+    }
     Ok(())
 }
