@@ -6,7 +6,9 @@ use cave_home_hub::command::Lock;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
-use cave_home_portal_server::{DeviceAccess, Entrance, Log, Portal, PortalConfig, PreparedPortal};
+use cave_home_portal_server::{
+    DeviceAccess, Entrance, Log, Portal, PortalConfig, PreparedPortal, Remembers,
+};
 use serde_json::Value;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -210,6 +212,26 @@ impl Hub {
         let address = listener.local_addr()?;
         let data_dir = config.data_dir.clone();
         let prepared = PreparedPortal::prepare(config)?.with_entrance(entrance);
+        let home = Home::start(HomeConfig { data_dir })?;
+        Ok(Self {
+            password: prepared.sign_in().password().to_owned(),
+            portal: prepared.start(listener, home.clone()),
+            home,
+            address,
+            lines,
+        })
+    }
+
+    /// [`start`](Self::start) for a home in which `past` remembers everything.
+    pub async fn start_with_past(
+        past: Arc<dyn Remembers>,
+        folder: &Path,
+    ) -> Result<Self, TestError> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let (config, lines) = settings(folder);
+        let data_dir = config.data_dir.clone();
+        let prepared = PreparedPortal::prepare(config)?.with_past(past);
         let home = Home::start(HomeConfig { data_dir })?;
         Ok(Self {
             password: prepared.sign_in().password().to_owned(),

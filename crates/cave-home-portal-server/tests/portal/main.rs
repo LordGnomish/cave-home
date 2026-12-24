@@ -14,6 +14,7 @@ mod home_page;
 mod locks;
 mod names;
 mod names_of_the_home;
+mod past;
 mod proxies;
 mod restart;
 mod room_page;
