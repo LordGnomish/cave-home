@@ -392,7 +392,7 @@ mod tests {
         let begun = Instant::now();
         let household = Some(Household::of(files, slowly));
         let certificates = Certificates::with(&folder, household, (&names, &[]), now, |line| {
-            said.push(line)
+            said.push(line);
         });
         let waited = begun.elapsed();
         let mut certificates = certificates?;
