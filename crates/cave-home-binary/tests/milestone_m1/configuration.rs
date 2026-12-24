@@ -841,13 +841,15 @@ fn refused(arguments: &[&str]) -> Result<String, TestError> {
 async fn messages_begin_when_their_port_is_free() -> TestResult {
     let taken = TcpListener::bind((own_address(), 0))?;
     let address = taken.local_addr()?;
-    let folder = home_with(&[(
-        "notifications.yaml",
-        &format!(
-            "address: http://192.0.2.7:{}\npeople: [{{name: Ada}}]\n",
-            address.port()
-        ),
-    )])?;
+    let messages = format!(
+        "address: http://192.0.2.7:{}\npeople: [{{name: Ada}}]\n\
+         topics: [{{name: weather, read: everybody, write: everybody}}]\n",
+        address.port()
+    );
+    let folder = home_with(&[
+        ("notifications.yaml", &messages),
+        (FILE, "homeassistant: {language: de}\n"),
+    ])?;
     // The page of the home and the messages are on one address.
     let on = address.ip().to_string();
     let mut home = Program::run(folder.path(), &["--portal-bind", &on]).await?;
@@ -874,8 +876,26 @@ async fn messages_begin_when_their_port_is_free() -> TestResult {
     let mut answer = String::new();
     app.read_to_string(&mut answer)?;
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // What the home says by itself is in its language.
+    let mut app = TcpStream::connect(address)?;
+    app.write_all(
+        b"POST /weather HTTP/1.1\r\nHost: hub\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+    )?;
+    answer.clear();
+    app.read_to_string(&mut answer)?;
+    assert!(answer.contains("Es gibt etwas Neues"), "{answer}");
     home.stop().await?;
     assert!(TcpStream::connect(address).is_err());
+
+    // How the messages travel is worth a line, and it is no mistake.
+    let way = "other_ways: [{name: board, type: webhook, address: \"http://example.net/b7\"}]\n";
+    write(&folder, "notifications.yaml", &(messages + way))?;
+    let (said, code) = check(folder.path())?;
+    let lines: Vec<_> = said.iter().filter(|it| it.contains("`board`")).collect();
+    assert_eq!(code, 0, "{said:?}");
+    assert_eq!(lines.len(), 1, "{said:?}");
+    assert!(lines[0].contains("without encryption"), "{said:?}");
+    assert!(!said.concat().contains("b7"), "{said:?}");
 
     // A mistake in that file is told like one in the other.
     write(&folder, "notifications.yaml", "people: [{nmae: Ada}]\n")?;
