@@ -155,6 +155,7 @@ mod tests {
             ("lock", "locked", "unlock", TIME_FOR_A_MOTOR),
             ("lock", "unlocked", "lock", TIME_FOR_A_MOTOR),
             ("cover", "closed", "open", TIME_FOR_A_MOTOR),
+            ("scene", "unknown", "run", TIME_FOR_A_MOTOR),
         ] {
             let id = hub.add_silent(domain, word, state)?;
             let begun = Instant::now();

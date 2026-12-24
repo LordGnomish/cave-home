@@ -234,6 +234,33 @@ mod tests {
         }
     }
 
+    /// The page says something else for each of these: look at the door, look at
+    /// the code, wait, or that it cannot be done from here.
+    #[test]
+    fn the_home_is_told_what_kind_of_reason_it_is() {
+        let error = |why: NotDone| ControlError::from(why);
+        for why in [
+            NotDone::Failed,
+            NotDone::TooLate,
+            NotDone::WrongToken,
+            NotDone::NotAllowedInTheApp,
+            NotDone::Fault(Fault::Blocked),
+        ] {
+            assert_eq!(error(why), ControlError::NotDone(why.to_string()));
+        }
+        for why in [NotDone::NeedsCode, NotDone::WrongCode] {
+            assert_eq!(error(why), ControlError::WrongCode(why.to_string()));
+        }
+        let wait = NotDone::TooManyCodes(300);
+        assert_eq!(error(wait), ControlError::NoCodeNow(wait.to_string()));
+        for why in [NotDone::NotFromHere, NotDone::CannotDoThat] {
+            assert_eq!(error(why), ControlError::NotSupported);
+        }
+        for why in [NotDone::NoAnswer, NotDone::NoBridge, NotDone::Ended] {
+            assert_eq!(error(why), ControlError::Unreachable(why.to_string()));
+        }
+    }
+
     #[test]
     fn no_sentence_has_a_word_for_experts() {
         let faults = [

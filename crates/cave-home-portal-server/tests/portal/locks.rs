@@ -231,7 +231,12 @@ async fn after_five_codes_the_lock_waits() -> TestResult {
             let code = if number < 5 { code } else { CODE };
             let fields = fields(id, "unlock", code, &token);
             let answer = browser.post(&page, &fields).await?;
-            if number < 5 {
+            if number < 4 {
+                assert_eq!(answer.status, status, "{id} {number}: {answer:?}");
+                continue;
+            }
+            if number == 4 && status == 303 {
+                // Nobody knows yet that this one did not work either.
                 assert_eq!(answer.status, status, "{id} {number}: {answer:?}");
                 continue;
             }
@@ -247,10 +252,12 @@ async fn after_five_codes_the_lock_waits() -> TestResult {
             assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
             let shown = browser.get(&page).await?.body;
             let says = "The lock takes no code at the moment. After five that did not work it \
-                        waits for a minute. Then try again.";
+                        waits, a minute or longer. Then try again.";
             assert!(shown.contains(says), "{shown}");
         }
         let lines = hub.lines.all().split_off(before);
+        // Whoever has just typed the fifth does not read that they should try
+        // again at once.
         let why = "it has had five codes that did not work, so the next one has to wait";
         let said = lines.iter().filter(|line| line.contains(why));
         assert_eq!(said.count(), 1, "{lines:?}");

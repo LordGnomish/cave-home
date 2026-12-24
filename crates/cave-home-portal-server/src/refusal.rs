@@ -247,6 +247,19 @@ mod tests {
                 Problem::NotDone,
                 "lock.a: … is not it, 25 80 neither",
             ),
+            // The lock has looked at the code itself.
+            (
+                of_the_lock(ControlError::WrongCode("2580 is not it".to_owned())),
+                "2580",
+                Problem::WrongCode,
+                "lock.a: the code does not suit the lock",
+            ),
+            (
+                of_the_lock(ControlError::NoCodeNow("wait 5 min".to_owned())),
+                "2580",
+                Problem::TooManyCodes,
+                "lock.a: the device takes no code for a while: wait 5 min",
+            ),
             (
                 says("the bolt is jammed"),
                 "",
