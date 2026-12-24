@@ -6,8 +6,8 @@ use crate::files::{self, FOLDER};
 use crate::name::Name;
 use crate::own::Own;
 use crate::pair::{Files, Pair};
-use crate::provider::provider;
 use crate::trouble::Trouble;
+use cave_home_tls_provider::provider;
 use parking_lot::RwLock;
 use rustls::ServerConfig;
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -27,13 +27,39 @@ const NEARLY_OVER: Duration = Duration::days(14);
 /// first time.
 const BROUGHT: &str = "brought";
 
-/// What every new connection is shown.
+/// What a new connection is shown.
 #[derive(Debug)]
-struct Shown(RwLock<Arc<CertifiedKey>>);
+struct Shown(RwLock<Choice>);
+
+/// That of the home is always there. A device that has been set up with it goes on
+/// when the household brings another one.
+#[derive(Debug)]
+struct Choice {
+    own: Pair,
+    brought: Option<Pair>,
+}
+
+impl Choice {
+    /// The one for somebody who asks for the name `asked`. Whoever opens an address
+    /// says none (RFC 6066, section 3).
+    fn of(&self, asked: Option<&Name>) -> &Pair {
+        let brought = self.brought.as_ref().filter(|brought| {
+            let names = brought.names();
+            // One that does not say for whom it is has been brought for everybody.
+            names.is_empty()
+                || asked.map_or_else(
+                    || names.iter().any(Name::is_address),
+                    |asked| names.iter().any(|name| name.covers(asked)),
+                )
+        });
+        brought.unwrap_or(&self.own)
+    }
+}
 
 impl ResolvesServerCert for Shown {
-    fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        Some(self.0.read().clone())
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        let asked = hello.server_name().and_then(|name| name.parse().ok());
+        Some(self.0.read().of(asked.as_ref()).shown.clone())
     }
 }
 
@@ -44,7 +70,6 @@ pub struct Certificates {
     was_brought: bool,
     folder: PathBuf,
     own: Own,
-    names: Vec<Name>,
     shown: Arc<Shown>,
     acceptor: TlsAcceptor,
 }
@@ -63,8 +88,10 @@ struct Household {
 
 impl Certificates {
     /// Those of the home in `data_dir`, which is called `names`: the one in `files`,
-    /// if the household has brought one, and its own. What there is to say to the
-    /// person at the hub is told to `say`, a line for each.
+    /// if the household has brought one, and its own. Those of the names that somebody
+    /// has `written` can lead to a proxy, so nothing is said if its own is not for
+    /// them. What there is to say to the person at the hub is told to `say`, a line for
+    /// each.
     ///
     /// # Errors
     /// This computer cannot make a certificate at all.
@@ -72,6 +99,7 @@ impl Certificates {
         data_dir: &Path,
         files: Option<Files>,
         names: &[Name],
+        written: &[Name],
         now: SystemTime,
         mut say: impl FnMut(String),
     ) -> Result<Self, Trouble> {
@@ -97,11 +125,11 @@ impl Certificates {
         let brought = of_the_household
             .as_mut()
             .and_then(|household| household.look(now, true, &mut say));
-        let first = match brought {
-            Some(pair) => pair,
-            None => own.certificate(names, now, &mut say)?,
+        let choice = Choice {
+            own: own.certificate(names, written, now, &mut say)?,
+            brought,
         };
-        let shown = Arc::new(Shown(RwLock::new(first.shown)));
+        let shown = Arc::new(Shown(RwLock::new(choice)));
         let config = ServerConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .map_err(|error| Trouble::NotMade(error.to_string()))?
@@ -112,7 +140,6 @@ impl Certificates {
             was_brought: folder.join(BROUGHT).exists(),
             folder,
             own,
-            names: names.to_vec(),
             shown,
             acceptor: TlsAcceptor::from(Arc::new(config)),
         };
@@ -124,8 +151,13 @@ impl Certificates {
 
     /// Look at the files, at the date and at what the home is called now, and show
     /// another certificate from here on if that is right.
-    pub fn look(&mut self, names: &[Name], now: SystemTime, mut say: impl FnMut(String)) {
-        names.clone_into(&mut self.names);
+    pub fn look(
+        &mut self,
+        names: &[Name],
+        written: &[Name],
+        now: SystemTime,
+        mut say: impl FnMut(String),
+    ) {
         let brought = self
             .of_the_household
             .as_mut()
@@ -133,15 +165,17 @@ impl Certificates {
         if brought.is_some() {
             self.is_brought();
         }
-        let pair = match brought {
-            Some(pair) => pair,
-            None => match self.own.certificate(names, now, &mut say) {
-                Ok(pair) => pair,
-                // What is shown now is still better than nothing.
-                Err(trouble) => return say(trouble.to_string()),
-            },
-        };
-        *self.shown.0.write() = pair.shown;
+        let own = self.own.certificate(names, written, now, &mut say);
+        let mut shown = self.shown.0.write();
+        shown.brought = brought;
+        match own {
+            Ok(own) => shown.own = own,
+            // The one from before is still better than nothing.
+            Err(trouble) => {
+                drop(shown);
+                say(trouble.to_string());
+            }
+        }
     }
 
     /// Takes encrypted connections. It always shows the certificate that is the
@@ -176,13 +210,10 @@ impl Certificates {
         self.of_the_household.is_some() && self.was_brought
     }
 
-    /// Whether the household has brought a certificate, and it is the one that is
-    /// shown.
+    /// Whether the household has brought a certificate that can be shown.
     #[must_use]
     pub fn is_of_the_household(&self) -> bool {
-        let good = self.of_the_household.as_ref();
-        good.and_then(|household| household.good.as_ref())
-            .is_some_and(|good| Arc::ptr_eq(&good.shown, &self.shown.0.read()))
+        self.shown.0.read().brought.is_some()
     }
 
     /// Who signs the certificate that the home makes for itself.
