@@ -7,7 +7,7 @@ use super::http::{Address, Fault, Http};
 use super::order::Order;
 use cave_home_hub::ControlError;
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::{Accepted, Publisher};
+use cave_home_mqtt::runtime::{Accepted, ORDER_LIFETIME, Publisher};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
@@ -67,7 +67,9 @@ impl Way {
                 })?;
                 let topic = format!("{topic}/{below}");
                 // An order is for now. Valetudo stays signed in while it is away,
-                // and at any other `QoS` the broker would keep it until then.
+                // and at any other `QoS` the broker would keep it until then. On its
+                // way it counts for ten seconds.
+                let publisher = publisher.expiring_after(ORDER_LIFETIME);
                 match publisher.publish(&topic, payload, QoS::AtMostOnce).await {
                     Ok(Accepted::ForSubscribers) => Ok(()),
                     Ok(Accepted::NoSubscribers) => Err(away()),
