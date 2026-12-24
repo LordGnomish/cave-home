@@ -442,6 +442,33 @@ impl Builder<'_, '_> {
         Name::Unusable
     }
 
+    /// The first of the lines above `line` that all have a name and a colon
+    /// without a space behind it. Empty lines and comments can stand in between.
+    fn without_space_above(&self, line: usize) -> Option<usize> {
+        let mut first = None;
+        let above = self.text.lines().enumerate().take(line.saturating_sub(1));
+        for (index, line) in above.collect::<Vec<_>>().into_iter().rev() {
+            let line = line.trim_start();
+            if lacks_space(line) {
+                first = Some(index + 1);
+            } else if !line.is_empty() && !line.starts_with('#') {
+                break;
+            }
+        }
+        first
+    }
+
+    /// Why the line `at` this place does not belong to those above it. If a space
+    /// is missing there, they are one text, which nothing can go on with, and that
+    /// is the place.
+    fn indentation(&self, at: &mut Place) -> Unreadable {
+        let Some(line) = self.without_space_above(at.line) else {
+            return Unreadable::Indentation;
+        };
+        *at = Place { line, column: 0 };
+        Unreadable::NoColon
+    }
+
     /// The text cannot be read from here on: why, for a person.
     fn unreadable(&mut self, error: &ScanError) {
         let mut at = Place::of(error.marker());
@@ -503,7 +530,7 @@ impl Builder<'_, '_> {
                 if before.contains(": ") {
                     Unreadable::Colon
                 } else {
-                    Unreadable::Indentation
+                    self.indentation(&mut at)
                 }
             }
             ErrorKind::SimpleKeyExpected | ErrorKind::InvalidSimpleKey => Unreadable::NoColon,
@@ -513,7 +540,8 @@ impl Builder<'_, '_> {
             | ErrorKind::BlockSequenceEntryNotAllowed
             | ErrorKind::InvalidBlockScalarIndent
             | ErrorKind::InvalidQuotedScalarIndent
-            | ErrorKind::InvalidFlowScalarIndent => Unreadable::Indentation,
+            | ErrorKind::InvalidFlowScalarIndent => self.indentation(&mut at),
+            ErrorKind::CommentInterceptedScalar if lacks_space(line) => Unreadable::NoColon,
             ErrorKind::UnexpectedCharacter { character } => Unreadable::Character(*character),
             // `*` or `&` alone.
             ErrorKind::MissingAnchorOrAliasName => {
@@ -562,6 +590,24 @@ impl Builder<'_, '_> {
             root: self.root,
         }
     }
+}
+
+/// Whether `line` has a name and a colon, and no space behind that: `host:a`. An
+/// address with `://` in it is none.
+fn lacks_space(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("- ").unwrap_or(line).trim_start();
+    let Some((name, value)) = line.split_once(':') else {
+        return false;
+    };
+    let is_name = name.starts_with(|first: char| first.is_alphabetic())
+        && name
+            .chars()
+            .all(|letter| letter.is_alphanumeric() || matches!(letter, '_' | '-'));
+    is_name
+        && !value.starts_with(char::is_whitespace)
+        && !value.is_empty()
+        && !value.starts_with("//")
 }
 
 /// The alias of a rule as its name in a message.
