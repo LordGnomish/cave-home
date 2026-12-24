@@ -70,6 +70,11 @@
 //! name in the web passes for it when its owner has it lead to the hub; nobody
 //! is signed in there, because the browser has the cookie for another name.
 //!
+//! # What has been
+//!
+//! The page of a device shows its last day, week or month if the program names
+//! somebody who [`Remembers`] that ([`PreparedPortal::with_past`]).
+//!
 //! # Limits
 //!
 //! Whatever a browser can take has an end: connections, the size and the time
@@ -123,6 +128,7 @@ mod limits;
 mod message;
 mod names;
 mod origin;
+mod past;
 mod patience;
 mod portal;
 mod refusal;
@@ -143,6 +149,7 @@ mod words;
 
 pub use entrance::{Entrance, Known, KnownNames, Plain, Trust};
 pub use error::PortalError;
+pub use past::{Asked, Forgotten, Remembers};
 pub use portal::{Portal, PreparedPortal};
 pub use settings::{DeviceAccess, HubAddress, Log, PortalConfig};
 pub use sign_in::{People, SignIn};

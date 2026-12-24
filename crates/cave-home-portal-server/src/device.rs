@@ -2,12 +2,14 @@
 //! The page of one device, and what it is told while it is open.
 
 use crate::changes::Changes;
+use crate::past::{Asked, Forgotten, Past};
 use crate::view;
 use cave_home_hub::{Clock, Home};
 use cave_home_portal::area::{Area, Entity};
 use cave_home_portal::live::{device_changed, panel_changed};
 use cave_home_portal::moment::Moment;
-use cave_home_portal::page::{DeviceView, Pages};
+use cave_home_portal::page::{DeviceView, Pages, PastView};
+use cave_home_portal::past::{self, Recent, Span};
 use cave_home_portal::viewmodel::EntityState;
 use std::collections::HashMap;
 use time::OffsetDateTime;
@@ -51,16 +53,75 @@ impl Device {
         })
     }
 
+    /// What it has done in the time `span`, `None` if nobody remembers that.
+    pub async fn past(&self, home: &Home, past: &Past, span: Span) -> Option<Remembered> {
+        let past = past.0.as_ref()?;
+        let state = self.states.get(&self.shown.id)?;
+        let clock = home.clock().clone();
+        let asked = Asked {
+            id: self.shown.id.clone(),
+            domain: self.shown.domain,
+            wanted: past::wanted(self.shown.domain, state)?,
+            span,
+            now: milliseconds(clock.now()),
+        };
+        let recent = match past.recent(asked).await {
+            Ok(recent) => Some(recent),
+            Err(Forgotten::NotNow) => None,
+            Err(Forgotten::Nothing) => return None,
+        };
+        Some(Remembered {
+            span,
+            recent,
+            clock,
+        })
+    }
+
     /// Its page.
-    pub fn page(&self, pages: &Pages<'_>) -> String {
+    pub fn page(&self, pages: &Pages<'_>, past: Option<&Remembered>) -> String {
+        let when = |at| past.map_or(NEVER, |past| past.when(at));
         pages.device(&DeviceView {
             device: &self.shown,
             changed: self.changed,
+            past: past.map(|past| PastView {
+                span: past.span,
+                recent: past.recent.as_ref(),
+                when: &when,
+            }),
             others: &self.others,
             states: &self.states,
             rooms: &self.rooms,
         })
     }
+}
+
+/// What somebody remembers of a device, and the clock that tells the time.
+pub struct Remembered {
+    span: Span,
+    recent: Option<Recent>,
+    clock: Clock,
+}
+
+impl Remembered {
+    /// The moment `at`, in milliseconds since 1970.
+    fn when(&self, at: i64) -> Moment {
+        let then = OffsetDateTime::from_unix_timestamp_nanos(i128::from(at) * 1_000_000);
+        moment(&self.clock, then.ok()).unwrap_or(NEVER)
+    }
+}
+
+/// In place of a time that no calendar has.
+const NEVER: Moment = Moment {
+    days_ago: 0,
+    year: 1970,
+    month: 1,
+    day: 1,
+    hour: 0,
+    minute: 0,
+};
+
+fn milliseconds(time: OffsetDateTime) -> i64 {
+    i64::try_from(time.unix_timestamp_nanos().div_euclid(1_000_000)).unwrap_or(i64::MAX)
 }
 
 /// The event about `id` for somebody who has the page of the device `shown`

@@ -12,6 +12,7 @@ use crate::guests::{Guests, Room};
 use crate::kept::{Kept, KeptFile};
 use crate::limits::{LONGEST_ABSENCE, TIME_TO_FINISH};
 use crate::origin::Origins;
+use crate::past::{Past, Remembers};
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::Sessions;
@@ -51,6 +52,7 @@ pub struct PreparedPortal {
     file: KeptFile,
     kept: Kept,
     entrance: Entrance,
+    past: Past,
 }
 
 /// The running Portal.
@@ -93,6 +95,7 @@ impl PreparedPortal {
             file,
             kept,
             entrance: Entrance::default(),
+            past: Past::default(),
         })
     }
 
@@ -100,6 +103,12 @@ impl PreparedPortal {
     /// any name.
     pub fn with_entrance(self, entrance: Entrance) -> Self {
         Self { entrance, ..self }
+    }
+
+    /// Have the pages of the devices show what `past` remembers.
+    pub fn with_past(self, past: Arc<dyn Remembers>) -> Self {
+        let past = Past(Some(past));
+        Self { past, ..self }
     }
 
     /// The sign-in for the people of the home: where its file is, and whether
@@ -136,6 +145,7 @@ impl PreparedPortal {
             file,
             kept,
             entrance,
+            past,
         } = self;
         let streams = Arc::new(Streams::default());
         let changes = Arc::new(Changes::default());
@@ -162,6 +172,7 @@ impl PreparedPortal {
                 device_name: device_sign_in.name,
                 password_file: device_sign_in.password_file,
                 home,
+                past,
                 changes,
                 streams,
                 register: Arc::new(register),
