@@ -21,7 +21,7 @@ use tokio::time::Instant;
 const DISTANCE: Duration = Duration::from_millis(20);
 /// Calls for a pause that are closer together are one.
 const SAME_CALL: Duration = Duration::from_millis(10);
-/// What each further call adds to the pause at most.
+/// What each call adds to the pause at most.
 const MORE_PAUSE: Duration = Duration::from_millis(50);
 /// How long each call is remembered after the pause, and how fast they are
 /// forgotten then.
@@ -54,6 +54,8 @@ struct Pause {
     asked: Instant,
     /// With what the lot has added.
     until: Instant,
+    /// From here on the calls are forgotten.
+    fades: Instant,
 }
 
 impl Routing {
@@ -100,29 +102,25 @@ impl Routing {
     /// A router asks for a pause of `wait`.
     fn busy(&mut self, wait: Duration, now: Instant) {
         let last = self.last_call.replace(now);
-        match self.pause.filter(|pause| pause.until > now) {
-            Some(pause) => {
-                if last.is_some_and(|last| now - last > SAME_CALL) {
-                    self.calls += 1;
-                }
-                if pause.asked >= now + wait {
-                    return;
-                }
-            }
-            None => self.calls = self.remembered(now),
+        let is_another = last.is_none_or(|last| now - last > SAME_CALL);
+        self.calls = self.remembered(now) + u32::from(is_another);
+        let asked = now + wait;
+        if self.pause.is_some_and(|pause| pause.asked >= asked) {
+            return;
         }
         let more = MORE_PAUSE * self.calls;
-        let asked = now + wait;
+        let until = asked + more.mul_f64((self.lot)().clamp(0.0, 1.0));
         self.pause = Some(Pause {
             asked,
-            until: asked + more.mul_f64((self.lot)().clamp(0.0, 1.0)),
+            until,
+            fades: until + REMEMBERED * self.calls,
         });
     }
 
-    /// How many calls for a pause still count some time after it.
+    /// How many calls for a pause still count.
     fn remembered(&self, now: Instant) -> u32 {
-        let since = self.pause.map_or(now, |pause| pause.until);
-        let after = (now - since).saturating_sub(REMEMBERED * self.calls);
+        let since = self.pause.map_or(now, |pause| pause.fades);
+        let after = now.saturating_duration_since(since);
         let forgotten = after.as_millis() / FORGOTTEN.as_millis();
         self.calls
             .saturating_sub(u32::try_from(forgotten).unwrap_or(u32::MAX))

@@ -228,6 +228,9 @@ pub mod field {
     pub const ACTION: &str = "action";
     /// How much, or which one: for what the page of a device offers.
     pub const VALUE: &str = "value";
+    /// Where the other one of two temperatures is by the page. A thermostat is
+    /// told both at once.
+    pub const OTHER: &str = "other";
     /// The id of something that has its name in the question before it closes.
     /// It is there once for each of them, and nothing else closes with them but
     /// the blinds.

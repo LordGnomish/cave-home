@@ -60,6 +60,7 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         html::document(&pages.sign_in(Entry::Later { name: "Ding" }))?,
         html::document(&pages.sign_in(Entry::Failed { name: "Ding" }))?,
         html::document(&pages.sign_in(Entry::NoCookie { name: "Ding" }))?,
+        html::document(&pages.sign_in(Entry::OutForNow { name: "Ding" }))?,
         html::document(&pages.sign_out())?,
         page_of_a_room(&home, &states, "living", lang)?,
         page_of_a_room(&home, &states, "spare", lang)?,

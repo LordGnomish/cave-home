@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::pin::pin;
 use std::time::Duration;
 use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 /// The most a controller says at once. 40 programmes for 200 stations are
 /// about a quarter of it.
@@ -28,7 +28,9 @@ const HEAD: usize = 16 * 1024;
 /// Why there is no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoAnswer {
-    /// Nobody is there, or not in time.
+    /// No connection was made: nobody has heard the question.
+    Away,
+    /// Somebody may have heard it, and has not answered, or not in time.
     Silence,
     /// Somebody is there who says something else.
     Strange,
@@ -51,7 +53,12 @@ pub async fn ask(
         target.push(mark);
         target.push_str(&field);
     }
-    let said = timeout(within, exchange(address, &target));
+    let end = Instant::now() + within;
+    let stream = TcpStream::connect((address.host(), address.port()));
+    let stream = timeout_at(end, stream).await;
+    let stream = stream.map_err(|_| NoAnswer::Away)?;
+    let stream = stream.map_err(|_| NoAnswer::Away)?;
+    let said = timeout_at(end, exchange(stream, address, &target));
     let said = said.await.unwrap_or(Err(NoAnswer::Silence))?;
     // A name can have a letter in it that is not in UTF-8. The rest is right.
     let said = String::from_utf8_lossy(&said);
@@ -72,15 +79,13 @@ pub fn result(said: &Value) -> Option<i64> {
     said.get("result")?.as_i64()
 }
 
-async fn exchange(address: &Address, target: &str) -> Result<Bytes, NoAnswer> {
+async fn exchange(stream: TcpStream, address: &Address, target: &str) -> Result<Bytes, NoAnswer> {
     let request = Request::builder()
         .uri(target)
         .header(HOST, address.to_string())
         .header(CONNECTION, "close")
         .body(Empty::<Bytes>::new())
         .map_err(|_| NoAnswer::Strange)?;
-    let stream = TcpStream::connect((address.host(), address.port()));
-    let stream = stream.await.map_err(|_| NoAnswer::Silence)?;
     let (mut sender, connection) = http1::Builder::new()
         .max_buf_size(HEAD)
         .handshake(TokioIo::new(stream))

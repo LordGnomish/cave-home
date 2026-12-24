@@ -37,14 +37,14 @@ async fn a_meter_has_a_part_for_each_phase() -> TestResult {
     let hub = Hub::with(vec![cellar.told()?])?;
     hub.until_it_is("sensor.cellar_power", "900.5").await?;
     for (id, state) in [
-        ("sensor.cellar_energy", "5000.0000"),
-        ("sensor.cellar_energy_returned", "1.5000"),
+        ("sensor.cellar_energy", "5000.0"),
+        ("sensor.cellar_energy_returned", "1.5"),
         ("sensor.cellar_current", "6.3"),
         ("sensor.cellar_phase_a_power", "450.5"),
         ("sensor.cellar_phase_b_power", "-120.0"),
         ("sensor.cellar_phase_c_voltage", "230.5"),
         ("sensor.cellar_phase_c_power_factor", "0.98"),
-        ("sensor.cellar_phase_a_energy", "1.0000"),
+        ("sensor.cellar_phase_a_energy", "1.0"),
     ] {
         assert_eq!(hub.state(id).as_deref(), Some(state), "{id}");
     }
@@ -97,7 +97,7 @@ async fn single_meters_in_one_box_are_parts_of_it() -> TestResult {
     hub.until_it_is("sensor.car_power", "7200.0").await?;
     hub.until_it_is("sensor.garage_energy_meter_1_power", "35.0")
         .await?;
-    assert_eq!(hub.state("sensor.car_energy").as_deref(), Some("250.0000"));
+    assert_eq!(hub.state("sensor.car_energy").as_deref(), Some("250.0"));
     assert_eq!(
         hub.state("sensor.garage_energy_meter_1_energy").as_deref(),
         Some("unknown")

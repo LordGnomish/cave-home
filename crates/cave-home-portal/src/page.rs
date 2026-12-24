@@ -25,6 +25,7 @@
 mod device;
 mod energy;
 mod names;
+mod player;
 mod question;
 mod room;
 mod sign_out;
@@ -43,6 +44,7 @@ use crate::together::Kinds;
 use crate::view_mode::ViewMode;
 use crate::viewmodel::{self, EntityState, Tile};
 use crate::words::{self, Words};
+use question::Place;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -145,6 +147,12 @@ pub enum Entry<'a> {
         /// The name to sign in with.
         name: &'a str,
     },
+    /// After signing out, when the hub could not write that down: the next start
+    /// of the hub undoes it.
+    OutForNow {
+        /// The name to sign in with.
+        name: &'a str,
+    },
 }
 
 /// What went wrong, as far as it makes a difference to a household.
@@ -165,8 +173,14 @@ pub enum Problem {
     /// The device has answered that it cannot do that, or the home has no way
     /// to ask it. A new start of the hub would change nothing.
     NotPossible,
+    /// The device was asked, and has not done it. A lock may be jammed, or does
+    /// not take the code.
+    NotDone,
     /// The lock wants another code.
     WrongCode,
+    /// The lock has had so many codes that did not work that it takes none at
+    /// the moment.
+    TooManyCodes,
     /// Something was to open that people come in by, and nobody has said yes to
     /// that.
     AskFirst,
@@ -182,14 +196,16 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
         Self::SilentDevice,
         Self::NotAll,
         Self::NotPossible,
+        Self::NotDone,
         Self::WrongCode,
+        Self::TooManyCodes,
         Self::AskFirst,
         Self::NoRoom,
         Self::RoomExists,
@@ -205,7 +221,8 @@ impl Problem {
             Self::NoPage | Self::NoDevice | Self::NoRoom => 404,
             Self::OldPage => 403,
             Self::RoomExists | Self::AskFirst => 409,
-            Self::RoomWithoutName | Self::NotPossible | Self::WrongCode => 422,
+            Self::RoomWithoutName | Self::NotPossible | Self::NotDone | Self::WrongCode => 422,
+            Self::TooManyCodes => 429,
             Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
         }
@@ -220,7 +237,9 @@ impl Problem {
             Self::SilentDevice => (words::SILENT_DEVICE, words::SILENT_DEVICE_NEXT),
             Self::NotAll => (words::NOT_ALL, words::NOT_ALL_NEXT),
             Self::NotPossible => (words::NOT_POSSIBLE, words::NOT_POSSIBLE_NEXT),
+            Self::NotDone => (words::NOT_DONE, words::NOT_DONE_NEXT),
             Self::WrongCode => (words::WRONG_CODE, words::WRONG_CODE_NEXT),
+            Self::TooManyCodes => (words::NO_CODE_NOW, words::NO_CODE_NOW_NEXT),
             Self::AskFirst => (words::ASK_FIRST, words::ASK_FIRST_NEXT),
             Self::NoRoom => (words::GONE_ROOM, words::NO_PAGE_NEXT),
             Self::RoomExists => (words::ROOM_EXISTS, words::OTHER_NAME_NEXT),
@@ -252,6 +271,10 @@ impl Problem {
         }
     }
 }
+
+/// For the script: the answer to this form may come when a motor is there. It
+/// waits for that, and says meanwhile that something is moving.
+const MOVES: Attribute<'static> = ("data-moves", "yes");
 
 /// The class of a section with a room.
 const ROOM: Option<&str> = Some("room");
@@ -301,7 +324,7 @@ impl Pages<'_> {
                     for section in &sections {
                         self.section(main, section, view.states, &address);
                     }
-                    self.empty_rooms(main, view.home);
+                    self.other_rooms(main, view.home);
                 }
             });
             self.below(body, &address);
@@ -399,6 +422,7 @@ impl Pages<'_> {
                 Entry::Later { name } => (name, &[words::LATER_ENTRY]),
                 Entry::Failed { name } => (name, &[words::FAILED]),
                 Entry::NoCookie { name } => (name, &[words::NO_COOKIE_ENTRY]),
+                Entry::OutForNow { name } => (name, &[words::OUT_FOR_NOW]),
             };
             name.push(("value", value));
             if !message.is_empty() {
@@ -474,6 +498,7 @@ impl Pages<'_> {
                 ("data-lost", says(words::LOST)),
                 ("data-back", says(words::BACK)),
                 ("data-failed", says(words::FAILED)),
+                ("data-moving", says(words::MOVING)),
             ];
             html.element("body", &connection, content);
         });
@@ -634,7 +659,10 @@ impl Pages<'_> {
             });
             let asks = |kind| viewmodel::asks_first(entity.domain, state, kind);
             for one in tile.actions.iter().filter(|one| !asks(one.kind)) {
-                let attributes = [("method", "post"), ("action", action)];
+                let mut attributes = vec![("method", "post"), ("action", action)];
+                if entity.domain.has_a_motor() {
+                    attributes.push(MOVES);
+                }
                 div.element("form", &attributes, |form| {
                     hidden_fields(form, one.kind.word());
                     form.element("button", &[("type", "submit")], |button| {
@@ -649,7 +677,7 @@ impl Pages<'_> {
                 });
             }
             for one in tile.actions.iter().filter(|one| asks(one.kind)) {
-                self.question(div, entity, one.kind, action, false);
+                self.question(div, entity, one.kind, action, Place::Tile);
             }
         });
     }
@@ -812,6 +840,7 @@ const fn hint(domain: Domain) -> Option<Words> {
     match domain {
         Domain::Light
         | Domain::Switch
+        | Domain::Fan
         | Domain::Cover
         | Domain::Climate
         | Domain::Camera
