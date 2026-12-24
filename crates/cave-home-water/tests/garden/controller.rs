@@ -140,7 +140,11 @@ impl Garden {
     /// Have the bits show what the leaders that run hold open.
     fn shows_bundles(&mut self) {
         let before = self.settings["bap"][0].as_i64().unwrap_or_default();
-        let runs = |sid: &usize| self.settings["ps"][*sid][0] != json!(0);
+        let now = self.devt();
+        let runs = |sid: &usize| {
+            let run = &self.settings["ps"][*sid];
+            run[0] != json!(0) && run[2].as_i64().is_some_and(|begins| begins <= now)
+        };
         let held = self.bundles.iter().filter(|(leader, _)| runs(leader));
         let held = held.flat_map(|(_, members)| members);
         let held = held.fold(0, |held, member| held | 1_i64 << member);
