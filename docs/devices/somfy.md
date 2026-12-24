@@ -89,8 +89,8 @@ somfy:
 ```
 
 "Open" and "close" then both press the button. Your home does not know where the
-gate is, so a rule that is to close it can open it. After a press it waits half a
-minute before the next one, which would stop the gate half way.
+gate is, so a rule that is to close it can open it. After a press, one in the app as
+well, it waits half a minute before the next one, which would stop the gate half way.
 
 ## What is in your home then
 

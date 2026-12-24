@@ -29,6 +29,9 @@ const IGNORED: [&str; 2] = ["ProtocolGateway", "Pod"];
 const SAVED: u8 = 108;
 const NOBODY_KNOWS: u8 = 124;
 
+/// Where a device is to go. It keeps saying that when it has not got there.
+const TARGET: &str = "core:TargetClosureState";
+
 /// What the household says of one device.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wish {
@@ -474,7 +477,13 @@ fn snake(word: &str) -> String {
     text
 }
 
-/// Where `axis` is, `None` if the device does not know.
+/// Whether `device` says where `axis` is, and not only where it is to go.
+fn knows(device: &Device, axis: &Axis) -> bool {
+    axis.state != TARGET && device.number(axis.state).and_then(byte) != Some(NOBODY_KNOWS)
+}
+
+/// Where `axis` is, or is to go if the device knows no more than that. `None` if
+/// it does not know that either.
 fn place(device: &Device, axis: &Axis) -> Option<u8> {
     let read = |state| device.number(state).and_then(byte);
     let mut place = read(axis.state)?;
@@ -482,7 +491,7 @@ fn place(device: &Device, axis: &Axis) -> Option<u8> {
         place = read("core:Memorized1PositionState")?;
     }
     if place == NOBODY_KNOWS {
-        place = read("core:TargetClosureState")?;
+        place = read(TARGET)?;
     }
     let place = Position::new(place).ok()?;
     Some(axis.turned(place.percent()))
@@ -495,7 +504,10 @@ fn byte(value: f64) -> Option<u8> {
 
 /// The state and the attributes of a cover.
 fn cover(device: &Device, kind: &Kind, beside: &Beside) -> (String, Value) {
-    let position = kind.place.as_ref().and_then(|axis| place(device, axis));
+    // A door that was to close and has stopped on its way is not closed.
+    let axis = kind.place.as_ref();
+    let axis = axis.filter(|axis| !kind.class.is_a_way_in() || knows(device, axis));
+    let position = axis.and_then(|axis| place(device, axis));
     let slats = kind.slats.as_ref();
     let tilt = slats.and_then(|slats| place(device, slats.place.as_ref()?));
     let said = kind.closed.and_then(|state| device.word(state));
@@ -530,7 +542,8 @@ pub fn is_at(device: &Device, wish: &Wish, goal: u8) -> bool {
     let Some(kind) = Kind::wished(device, wish) else {
         return false;
     };
-    let position = kind.place.as_ref().and_then(|axis| place(device, axis));
+    let axis = kind.place.as_ref().filter(|axis| knows(device, axis));
+    let position = axis.and_then(|axis| place(device, axis));
     let said = kind.closed.and_then(|state| device.word(state));
     let by_word = match goal {
         0 => said == Some("closed"),
@@ -548,7 +561,7 @@ fn moves(device: &Device, kind: &Kind) -> Option<Way> {
     }
     let axis = kind.place.as_ref();
     let now = device.number(axis.map_or("core:ClosureState", |axis| axis.state))?;
-    let then = device.number("core:TargetClosureState")?;
+    let then = device.number(TARGET)?;
     if now > 100.0 {
         // It is none.
         return None;

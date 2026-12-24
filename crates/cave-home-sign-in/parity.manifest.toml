@@ -2,8 +2,9 @@
 #
 # The sign-ins a home makes up at its first start: a name and a password for
 # each purpose, in a file of its own in the data folder that only its owner can
-# read. The code is that of the sign-in for the household's devices, which was
-# in cave-home-binary (src/sign_in.rs), with a purpose as its parameter.
+# read, and where a person can put others in their place. The code is that of
+# the sign-in for the household's devices, which was in cave-home-binary
+# (src/sign_in.rs), with a purpose as its parameter.
 #
 # Port method: first-party. There is no upstream; the shape follows the Charter
 # (§6.3, words for the household).
@@ -17,18 +18,19 @@ spec_sources     = [
     "docs/CHARTER.md §6.3 / ADR-007 — what a person reads is in the words of the home",
     "random(4) — /dev/random waits until the system has collected enough randomness, and never afterwards",
     "link(2) — a hard link does not replace a file that is there",
+    "NIST SP 800-63B-4, Password Verifiers — how long a password is that a person has chosen, https://pages.nist.gov/800-63-4/sp800-63b.html",
 ]
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 5 entries under [[mapped]], 3 under [[unmapped]].
-fill_ratio          = 0.63
-fill_ratio_basis    = "5 [[mapped]] of 8 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 6 entries under [[mapped]], 3 under [[unmapped]].
+fill_ratio          = 0.67
+fill_ratio_basis    = "6 [[mapped]] of 9 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate and for cave-home-binary
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
+honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -37,8 +39,12 @@ spec = "One sign-in for each purpose: a file name, a user name, the length of th
 ours = "src/lib.rs::{Purpose,SignIn}"
 
 [[mapped]]
-spec = "Made at the first start, read at every later one, never overwritten; a file that is damaged, for another purpose or open to other users is refused and left as it is"
-ours = "src/lib.rs::{SignIn::load_or_create,read,password_in}"
+spec = "Made at the first start, read at every later one, never overwritten; a file that is damaged or open to other users is refused and left as it is"
+ours = "src/lib.rs::{SignIn::load_or_create,read,entry_in}"
+
+[[mapped]]
+spec = "A name and a password of a person's own in the place of those made here: any name, and a password of 15 to 64 characters, whichever they are, without counting blanks and dashes. A shorter or a longer one is refused with that rule"
+ours = "src/lib.rs::{LENGTHS,counts,is_long_enough}, SignInError::WrongLength"
 
 [[mapped]]
 spec = "The file is for its owner only from the first moment and never there in part; of several starts at the same moment one makes it"
@@ -60,9 +66,9 @@ priority = "phase-1b"
 note     = "There is one for all devices and one for all people. More than one needs a place to add and to remove them, which is a page of the Portal and not a file."
 
 [[unmapped]]
-area     = "A password of the household's own choice"
-priority = "phase-1b"
-note     = "The file only takes passwords of the form made here, so that one that lost a character is noticed. One that a person chooses must not be kept as plain text, as it may be the password of something else too."
+area     = "A password of a person's own that nobody can read in the file"
+priority = "phase-2"
+note     = "It stands there as it is typed. The file is for its owner only and says to take one that is used nowhere else. The one for the devices has to be readable, because somebody types it into every lamp. One from here that has lost a character is taken for one of a person's own if it is still long enough."
 
 [[unmapped]]
 area     = "The remark in the file and the messages in Turkish and German"
@@ -72,7 +78,7 @@ note     = "The program's log is English as well. The page for signing in is in 
 # ---- spec_test ---------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "What a purpose decides: the file name, the user name, the remark word for word, the length of the password, whose sign-in the messages speak of; the file of one purpose is refused in the place of another; two purposes in one folder"
+designed_for = "What a purpose decides: the file name, the user name, the remark word for word, the length of the password, whose sign-in the messages speak of; two purposes in one folder. What a person has written: names and passwords in several alphabets, the shortest and the longest one, one more and one less, what does not count"
 ours         = "tests/purposes/main.rs::*"
 
 [[spec_test]]

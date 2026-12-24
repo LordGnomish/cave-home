@@ -5,9 +5,9 @@
 //! keeps it over a restart: `__async_calculate_state` in `helpers/entity.py`,
 //! `RegistryEntry` and its `write_unavailable_state` in
 //! `helpers/entity_registry.py`, and the `capability_attributes` of the
-//! components, release 2026.5.2.
+//! components.
 
-use crate::support::{OneDevice, Scratch, TestError, TestResult, entity, notes, within};
+use crate::support::{OneDevice, Scratch, TestError, TestResult, WAIT, entity, notes, within};
 use cave_home_hub::command::{Command, Lock, TurnOn};
 use cave_home_hub::feature::{alarm_control_panel, climate, cover, fan, light, lock, valve};
 use cave_home_hub::{Attributes, FILE_NAME, Home, Refused};
@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::time::sleep;
 
 /// The file with what the devices can do.
 const ABILITIES: &str = "what-devices-can-do.json";
@@ -57,6 +59,7 @@ fn in_a_room() -> Vec<Thing> {
                 "max_temp": 28, "target_temp_step": 0.5, "min_humidity": 35, "max_humidity": 60,
                 "target_humidity_step": 5, "fan_modes": ["low"], "preset_modes": ["away"],
                 "swing_modes": ["on"], "swing_horizontal_modes": ["left"],
+                "temperature_unit": "°C",
             }),
             json!({
                 "temperature": 21, "current_temperature": 19.5, "hvac_action": "heating",
@@ -72,7 +75,12 @@ fn in_a_room() -> Vec<Thing> {
         (
             "cover",
             "open",
-            json!({ "supported_features": 15, "device_class": "blind" }),
+            json!({
+                "supported_features": 15 | cover::SPEED, "device_class": "blind",
+                "supported_speeds": ["slow"], "open_tilt_position": 50,
+                "closed_tilt_positions": [0, 100], "tilt_start_angle": -90,
+                "tilt_end_angle": 90,
+            }),
             json!({ "current_position": 40, "current_tilt_position": 10 }),
         ),
         (
@@ -131,7 +139,7 @@ fn around_the_house() -> Vec<Thing> {
             "eco",
             json!({
                 "supported_features": 7, "min_temp": 40, "max_temp": 65, "target_temp_step": 1,
-                "operation_list": ["eco", "boost"],
+                "operation_list": ["eco", "boost"], "temperature_unit": "°C",
             }),
             json!({ "temperature": 55, "current_temperature": 48, "operation_mode": "eco" }),
         ),
@@ -149,6 +157,16 @@ fn around_the_house() -> Vec<Thing> {
             "docked",
             json!({ "supported_features": 8240, "fan_speed_list": ["soft"] }),
             json!({ "fan_speed": "soft", "battery_level": 80 }),
+        ),
+        (
+            "weather",
+            "rainy",
+            json!({
+                "supported_features": 3, "temperature_unit": "°C", "pressure_unit": "hPa",
+                "wind_speed_unit": "km/h", "visibility_unit": "km", "precipitation_unit": "mm",
+                "attribution": "Somebody",
+            }),
+            json!({ "temperature": 4.5, "humidity": 80, "last_answer": "2027-01-05" }),
         ),
         // `min` and `max` are how cold and how warm it was today.
         (
@@ -587,6 +605,29 @@ async fn what_devices_can_do_has_a_file_of_its_own() -> TestResult {
     home.stop().await?;
     let written: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
     assert_eq!(written, json!({ "version": 1, "entities": [] }));
+    Ok(())
+}
+
+/// A player may say something else about itself with every song. That is no reason
+/// to write a file each time: what is in it is said again after a restart. A name
+/// that a person has given is not.
+#[tokio::test]
+async fn what_a_device_can_do_is_not_written_as_soon_as_a_name_is() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let lamp = home.add(entity("light", "1", "Lamp"), None)?;
+    lamp.report("on", all(&json!({ "effect_list": ["Candle"] })))?;
+    let names = scratch.path().join(FILE_NAME);
+    let abilities = scratch.path().join(ABILITIES);
+    let begun = Instant::now();
+    while !names.exists() {
+        assert!(begun.elapsed() < WAIT, "the name is not there");
+        sleep(Duration::from_millis(20)).await;
+    }
+    sleep(Duration::from_millis(300)).await;
+    assert!(!abilities.exists());
+    home.stop().await?;
+    assert!(fs::read_to_string(&abilities)?.contains("Candle"));
     Ok(())
 }
 

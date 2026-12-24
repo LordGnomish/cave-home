@@ -178,8 +178,13 @@ impl Runs {
         why.filter(|_| !is_heard).map(|why| (run.device, why))
     }
 
-    /// Somebody else has the box do something with `device` under this id.
-    pub fn by_others(&mut self, id: &str, device: &str, way: Option<Way>) {
+    /// Somebody else has the box do `command` with `device` under this id.
+    pub fn by_others(&mut self, id: &str, device: &str, command: &str, way: Option<Way>) {
+        let is_ours = self.going.get(id).is_some_and(|run| run.number != OTHERS);
+        if command == ONE_BUTTON && !is_ours {
+            // Whoever has pressed it, the next press would stop it.
+            self.moved.insert(device.to_owned(), Instant::now());
+        }
         let run = Run {
             device: device.to_owned(),
             part: Part::All,
@@ -315,7 +320,7 @@ impl Shared {
         let answer = match self.go_out(url, number, &order).await {
             Ok(answer) => answer,
             Err(refusal) => {
-                if !matches!(refusal, Refusal::Lost(_)) {
+                if order.command == ONE_BUTTON && !matches!(refusal, Refusal::Lost(_)) {
                     // It has not moved, so the next press is the first.
                     self.runs.lock().moved.remove(url);
                 }

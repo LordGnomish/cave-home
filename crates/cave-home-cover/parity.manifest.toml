@@ -11,7 +11,7 @@
 
 [crate]
 name             = "cave-home-cover"
-upstream_repo    = "home-assistant/core, components cover, overkiz and opengarage (Apache-2.0) + iMicknl/python-overkiz-api (MIT) + Danielhiversen/pyOpenGarage (MIT)"
+upstream_repo    = "home-assistant/core (components cover, overkiz and opengarage, Apache-2.0) + iMicknl/python-overkiz-api (MIT) + Danielhiversen/pyOpenGarage (MIT)"
 # The newest of each on 2026-12-23. This is the only place where they stand.
 upstream_release = "home-assistant/core 2026.12.3, pyoverkiz 2.3.4, open-garage 0.3.1"
 port_method      = "behavioural-reimplementation"
@@ -134,13 +134,13 @@ note     = "overkiz has light, switch, lock, siren, alarm_control_panel, climate
 
 [[unmapped]]
 area     = "The speed of a cover (CoverEntityFeature.SPEED = 256, setClosureAndLinearSpeed)"
-priority = "needs cave-home-hub"
-note     = "Needed there: feature::cover::SPEED = 256; the field `speed` with the words `fast`, `medium`, `slow` for open_cover, close_cover and set_cover_position, refused for a cover without the feature and for a word that is not in its `supported_speeds`; and that speed in command::Cover::{Open, Close, Position}. A box then gets setClosureAndLinearSpeed with the closure and `lowspeed` for `slow`."
+priority = "next"
+note     = "The home has a command for it (Command::CoverAtSpeed); no cover here reports `supported_speeds` yet. A box then gets setClosureAndLinearSpeed with the closure and `lowspeed` for `slow`."
 
 [[unmapped]]
 area     = "The limits of slats (open_tilt_position, tilt_start_angle, tilt_end_angle of a cover)"
-priority = "needs cave-home-hub"
-note     = "New attributes in Home Assistant 2026.12. The flaps of a BioclimaticPergola open to 60 here as well; nobody reads the attributes yet."
+priority = "next"
+note     = "New attributes in Home Assistant 2026.12, which the home knows; no cover here reports them yet. The flaps of a BioclimaticPergola open to 60 here as well."
 
 [[unmapped]]
 area     = "overkiz: identify, the button `Toggle` of motors with one button, sensors for energy, air and gas, the end of a timer, ogp:UnavailableFeaturesState"
@@ -172,6 +172,10 @@ note     = "Charter §7 always-latest + §8 no-backcompat: cave-home models the 
 [[deviation]]
 area = "Motors that do not say where they are (RTS)"
 note = "Home Assistant assumes since 2026.12 that such a cover is where the last order has sent it. Here it stays `unknown`, with `assumed_state`: a motor that has not heard the order does not say so either."
+
+[[deviation]]
+area = "Doors and gates that do not know where they are (position 124)"
+note = "Home Assistant shows them where they were to go. Here they have no position then, and an order that has failed is told as one."
 
 [[deviation]]
 area = "Doors and gates with one button (cycle)"

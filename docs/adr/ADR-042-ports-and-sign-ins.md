@@ -1,0 +1,97 @@
+# ADR-042 — Which ports a home opens, and who signs in where
+
+## Status
+
+**Accepted** — 2026-12-24, autopilot, pending founder ratification.
+
+Created: 2026-12-24
+Amends: —
+Superseded by: —
+
+## Context
+
+Since December `cave-home run` opens ports and asks for sign-ins. Which ones
+was decided in the texts of pull requests (#38, #39, #58, #68, #70, #92, #93,
+#114) and stands in no record. Both are hard to take back once a household has
+the package: a number and a password are typed into every lamp, and the address
+of the page is on every phone.
+
+### What is open
+
+| Port | Reachable from | For whom | What is spoken | Another one |
+|---|---|---|---|---|
+| 8123 | the network of the home | people | the page of the home, HTTP | `--portal-port`, `--portal-bind` |
+| 1883 | the network of the home | devices | MQTT 3.1.1 and 5.0 | `--device-port`, `--device-bind` |
+| 6443 | this computer, 127.0.0.1 | programs on this computer, `kubectl` for example | the interface of the control plane, HTTP | `--port`, `--bind` |
+| 2586 | the network of the home | the ntfy app on the phones; only with a `notifications.yaml` | the interface of ntfy, HTTP | the port in its `address` |
+| UDP 5353 and 1900 | the network of the home, multicast | devices that announce themselves (docs/finding-devices.md) | mDNS, SSDP | `finder: false` ends it |
+
+### Who signs in
+
+| Where | Name | Password | A person finds it in |
+|---|---|---|---|
+| the page | `family` | 12 characters | `portal-sign-in.txt` |
+| the port of the devices | `home` | 24 characters | `device-sign-in.txt` |
+| messages | one for each person and each program in `notifications.yaml` | a password and a token | `notifications-sign-in.txt`, told once |
+
+A browser stays signed in until it was not used for 90 days, over restarts as
+well.
+
+## Decision
+
+1. **Three ports for three kinds of visitors**: people, devices, and programs
+   on this computer. Each has an address and a number of its own, and no two
+   can be the same. All three are opened before the first file is read or
+   written, so a home never runs in part.
+2. **The numbers are those that people and programs know.** 8123 is that of
+   Home Assistant's page, 1883 is registered for MQTT, 6443 is that of K3s, and
+   2586 is what the documentation of ntfy has for a server at home. From the
+   first release with a package on, an update does not change them. A household
+   can.
+3. **The page and the port of the devices are for the network of the home, the
+   home's own port is for this computer.** The first two ask for a sign-in. The
+   third is for programs, so it listens on 127.0.0.1. Whoever opens it to other
+   computers with `--bind` is told in the log what that means.
+4. **The home makes the passwords up at its first start.** They come from the
+   random source of the system and stand in a file for its owner only. There is
+   no password that all homes have, none is printed, and a file that is there
+   is never written over.
+5. **One sign-in for the family, and one for all devices.** That is what the
+   first evening needs: one password for five phones, one name for every lamp.
+   An account for each person with a role, as docs/ui-language.md has it
+   ("Yönetici / Üye / Misafir / Çocuk"), and a sign-in for each device are
+   records to come. Both have to leave everybody signed in who is.
+6. **Messages have an account for each person**, because a message is for
+   somebody, and a button that is pressed says by whom.
+7. **The home opens no way in from outside.** It asks no router for one and
+   goes through no service of somebody else (Charter §9).
+8. **A new port needs a row here**, in the pull request that opens it, and a
+   reason why none of the others will do.
+
+Encrypted connections are the subject of ADR-037 (#122).
+
+## What was considered
+
+- **One port for everything.** The page and the interface for programs could
+  share one, and MQTT could go over it as WebSocket. The lamps of today cannot:
+  they know a host, a port and plain MQTT. And what is for this computer only
+  could not be told from what is for the family by its address.
+- **Port 80 for the page.** The address would need no number. A service without
+  special rights cannot open a port below 1024, and the package has none.
+- **A password that the household chooses at the first start.** Until somebody
+  has done so, the first one who opens the page would be the owner.
+- **An account for everybody from the beginning.** Five people would have to be
+  set up before the first lamp is on the page.
+- **The home's own port open in the network**, as that of K3s is. Nobody needs
+  it from another computer today. A second node of a home will (ADR-005), and
+  brings a sign-in for it along.
+
+## Consequences
+
+- A household can close what it does not need with one option each, and the
+  README and docs/install.md name what is open.
+- A number that has to change one day needs a time in which both are open.
+- Two programs that want the same number cannot run on one computer: cave-home
+  next to Home Assistant needs `--portal-port`, and next to K3s `--port`. The
+  start names the port that is taken and the option for another one.
+- With #122 a port for encrypted MQTT (8883) comes with a row of its own.

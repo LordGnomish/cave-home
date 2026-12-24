@@ -8,6 +8,7 @@
 use crate::problem::shown;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::net::Ipv6Addr;
 
 /// From this length on, in characters, a secret is one wherever it stands, and
 /// so is as much of its beginning. A shorter one is a word: `471` is not in
@@ -16,11 +17,13 @@ const LONG: usize = 8;
 
 /// Words that a person may call a secret and that say nothing: they stand in
 /// half of all messages.
-const HARMLESS: [&str; 12] = [
+const HARMLESS: [&str; 14] = [
     "admin",
+    "bridge",
     "cave-home",
     "false",
     "home",
+    "hub",
     "localhost",
     "no",
     "off",
@@ -67,6 +70,9 @@ impl Hiding {
         };
         for (name, text) in secrets {
             let instead = format!("the secret {}", shown(&name));
+            for form in as_addresses(&text) {
+                hide(form, instead.clone());
+            }
             hide(in_one_line(&text), instead.clone());
             hide(text, instead);
         }
@@ -74,6 +80,9 @@ impl Hiding {
             // A short one is a port or a time zone more often than a secret.
             if text.chars().count() >= LONG {
                 let instead = format!("the environment variable {}", shown(&name));
+                for form in as_addresses(&text) {
+                    hide(form, instead.clone());
+                }
                 hide(in_one_line(&text), instead.clone());
                 hide(text, instead);
             }
@@ -143,6 +152,33 @@ impl Hiding {
         });
         begins.max_by_key(|(_, length)| *length)
     }
+}
+
+/// How an adapter writes `text` if it is the address of a device: without
+/// `http://`, in small letters, and with or without the port. Nothing if it is no
+/// address.
+fn as_addresses(text: &str) -> Vec<String> {
+    let place = text.trim();
+    let place = place.split_once("://").map_or(place, |(_, place)| place);
+    let place = place.strip_suffix('/').unwrap_or(place);
+    if place.contains(char::is_whitespace) {
+        return Vec::new();
+    }
+    let is_port = |port: &str| port.parse::<u16>().is_ok();
+    let host = match place.rsplit_once(':') {
+        // The colons of `2001:db8::1` have no port behind them.
+        Some((host, port)) if is_port(port) && (!host.contains(':') || host.ends_with(']')) => host,
+        _ => place,
+    };
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'));
+    let bare = bare.unwrap_or(host);
+    let mut forms = vec![place.to_owned(), host.to_owned(), bare.to_owned()];
+    forms.extend(bare.parse::<Ipv6Addr>().map(|number| number.to_string()));
+    let small: Vec<String> = forms.iter().map(|form| form.to_ascii_lowercase()).collect();
+    forms.extend(small);
+    forms
 }
 
 /// As a text of several lines stands in a message.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rules that name a room instead of what is in it.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cave_home_automation::template::places::{Area, Device, Entity, Places};
@@ -13,15 +14,19 @@ use crate::support::{Home, NOTHING, TestResult};
 /// A home with a kitchen, in which there are the entities of this list, and
 /// a device `oven` with the lamp `light.oven`.
 #[derive(Clone, Default)]
-struct Kitchen(Arc<Mutex<Vec<&'static str>>>);
+pub struct Kitchen {
+    there: Arc<Mutex<Vec<&'static str>>>,
+    /// How often somebody has looked at everything there is.
+    looks: Arc<AtomicUsize>,
+}
 
 impl Kitchen {
-    fn has(&self, entity_ids: &[&'static str]) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = entity_ids.to_vec();
+    pub fn has(&self, entity_ids: &[&'static str]) {
+        *self.there.lock().unwrap_or_else(PoisonError::into_inner) = entity_ids.to_vec();
     }
 
     fn now(&self) -> Vec<&'static str> {
-        let there = self.0.lock();
+        let there = self.there.lock();
         there.unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
@@ -41,7 +46,18 @@ impl Places for Kitchen {
         }]
     }
 
+    fn entity(&self, id: &str) -> Option<Entity> {
+        self.all().into_iter().find(|entity| entity.entity_id == id)
+    }
+
     fn entities(&self) -> Vec<Entity> {
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        self.all()
+    }
+}
+
+impl Kitchen {
+    fn all(&self) -> Vec<Entity> {
         let there = self.now();
         let of_room = there.iter().map(|id| Entity {
             entity_id: (*id).to_owned(),
@@ -108,6 +124,23 @@ async fn a_room_is_what_is_in_it_at_the_moment() -> TestResult {
     turn(&home, "light.table")?;
     home.wait(1).await;
     assert_eq!(started(&mut home).await, NOTHING);
+    Ok(())
+}
+
+/// Everybody waits for the answer to a change, so a home with many devices is
+/// not looked through for it: only what has changed is.
+#[tokio::test(start_paused = true)]
+async fn a_change_is_not_a_look_through_the_home() -> TestResult {
+    let (mut home, kitchen) = home(TURNED_ON)?;
+    kitchen.has(&["light.table"]);
+    let before = kitchen.looks.load(Ordering::SeqCst);
+    for id in ["light.table", "light.attic", "light.oven"] {
+        home.set(id, "off")?;
+        home.set(id, "on")?;
+    }
+    home.wait(1).await;
+    assert_eq!(started(&mut home).await, ["light.table", "light.oven"]);
+    assert_eq!(kitchen.looks.load(Ordering::SeqCst), before);
     Ok(())
 }
 

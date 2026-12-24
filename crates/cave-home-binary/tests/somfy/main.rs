@@ -214,7 +214,11 @@ async fn a_file_that_can_be_read_again_needs_no_new_start() -> TestResult {
         }
     };
     within("it connects", connects).await?;
-    program.stop().await?;
+    let printed = program.stop().await?;
+    // It says so when it does, and not each time that it has tried.
+    let line = "your home connects to your Somfy box";
+    let lines = printed.iter().filter(|one| one.contains(line));
+    assert_eq!(lines.count(), 1, "{printed:#?}");
     Ok(())
 }
 

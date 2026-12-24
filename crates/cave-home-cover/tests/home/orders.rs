@@ -115,6 +115,29 @@ async fn a_locked_motor_is_an_error_for_whoever_asks() -> TestResult {
     house.stop().await
 }
 
+/// A door that has stopped on its way says that nobody knows where it is, and
+/// where it was to go. Nobody reads that it is there.
+#[tokio::test]
+async fn a_door_is_not_where_it_was_only_to_go() -> TestResult {
+    let mut door = garage_door();
+    door["states"] = json!([
+        { "name": "core:ClosureState", "type": 1, "value": 124 },
+        { "name": "core:TargetClosureState", "type": 1, "value": 100 },
+        { "name": "core:OpenClosedUnknownState", "type": 3, "value": "unknown" },
+    ]);
+    let house = House::with(vec![door]).await?;
+    let id = "cover.garage";
+    assert_eq!(house.state(id), "unknown");
+    assert_eq!(house.attribute(id, "current_position"), Value::Null);
+    let blocked = Obeys::Refuses("WHILEEXEC_BLOCKED_BY_HAZARD");
+    house.tahoma.behave(|manners| manners.obeys = blocked);
+    let said = house.refused("cover.close_cover", id).await?;
+    assert!(said.contains("something is in its way"), "{said}");
+    house.until_heard().await?;
+    assert_eq!(house.state("binary_sensor.garage_problem"), "on");
+    house.stop().await
+}
+
 /// The box has begun to bring the awning in by itself when a rule wants the
 /// same. When it is in, there is no problem any more.
 #[tokio::test]

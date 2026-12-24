@@ -7,10 +7,20 @@
 //! [`UnifiError`]: a transport failure (DNS/TLS/connect), an HTTP status the
 //! API rejected us with (401/403/404/429/5xx), a body we could not decode, a
 //! login/CSRF problem, or a WebSocket fault. The variants carry enough to act
-//! on — a 401 means "re-login", a 429 means "back off" — without leaking the
-//! raw response to the household.
+//! on — a 401 means "re-login", a 429 means "back off". What else the console
+//! has said is in none of them: an error may go to a log.
 
+use serde_json::error::Category;
 use thiserror::Error;
+
+/// How many characters of the reason that a console gives are kept.
+const LONGEST_REASON: usize = 100;
+
+/// The reason that a console gives for an error, as one short line of a log.
+pub(crate) fn reason(text: &str) -> String {
+    let line = text.replace(char::is_control, " ");
+    line.chars().take(LONGEST_REASON).collect()
+}
 
 /// The result alias used throughout the crate.
 pub type Result<T> = std::result::Result<T, UnifiError>;
@@ -23,17 +33,14 @@ pub enum UnifiError {
     #[error("transport error: {0}")]
     Transport(String),
 
-    /// The console answered with a non-success HTTP status. `body` is the raw
-    /// (already length-capped) response text, kept for diagnostics.
+    /// The console answered with a non-success HTTP status.
     #[error("http {status}: {message}")]
     Http {
         /// The HTTP status code.
         status: u16,
-        /// A short human message (the API's `meta.msg` when present, else the
-        /// reason phrase).
+        /// The reason the console gives (the API's `meta.msg` when present, else
+        /// the status).
         message: String,
-        /// The raw body, capped.
-        body: String,
     },
 
     /// We are not (or no longer) authenticated: no session, or the console
@@ -63,6 +70,15 @@ pub enum UnifiError {
     #[error("login failed: {0}")]
     Login(String),
 
+    /// The console has no site with this name. It says so with a 401, as if
+    /// nobody were signed in.
+    #[error("the console has no site `{0}`")]
+    NoSuchSite(String),
+
+    /// The account asks for a second factor, and there is nobody to give it.
+    #[error("the account asks for a second factor")]
+    SecondFactor,
+
     /// A WebSocket-layer fault (handshake, frame, or unexpected close).
     #[error("websocket error: {0}")]
     WebSocket(String),
@@ -73,11 +89,11 @@ pub enum UnifiError {
 }
 
 impl UnifiError {
-    /// Map a raw HTTP status + message + body into the most specific variant.
-    /// This is the single place status→error policy lives, so every API call
-    /// classifies failures the same way.
+    /// Map a raw HTTP status + message into the most specific variant. This is
+    /// the single place status→error policy lives, so every API call classifies
+    /// failures the same way.
     #[must_use]
-    pub fn from_status(status: u16, message: impl Into<String>, body: impl Into<String>) -> Self {
+    pub fn from_status(status: u16, message: impl Into<String>) -> Self {
         let message = message.into();
         match status {
             401 => Self::Unauthorized(message),
@@ -85,12 +101,25 @@ impl UnifiError {
             429 => Self::RateLimited {
                 retry_after_secs: None,
             },
-            _ => Self::Http {
-                status,
-                message,
-                body: body.into(),
-            },
+            _ => Self::Http { status, message },
         }
+    }
+
+    /// `what` the console has said cannot be read. The words of `error` may
+    /// have a piece of it in them, so this has others: what is wrong, and where.
+    #[must_use]
+    pub(crate) fn unreadable(what: &str, error: &serde_json::Error) -> Self {
+        let wrong = match error.classify() {
+            Category::Data => "has another form than expected",
+            Category::Eof => "ends too early",
+            Category::Syntax | Category::Io => "is no JSON",
+        };
+        // There is no place in something that has been read once already.
+        let place = match (error.line(), error.column()) {
+            (0, _) => String::new(),
+            (line, column) => format!(", line {line}, column {column}"),
+        };
+        Self::Decode(format!("{what} {wrong}{place}"))
     }
 
     /// Whether re-authenticating and retrying could plausibly help. A 401 (lost
@@ -117,7 +146,7 @@ mod tests {
 
     #[test]
     fn status_401_maps_to_unauthorized_and_is_retryable() {
-        let e = UnifiError::from_status(401, "api.err.LoginRequired", "");
+        let e = UnifiError::from_status(401, "api.err.LoginRequired");
         assert!(matches!(e, UnifiError::Unauthorized(_)));
         assert!(e.is_auth_retryable());
         assert!(!e.is_transient());
@@ -125,25 +154,25 @@ mod tests {
 
     #[test]
     fn status_403_maps_to_forbidden_not_retryable() {
-        let e = UnifiError::from_status(403, "no csrf", "");
+        let e = UnifiError::from_status(403, "no csrf");
         assert!(matches!(e, UnifiError::Forbidden(_)));
         assert!(!e.is_auth_retryable());
     }
 
     #[test]
     fn status_429_maps_to_rate_limited_transient() {
-        let e = UnifiError::from_status(429, "slow down", "");
+        let e = UnifiError::from_status(429, "slow down");
         assert!(matches!(e, UnifiError::RateLimited { .. }));
         assert!(e.is_transient());
     }
 
     #[test]
     fn status_500_is_http_and_transient() {
-        let e = UnifiError::from_status(500, "boom", "stacktrace");
+        let e = UnifiError::from_status(500, "boom");
         match &e {
-            UnifiError::Http { status, body, .. } => {
+            UnifiError::Http { status, message } => {
                 assert_eq!(*status, 500);
-                assert_eq!(body, "stacktrace");
+                assert_eq!(message, "boom");
             }
             other => panic!("expected Http, got {other:?}"),
         }
@@ -152,7 +181,7 @@ mod tests {
 
     #[test]
     fn status_404_is_http_not_transient() {
-        let e = UnifiError::from_status(404, "missing", "");
+        let e = UnifiError::from_status(404, "missing");
         assert!(matches!(e, UnifiError::Http { status: 404, .. }));
         assert!(!e.is_transient());
     }

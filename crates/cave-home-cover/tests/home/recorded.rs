@@ -20,7 +20,7 @@ const DIFFERENT: [(&str, &str); 5] = [
 
 const ONE_BUTTON: &str = "nobody moves it until the household has said that it wants that";
 
-/// A speed can be chosen: the home has no word for that yet.
+/// A speed can be chosen: no cover here has that yet.
 const SPEED: u64 = 256;
 
 fn file(name: &str) -> Result<Value, TestError> {
