@@ -5,7 +5,7 @@ use super::history::{History, day_of};
 use super::hot::HotEntity;
 use super::segment::{DAY, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
 use super::tidy::{add_up, closing, in_order};
-use super::value::{Description, Entry, LAST_RESET, Number, OF, Value, part};
+use super::value::{Description, EVENT_TYPE, Entry, LAST_RESET, Number, OF, Value, part};
 use super::window::{Meter, Rule, Standing, Sum, Window, resets, windows_of};
 use super::zone::{Period, Zone};
 use crate::aggregate::bucket_start;
@@ -80,6 +80,9 @@ pub struct Event {
     pub name: Option<Arc<str>>,
     /// What it was from then on: `on`, `open`.
     pub state: Arc<str>,
+    /// What happened, if the entity is an `event`, a press of a button say: the
+    /// state of those is only when it was.
+    pub kind: Option<Arc<str>>,
 }
 
 /// An entity of which there is a history.
@@ -360,6 +363,7 @@ impl History {
             let end = start.saturating_add(span).min(to);
             for one in &all {
                 let mut names = None;
+                let kinds = one.is_event().then(|| self.one(&part(&one.id, EVENT_TYPE)));
                 for change in one.happenings(start, end) {
                     if let Value::Word(state) = change.value {
                         let names = names.get_or_insert_with(|| one.descriptions());
@@ -368,6 +372,7 @@ impl History {
                             entity_id: one.id.clone(),
                             name: at_time(names, change.at).and_then(|d| d.name.clone()),
                             state,
+                            kind: kinds.as_ref().and_then(|kinds| kinds.word(change.at)),
                         });
                     }
                 }
@@ -423,6 +428,18 @@ impl One {
         let segments = self.segments.iter();
         let segments = segments.filter(|s| s.about.kind != Kind::FiveMinutes);
         segments.filter_map(|s| Some((s, s.entity(&self.id)?)))
+    }
+
+    fn is_event(&self) -> bool {
+        self.id.starts_with("event.")
+    }
+
+    /// The word it was at the time `at`.
+    fn word(&self, at: i64) -> Option<Arc<str>> {
+        match self.standing(at)?.0.value {
+            Value::Word(word) => Some(word),
+            _ => None,
+        }
     }
 
     /// The time of the first state.
@@ -599,7 +616,11 @@ impl One {
         for state in self.states(from, to) {
             if tells(&state.value) && last.as_ref() != Some(&state.value) {
                 let before = last.replace(state.value.clone());
-                changes.extend(before.map(|_| state));
+                // Nobody knows since when the first one was, except for an
+                // event, of which that is the state.
+                if before.is_some() || self.is_event() {
+                    changes.push(state);
+                }
             }
         }
         changes

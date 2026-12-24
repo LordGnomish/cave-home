@@ -215,7 +215,7 @@ mod tests;
 pub use history::{FOLDER_NAME, History};
 pub use page::{Amount, Moment, NoSpan, Page, Series, Span, Stretch};
 pub use query::{Entity, EntityStates, Event, Known, Point, StateAt, Statistics};
-pub use value::{Change, Description, Entry, LAST_RESET, Number, Value, part, split};
+pub use value::{Change, Description, EVENT_TYPE, Entry, LAST_RESET, Number, Value, part, split};
 pub use zone::{Period, Zone};
 
 use crate::retention::{RetentionPolicy, Tier};
@@ -264,8 +264,7 @@ pub struct Keep {
 
 impl Default for Keep {
     /// Ten days, two months and ten years. Ten days is also what Home
-    /// Assistant keeps in detail (`purge_keep_days` of its recorder, release
-    /// 2026.5.2).
+    /// Assistant keeps in detail (`purge_keep_days` of its recorder).
     fn default() -> Self {
         Self {
             detail_days: 10,

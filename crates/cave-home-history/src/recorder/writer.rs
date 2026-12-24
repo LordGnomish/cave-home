@@ -358,15 +358,17 @@ impl Writer {
 
 /// What the entity said: a number where a number is meant. The choice `1` of
 /// a list is none.
-fn value(entity_id: &str, state: Arc<str>, description: &Description) -> Value {
+pub fn value(entity_id: &str, state: Arc<str>, description: &Description) -> Value {
     let kind = entity_id.split('.').next().unwrap_or(entity_id);
-    let measures = matches!(kind, "sensor" | "number" | "input_number" | "counter");
-    if measures || description.unit.is_some() {
-        if let Some(number) = Number::parse(&state) {
-            return Value::Number(number);
-        }
-    }
-    Value::Word(state)
+    let number = if description.unit.is_some() || description.state_class.is_some() {
+        Number::measured(&state)
+    } else if matches!(kind, "sensor" | "number" | "input_number" | "counter") {
+        // It may be a telephone number.
+        Number::parse(&state)
+    } else {
+        None
+    };
+    number.map_or(Value::Word(state), Value::Number)
 }
 
 /// The time of the home, and whether something may go because of its age.

@@ -687,6 +687,42 @@ async fn a_history_that_was_taken_out_stays_out() -> TestResult {
     Ok(())
 }
 
+/// The state of an `event` is when it happened, and the logbook says what.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_logbook_says_what_an_event_was() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let bell = add(&home, "event", "Bell")?;
+    let pressed = ["single", "single", "double"];
+    for (second, kind) in (1..).zip(pressed) {
+        let at = format!("2026-12-23T12:00:0{second}.000+00:00");
+        let kind = Attributes::from([("event_type".to_owned(), Value::from(kind))]);
+        home.report(&bell, &at, kind)?;
+    }
+    has(&history, &bell, 4).await?;
+    let lamp = add(&home, "light", "Hall")?;
+    home.report(&lamp, "off", Attributes::new())?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&history, &lamp, 3).await?;
+    recorder.stop().await?;
+    let events = history.events(&[], 0, i64::MAX, 100);
+    let told: Vec<_> = events
+        .iter()
+        .map(|event| (&*event.entity_id, event.kind.as_deref()))
+        .collect();
+    let expected = [
+        ("event.bell", Some("single")),
+        ("event.bell", Some("single")),
+        ("event.bell", Some("double")),
+        ("light.hall", None),
+    ];
+    assert_eq!(told, expected);
+    home.stop().await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_name_and_a_removal_are_written_down() -> TestResult {
     let scratch = Scratch::new()?;

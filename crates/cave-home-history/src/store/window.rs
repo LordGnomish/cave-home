@@ -37,14 +37,15 @@ pub struct Standing {
 }
 
 /// How a number is counted, as the statistics of Home Assistant do for the
-/// classes of the same names (`sensor/recorder.py`, release 2026.5.2).
+/// classes of the same names (`sensor/recorder.py`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meter {
     /// It is no meter, but a temperature say.
     None,
     /// It may run backwards: `total`.
     Total,
-    /// It only grows, and may begin again at 0: `total_increasing`.
+    /// It only grows, and may begin again at 0: `total_increasing`. A number
+    /// below 0 is a slip, and it goes on from the one before.
     Increasing,
     /// It is a direction in degrees, `measurement_angle`: between 350 and 10
     /// is 0 and not 180.
@@ -59,6 +60,11 @@ impl Meter {
             Some("measurement_angle") => Self::Angle,
             _ => Self::None,
         }
+    }
+
+    /// Whether it can go on from this number.
+    fn goes_on_from(self, number: Number) -> bool {
+        self != Self::Increasing || number.value() >= 0.0
     }
 
     /// By how much a meter has grown that says `now` after `before`.
@@ -230,7 +236,8 @@ pub fn windows_of(
     let mut sum = Sum::new(rule.meter);
     let (mut start, mut end) = (from, end_of(from));
     // The last number, and a time at which it was that.
-    let mut last = before.and_then(|before| Some((before.since, before.number?)));
+    let goes_on = |number: &Number| rule.meter.goes_on_from(*number);
+    let mut last = before.and_then(|before| Some((before.since, before.number.filter(goes_on)?)));
     let mut now = before.and_then(|before| before.value.number());
     let mut at = from;
     let changes = states.iter().filter(|state| (from..to).contains(&state.at));
@@ -254,8 +261,10 @@ pub fn windows_of(
             }
         }
         now = next.and_then(Value::number);
-        if let Some(number) = now {
+        if now.is_some() {
             sum.changes = sum.changes.saturating_add(1);
+        }
+        if let Some(number) = now.filter(|number| last.is_none() || goes_on(number)) {
             if let Some((since, last)) = last {
                 let next = rule.resets.partition_point(|at| *at <= since);
                 let next = rule.resets.get(next).filter(|at| **at <= until);
