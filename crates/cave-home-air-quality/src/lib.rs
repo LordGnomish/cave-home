@@ -18,11 +18,11 @@
 //! - [`assessment`] — worst-of room aggregation, the surface the rest of
 //!   cave-home consumes.
 //!
-//! The **vendor I/O adapters** (`AirGradient` local API, Awair, IKEA Vindriktning,
-//! Airthings) are network/BLE-bound and are deferred to Phase 1b — every one is
-//! enumerated in `parity.manifest.toml` `[[unmapped]]` with an ADR-019
-//! disposition. They map their wire formats onto [`reading::Reading`] and then
-//! reuse this engine unchanged.
+//! - [`airgradient`] — monitors of `AirGradient` in the running home, and a word
+//!   for the air of the room with an advice.
+//!
+//! Awair, IKEA Vindriktning and Airthings are not here yet: each is enumerated in
+//! `parity.manifest.toml` `[[unmapped]]` with an ADR-019 disposition.
 //!
 //! # Example
 //!
@@ -39,6 +39,7 @@
 //! println!("{}: {}", room.overall.name(Lang::En), room.overall.advice(Lang::En));
 //! ```
 
+pub mod airgradient;
 pub mod aqi;
 pub mod assessment;
 pub mod category;
