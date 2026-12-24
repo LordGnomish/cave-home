@@ -684,3 +684,53 @@ fn a_device_without_a_txt_record_is_there_after_the_tries() {
     assert_eq!(names(&listener), ["Shelf"]);
     assert_eq!(listener.announced()[0].txt, Txt::default());
 }
+
+// --- what is another answer than before --------------------------------------
+
+#[test]
+fn only_an_answer_that_says_something_else_asks_for_another_look() {
+    let (mut listener, start) = listener();
+    let mut says_more = |answer: &Answer, second: u32| {
+        let now = start + SECOND * second;
+        listener.hear(LINK, at("192.0.2.9"), &answer.bytes(), now)
+    };
+    let hall = hue("Hall", "192.0.2.9");
+    assert!(says_more(&hall, 0));
+    assert!(!says_more(&hall, 0));
+    assert!(!says_more(&hall, 60));
+    // Each of these is another one, and none of them is the second time.
+    let mut port = hall.clone();
+    port.port = 444;
+    let text = port.clone().txt(&["bridgeid=001788fffe000001", "a=b"]);
+    let address = text.clone().address("192.0.2.10");
+    let mut host = address.clone();
+    host.host = "other.local".to_owned();
+    // Another device is there already, so that nothing but the name is new.
+    let mut second = host.clone();
+    second.name = "Second".to_owned();
+    assert!(says_more(&second, 90));
+    for (at, other) in [port, text, address, host].iter().enumerate() {
+        let second = 100 + 10 * u32::try_from(at).unwrap_or_default();
+        assert!(says_more(other, second), "{other:?}");
+        assert!(!says_more(other, second), "{other:?}");
+        assert!(!says_more(other, second + 5), "{other:?}");
+    }
+    // Something of no interest, and something that is no message.
+    let other = Answer::new("_other._tcp.local", "x", "x.local", 1).address("192.0.2.9");
+    assert!(!says_more(&other, 200));
+    assert!(!listener.hear(LINK, at("192.0.2.9"), b"?", start));
+}
+
+#[test]
+fn a_device_that_says_it_in_parts_asks_for_another_look_with_the_last_one() {
+    let (mut listener, start) = listener();
+    let hall = hue("Hall", "192.0.2.9");
+    for part in [
+        hall.only_pointer(),
+        hall.only_service(),
+        hall.only_address(),
+    ] {
+        assert!(listener.hear(LINK, at("192.0.2.9"), &part.bytes(), start));
+    }
+    assert_eq!(names(&listener), ["Hall"]);
+}

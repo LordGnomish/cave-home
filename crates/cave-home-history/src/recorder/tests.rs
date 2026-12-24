@@ -5,7 +5,7 @@ use super::dating::Dating;
 use super::inbox::{Inbox, Report};
 use super::writer::Writer;
 use super::{Choice, wants};
-use crate::store::History;
+use crate::store::{Description, History, LAST_RESET, Value};
 use std::sync::Arc;
 
 const SECOND: i64 = 1_000;
@@ -114,11 +114,53 @@ fn what_happened_later_is_later_whatever_the_clock_does() -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[test]
+fn a_meter_that_begins_again_in_the_moment_of_its_last_number_counts_from_0()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder =
+        std::env::temp_dir().join(format!("cave-home-history-moment-{}", std::process::id()));
+    let settings = crate::store::Settings {
+        keep_free: 0,
+        ..crate::store::Settings::default()
+    };
+    let history = Arc::new(History::open(&folder, &settings)?);
+    let inbox = Arc::new(Inbox::new(10));
+    let mut writer = Writer::new(history.clone(), inbox.clone(), Arc::default());
+    let steady = super::steady();
+    for (before, state, since) in [(50, "4", "monday"), (0, "5", "monday"), (0, "6", "tuesday")] {
+        inbox.put(Report {
+            steady: steady - before,
+            description: Arc::new(Description {
+                state_class: Some("total".into()),
+                ..Description::default()
+            }),
+            parts: vec![(LAST_RESET, Value::Word(since.into()))],
+            ..report("sensor.energy", state)
+        });
+    }
+    let saved = writer.write();
+    let end = history.known_until() + 1_000;
+    history.know_until(end);
+    let hours = history.statistics(
+        &["sensor.energy"],
+        end - DAY,
+        end,
+        crate::store::Period::Day,
+        &crate::store::Zone::utc(),
+    );
+    std::fs::remove_dir_all(&folder)?;
+    saved?;
+    let growth: f64 = hours[0].1.iter().map(|hour| hour.growth).sum();
+    assert!((growth - 7.0).abs() < 1e-9, "{growth}");
+    Ok(())
+}
+
 fn report(id: &str, state: &str) -> Report {
     Report {
         entity_id: id.into(),
         steady: 0,
         state: Some(state.into()),
+        is_password: false,
         description: Arc::default(),
         parts: Vec::new(),
     }
@@ -148,7 +190,7 @@ fn what_does_not_fit_is_counted_and_the_last_state_is_kept() {
         [("a", "1"), ("b", "1"), ("a", "2"), ("b", "2"), ("a", "4")]
     );
     assert_eq!(inbox.lost(), 1);
-    assert!(inbox.take().is_empty());
+    assert_eq!(inbox.take(), []);
     inbox.put(report("a", "5"));
     assert_eq!((inbox.take().len(), inbox.lost()), (1, 1));
 }
@@ -194,7 +236,29 @@ fn who_is_recorded_is_decided_as_home_assistant_does() {
         chosen(&include, &exclude),
         ["light.a", "sensor.a_1", "sensor.a_2"]
     );
+    // Including somebody who is excluded by kind, as there.
+    let include = choice(&["lock.c"], &["light"], &["*a_1"]);
+    let exclude = choice(&[], &["light", "lock", "sensor"], &[]);
+    assert_eq!(
+        chosen(&include, &exclude),
+        ["light.a", "light.b", "sensor.a_1", "lock.c"]
+    );
+    // What is private is not, whoever wants it.
+    for id in [
+        "person.ada",
+        "device_tracker.ada",
+        "zone.home",
+        "notify.ada",
+    ] {
+        let (kind, _) = id.split_once('.').unwrap_or_default();
+        let include = choice(&[id], &[kind], &["*"]);
+        assert!(
+            !wants(&include, &none, id) && !wants(&none, &none, id),
+            "{id}"
+        );
+    }
     // And ids alone.
+    let include = choice(&["light.a"], &[], &[]);
     let exclude = choice(&["light.a", "lock.c"], &[], &[]);
     assert_eq!(chosen(&include, &exclude), ["light.a"]);
 }

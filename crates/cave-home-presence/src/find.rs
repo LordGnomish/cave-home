@@ -7,6 +7,20 @@ use crate::view::{HOME, LATITUDE, LONGITUDE, NOT_HOME, UNAVAILABLE, UNKNOWN, Vie
 use cave_home_automation::place::Circle;
 use serde_json::Value;
 
+/// A person as the zones see them.
+pub struct Somebody<'a> {
+    pub entity_id: &'a str,
+    pub state: &'a str,
+    pub is_followed: bool,
+}
+
+impl Somebody<'_> {
+    /// Whether the home knows where they are.
+    fn is_known(&self) -> bool {
+        ![UNKNOWN, UNAVAILABLE].contains(&self.state)
+    }
+}
+
 /// A zone that is in the home.
 pub struct KnownZone {
     pub entity_id: String,
@@ -27,21 +41,35 @@ impl KnownZone {
             && (state.to_lowercase() == self.name.to_lowercase() || (self.is_home && state == HOME))
     }
 
-    /// The zone with those of `people` in it that are there, each an id and a
-    /// state.
-    pub fn view(&self, people: &[(&str, &str)]) -> View {
+    /// The zone with those of `people` in it that are there.
+    ///
+    /// Its state is how many they are. Home Assistant says 0 as well while it
+    /// does not know where anybody is, and a rule for an empty house believes
+    /// it. Here 0 means that nobody is there: it takes somebody whose place is
+    /// known, and nobody who is followed and was not seen yet. Whoever is not
+    /// followed is never known, and does not keep the others from leaving.
+    pub fn view(&self, people: &[Somebody<'_>]) -> View {
         let mut there: Vec<&str> = people
             .iter()
-            .filter(|(_, state)| self.has(state))
-            .map(|(id, _)| *id)
+            .filter(|one| self.has(one.state))
+            .map(|one| one.entity_id)
             .collect();
         there.sort_unstable();
-        let view = View::new(&there.len().to_string());
+        let unknown = people.iter().filter(|one| !one.is_known());
+        let may_be_there = unknown.clone().any(|one| one.is_followed);
+        let unknown = unknown.count();
+        let is_nobody_known = unknown == people.len();
+        let view = if there.is_empty() && (may_be_there || is_nobody_known) {
+            View::new(UNKNOWN)
+        } else {
+            View::new(&there.len().to_string())
+        };
         view.with_some(LATITUDE, self.circle.map(|circle| circle.latitude))
             .with_some(LONGITUDE, self.circle.map(|circle| circle.longitude))
             .with("radius", self.radius)
             .with("passive", self.is_passive)
             .with("persons", there)
+            .with("persons_unknown", unknown)
             .with("editable", false)
     }
 }

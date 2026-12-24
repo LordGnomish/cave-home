@@ -15,7 +15,7 @@
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::Server;
-use cave_home_mqtt::runtime::tls::acceptor_from_pem;
+use cave_home_mqtt::runtime::tls::{acceptor_from_pem, ring_provider};
 use futures_util::{SinkExt, StreamExt};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -74,7 +74,8 @@ async fn listeners() -> Result<Listeners, TestError> {
     let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
-    let config = ClientConfig::builder()
+    let config = ClientConfig::builder_with_provider(ring_provider())
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
 

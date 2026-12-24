@@ -533,10 +533,11 @@ impl Thing for Thermostat {
             self.is_target_new = set_at.is_some_and(|at| now - at <= TOGETHER);
             self.is_shift_new = false;
         }
+        let mut is_set = false;
         if target_before.is_some() && self.target.value != target_before {
             // This one may be the answer to a shift.
-            let is_answer = self.is_shift_new && !self.is_target_new;
-            self.set_at = (!is_answer).then_some(now);
+            is_set = !self.is_shift_new || self.is_target_new;
+            self.set_at = is_set.then_some(now);
         }
         self.is_shift_new |= shift.news();
         self.is_target_new |= target.news();
@@ -553,6 +554,10 @@ impl Thing for Thermostat {
             .and(self.humidity.hear(telegram));
         if is_shifted {
             heard.check.extend(self.target.state());
+        }
+        if is_set {
+            // If it says so by itself, nobody asks. It may have got lost.
+            heard.check.extend(self.shift.state());
         }
         let heard = heard.and(shift).and(self.hear_modes(telegram));
         if let Some(mode) = self.does.and_then(hvac_mode).filter(|mode| *mode != "off") {

@@ -20,12 +20,16 @@ use cave_home_finder::{
     Change, Changes, Config, Finder, Found, Interfaces, Kind, Known, Language, Notice,
 };
 use cave_home_hub::Home;
+use std::future::ready;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval};
+
+/// The section.
+const NAME: &str = "finder";
 
 pub struct LooksAround;
 
@@ -55,36 +59,18 @@ impl Adapter for LooksAround {
     type Running = Option<Running>;
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Wanted> {
-        match reading.section("finder", wanted) {
+        match reading.section(NAME, wanted) {
             None => Some(Wanted::Usual),
             Some(Wanted::Nothing) => None,
             wanted => wanted,
         }
     }
 
-    async fn start(wanted: &Wanted, with: &With) -> Result<Self::Running, NotNow> {
-        let interfaces = match wanted {
-            Wanted::Only(names) => Interfaces::Only(names.clone()),
-            Wanted::Usual if !is_for_this_computer(&with.address) => Interfaces::Home,
-            _ => return Ok(None),
-        };
-        let look = Look {
-            home: with.home.clone(),
-            folder: with.folder.clone(),
-            at_home: with.at_home.clone(),
-        };
-        let known = look.known();
-        let config = Config {
-            interfaces,
-            known: known.clone(),
-            ..Config::new(with.folder.clone())
-        };
-        let finder = Finder::start(config);
-        let finder = finder.map_err(|error| NotNow::Later(Some(error.to_string())))?;
-        let finder = Arc::new(finder);
-        let (_, changes) = finder.watch();
-        let telling = tokio::spawn(tell(finder.clone(), changes, look, known));
-        Ok(Some(Running { finder, telling }))
+    fn start(
+        wanted: &Wanted,
+        with: &With,
+    ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send {
+        ready(look_around(wanted, with))
     }
 
     async fn stop(running: Self::Running) {
@@ -96,6 +82,45 @@ impl Adapter for LooksAround {
             finder.stop().await;
         }
     }
+}
+
+/// Begin to look, if `wanted` says so.
+fn look_around(wanted: &Wanted, with: &With) -> Result<Option<Running>, NotNow> {
+    let interfaces = match wanted {
+        Wanted::Only(names) => Interfaces::Only(names.clone()),
+        Wanted::Usual if !is_for_this_computer(&with.address) => Interfaces::Home,
+        _ => return Ok(None),
+    };
+    let look = Look {
+        home: with.home.clone(),
+        folder: with.folder.clone(),
+        at_home: with.at_home.clone(),
+    };
+    let known = look.known();
+    let config = Config {
+        interfaces,
+        known: known.clone(),
+        ..Config::new(with.folder.clone())
+    };
+    let finder = Finder::start(config);
+    let finder = finder.map_err(|error| NotNow::Later(Some(error.to_string())))?;
+    let finder = Arc::new(finder);
+    let (_, changes) = finder.watch();
+    let telling = tokio::spawn(tell(finder.clone(), changes, look, known));
+    Ok(Some(Running { finder, telling }))
+}
+
+/// Where the settings in `folder` say that the home does not look around, if they
+/// do.
+#[must_use]
+pub fn where_it_is_off(folder: &Path) -> Option<String> {
+    let mut reading = Reading::of(folder);
+    let read = reading.section(NAME, |section| {
+        let place = section.nodes.first()?.place.to_string();
+        Some((wanted(section)?, place))
+    });
+    let (wanted, place) = read?;
+    (wanted == Wanted::Nothing).then_some(place)
 }
 
 fn wanted(section: &Section<'_>) -> Option<Wanted> {

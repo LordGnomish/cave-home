@@ -63,7 +63,8 @@
 //!
 //! Nobody knows where it is until it has been at one of its ends. After a break of
 //! the connection it is where it was, as far as the home knows: `assumed_state`
-//! says so until the bus has told where it is or goes.
+//! says so until the bus has told where it is or goes. A garage, a gate or a door that
+//! stood is `unknown` then: somebody may have opened it at the wall.
 //!
 //! # What only the log says
 //!

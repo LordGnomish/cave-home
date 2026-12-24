@@ -290,7 +290,7 @@ impl House {
                 self.asking.check(group, now + self.pace.check);
             }
             for say in say {
-                self.say(say, By::House, 1);
+                self.answer(say);
             }
             let is_missing = is_invalid(&telegram.payload);
             if is_unfit && self.told.unfit.insert((group.raw(), is_missing)) {
@@ -312,6 +312,19 @@ impl House {
             }
         }
         Ok(())
+    }
+
+    /// Somebody has asked. One answer is enough for all who ask before it is on the
+    /// bus, with the value of that moment.
+    fn answer(&mut self, say: Say) {
+        let is_same =
+            |sent: &UnderWay| sent.say.service == say.service && sent.say.to.raw() == say.to.raw();
+        let mut waiting = self.waiting.iter();
+        let same = waiting.find(|ticket| self.under_way.get(ticket).is_some_and(is_same));
+        match same.and_then(|ticket| self.under_way.get_mut(ticket)) {
+            Some(sent) => sent.say = say,
+            None => self.say(say, By::House, 1),
+        }
     }
 
     /// Somebody wants something.

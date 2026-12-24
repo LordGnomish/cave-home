@@ -10,7 +10,8 @@
 //! [`home`](super)). There are two more differences. An answer to a question is no
 //! command here. In xknx it is one: a panel at the wall that asks which way a blind
 //! went last has it go there in the home. And a place is assumed after a break of the
-//! connection as well; there it is only after a restart.
+//! connection as well; there it is only after a restart. How a garage, a gate or a door
+//! stands is not assumed.
 
 use super::point::{Content, Heard, Point, Say, bit, percent, say_bit, say_percent};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, Words, attributes};
@@ -31,6 +32,9 @@ const CLOSED: u8 = 100;
 
 /// Two places that are closer than this are one: nobody can see a difference.
 const NEAR: f64 = 2.0;
+
+/// What leads into the house.
+const ENTRANCES: [&str; 3] = ["door", "garage", "gate"];
 
 pub struct Blind {
     config: Cover,
@@ -117,6 +121,11 @@ impl Blind {
         } else {
             position
         }
+    }
+
+    fn is_an_entrance(&self) -> bool {
+        let class = self.config.device_class;
+        class.is_some_and(|class| ENTRANCES.contains(&class))
     }
 
     fn can_stop(&self) -> bool {
@@ -648,6 +657,11 @@ impl Thing for Blind {
         // it elsewhere.
         let is_moving = self.travel.moving(now).is_some();
         self.again = self.place_to_find().filter(|_| is_moving);
+        // Whether a way into the house is closed is no guess: somebody may open it at
+        // the wall until there is a connection again.
+        if !is_moving && self.is_an_entrance() {
+            self.travel = Travel::new(self.config.time_down, self.config.time_up);
+        }
         self.is_told = false;
         self.wanted = None;
         self.asked = 0;

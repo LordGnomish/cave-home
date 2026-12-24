@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `lock.lock`, `unlock` and `open`, each with the `code` that somebody has
-//! typed (`components/lock/__init__.py`).
+//! typed (`components/lock/services.py`).
 //!
 //! A lock that wants a code says with `code_format`, a regular expression, what
 //! it looks like. A call without one that fits is an error. Home Assistant can
 //! keep a code for a lock and add it by itself; this home keeps none.
 
-use super::{Choose, Kind, Service, is_like};
+use super::pattern::is_like;
+use super::{Choose, Kind, Service};
 use crate::command::{Code, Lock};
 use crate::feature::lock::OPEN;
 use crate::service::{Entity, Field, Fields};

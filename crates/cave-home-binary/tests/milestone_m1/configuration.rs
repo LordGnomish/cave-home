@@ -3,6 +3,7 @@
 //! a mistake takes nothing away that worked before.
 
 use crate::address::own_address;
+use crate::browser::Phone;
 use crate::program::{Program, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult};
@@ -187,8 +188,9 @@ async fn a_home_is_what_its_files_say() -> TestResult {
         fs::set_permissions(folder.join(name), fs::Permissions::from_mode(0o600))?;
     }
     let about = [
-        "configuration.yaml, line 2: `name` of your home is not used yet",
         "configuration.yaml, line 8: `currency` of your home is not used yet",
+        "configuration.yaml, line 25: there are no `device_trackers` that say where Ay\u{15f}e is, \
+         so your home never knows that nobody is there",
         "configuration.yaml, line 28: your home does not follow Deniz: whoever agrees to that has \
          `followed: true` here",
         "{}/automations.yaml is not read, because `automation` in configuration.yaml says which \
@@ -281,17 +283,48 @@ automation:
     let folder = folder.path();
     let (told, code) = check(folder)?;
     assert_eq!(code, 0, "{told:?}");
-    let said = said(folder).await?.join("\n");
+    let first = said(folder).await?.join("\n");
     let expected = "the calendar `Bins` cannot be read at the moment: it cannot be reached";
-    assert!(said.contains(expected), "{said}");
+    assert!(first.contains(expected), "{first}");
     let known = says(&["devices", "--data-dir", &folder.to_string_lossy()])?;
     for id in ["calendar.family", "calendar.bins"] {
         assert!(known.contains(id), "{id}: {known}");
     }
     let copy = fs::read_to_string(folder.join(COPY))?;
-    for text in [said, known, copy, told.concat()] {
+    for text in [first, known, copy, told.concat()] {
         assert!(!text.contains("private-12345"), "{text}");
     }
+    // With a mistake in the section nobody knows whether they are to go.
+    let kept = folder.join("calendars-kept/bins.ics");
+    fs::create_dir_all(folder.join("calendars-kept"))?;
+    fs::write(&kept, "BEGIN:VCALENDAR\nEND:VCALENDAR\n")?;
+    fs::write(folder.join(FILE), "calendar: 5\n")?;
+    fs::remove_file(folder.join(COPY))?;
+    let _ = said(folder).await?;
+    assert!(kept.exists());
+    // Without the section nothing of them stays in the home.
+    fs::write(folder.join(FILE), "{}\n")?;
+    let _ = said(folder).await?;
+    let known = says(&["devices", "--data-dir", &folder.to_string_lossy()])?;
+    assert!(!known.contains("calendar."), "{known}");
+    assert!(!kept.exists());
+    Ok(())
+}
+
+/// It is above every page, and the one for signing in is a page as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_page_has_the_name_that_the_household_has_given_its_home() -> TestResult {
+    let settings = "homeassistant: {name: Haus am See & Co}\n";
+    let folder = home_with(&[(FILE, settings)])?;
+    let home = Program::run(folder.path(), &[]).await?;
+    let mut phone = Phone::new(home.page()?);
+    let entrance = phone.open("/sign-in").await?.body;
+    phone.sign_in(&home.for_people()?).await?;
+    for page in [entrance, phone.home().await?] {
+        assert!(page.contains("Haus am See &amp; Co"), "{page}");
+        assert!(!page.contains("Our home"), "{page}");
+    }
+    home.stop().await?;
     Ok(())
 }
 
@@ -373,8 +406,8 @@ sun:
         "configuration.yaml, line 12: there is no section `automaton`; did you mean `automation`?",
         "configuration.yaml, line 16: what your home writes to the phones stands in a file of its \
          own, `notifications.yaml`, and not in `notify`",
-        "configuration.yaml, line 17: a Hue bridge needs nothing here: `cave-home hue pair` with \
-         its address makes it a part of your home",
+        "configuration.yaml, line 17: a Hue bridge needs nothing here: `cave-home hue pair` \
+         makes it a part of your home",
     ];
     let mut expected = lines(folder.path(), &mistakes);
     expected.extend(lines(
@@ -866,6 +899,8 @@ async fn a_home_remembers_what_happens_and_not_where_people_are() -> TestResult 
     write(&folder, FILE, &format!("{place}{recorder}"))?;
     let expected = [
         "your home has the settings in {}/configuration.yaml",
+        "configuration.yaml, line 2: there are no `device_trackers` that say where Ada is, so your \
+         home never knows that nobody is there",
         "configuration.yaml, line 3: `db_url` of what your home remembers is not used yet",
         "your home remembers what happens, in {}/history",
         "your home follows no rules yet: it looks for them in {}/automations.yaml",

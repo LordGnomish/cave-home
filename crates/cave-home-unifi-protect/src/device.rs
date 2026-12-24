@@ -5,8 +5,7 @@
 //! viewers (the TV-wall display devices). This module is the vendor-neutral,
 //! transport-free shape of those devices — the part of the public Protect data
 //! model the rest of cave-home reasons about. The bootstrap that *fills* these
-//! structs from the NVR is the deferred Phase-1b transport (see the crate doc
-//! and the parity manifest).
+//! structs from the NVR is in `cave-home-unifi`.
 //!
 //! Modelled from the public UniFi Protect device taxonomy and the HA
 //! `unifiprotect` integration's device classes (Apache-2.0). No GPL source was

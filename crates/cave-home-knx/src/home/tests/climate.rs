@@ -163,6 +163,25 @@ fn turned_at_the_wall() -> TestResult {
     Ok(())
 }
 
+/// It is turned at the wall, and what it says about its shift gets lost. The hub asks
+/// for that, and does not count the next wish from a wrong temperature.
+#[test]
+fn a_shift_that_gets_lost() -> TestResult {
+    for asked_after in [1100, 5000] {
+        let mut bench = Bench::new(ROOM)?;
+        bench.hears("6/0/2", &TWENTY)?;
+        bench.hears("6/0/4", &[0])?;
+        bench.now += minutes(1);
+        assert_eq!(bench.hears("6/0/2", &TWENTY_TWO)?, ["6/0/4"]);
+        bench.now += ms(asked_after);
+        // The answer. If that took too long to belong together, both are asked for.
+        assert_eq!(bench.hears("6/0/4", &[2])?, ["6/0/2"]);
+        bench.hears("6/0/2", &TWENTY_TWO)?;
+        assert_eq!(bench.wants(23.0), Ok(steps(3)), "{asked_after}");
+    }
+    Ok(())
+}
+
 /// Some tell the shift in degrees and not in steps. Down is less than none.
 #[test]
 fn turned_down_by_degrees() -> TestResult {

@@ -414,8 +414,22 @@ h2 a::after {
   content: "";
 }
 
-.tile button {
+.tile button,
+.tile summary {
   z-index: 1;
+}
+
+/* What people come in by has its button in a line of its own. The question
+   opens below that, and a second tap finds the same button again. */
+.tile[data-door] form,
+.tile .ask {
+  flex: 1 0 100%;
+}
+
+.tile .question {
+  position: relative;
+  z-index: 1;
+  background: var(--page);
 }
 
 .tile a:focus-visible {
@@ -1182,4 +1196,17 @@ html:has(.notice:not(:empty)) {
       visibility: hidden;
     }
   }
+}
+
+/* The page about the encrypted connection. */
+code {
+  word-break: break-all;
+}
+
+.card details {
+  margin: 0.75rem 0;
+}
+
+.card li {
+  margin: 0.5rem 0;
 }

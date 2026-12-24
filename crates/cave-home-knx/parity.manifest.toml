@@ -171,11 +171,11 @@ ours     = "src/home/{light,color}.rs. Whether a lamp is colored or white follow
 
 [[mapped]]
 upstream = "homeassistant/components/knx/switch.py — invert, respond_to_read"
-ours     = "src/home/simple.rs::Switch"
+ours     = "src/home/simple.rs::Switch, src/home/house.rs. One answer is enough for all who ask before it is on the bus"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/cover.py, xknx/devices/{cover,travelcalculator}.py — position, tilt, stop, and the position worked out from the time"
-ours     = "src/home/{cover,travel}.rs. A blind that the hub stops is stopped by the position it tells, a stop goes before everything that waits and is said up to three times, the way to a place is chosen when it is its turn, an older command for all blinds does not count for one that was wanted elsewhere since, a break of the connection is made good, and with a position state it is asked where it is when it should be there. The place is counted exactly, is not known before the blind has been at an end, is assumed after a break of the connection, and is not changed by an answer at the address for up and down. xknx does none of that"
+ours     = "src/home/{cover,travel}.rs. A blind that the hub stops is stopped by the position it tells, a stop goes before everything that waits and is said up to three times, the way to a place is chosen when it is its turn, an older command for all blinds does not count for one that was wanted elsewhere since, a break of the connection is made good, and with a position state it is asked where it is when it should be there. The place is counted exactly, is not known before the blind has been at an end, is assumed after a break of the connection, but for a garage, a gate or a door, and is not changed by an answer at the address for up and down. xknx does none of that"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/climate.py, xknx/devices/{climate,climate_mode}.py — temperatures, setpoint shift, modes, on and off, what the valve does, humidity"
