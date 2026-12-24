@@ -19,6 +19,10 @@ use super::{Answer, both, text};
 /// Steps a search may take in a text before it is given up.
 const LONGEST_SEARCH: usize = 1_000_000;
 
+/// Steps a pattern in a template may be made of at most. A group in it can call
+/// itself, and each call is written out in full.
+const LARGEST_PATTERN: usize = 100_000;
+
 type OfTwo = fn(&[Value], &[Value]) -> Vec<Value>;
 
 pub fn register(env: &mut Environment<'static>) {
@@ -335,6 +339,7 @@ fn search_for(pattern: &str, ignores_case: bool) -> Result<Regex, Error> {
     RegexBuilder::new(pattern)
         .case_insensitive(ignores_case)
         .backtrack_limit(LONGEST_SEARCH)
+        .max_prog_size(LARGEST_PATTERN)
         // What a group has found, once more: Python compares the small letters.
         .backref_fold(Some(|sign| sign.to_lowercase().next().unwrap_or(sign)))
         .build()
@@ -488,6 +493,29 @@ pub fn is_number(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The most memory this program has had, in KB.
+    fn peak() -> Result<u64, Box<dyn std::error::Error>> {
+        let status = std::fs::read_to_string("/proc/self/status")?;
+        let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+        let number = line.and_then(|line| line.split_whitespace().next());
+        Ok(number.ok_or("no peak")?.parse()?)
+    }
+
+    /// Written out in full, these would have many millions of steps.
+    #[test]
+    fn a_pattern_has_100_000_steps_at_most() -> Result<(), Box<dyn std::error::Error>> {
+        let (began, before) = (Instant::now(), peak()?);
+        for pattern in [r"(?<a>x\g<a>?\g<a>?)", r"(?<a>x\g<a>?\g<a>?\g<a>?\g<a>?)"] {
+            assert!(search_for(pattern, false).is_err(), "{pattern}");
+        }
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(peak()? - before < 64 * 1024);
+        // One that calls a group a few times is small.
+        assert!(search_for(r"(?<a>[0-9]+)-\g<a>", false)?.is_match("on 12-24")?);
+        Ok(())
+    }
 
     /// What `re.search` of Python 3.13 gives with `re.IGNORECASE`.
     #[test]
