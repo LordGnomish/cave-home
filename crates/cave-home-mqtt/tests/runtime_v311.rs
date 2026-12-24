@@ -1082,7 +1082,7 @@ async fn tls_serves_v311_clients() -> TestResult {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
     let acceptor = cave_home_mqtt::runtime::tls::acceptor_from_pem(
         &cert.cert.pem(),
-        &cert.key_pair.serialize_pem(),
+        &cert.signing_key.serialize_pem(),
     )?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
