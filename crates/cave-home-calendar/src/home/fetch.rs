@@ -27,8 +27,10 @@ const WHOLE: Duration = Duration::from_secs(60);
 /// How often a server can send the home on to another address.
 const MOST_WAYS: usize = 5;
 
-/// The longest mark that is kept and sent back.
+/// The longest mark that is kept and sent back, and the longest address that a
+/// server can send the home on to.
 const LONGEST_MARK: usize = 1024;
+const LONGEST_WAY: usize = 8 * 1024;
 
 /// What a server has said about the calendar it has sent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,7 +122,7 @@ async fn ask(client: &Client, address: &Address, marks: &Marks) -> Result<Answer
             return Ok(Answer::Same);
         }
         if status.is_redirection() {
-            let location = header(answer.headers(), &LOCATION).ok_or(Trouble::Gone)?;
+            let location = header(answer.headers(), &LOCATION, LONGEST_WAY).ok_or(Trouble::Gone)?;
             url = address::next(&url, &location).ok_or(Trouble::Unprotected)?;
             continue;
         }
@@ -128,8 +130,8 @@ async fn ask(client: &Client, address: &Address, marks: &Marks) -> Result<Answer
             return Err(refused(&answer));
         }
         let marks = Marks {
-            etag: header(answer.headers(), &ETAG),
-            modified: header(answer.headers(), &LAST_MODIFIED),
+            etag: header(answer.headers(), &ETAG, LONGEST_MARK),
+            modified: header(answer.headers(), &LAST_MODIFIED, LONGEST_MARK),
         };
         let bytes = body(answer).await?;
         return Ok(Answer::New { bytes, marks });
@@ -167,9 +169,9 @@ fn trouble(error: &reqwest::Error) -> Trouble {
     }
 }
 
-fn header(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
+fn header(headers: &HeaderMap, name: &HeaderName, longest: usize) -> Option<String> {
     let value = headers.get(name)?.to_str().ok()?;
-    (value.len() <= LONGEST_MARK).then(|| value.to_owned())
+    (value.len() <= longest).then(|| value.to_owned())
 }
 
 fn refused(answer: &Response) -> Failure {
@@ -179,7 +181,7 @@ fn refused(answer: &Response) -> Failure {
         StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => Trouble::Pause,
         status => Trouble::Status(status.as_u16()),
     };
-    let wait = header(answer.headers(), &RETRY_AFTER);
+    let wait = header(answer.headers(), &RETRY_AFTER, LONGEST_MARK);
     Failure {
         trouble,
         wait: wait.and_then(|wait| pause(&wait, OffsetDateTime::now_utc())),
@@ -219,6 +221,21 @@ async fn body(mut answer: Response) -> Result<Vec<u8>, Trouble> {
 mod tests {
     use super::*;
     use time::macros::datetime;
+
+    /// An address can be longer than a mark.
+    #[test]
+    fn how_long_a_line_of_a_server_can_be() -> Result<(), Box<dyn std::error::Error>> {
+        let mut headers = HeaderMap::new();
+        for (length, is_way, is_mark) in
+            [(900, true, true), (6000, true, false), (9000, false, false)]
+        {
+            let text = "a".repeat(length);
+            headers.insert(LOCATION, text.parse()?);
+            assert_eq!(header(&headers, &LOCATION, LONGEST_WAY).is_some(), is_way);
+            assert_eq!(header(&headers, &LOCATION, LONGEST_MARK).is_some(), is_mark);
+        }
+        Ok(())
+    }
 
     #[test]
     fn how_long_a_server_wants_to_be_left_alone() {

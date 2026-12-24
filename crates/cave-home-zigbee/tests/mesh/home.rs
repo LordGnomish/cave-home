@@ -643,6 +643,48 @@ async fn a_plug_is_a_switch() -> TestResult {
     Ok(())
 }
 
+/// The home starts, and the stick takes a moment. The lock was away before that and
+/// does not go away: a rule that says so when it does is quiet.
+#[tokio::test]
+async fn a_lock_does_not_go_away_with_a_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::lock(DOOR, false)]).await?;
+    house.until_it_is("lock.lock", "locked").await?;
+    let stick = house.stop().await?;
+
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.path().to_owned(),
+    })?;
+    let (sender, mut states) = tokio::sync::mpsc::unbounded_channel();
+    let listener = move |event: &cave_home_hub::Event| {
+        let state = event.data["new_state"]["state"].as_str().map(str::to_owned);
+        // The test may be over.
+        let _ = sender.send(state);
+    };
+    let _listening = home
+        .bus()
+        .async_listen_dyn("state_changed", std::sync::Arc::new(listener));
+    let mesh = Mesh::start(config(&stick, &scratch))?;
+    let zigbee = Zigbee::start(home.clone(), mesh.clone());
+    is_so("it is locked", || {
+        home.states().is_state("lock.lock", "locked")
+    })
+    .await?;
+    let mut said = Vec::new();
+    while let Ok(state) = states.try_recv() {
+        said.extend(state);
+    }
+    assert_eq!(said, ["unavailable", "unknown", "locked"]);
+    let house = House {
+        stick,
+        mesh,
+        home,
+        zigbee,
+    };
+    house.stop().await?;
+    Ok(())
+}
+
 /// It has no reporting, so it is asked after each command.
 #[tokio::test]
 async fn a_plug_that_does_not_report_is_asked() -> TestResult {
@@ -1554,6 +1596,68 @@ async fn a_lock_that_says_nothing_is_unknown() -> TestResult {
         Vec::new()
     });
     house.until_it_is("lock.lock", "unknown").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// It reports, and is out of reach for a moment after an order. Nobody waits an hour
+/// for its next report.
+#[tokio::test]
+async fn a_lock_that_was_silent_is_asked_again_soon() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::lock(DOOR, false)]).await?;
+    house.until_it_is("lock.lock", "locked").await?;
+    house.act(DOOR, |lock| {
+        lock.ignores = vec![0x00];
+        lock.bolt.takes = std::time::Duration::from_millis(1);
+        Vec::new()
+    });
+    let door = json!({ "entity_id": "lock.lock" });
+    house.call("lock", "unlock", door).await?;
+    house.until_it_is("lock.lock", "unknown").await?;
+    house.act(DOOR, |lock| {
+        lock.ignores.clear();
+        Vec::new()
+    });
+    house.until_it_is("lock.lock", "unlocked").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// Somebody opens the door, and while the bolt moves somebody else wants to lock it
+/// with a wrong code. The lock refuses that one alone.
+#[tokio::test]
+async fn an_order_that_is_refused_changes_nothing() -> TestResult {
+    let scratch = Scratch::new()?;
+    let lock = Device {
+        bolt: Bolt {
+            takes: std::time::Duration::from_millis(150),
+            ..Bolt::default()
+        },
+        reports: false,
+        ..Device::lock(DOOR, true)
+    };
+    let house = House::new(&scratch, vec![lock]).await?;
+    house.until_it_is("lock.lock", "locked").await?;
+    let with = |code: &str| json!({ "entity_id": "lock.lock", "code": code });
+    let state = || house.state("lock.lock").map(|state| state.state);
+    house.call("lock", "unlock", with("2468")).await?;
+    assert!(house.call("lock", "lock", with("1111")).await.is_err());
+    // Not for a moment what it was before the first of them.
+    let then = until("it is there", || {
+        state().filter(|state| state.ends_with("ed"))
+    });
+    assert_eq!(then.await?, "unlocked");
+
+    // It does not say how it is any more. That it says no is no answer to that.
+    house.act(DOOR, |lock| {
+        lock.ignores = vec![0x00];
+        Vec::new()
+    });
+    house.until_it_is("lock.lock", "unknown").await?;
+    assert!(house.call("lock", "lock", with("1111")).await.is_err());
+    let then = until("it is over", || state().filter(|state| state != "locking"));
+    assert_eq!(then.await?, "unknown");
     house.stop().await?;
     Ok(())
 }

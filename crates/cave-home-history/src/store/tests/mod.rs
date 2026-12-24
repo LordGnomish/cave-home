@@ -10,6 +10,7 @@ mod moved;
 mod page;
 mod power;
 mod questions;
+mod repairs;
 mod scale;
 mod support;
 mod trouble;

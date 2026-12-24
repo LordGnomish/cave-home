@@ -4,9 +4,9 @@
 use super::attributes::kept;
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
-use super::{Numbers, Order, steady, wall};
+use super::{Numbers, Order, is_private, steady, wall};
 use crate::store::{Change, Description, History, LAST_RESET, Number, Value, part, split};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -34,6 +34,9 @@ pub struct Writer {
     numbers: Arc<Numbers>,
     dating: Dating,
     known: HashMap<Arc<str>, Known>,
+    /// The entities the state of which is a password. Each stays one until the
+    /// next start, also if it says something else meanwhile.
+    passwords: HashSet<Arc<str>>,
     /// Nothing since the start is earlier.
     first: i64,
     trouble: Trouble,
@@ -48,6 +51,7 @@ impl Writer {
             numbers,
             dating: Dating::new(newest, wall(), steady()),
             known: HashMap::new(),
+            passwords: HashSet::new(),
             first: newest + 1,
             trouble: Trouble::default(),
         }
@@ -102,7 +106,14 @@ impl Writer {
 
     /// The states of before the start were the states up to the last thing
     /// that happened then.
+    ///
+    /// What an earlier program has written down although it is private goes.
     pub fn begin(&mut self) {
+        for entity in self.history.entities() {
+            if is_private(&entity.entity_id) {
+                self.trouble.hear(&self.history.remove(&entity.entity_id));
+            }
+        }
         for entity in self.history.entities() {
             let known = Known {
                 value: None,
@@ -158,7 +169,24 @@ impl Writer {
             );
         }
         let reports = self.inbox.take();
-        let changes: Vec<Change> = reports.into_iter().flat_map(|r| self.changes(r)).collect();
+        let mut changes: Vec<Change> = Vec::new();
+        let mut removed = Ok(());
+        for report in reports {
+            if self.passwords.contains(&report.entity_id) {
+                continue;
+            }
+            if !report.is_password {
+                changes.extend(self.changes(report));
+                continue;
+            }
+            // Nobody knew that before: all of it goes.
+            let id = &*report.entity_id;
+            changes.retain(|change| split(&change.entity_id).0 != id);
+            self.known.retain(|known, _| split(known).0 != id);
+            let gone = self.history.remove(id);
+            removed = removed.and(gone);
+            self.passwords.insert(report.entity_id);
+        }
         let lost = self.history.record(&changes);
         let recorded = changes.len() - lost;
         self.numbers
@@ -166,7 +194,7 @@ impl Writer {
             .fetch_add(recorded as u64, Ordering::Relaxed);
         self.numbers.lost.fetch_add(lost as u64, Ordering::Relaxed);
         self.history.know_until(self.dating.date(steady()));
-        self.history.save()
+        self.history.save().and(removed)
     }
 
     /// What `report` changes about the entity and its attributes.
@@ -175,6 +203,9 @@ impl Writer {
         let (id, steady) = (report.entity_id.clone(), report.steady);
         let name = report.description.name.clone();
         let mut changes: Vec<Change> = self.change(report).into_iter().collect();
+        // Not before the state it came with, which may have been moved on.
+        let at = self.dating.date(steady);
+        let at = changes.first().map_or(at, |change| change.at);
         for (part_name, unit) in kept(&id) {
             let told = parts.iter().find(|(name, _)| *name == part_name);
             let value = told.map_or(Value::Nothing, |(_, value)| value.clone());
@@ -192,7 +223,6 @@ impl Writer {
                 unit: unit.map(Arc::from),
                 ..Description::default()
             });
-            let at = self.dating.date(steady);
             changes.extend(self.told(part_id, at, value, description));
         }
         changes

@@ -77,11 +77,6 @@ impl Findings {
                 let what = format!("`{name}` cannot be `{}`{instead}", shown(text));
                 self.problem(&node.place, what);
             }
-            // It is more than an address, and nobody but its owner needs to see it.
-            (Value::Text { text, .. }, None, _) if text.contains('@') => {
-                let what = format!("`{name}` needs {expected}, not a text");
-                self.problem(&node.place, what);
-            }
             _ => {
                 let what = format!("`{name}` needs {expected}, not {}", node.shown());
                 self.problem(&node.place, what);

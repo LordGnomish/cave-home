@@ -300,7 +300,14 @@ impl Adapter {
                 control(&self.mesh, &device, &thing, &mut told.before)
             };
             let entity = entities::entity(&device, &thing);
-            let own = match self.home.add(entity, control) {
+            // What is away at a start is so from the beginning on. It does not go
+            // away then, for which somebody may have a rule.
+            let own = if told.available {
+                self.home.add(entity, control)
+            } else {
+                self.home.add_unavailable(entity, control)
+            };
+            let own = match own {
                 Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
@@ -312,11 +319,9 @@ impl Adapter {
         }
         told.entities = added;
         told.device = Some(device);
-        for added in &told.entities {
-            if told.available {
+        if told.available {
+            for added in &told.entities {
                 show(&self.home, told, added)?;
-            } else {
-                ended(added.own.set_available(false))?;
             }
         }
         Ok(())

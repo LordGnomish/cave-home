@@ -203,6 +203,9 @@ before_the_restart() {
     grep --quiet data-events= /tmp/page || fail "the page of the home does not open"
     if phone --max-time 2 "http://198.51.100.1:6443/healthz" 2>/dev/null; then fail "the home's own port is open to others"; fi
 
+    follow "Protect the page"
+    said "$where/certificate"
+
     follow "Add the first lamp"
     said "$(password)"
     password > /trial/password

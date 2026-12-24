@@ -1,9 +1,8 @@
-//! The storage **report view-model** — the PV/PVC rows that the operator
-//! surfaces render (Tracks 2 & 3).
+//! The storage **report view-model** — the PV/PVC rows for the operator
+//! surfaces (Tracks 2 & 3). Nothing shows them yet.
 //!
-//! `cavectl orchestration storage list-pvs` lists every provisioned volume, and
-//! `cavectl orchestration storage describe <pvc>` (and the Portal Storage page)
-//! shows one volume's detail including its on-node `hostPath`. This module turns
+//! A list has every provisioned volume, and the page of one volume its detail
+//! including its on-node `hostPath`. This module turns
 //! the decision-core's [`PvSpec`] into flat, render-ready rows; it is pure data,
 //! carrying no formatting and no i18n (this is developer-facing infrastructure,
 //! Charter §6.3).

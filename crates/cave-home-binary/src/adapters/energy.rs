@@ -2,7 +2,7 @@
 //! `energy:`: which sensor stands for which part of the house, for what the roof
 //! gives and what the house takes ([`cave_home_energy`]).
 //!
-//! In Home Assistant 2026.5.2 a person says this on a page and not in a file.
+//! In Home Assistant a person says this on a page and not in a file.
 //! `energy_from` and `energy_to` are the `stat_energy_from` and `stat_energy_to`
 //! that it keeps then (`components/energy/data.py`): what comes from the grid or
 //! out of the battery, and what goes there.
