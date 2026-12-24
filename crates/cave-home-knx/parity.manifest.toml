@@ -165,11 +165,11 @@ ours     = "src/home/simple.rs::Switch"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/cover.py, xknx/devices/{cover,travelcalculator}.py — position, tilt, stop, and the position worked out from the time"
-ours     = "src/home/{cover,travel}.rs. A blind that the hub stops is stopped by the position it tells, a stop that does not get through is said up to three times, and with a position state it is asked where it is when it should be there; xknx does none of that"
+ours     = "src/home/{cover,travel}.rs. A blind that the hub stops is stopped by the position it tells, a stop goes before everything that waits and is said up to three times, the way to a place is chosen when it is its turn, an older command for all blinds does not count for one that was wanted elsewhere since, a break of the connection is made good, and with a position state it is asked where it is when it should be there. The place is counted exactly, is not known before the blind has been at an end, and is not changed by an answer at the address for up and down. xknx does none of that"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/climate.py, xknx/devices/{climate,climate_mode}.py — temperatures, setpoint shift, modes, on and off, what the valve does, humidity"
-ours     = "src/home/climate.rs. A mode nobody has told is unknown, not heat and standby. A shift is counted from a temperature and a shift of the same time, and one that is too large is refused; xknx counts from what came last and cuts it"
+ours     = "src/home/climate.rs. A mode nobody has told is unknown, not heat and standby. A shift is counted from a temperature and a shift of the same time, whichever the thermostat tells first, and one that is too large is refused; xknx counts from what came last and cuts it"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/{sensor,binary_sensor}.py — value, unit, classes, source, reset_after"
@@ -306,6 +306,10 @@ ours         = "tests/installation.rs"
 [[spec_test]]
 designed_for = "The things in the home end to end, a bus that is slow, large or gone, a rule for dusk, the words in the log"
 ours         = "tests/house/{devices,colors,covers,thermostats,trouble,rules,log}.rs"
+
+[[spec_test]]
+designed_for = "Every blind ends where somebody wanted it last: 400 days with two blinds and a cover for both that are drawn by lot, on a bus that is slow, loses stops and breaks"
+ours         = "src/home/tests/courses.rs"
 
 [[spec_test]]
 designed_for = "Plain words without jargon (Charter §6.3)"

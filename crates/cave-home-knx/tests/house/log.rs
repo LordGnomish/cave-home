@@ -296,3 +296,31 @@ async fn a_device_without_a_value_is_told_once() -> TestResult {
     assert_eq!(log.count("of another kind"), 1, "{:?}", log.lines());
     hub.stop().await
 }
+
+/// The connection is gone until the shutter is at its end.
+#[tokio::test]
+async fn a_blind_that_nobody_could_stop_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Shutter, move_long_address: 3/0/1, stop_address: 3/1/1, \
+                travelling_time_down: 0.2, travelling_time_up: 0.6}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", Payload::Small(1))?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    interface.behaves(|conduct| conduct.refuses = Some(Status::NoMoreConnections));
+    interface.hangs_up();
+    hub.until_it_is("cover.shutter", "unavailable").await?;
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    interface.behaves(|conduct| conduct.refuses = None);
+    hub.until_it_has("cover.shutter", "current_position", json!(100))
+        .await?;
+    assert_eq!(
+        log.line("Shutter").await?,
+        "nobody could stop \"Shutter\" (address 3/1/1, line 1 of the file) without a connection \
+         — it has gone on to its end"
+    );
+    hub.stop().await
+}

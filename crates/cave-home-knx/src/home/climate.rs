@@ -7,7 +7,7 @@
 //! What nobody has said yet is unknown here; there it is a guess.
 
 use super::point::{Heard, Point, Say, bit, byte, percent, say_bit, say_byte};
-use super::thing::{Answer, Refusal, Thing, Wish, attributes};
+use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes};
 use crate::dpt::dpt20::{ControllerMode, OperationMode, Status};
 use crate::dpt::{dpt6, dpt9};
 use crate::installation::{Climate, Groups, Sync};
@@ -16,11 +16,17 @@ use crate::{GroupAddress, GroupTelegram};
 use cave_home_hub::Attributes;
 use cave_home_hub::feature::climate as can;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::time::Instant;
 
 /// What a thermostat can be set to if nobody says otherwise.
 const LEAST: f64 = 7.0;
 const MOST: f64 = 35.0;
+
+/// How long after its new temperature a thermostat may say how far it is shifted
+/// for that. The two go out one after the other, and other telegrams may be in
+/// between.
+const TOGETHER: Duration = Duration::from_secs(2);
 
 /// How far from its own temperature a thermostat is, as it came.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,6 +45,9 @@ pub struct Thermostat {
     base: Option<f64>,
     is_target_new: bool,
     is_shift_new: bool,
+    /// When it was set to another temperature without a word about its shift. That
+    /// may come next.
+    set_at: Option<Instant>,
     on: Point<bool>,
     active: Point<bool>,
     valve: Point<u8>,
@@ -124,6 +133,7 @@ impl Thermostat {
             base: None,
             is_target_new: false,
             is_shift_new: false,
+            set_at: None,
             on: Point::new(config.on_off.clone(), config.on_off_state.clone(), bit),
             active: Point::heard(config.active.clone(), bit),
             valve: Point::heard(config.valve.clone(), percent),
@@ -510,16 +520,23 @@ impl Thing for Thermostat {
         all.map(|group| (group, Sync::DEFAULT)).collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
-        let shift_before = self.shift.value;
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, now: Instant) -> Heard {
+        let (target_before, shift_before) = (self.target.value, self.shift.value);
         let shift = self.shift.hear(telegram);
         let target = self.target.hear(telegram);
-        // With another shift it is set to another temperature.
+        // With another shift it is set to another temperature. It may have said that
+        // one first.
         let is_other = shift_before.is_some() && self.shift.value != shift_before;
         let is_shifted = is_other || !shift.check.is_empty();
         if is_shifted {
-            self.is_target_new = false;
+            let set_at = self.set_at.take();
+            self.is_target_new = set_at.is_some_and(|at| now - at <= TOGETHER);
             self.is_shift_new = false;
+        }
+        if target_before.is_some() && self.target.value != target_before {
+            // This one may be the answer to a shift.
+            let is_answer = self.is_shift_new && !self.is_target_new;
+            self.set_at = (!is_answer).then_some(now);
         }
         self.is_shift_new |= shift.news();
         self.is_target_new |= target.news();
@@ -590,11 +607,14 @@ impl Thing for Thermostat {
         }
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.temperature.value = None;
         self.target.value = None;
         self.shift.value = None;
         self.base = None;
+        self.is_target_new = false;
+        self.is_shift_new = false;
+        self.set_at = None;
         self.on.value = None;
         self.active.value = None;
         self.valve.value = None;
