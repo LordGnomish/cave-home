@@ -1531,3 +1531,102 @@ fn a_thing_the_hub_fails_at_keeps_its_place() -> TestResult {
     assert!(is(&room, "unknown"));
     Ok(())
 }
+
+/// The states of `names`, each of which is a text at the topic `s`.
+fn texts(room: &Room, names: &[&str]) -> Vec<String> {
+    let states = room.home.states();
+    let state = |name: &&str| states.get(&format!("text.{name}")).map(|state| state.state);
+    names.iter().filter_map(state).collect()
+}
+
+/// A text of the device `device` that listens at `s`.
+fn listen(room: &mut Room, device: &str, name: &str, more: Value) -> TestResult {
+    let mut says = json!({
+        "command_topic": "c", "state_topic": "s", "name": null, "unique_id": name,
+        "default_entity_id": format!("text.{name}"), "device": { "identifiers": device },
+    });
+    if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+        says.extend(more);
+    }
+    let topic = format!("homeassistant/text/{device}/{name}/config");
+    room.say(&topic, &says.to_string(), false)
+}
+
+/// What a message is worth has one limit in time for all who hear it. What takes
+/// long is left out then, and whatever is quick hears it, whoever is first.
+#[test]
+fn a_message_takes_so_long_and_no_longer() -> TestResult {
+    let folder = Folder::new("time")?;
+    let mut room = Room::new(folder.home()?)?;
+    for name in ["slow_1", "slow_2", "slow_3", "slow_4"] {
+        listen(&mut room, "slow", name, json!({}))?;
+    }
+    listen(&mut room, "other", "quick", json!({}))?;
+    let names = ["slow_1", "slow_2", "slow_3", "slow_4", "quick"];
+    room.devices.takes = Some(("slow", LONGEST_FOR_A_MESSAGE / 2));
+    // The first two have used up the time, and a third one of their device waits
+    // for another message. The device beside them has used none.
+    for word in ["one", "two"] {
+        room.say("s", word, false)?;
+        assert_eq!(
+            texts(&room, &names),
+            [word, word, "unknown", "unknown", word]
+        );
+    }
+    // They are quick now, and it is known of two of them that they were not.
+    room.devices.takes = None;
+    room.say("s", "three", false)?;
+    assert_eq!(texts(&room, &names), ["three"; 5]);
+    Ok(())
+}
+
+/// Whatever is known to be quick hears a message, also when the others of its
+/// device have used up the time.
+#[test]
+fn the_quick_part_of_a_slow_device_hears_everything() -> TestResult {
+    let folder = Folder::new("quick")?;
+    let mut room = Room::new(folder.home()?)?;
+    for name in ["slow_1", "slow_2", "slow_3", "quick"] {
+        listen(&mut room, "one", name, json!({}))?;
+    }
+    let names = ["slow_1", "slow_2", "slow_3", "quick"];
+    room.say("s", "one", false)?;
+    assert_eq!(texts(&room, &names), ["one"; 4]);
+    room.devices.takes = Some(("slow", LONGEST_FOR_A_MESSAGE));
+    // Nobody knows yet that the others are not quick any more.
+    room.say("s", "two", false)?;
+    assert_eq!(texts(&room, &names), ["two"; 4]);
+    room.say("s", "three", false)?;
+    assert_eq!(texts(&room, &names), ["three", "two", "two", "three"]);
+    Ok(())
+}
+
+/// The same with things that do take long: as many as a device can have, each
+/// with a template that looks for something in all of a list again and again.
+#[test]
+fn a_device_with_many_slow_parts_does_not_hold_up_the_others() -> TestResult {
+    let folder = Folder::new("slow")?;
+    let mut room = Room::new(folder.home()?)?;
+    for number in 0..MAX_ENTITIES_OF_A_DEVICE {
+        let name = format!("slow_{number}");
+        let template = format!(
+            "{{% for a in value_json %}}{{% if 'x' in value_json %}}{{% endif %}}{{% endfor %}}{number}"
+        );
+        listen(
+            &mut room,
+            "slow",
+            &name,
+            json!({ "value_template": template }),
+        )?;
+    }
+    let quick = json!({ "value_template": "{{ value_json | length }}" });
+    listen(&mut room, "other", "quick", quick)?;
+    let message = Value::from(vec![1; 1000]).to_string();
+    let begun = Instant::now();
+    room.say("s", &message, false)?;
+    let time = begun.elapsed();
+    assert_eq!(texts(&room, &["slow_0", "quick"]), ["0", "1000"]);
+    // One can have begun just before the end. The rest is for a slow computer.
+    assert!(time < LONGEST_FOR_A_MESSAGE * 5, "{time:?}");
+    Ok(())
+}

@@ -40,6 +40,12 @@ const MAX_ROOMS: usize = 64;
 /// The most bytes of a message that is looked at.
 const MAX_MESSAGE: usize = 1024 * 1024;
 
+/// The most time that all who hear a message take for it together.
+const LONGEST_FOR_A_MESSAGE: Duration = Duration::from_secs(1);
+
+/// Whoever takes no longer than this hears a message also after that.
+const QUICK: Duration = Duration::from_millis(2);
+
 /// How often the home is told about one thing: twenty times at once, and then
 /// five times a second. The last state is never left out.
 const AT_ONCE: u32 = 20;
@@ -171,6 +177,10 @@ pub struct Devices {
     /// A message at which the tests have the hub fail.
     #[cfg(test)]
     fails_at: Option<&'static str>,
+    /// How much longer than it does something takes for a message in the tests, if
+    /// its unique id begins like this.
+    #[cfg(test)]
+    takes: Option<(&'static str, Duration)>,
 }
 
 /// What the device in a device is known by that a thing belongs to, if it does.
@@ -212,6 +222,8 @@ impl Devices {
             hearing: None,
             #[cfg(test)]
             fails_at: None,
+            #[cfg(test)]
+            takes: None,
             routes: Routes::default(),
             locks: None,
             is_said_lock: false,
