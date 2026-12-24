@@ -318,6 +318,17 @@ fn a_call_that_reaches_nobody_says_so() -> TestResult {
             json!({ "area_id": "attic" }),
             &["homeassistant.turn_on for the room `attic`: there is nothing that can be switched"],
         ),
+        // Who is named is said already.
+        (
+            "homeassistant.turn_on",
+            json!({ "entity_id": "cover.blind", "area_id": "attic" }),
+            &["homeassistant.turn_on is not possible for cover.blind"],
+        ),
+        (
+            "switch.turn_on",
+            json!({ "entity_id": "light.desk", "area_id": "kitchen" }),
+            &["switch.turn_on is not for light.desk"],
+        ),
         // It is there, and cannot do that.
         ("cover.stop_cover", json!({ "area_id": "kitchen" }), &[]),
         ("light.turn_on", json!({ "entity_id": "none" }), &[]),

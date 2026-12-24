@@ -1609,6 +1609,14 @@ fn what_a_general_action_does_in_vain_is_said_at_the_start() -> TestResult {
         // On purpose.
         general("None", "turn_off, target: { entity_id: none }"),
         general("Night", &format!("toggle, {both}")),
+        // It may be one that can be switched, as soon as it is there.
+        general("Shed", "turn_off, target: { entity_id: lock.shed }"),
+        // This one is for lamps, and passes nothing on.
+        general(
+            "Plug",
+            "turn_on, target: { entity_id: switch.stairs }, data: { brightness_pct: 40 }",
+        )
+        .replace("homeassistant.", "light."),
     ];
     fs::write(data_dir.path().join(RULES), text.concat())?;
     let said = about_rules(data_dir.path())?;
@@ -1623,6 +1631,11 @@ fn what_a_general_action_does_in_vain_is_said_at_the_start() -> TestResult {
          `lock.turn_off`",
         "line 43, rule \"Nobody\": `homeassistant.turn_off` does nothing without an `entity_id` or \
          an `area_id`: whom it is for",
+        "line 64, rule \"Shed\": your home does not know `lock.shed` yet — check the name, \
+         `cave-home devices` lists them; if the device is still to come, the rule works as soon as \
+         it is there",
+        "line 71, rule \"Plug\": `light.turn_on` does nothing for `switch.stairs`, it is for names \
+         that begin with `light.`",
     ];
     let expected = expected.map(|line| format!("cave-home: automations.yaml, {line}"));
     assert_eq!(said[..said.len() - 1], expected);

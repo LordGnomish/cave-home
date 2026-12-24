@@ -841,7 +841,7 @@ mod tests {
         fs::write(place.folder.join(FILE_NAME), text)?;
         let mut said = Vec::new();
         follow(&place.home, &place.folder, |line| {
-            said.push(line.to_owned())
+            said.push(line.to_owned());
         });
         let hours = "automations.yaml, line 2, rule 1: `light.hours` only gives an answer, which \
                      a rule cannot use yet, and the rule stops at that step";
