@@ -591,6 +591,48 @@ async fn what_has_an_effect_of_its_own_goes_on_only_by_its_name() -> TestResult 
     Ok(())
 }
 
+/// Somebody goes to bed: the lamps of the hall go off, and with them the rule that
+/// would put them on again. A rule is in no room, and its services take names
+/// alone.
+#[tokio::test]
+async fn a_rule_goes_off_together_with_a_room() -> TestResult {
+    let mut house = House::new()?;
+    let text = "
+- id: evening
+  alias: Evening
+  triggers:
+    - trigger: state
+      entity_id: switch.board
+  actions:
+    - action: light.turn_on
+      target:
+        area_id: hall
+";
+    let file = rules::from_text(text).map_err(|problems| format!("{problems:?}"))?;
+    for rule in file.rules {
+        house.home.automations().add(rule.config)?;
+    }
+    let rule = "automation.evening";
+    for (target, expected) in [
+        (
+            json!({ "entity_id": rule, "area_id": "hall" }),
+            &["light.door"][..],
+        ),
+        (
+            json!({ "entity_id": [rule, "light.stove"], "exclude": { "area_id": "kitchen" } }),
+            &[],
+        ),
+    ] {
+        assert!(house.home.states().is_state(rule, "on"), "{target}");
+        let asked = house.call("homeassistant.turn_off", target.clone()).await?;
+        assert_eq!(asked, expected, "{target}");
+        assert!(house.home.states().is_state(rule, "off"), "{target}");
+        let back = json!({ "entity_id": rule });
+        house.call("homeassistant.turn_on", back).await?;
+    }
+    Ok(())
+}
+
 /// A field that nobody in the room takes is a slip, and then nobody is asked.
 #[tokio::test]
 async fn a_general_service_refuses_what_nobody_takes() -> TestResult {
