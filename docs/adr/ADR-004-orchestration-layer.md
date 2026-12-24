@@ -7,6 +7,8 @@
 Created: 2026-05-14
 Supersedes: —
 Superseded by: —
+Amended by: ADR-034 — what is built follows the documented behaviour; the
+line-by-line port is the target and not the state of the code.
 
 ## Context
 

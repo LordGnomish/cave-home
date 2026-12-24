@@ -2,7 +2,8 @@
 
 **Branch:** `feature/unifi-real-api` (worktree `../cave-home-unifi-real`)
 **Date:** 2026-06-07
-**Status:** complete, all green, **merged --no-ff to the local integration base, not pushed**
+**Status:** a library with tests of its own, against a simulated console. (Corrected 2026-12-24:
+this said "complete". No real console has been tried, and no program starts it.)
 
 ## What this is
 

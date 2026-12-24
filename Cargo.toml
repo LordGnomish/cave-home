@@ -91,8 +91,9 @@ members = [
 
 # cave-home — Cargo workspace root.
 #
-# Single unified Rust binary per Charter §5: every crate listed above
-# compiles into one process via `crates/cave-home-binary`.
+# Single unified Rust binary per Charter §5: `crates/cave-home-binary` is the
+# program. The README says, under "What works today", which of the crates above
+# are in it and which are not yet.
 
 [workspace.package]
 version       = "0.0.0"

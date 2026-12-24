@@ -35,6 +35,12 @@ The roadmap is organised in **milestones** rather than fixed dates.
 Each milestone has a clear "done" criterion. Milestones run
 sequentially; we don't start M(N+1) until M(N) is at parity.
 
+**Where it stands (2026-12-24):** the criterion of M1 is met, with simulated
+devices only. **No other milestone is reached.** Parts of M2, M3, M3.5, M5.5 and
+M8 to M10 are in the program or are libraries; which ones, and what they were
+tried with, is in the [README](README.md#what-works-today). What stands below a
+milestone is what it is to be, not what there is.
+
 ---
 
 ## M0 — Scaffold & Charter (week 0)
@@ -64,13 +70,11 @@ sequentially; we don't start M(N+1) until M(N) is at parity.
   that process, over the network. What M1 still lacks:
   - A real device. No lamp, plug or bridge has been connected yet, only
     simulated ones made from the public documentation.
-  - Generic MQTT devices. They reach one another through the broker, and
-    the home does not know them.
+  - MQTT devices that neither run Tasmota nor introduce themselves. They
+    reach one another through the broker, and the home does not know them.
   - Encrypted connections that nobody has to set up. The page and the port for
     the devices have them (ADR-037), but a phone has to be told once to trust
     its home, and this has not been tried on a real phone or device.
-  - `cargo clippy` for the whole workspace is red in CI. The reason is
-    in crates from before (TLS set-up, with rustls 0.23.49).
 
 ## M2 — Zigbee + Orchestration Phase 1 (months 3–4)
 
@@ -91,9 +95,10 @@ sequentially; we don't start M(N+1) until M(N) is at parity.
 
 ## M2.5 — Orchestration Phase 1 (parallel track, starts in M2)
 
-ADR-004 Accepted 2026-05-14: cave-home's orchestration layer is a
-**line-by-line Rust port of `k3s-io/k3s`** inside the unified
-binary. Phase 1 onwards is a **parallel track**, not a serial
+ADR-004 Accepted 2026-05-14: cave-home's orchestration layer is to
+be a **line-by-line Rust port of `k3s-io/k3s`** inside the unified
+binary. What is built follows the documented behaviour instead, and
+ADR-034 says how it gets from there to the target. Phase 1 onwards is a **parallel track**, not a serial
 milestone — smart-home pillars do not stall behind the
 orchestration port.
 
@@ -231,7 +236,8 @@ ADR-005 picked **candidate (c) Hybrid**: OS image + CLI + Portal
 ### M6 Phase A — CLI bootstrap (parallel to M4, months 8–9)
 
 - `cavehome init` / `cavehome join <token>` / `cavehome status` /
-  `cavehome destroy`.
+  `cavehome destroy`. *(2026-12-24: none of them exists. `cave-home
+  status`, `node list` and `node join` say that they are not ready.)*
 - K3s join-token coordination (uses the cave-home K3s port from
   ADR-004).
 - LAN auto-discovery (mDNS / Bonjour + cave-home-specific

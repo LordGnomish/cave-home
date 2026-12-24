@@ -2,10 +2,12 @@
 
 > A single-binary, sovereign, privacy-first OSS smart-home hub written in Rust.
 
-**cave-home** unifies the OSS smart-home stack — Home Assistant,
+**cave-home** is to bring what the OSS smart-home stack does — Home Assistant,
 Zigbee2MQTT, Mosquitto, Matter, Z-Wave JS, Frigate, Scrypted, ESPHome,
 whisper.cpp, piper — into **one Rust binary** that you install once
-and upgrade as one thing. Smart-home only: no NAS, no Plex, no Immich.
+and upgrade as one thing. It is not there yet:
+[what works today](#what-works-today). Smart-home only: no NAS, no Plex, no
+Immich.
 
 It's the part of the "cave-" family that targets **homes that are
 already automated** — Zigbee bulbs, Matter locks, IP cameras, ESP
@@ -27,9 +29,9 @@ MQTT broker, a home core that knows the devices of a household and follows
 its rules, support for lamps, plugs and switches with Tasmota, a page for
 the phones of the family, and a small K3s-class control plane, which runs
 its workloads in a simulated container runtime. It is tested with simulated
-devices; no real one has been connected to it yet. Most of the other crates
-in this workspace are libraries with tests of their own that the program
-does not use yet.
+devices; no real one has been connected to it yet. Half of the crates in this
+workspace are libraries with tests of their own that the program does not use
+yet. The next part says which.
 
 Start with:
 
@@ -37,6 +39,102 @@ Start with:
 - [`docs/adr/ADR-001-cave-home-scope.md`](docs/adr/ADR-001-cave-home-scope.md) — why, and what we considered.
 - [`docs/adr/ADR-002-license-decision.md`](docs/adr/ADR-002-license-decision.md) — Apache-2.0 + clean-room mandate for GPL upstreams.
 - [`docs/upstream/REFERENCES.md`](docs/upstream/REFERENCES.md) — the upstream stack and per-upstream port method.
+
+## What works today
+
+As of 24 December 2026. **Nobody has connected a real device yet.** "Simulated"
+is a device that our own tests imitate, made from public documentation or from
+what a project under a permissive licence does. Where both were misread, a real
+one behaves in another way.
+
+### In the program
+
+`cave-home run` starts these. [What to write for each](docs/devices/README.md) is
+on a page of its own.
+
+| In your home | How it gets there | Tried with |
+| ------------ | ----------------- | ---------- |
+| Lamps, plugs, switches and blinds with Tasmota | they sign in at your home | simulated devices |
+| Devices that introduce themselves over MQTT | they sign in at your home | simulated devices |
+| A Philips Hue bridge | `cave-home hue pair` | a simulated bridge |
+| Zigbee devices, with a stick | `zigbee:` | a simulated stick and devices |
+| Devices with ESPHome | `esphome:` | simulated devices |
+| KNX | `knx:` | a simulated interface |
+| Busch-Jaeger free@home | `freeathome:` | a simulated system |
+| Robot vacuums with Valetudo | `valetudo:`, or they sign in at your home | simulated robots |
+| Door locks and Openers of Nuki | they sign in at your home, or `nuki:` | simulated ones, some with messages that owners of real ones have published |
+| Awnings, blinds, gates and garage doors of Somfy | `somfy:` | a simulated box |
+| A garage door with OpenGarage | `opengarage:` | a simulated controller |
+| Garden with OpenSprinkler | `opensprinkler:` | a simulated controller |
+| Inverters, batteries and meters with SunSpec | `sunspec:` | simulated devices |
+| Wallboxes, by way of a running evcc | `evcc:` | a simulated evcc |
+| Microinverters, by way of an OpenDTU | `opendtu:` | a simulated OpenDTU |
+| What the roofs will make, what the house takes | `solar_forecast:`, `energy:` | simulated answers and sensors |
+| Calendars, from files and the internet | `calendar:` | files and simulated servers |
+| The sun, zones and people | `sun:`, `zone:`, `person:` | reports of our own; no phone |
+| Rules, as in Home Assistant | `automations.yaml` | rules and simulated devices |
+| Switches, timers, scenes and scripts of your own | `input_boolean:`, `timer:`, `scene:`, `script:` | the running home |
+| Several things as one | `group:` | simulated devices |
+| What has happened | `recorder:` | the running home |
+| Messages to phones | `notifications.yaml` | simulated servers; no phone |
+| New devices at home | `cave-home found` | simulated announcements |
+| Encrypted connections | nothing, or `http:` and `mqtt:` | programs on one computer; no phone and no device |
+| The page for the family | port 8123 | no phone or tablet of a person |
+| A copy of the home, and back from it | `cave-home backup` ([how](docs/backup.md)) | the running home |
+| Programs in containers | the home's own port, with `kubectl` | `kubectl` itself; the containers are simulated, so **nothing in them runs** |
+
+### Not in the program yet
+
+These are libraries with tests of their own. `cave-home run` does not start them,
+whatever you write into the settings.
+
+| What for | Crate | Can it reach a device? |
+| -------- | ----- | ---------------------- |
+| Matter | `cave-home-matter` | yes; tried with a lamp and a bridge made with matter.js |
+| Shelly | `cave-home-shelly` | yes; tried with simulated ones |
+| Heating, Viessmann heat pumps | `cave-home-hvac` | yes; tried with simulated ones |
+| Weather from MET Norway | `cave-home-weather` | yes; tried with a simulated server |
+| UniFi | `cave-home-unifi` | yes; tried with a simulated console |
+| … network | `cave-home-unifi-network` | by way of `cave-home-unifi` |
+| … cameras | `cave-home-unifi-protect` | by way of `cave-home-unifi` |
+| … doors | `cave-home-unifi-access` | by way of `cave-home-unifi` |
+| … calls | `cave-home-unifi-talk` | no |
+| Tesla Powerwall | `cave-home-tesla` | no |
+| Z-Wave | `cave-home-zwave` | no |
+| WLED | `cave-home-lighting-wled` | no |
+| Doorbells | `cave-home-doorbell` | no |
+| Alarm panels | `cave-home-alarm` | no |
+| Cameras: zones and clips | `cave-home-camera` | no |
+| Voice: what a sentence means | `cave-home-voice` | no |
+| Voice assistant | `cave-home-jarvis` | no; it neither hears nor speaks |
+| Air quality | `cave-home-air-quality` | no |
+| Music in several rooms | `cave-home-audio-mass` | no |
+| … Mopidy | `cave-home-audio-mopidy` | no |
+| … Snapcast | `cave-home-audio-snapcast` | no |
+| Televisions | `cave-home-display` | no |
+| Garden, robot mowers | `cave-home-garden` | no |
+| Health | `cave-home-wellness` | no |
+| Stocks and chores | `cave-home-household` | nothing to reach |
+| Blocking advertisements | `cave-home-dns-adguard` | no |
+| Names in the network | `cave-home-dns-unbound` | no |
+| Being a Hue bridge for others | `cave-home-hue-bridge-emu` | no |
+| Adding devices, in general | `cave-home-integrations` | nothing to reach |
+| Several computers as one home | `cave-home-cluster` | no |
+| … finding each other | `cave-home-node-discovery` | no |
+| Containers | `cave-home-containerd-rs` | no |
+| … their network | `cave-home-cni-flannel` | no program starts it |
+| … their names | `cave-home-coredns-rs` | no program starts it |
+| … ways to them | `cave-home-kube-proxy-rs` | no program starts it |
+| … where each one runs | `cave-home-scheduler-rs` | nothing to reach |
+| … packages of them | `cave-home-helm-controller-rs` | no |
+| An app | `cave-home-mobile` | no: [a mock-up](crates/cave-home-mobile/flutter_app/README.md) on invented data |
+| Pools | `cave-home-pool` | empty |
+| Beds | `cave-home-wearable` | empty |
+| Comparing cave-home with other projects | `cave-home-tracker` | a tool for whoever works on it |
+| The simulated Zigbee stick | `cave-home-zigbee-stick` | only for tests |
+
+`crates/cave-home-binary/tests/what_works.rs` compares these two tables with the
+program.
 
 ### From a fresh box to the first lamp
 
@@ -310,14 +408,16 @@ cave-home is the bet that **one process, one config, one upgrade,
 one backup** is worth a full rewrite. Specifically:
 
 1. **Single Rust binary.** Every stack — broker, Zigbee, Matter,
-   Z-Wave, automation engine, camera, voice, portal, CLI — compiles
-   into one process. No supervisor, no sidecars.
+   Z-Wave, automation engine, camera, voice, portal, CLI — is to be
+   one process. No supervisor, no sidecars. Broker, Zigbee, automation
+   engine, portal and CLI are.
 2. **Privacy-first.** Zero cloud dependency in the critical path.
    No telemetry default-on. STT, TTS, object detection all local.
 3. **Sovereign.** Setup, login, recovery work on a network with no
    internet access.
 4. **Cave-family discipline.** Line-by-line upstream parity + TDD
-   for permissive upstreams; **clean-room reimplementation** from
+   for permissive upstreams is the rule, and each crate says in its
+   `parity.manifest.toml` how far it is; **clean-room reimplementation** from
    public spec for GPL / EPL upstreams (Zigbee2MQTT, Tasmota,
    Mosquitto). No stubs.
 

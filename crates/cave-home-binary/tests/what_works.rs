@@ -64,8 +64,7 @@ fn the_home_reads_what_the_table_names() -> TestResult {
             let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
             std::fs::set_permissions(path, mode)?;
         }
-        let said = cave_home_binary::configuration::check(folder.path());
-        let said = said.unwrap_or_else(|problem| problem.to_string());
+        let (Ok(said) | Err(said)) = cave_home_binary::configuration::check(folder.path());
         Ok(!said.contains("your home does nothing with"))
     };
     assert!(!is_read("something_else")?, "the home reads anything");

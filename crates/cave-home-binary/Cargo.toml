@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home — unified Rust binary entry point linking every cave-home-* crate per Charter §5 (first-party, no upstream port)"
+description = "cave-home — the program: what runs in a home, in one process (Charter §5); the README says which crates are in it (first-party, no upstream port)"
 
 [package.metadata.cave-home]
 upstream    = "none"
@@ -37,10 +37,8 @@ tokio = { version = "1", features = [
 cave-home-orchestration       = { path = "../cave-home-orchestration" }
 cave-home-apiserver-rs        = { path = "../cave-home-apiserver-rs" }
 cave-home-kine-rs             = { path = "../cave-home-kine-rs" }
-cave-home-scheduler-rs        = { path = "../cave-home-scheduler-rs" }
 cave-home-controller-manager-rs = { path = "../cave-home-controller-manager-rs" }
 cave-home-kubelet-rs          = { path = "../cave-home-kubelet-rs" }
-cave-home-cni-flannel         = { path = "../cave-home-cni-flannel" }
 cave-home-traefik-rs          = { path = "../cave-home-traefik-rs" }
 cave-home-klipper-lb-rs       = { path = "../cave-home-klipper-lb-rs" }
 

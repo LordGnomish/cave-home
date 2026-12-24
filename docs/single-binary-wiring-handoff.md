@@ -2,7 +2,8 @@
 
 **Branch:** `feature/single-binary-wire` (worktree `../cave-home-binary-integration`)
 **Date:** 2026-06-07
-**Charter:** §5 single-binary mandate — every cave-home crate compiles into one process.
+**Charter:** §5 single-binary mandate — one process. (2026-12-24: about half of the crates are
+in it; the README says which.)
 
 ## What this delivers
 

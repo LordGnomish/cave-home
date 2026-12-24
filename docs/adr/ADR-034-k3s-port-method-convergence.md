@@ -50,8 +50,10 @@ violate the honest-measurement rule harder than the method gap itself.
    flips that module's `port-method`. Priority order: kine → apiserver
    handlers → scheduler framework → controller reconcilers → kubelet →
    networking (flannel/coredns/traefik/servicelb).
-3. **The single-binary invariant (Charter §5) is unaffected** — it is already
-   satisfied on `main` (`cave-home-binary` links every pillar in-process).
+3. **The single-binary invariant (Charter §5) is unaffected**: what the program
+   does, it does in one process. (Corrected 2026-12-24: this said that
+   `cave-home-binary` links every pillar. It links about half of the crates; the
+   README says which, under "What works today".)
 
 ## Hand-off log (explicit, per sweep mandate)
 
