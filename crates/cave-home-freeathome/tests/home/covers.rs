@@ -30,6 +30,18 @@ async fn a_cover_looks_as_in_home_assistant() -> TestResult {
             "{id}"
         );
     }
+    // Where the slats are open and where they are closed.
+    let slats = ["open_tilt_position", "closed_tilt_positions"];
+    for (id, open, closed) in [
+        ("cover.kitchen_blind", json!(100), json!([0])),
+        ("cover.bedroom_shutter", Value::Null, Value::Null),
+    ] {
+        assert_eq!(
+            house.attributes(id, &slats),
+            json!({ "open_tilt_position": open, "closed_tilt_positions": closed }),
+            "{id}"
+        );
+    }
     house.stop().await
 }
 

@@ -6,6 +6,7 @@ use super::disk::{Disk, Folder};
 use super::hot::Hot;
 use super::log::{LOG, Log, Op, Reading, UNFINISHED, log_name, read_log};
 use super::segment::{DAY, Segment, Unreadable, read_name};
+use super::tidy::id_now;
 use super::value::{Change, Description, LAST_RESET, Move, Value, split};
 use super::{HistoryError, Settings};
 use parking_lot::{Mutex, RwLock};
@@ -101,6 +102,10 @@ pub struct Unfinished {
     /// Entities that have another id and are under the earlier one in some
     /// file yet.
     pub moves: Vec<Move>,
+    /// Whether the logs may have such an earlier id in them.
+    pub is_in_logs: bool,
+    /// The numbers of the files that the disk did not read at the start.
+    pub unread: Vec<u64>,
 }
 
 /// The history of a home on its disk.
@@ -166,20 +171,30 @@ impl History {
             holes: found.holes,
             ..View::default()
         };
+        let mut record = 0;
+        let ops = in_order(found.records, &mut record);
+        let moves = moves_of(&ops);
+        // What the files know, under the ids of now. What the logs know comes
+        // to it at the end, for a move there is not about the later files.
+        let mut filed = View::default();
         for segment in &found.segments {
             for listed in segment.entities() {
-                if let Some((at, description)) = listed.descriptions.last() {
-                    view.describe(&listed.id, *at, description);
+                let id = id_now(&moves, segment.about.number, &listed.id);
+                if let (Some(id), Some((at, description))) = (id, listed.descriptions.last()) {
+                    filed.describe(&id, *at, description);
                 }
             }
         }
         view.segments = found.segments;
         let mut newest = view.segments.last().map_or(0, |last| last.about.written_at);
-        let (mut record, mut moves) = (0, Vec::new());
-        for (number, op) in in_order(found.records, &mut record) {
+        let mut done = 0;
+        for (number, op) in ops {
             match op {
                 Op::State { entity, at, value } => {
-                    let known = view.entities.get(&entity).map(|(_, known)| known);
+                    let now = id_now(&moves[done..], 0, &entity);
+                    let known = view.entities.get(&entity);
+                    let known = known.or_else(|| filed.entities.get(&now?));
+                    let known = known.map(|(_, known)| known);
                     view.hot.insert(&entity, at, value, number, known);
                     newest = at;
                 }
@@ -191,15 +206,21 @@ impl History {
                     view.describe(&entity, at, &description);
                     view.hot.describe(&entity, at, description, number);
                 }
+                // One that was done already is told again when its log goes.
                 Op::Move(it) => {
-                    view.move_entity(&it);
-                    moves.push(it);
+                    if moves[done..].first() == Some(&it) {
+                        view.move_entity(&it);
+                        done += 1;
+                    }
                 }
                 Op::Shift { first, by } => {
                     view.hot.shift(first, by);
                     newest = newest.saturating_add(by);
                 }
             }
+        }
+        for (id, (at, description)) in &filed.entities {
+            view.describe(id, *at, description);
         }
         let mut log = Log::new(disk.clone(), numbers.clone(), sizes.log, record + 1);
         for (number, size) in found.logs {
@@ -216,7 +237,9 @@ impl History {
             unfinished: Mutex::new(Unfinished {
                 left: found.left,
                 damaged_logs: found.damaged_logs,
+                is_in_logs: !moves.is_empty(),
                 moves,
+                unread: found.unread,
                 ..Unfinished::default()
             }),
             known_until: AtomicI64::new(newest),
@@ -378,6 +401,19 @@ fn in_order(records: Vec<(u64, u64, Vec<Op>)>, last: &mut u64) -> Vec<(u64, Op)>
         .collect()
 }
 
+/// The moves that `ops` tell of, each once.
+fn moves_of(ops: &[(u64, Op)]) -> Vec<Move> {
+    let mut moves: Vec<Move> = Vec::new();
+    for (_, op) in ops {
+        if let Op::Move(it) = op {
+            if moves.iter().all(|known| known.before != it.before) {
+                moves.push(it.clone());
+            }
+        }
+    }
+    moves
+}
+
 /// What is in the folder of a store.
 #[derive(Debug, Default)]
 struct Found {
@@ -388,6 +424,8 @@ struct Found {
     /// The number of the log, the number of the record, and what it says.
     records: Vec<(u64, u64, Vec<Op>)>,
     holes: Vec<(i64, i64)>,
+    /// The numbers of the files that the disk does not read.
+    unread: Vec<u64>,
     /// Files whose content is in another one.
     left: BTreeMap<u64, String>,
     /// Files that nobody finished.
@@ -426,6 +464,7 @@ impl Found {
                     Err(Unreadable::Disk(error)) => {
                         // It may be there again the next time.
                         found.holes.push((day, day + days - 1));
+                        found.unread.push(number);
                         tracing::warn!(
                             target: "cave_home_history",
                             "a part of the history of your home cannot be read at the moment \
