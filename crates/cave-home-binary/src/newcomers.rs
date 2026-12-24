@@ -121,7 +121,8 @@ mod tests {
             (Kind::UnifiCamera, Sort::Camera, Needs::SignIn),
             (Kind::UnifiDoorbell, Sort::Doorbell, Needs::SignIn),
             (Kind::ZigbeeStick, Sort::RadioStick, Needs::Nothing),
-            (Kind::MatterToAdd, Sort::Device, Needs::NewerHub),
+            (Kind::MatterToAdd, Sort::Device, Needs::Code),
+            (Kind::Shelly, Sort::Device, Needs::NewerHub),
         ] {
             let device = newcomer(&found(kind)).ok_or("not shown")?;
             assert_eq!((device.sort, device.needs), (sort, needs), "{kind:?}");

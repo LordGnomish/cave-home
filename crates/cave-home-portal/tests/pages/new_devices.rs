@@ -24,6 +24,7 @@ pub fn everything() -> Search {
     let needs = [
         Needs::Nothing,
         Needs::Button,
+        Needs::Code,
         Needs::SignIn,
         Needs::Key,
         Needs::ItsSettings("http://192.0.2.31".to_owned()),
@@ -57,12 +58,13 @@ fn each_new_device_says_what_it_is_and_what_somebody_has_to_do() -> TestResult {
         one(Sort::HueBridge, Some("Ding-1"), Needs::Button),
         one(Sort::Lights, None, Needs::Nothing),
         one(Sort::Camera, Some("Ding-3"), Needs::NewerHub),
+        one(Sort::Device, Some("Ding-4"), Needs::Code),
     ]);
     for lang in Lang::ALL {
         let page = page_of_new_devices(&search, lang)?;
         assert_eq!(page.only("h1")?.words(), words::NEW_DEVICES.text(lang));
         let found = page.all("li");
-        let [bridge, strip, camera] = found.as_slice() else {
+        let [bridge, strip, camera, lamp] = found.as_slice() else {
             return Err(format!("{} devices", found.len()).into());
         };
         let says = |device: &html::Element, words: words::Words| {
@@ -73,6 +75,7 @@ fn each_new_device_says_what_it_is_and_what_somebody_has_to_do() -> TestResult {
         says(bridge, words::NEEDS_THE_BUTTON);
         assert!(bridge.words().contains("Ding-1"));
         says(camera, words::NEEDS_A_NEWER_HUB);
+        says(lamp, words::NEEDS_THE_CODE);
         // There is nothing to say about a strip, not even a name.
         assert_eq!(strip.words(), words::LIGHTS.text(lang));
         // The page cannot add one, and says who can.
