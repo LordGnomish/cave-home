@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of local-path-provisioner (Apache-2.0): copyright the authors of local-path-provisioner
 //! The `Delete` / reclaim decision (port of the upstream `deleteFor` +
 //! `getPathAndNodeForPV`).
 //!

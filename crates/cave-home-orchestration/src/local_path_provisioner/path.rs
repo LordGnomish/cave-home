@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of local-path-provisioner (Apache-2.0): copyright the authors of local-path-provisioner
 //! Path selection (port of the upstream `getPathOnNode`, the folder-name join,
 //! `filepath.Join` for the volume path, and `pathFromPattern`'s safe-prefix /
 //! `filepath.IsLocal` guard).

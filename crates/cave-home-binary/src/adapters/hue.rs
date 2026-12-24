@@ -36,9 +36,7 @@ impl Adapter for Hue {
     type Running = Running;
 
     fn read(_: &mut Reading, home: &HomeSettings) -> Option<Language> {
-        let language = home.language.as_deref().unwrap_or_default();
-        let language = language.split(['-', '_']).next().unwrap_or_default();
-        Some(match language.to_ascii_lowercase().as_str() {
+        Some(match word_of(home).as_str() {
             "de" => Language::German,
             "tr" => Language::Turkish,
             _ => Language::English,
@@ -72,6 +70,13 @@ impl Adapter for Hue {
             devices.stop().await;
         }
     }
+}
+
+/// The language of the home without its country, `de` for `de-AT`.
+pub(super) fn word_of(home: &HomeSettings) -> String {
+    let language = home.language.as_deref().unwrap_or_default();
+    let language = language.split(['-', '_']).next().unwrap_or_default();
+    language.to_ascii_lowercase()
 }
 
 fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
