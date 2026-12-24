@@ -47,18 +47,22 @@ commands() {
 # and Ctrl-X to leave.
 types() { sleep 1; printf '# Anna was here\r'; sleep 0.3; printf '\017\r'; sleep 0.3; printf '\030'; sleep 1; }
 
-# Runs them as anna, who answers every question with yes. An editor gets a
-# terminal, and somebody who types.
+# Runs them as anna, who answers every question with $answer. An editor gets a
+# terminal, and somebody who types; the first copy gets one too, because it shows
+# the key only to a person. The stick is where a desktop puts one.
+answer=y
 follow() {
     step "docs/install.md: $1"
     { echo "export TERM=xterm"; declare -f types
-      commands "$1" | sed 's|^sudo nano .*|types \| script -qec "&" /dev/null|'; } > /tmp/commands
+      commands "$1" | sed 's|^sudo nano .*|types \| script -qec "&" /dev/null|
+          s|/media/stick|/media/anna/stick|
+          s|^sudo cave-home backup .*|script -qec "&" /dev/null < /dev/null|'; } > /tmp/commands
     [ -n "$(commands "$1")" ] || fail "no commands below '$1'"
     echo "$1" >> /trial/followed
     chmod 644 /tmp/commands
     # shellcheck disable=SC2024  # what they say is for this script, not for anna
     # `yes` ends with an error when nobody listens any more.
-    { yes 2>/dev/null || true; } | sudo --login --user anna bash -e /tmp/commands > /tmp/said 2>&1 \
+    { yes "$answer" 2>/dev/null || true; } | sudo --login --user anna bash -e /tmp/commands > /tmp/said 2>&1 \
         || { cat /tmp/said >&2; fail "the commands below '$1'"; }
 }
 
@@ -183,6 +187,11 @@ before_the_restart() {
     the_home_works
     same "$(package_version)" "$(dpkg-deb --field older.deb Version)" "the installed version"
 
+    step "An older Linux is one line of the log, and a newer one is none"
+    local old=1
+    if printf '7.1\n%s\n' "$(uname -r)" | sort --version-sort --check=quiet; then old=0; fi
+    same "$(count "this computer has Linux")" "$old" "the lines about Linux $(uname -r)"
+
     step "The home belongs to a user of its own, and nobody else reads it"
     same "$(stat -c '%U:%G %a' "$data")" "cave-home:cave-home 700" "the data folder"
     same "$(stat -c '%U %a' "$data/device-sign-in.txt")" "cave-home 600" "the sign-in"
@@ -265,7 +274,7 @@ RULE
     follow "Your rules and settings"
     said light.porch
     said switch.door
-    for file in "$data/automations.yaml" "$settings"; do
+    for file in "$data"/{automations,configuration,secrets}.yaml "$settings"; do
         grep --quiet '^# Anna was here' "$file" || fail "nobody could write into $file"
     done
     soon grep_log "follows 1 rule from"
@@ -395,29 +404,32 @@ after_the_restart() {
     the_devices
     the_family_is_at_home
 
+    mkdir -p /media/anna/stick
+    mount -t tmpfs -o size=64m tmpfs /media/anna/stick
+    chown -R anna:anna /media/anna
     follow "Save your home"
-    local copy=/home/anna/cave-home-backup.tar.gz
-    same "$(stat -c '%U %a' "$copy")" "anna 600" "the saved copy"
+    said /media/anna/stick
+    local key
+    key=$(tr -d '\r' < /tmp/said | sed -n '/^Write this key down/,/^No copy/s/^    //p')
+    [ -n "$key" ] || { cat /tmp/said; fail "nobody was shown a key"; }
     the_home_works
-
-    step "The same after su -, for somebody without sudo"
-    grep --quiet 'chown anna /home/anna/cave-home-backup.tar.gz' install.md || fail "the copy stays with root"
-    mv "$copy" "$copy.first"
-    commands "Save your home" | sed 's/sudo //; s|~|/home/anna|' > /tmp/commands
-    echo 'chown anna /home/anna/cave-home-backup.tar.gz' >> /tmp/commands
-    bash -e /tmp/commands
-    sudo --user anna gzip -t "$copy" || fail "anna cannot read the copy"
-    the_home_works
+    cave-home backup > /tmp/said || fail "the next copy"
+    said "There is a new copy of your home, and it is whole"
 
     step "The home changes after that, and is damaged"
     rm "$data/automations.yaml"
     echo "name: somebody" > "$data/device-sign-in.txt"
     touch "$data/came-later"
+    answer=$key
     follow "Bring it back"
+    answer=y
     the_home_works
     nothing_is_lost
     [ ! -e "$data/came-later" ] || fail "the folder is not the saved one"
     the_family_is_at_home
+    local before
+    before=$(tr -d '\r' < /tmp/said | sed -n 's/^The home that was there before is in \([^ ]*\)\. .*/\1/p')
+    [ -e "$before/came-later" ] || { cat /tmp/said; fail "the home from before is not in '$before'"; }
 
     step "On another computer the user of the home has another number"
     systemctl stop cave-home
@@ -506,7 +518,13 @@ after_the_restart() {
     nothing_is_lost
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
 
+    # A second home from the same day, what is left when the power fails while a
+    # copy is brought back, and a folder that somebody has named themselves.
+    mkdir "$before-2" /var/lib/.cave-home.restoring /var/lib/cave-home.before-the-holidays
+    touch "$before-2/device-sign-in.txt"
     follow "Remove everything"
+    [ -n "$(ls /media/anna/stick)" ] || fail "the copies are gone"
+    rmdir /var/lib/cave-home.before-the-holidays || fail "a folder of the household is gone"
     local left
     left=$(find / -xdev \( -path /trial -o -path /proc -o -path /home -o -path /media -o -path /root -o -path '/var/log' \) -prune \
         -o -name '*cave-home*' -print)
