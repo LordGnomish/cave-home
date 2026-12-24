@@ -3,7 +3,7 @@
 //! did not.
 
 use crate::devices::{AWNING, WIND, awning, device, shutter, wind};
-use crate::support::{House, TestError, TestResult};
+use crate::support::{House, TestError, TestResult, call, within};
 use crate::tahoma::Obeys;
 use cave_home_cover::somfy::Wish;
 use serde_json::{Value, json};
@@ -49,7 +49,7 @@ async fn a_gate_with_one_button_is_not_moved_without_a_word_of_the_household() -
 async fn a_gate_with_one_button_is_pressed_once() -> TestResult {
     let house = with_one_button(Duration::from_secs(3600)).await?;
     let id = "cover.drive";
-    assert_eq!(house.attribute(id, "supported_features"), json!(3));
+    assert_eq!(house.attribute(id, "supported_features"), json!(11));
     house.call("cover.close_cover", id, Value::Null).await?;
     let said = house.refused("cover.close_cover", id).await?;
     assert!(said.contains("may still move"), "{said}");
@@ -67,6 +67,66 @@ async fn a_gate_with_one_button_can_be_pressed_again_later() -> TestResult {
     tokio::time::sleep(Duration::from_millis(60)).await;
     house.call("cover.open_cover", id, Value::Null).await?;
     assert_eq!(house.tahoma.commands(), ["cycle", "cycle"]);
+    house.stop().await
+}
+
+/// The box was busy, and the gate moves from the moment it has taken the press.
+#[tokio::test]
+async fn a_press_counts_from_the_moment_the_box_has_taken_it() -> TestResult {
+    let house = with_one_button(Duration::from_millis(1500)).await?;
+    let id = "cover.drive";
+    house.tahoma.behave(|manners| {
+        manners.slow = Some(("exec/apply", Duration::from_millis(1000)));
+    });
+    house.call("cover.open_cover", id, Value::Null).await?;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let said = house.refused("cover.open_cover", id).await?;
+    assert!(said.contains("may still move"), "{said}");
+    assert_eq!(house.tahoma.commands(), ["cycle"]);
+    house.stop().await
+}
+
+/// Somebody sees that something is in the way. The button stops the gate while
+/// it moves, and would move it while it stands still.
+#[tokio::test]
+async fn a_gate_with_one_button_can_be_stopped_while_it_moves() -> TestResult {
+    let house = with_one_button(Duration::from_secs(3600)).await?;
+    let id = "cover.drive";
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(house.tahoma.orders(), []);
+    house.call("cover.close_cover", id, Value::Null).await?;
+    for _ in 0..2 {
+        house.call("cover.stop_cover", id, Value::Null).await?;
+        assert_eq!(house.tahoma.commands(), ["cycle", "cycle"]);
+    }
+    // It stands still, so it can be moved again.
+    house.call("cover.open_cover", id, Value::Null).await?;
+    assert_eq!(house.tahoma.commands(), ["cycle", "cycle", "cycle"]);
+    house.stop().await?;
+
+    let house = with_one_button(Duration::from_millis(50)).await?;
+    house.call("cover.close_cover", id, Value::Null).await?;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    assert_eq!(house.tahoma.commands(), ["cycle"]);
+    house.stop().await
+}
+
+/// The box is still busy, so the gate has not moved, and a press would move it.
+#[tokio::test]
+async fn a_stop_before_the_press_has_gone_out_takes_it_back() -> TestResult {
+    let house = with_one_button(Duration::from_secs(3600)).await?;
+    let id = "cover.drive";
+    house.tahoma.behave(|manners| manners.busy_orders = 4);
+    let home = house.home.clone();
+    let press = tokio::spawn(async move { call(&home, "cover.open_cover", id, Value::Null).await });
+    house
+        .until("it was tried", || house.tahoma.asked("exec/apply") > 0)
+        .await?;
+    house.call("cover.stop_cover", id, Value::Null).await?;
+    within(press).await???;
+    house.until_heard().await?;
+    assert_eq!(house.tahoma.orders(), []);
     house.stop().await
 }
 
@@ -295,6 +355,27 @@ async fn what_others_have_the_box_do_is_shown() -> TestResult {
     house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
     house.call("cover.close_cover", id, Value::Null).await?;
     house.until_state(id, "closing").await?;
+    house.stop().await
+}
+
+/// "All down" in the app is one order for several devices.
+#[tokio::test]
+async fn one_order_of_others_can_be_for_several_devices() -> TestResult {
+    let urls = ["io://1234-1234-1234/6", "io://1234-1234-1234/7"];
+    let house = House::with(vec![shutter(urls[0], "Left"), shutter(urls[1], "Right")]).await?;
+    let action = |url: &str| json!({ "deviceURL": url, "commands": [{ "name": "open" }] });
+    house.tahoma.happens(&json!({
+        "name": "ExecutionRegisteredEvent", "execId": "other", "actions": urls.map(action),
+    }));
+    for id in ["cover.left", "cover.right"] {
+        house.until_state(id, "opening").await?;
+    }
+    house.tahoma.happens(&json!({
+        "name": "ExecutionStateChangedEvent", "execId": "other", "newState": "COMPLETED",
+    }));
+    for id in ["cover.left", "cover.right"] {
+        house.until_state(id, "closed").await?;
+    }
     house.stop().await
 }
 

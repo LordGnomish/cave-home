@@ -403,6 +403,31 @@ async fn slats_that_wait_do_not_turn_after_a_stop() -> TestResult {
     house.stop().await
 }
 
+/// A rule that has turned the slats goes on after a moment, and the slats turn
+/// when the blind has arrived all the same.
+#[tokio::test]
+async fn nobody_waits_for_slats_until_the_blind_has_arrived() -> TestResult {
+    let id = "cover.study";
+    let house = House::set_up(vec![venetian(&[])], |config| {
+        config.pace.first_word = Duration::from_millis(100);
+    })
+    .await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", id, Value::Null).await?;
+    let slats = json!({ "tilt_position": 70 });
+    house
+        .call("cover.set_cover_tilt_position", id, slats)
+        .await?;
+    assert_eq!(house.tahoma.commands(), ["close"]);
+    house.tahoma.arrives();
+    house
+        .until("the slats turn", || {
+            house.tahoma.commands() == ["close", "setOrientation"]
+        })
+        .await?;
+    house.stop().await
+}
+
 /// Whoever wanted something else of the slats before does not wait for the blind.
 #[tokio::test]
 async fn slats_that_somebody_wants_otherwise_wait_no_longer() -> TestResult {
