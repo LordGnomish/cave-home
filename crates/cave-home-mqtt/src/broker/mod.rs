@@ -477,10 +477,7 @@ impl Broker {
         if !valid_topic_name(&will.topic) {
             return Err(ReasonCode::TopicNameInvalid);
         }
-        if !self
-            .auth
-            .authorize(username, AclAction::Publish, &will.topic)
-        {
+        if !self.auth.may_say(username, &will.topic, &will.payload) {
             return Err(ReasonCode::NotAuthorized);
         }
         Ok(())
@@ -620,6 +617,23 @@ impl Broker {
         let session = self.sessions.get(client_id);
         let user_name = session.and_then(|s| s.username.as_deref());
         session.is_some_and(|s| s.local) || self.auth.authorize(user_name, action, topic)
+    }
+
+    /// The same for the message `p`.
+    fn may_say(&self, client_id: &str, p: &PublishV5) -> bool {
+        let session = self.sessions.get(client_id);
+        let user_name = session.and_then(|s| s.username.as_deref());
+        session.is_some_and(|s| s.local) || self.auth.may_say(user_name, &p.topic, &p.payload)
+    }
+
+    /// The clients on the network that are connected: each client identifier, with
+    /// the user name of its connection.
+    pub fn connected(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        let connected = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.connected && !s.local);
+        connected.map(|(client_id, s)| (&**client_id, s.username.as_deref()))
     }
 
     // ---- Post-CONNECT packet dispatch ------------------------------------
@@ -969,7 +983,7 @@ impl Broker {
             }
         }
 
-        if !self.may(client_id, AclAction::Publish, &p.topic) {
+        if !self.may_say(client_id, p) {
             self.metrics.on_message_dropped();
             return Err(ReasonCode::NotAuthorized);
         }

@@ -553,6 +553,23 @@ impl State {
         self.broker.network_disconnect(client_id)
     }
 
+    /// Close the connections of `username`, and let the broker know as for a
+    /// connection that is lost.
+    fn send_away(&mut self, username: &str) {
+        let theirs = self
+            .broker
+            .connected()
+            .filter(|(_, name)| *name == Some(username));
+        let theirs: Vec<String> = theirs.map(|(client_id, _)| client_id.to_owned()).collect();
+        for client_id in theirs {
+            if let Some(registered) = self.conns.get(&client_id) {
+                registered.close(ReasonCode::NotAuthorized);
+            }
+            let actions = self.lost(&client_id);
+            self.apply(actions);
+        }
+    }
+
     /// The server stops: every registered connection is closed as the
     /// broker has a connection closed ([`Registered::close`]), a 5.0 client
     /// with DISCONNECT and Reason Code 0x8B, Server shutting down (5.0
@@ -1969,6 +1986,25 @@ impl Server {
     pub async fn local_client(&self, name: &str) -> Result<LocalClient, LocalClientError> {
         consume_budget().await;
         self.hub.connect_local(name, self.limits)
+    }
+
+    /// The clients on the network that are connected: each client identifier, with
+    /// the user name it has signed in with, in the order of the identifiers.
+    #[must_use]
+    pub fn connected(&self) -> Vec<(String, Option<String>)> {
+        let mut connected: Vec<_> = self.hub.enter(|state| {
+            let connected = state.broker.connected();
+            let owned = connected.map(|(id, name)| (id.to_owned(), name.map(str::to_owned)));
+            owned.collect()
+        });
+        connected.sort_unstable();
+        connected
+    }
+
+    /// Close every connection of `username`, whose sign-in is good for nothing any
+    /// more. A 5.0 client is sent DISCONNECT with Reason Code 0x87, Not authorized.
+    pub fn send_away(&self, username: &str) {
+        self.hub.enter(|state| state.send_away(username));
     }
 
     /// Accept plain MQTT-over-TCP connections (default port 1883) until the
