@@ -4,8 +4,8 @@
 //!
 //! `nuki:` is for the rest: the bridges, the code of the household and the names
 //! of its people. Home Assistant asks for a bridge in a dialogue, so the names of
-//! the fields are those of that dialogue (`components/nuki/config_flow.py`,
-//! release 2026.5.2), as far as it has them.
+//! the fields are those of that dialogue (`components/nuki/config_flow.py`), as
+//! far as it has them.
 
 use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};

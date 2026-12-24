@@ -178,10 +178,11 @@ impl Bridge {
     ) -> (Self, mpsc::Receiver<Order>) {
         let (orders, waiting) = mpsc::channel(WAITING);
         let BridgeConfig { host, port, token } = config;
+        let key = token.key(&format!("{host}:{port}"));
         let bridge = Self {
             source: Source::Bridge(number),
             address: Address { host, port },
-            key: token.key(),
+            key,
             signer: Signer::new(token),
             pace,
             board,
