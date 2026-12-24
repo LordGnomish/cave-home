@@ -108,6 +108,7 @@ mod changes;
 mod codes;
 mod connection;
 mod cookies;
+mod days;
 mod device;
 mod door;
 mod entrance;

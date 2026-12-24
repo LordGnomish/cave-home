@@ -60,7 +60,7 @@ pub fn page_of_days(view: &DaysView<'_>, lang: Lang) -> Result<Element, String> 
     html::document(&pages(&theme, lang).days(view))
 }
 
-fn all(days: &[Day]) -> DaysView<'_> {
+const fn all(days: &[Day]) -> DaysView<'_> {
     DaysView {
         days,
         silent: &[],
@@ -192,7 +192,7 @@ fn an_entry_is_a_text_and_nothing_else() -> TestResult {
     let page = page_of_days(&all(&days), Lang::En)?;
     assert_eq!(each(&page, "h3"), [name, "No title"]);
     for tag in ["b", "i", "u"] {
-        assert!(page.all(tag).is_empty(), "{tag}");
+        assert_eq!(page.all(tag).len(), 0, "{tag}");
     }
     Ok(())
 }
@@ -257,7 +257,7 @@ fn a_page_that_is_too_short_for_everything_says_so() -> TestResult {
 #[test]
 fn the_page_stands_still_and_leads_home() -> TestResult {
     let page = page_of_days(&all(&some_days()), Lang::En)?;
-    assert!(page.all("script").is_empty());
+    assert_eq!(page.all("script").len(), 0);
     let says = page.only("footer")?.words();
     assert_eq!(says, words::STANDS_STILL.text(Lang::En));
     let back = page.only("a")?;

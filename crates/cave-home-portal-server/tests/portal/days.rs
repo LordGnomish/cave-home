@@ -5,28 +5,34 @@
 use crate::serving::has_headers;
 use crate::support::{Hub, Scratch, TestError, TestResult};
 use cave_home_calendar::home::{CalendarConfig, Calendars, CalendarsConfig, Source};
+use cave_home_hub::TestClock;
 use cave_home_portal::label::Lang;
 use cave_home_portal::serving::PAGE_HEADERS;
 use cave_home_portal::words;
 use std::fs;
 use std::path::Path;
-use time::{Date, Duration};
+use time::macros::datetime;
 
-/// `20270105`
-fn day(date: Date) -> String {
-    let month: u8 = date.month().into();
-    format!("{}{month:02}{:02}", date.year(), date.day())
+/// The home of `folder` on 24 December 2026, at nine in the morning in Berlin.
+async fn hub_in(folder: &Scratch) -> Result<Hub, TestError> {
+    let hands = TestClock::at(datetime!(2026-12-24 08:00 UTC));
+    let clock = hands.clock().in_zone("Europe/Berlin")?;
+    Hub::start_by(clock, folder.path()).await
 }
 
-/// Write the calendar `id` with `events` into `folder`: the name and the lines
-/// for when it is.
+/// `DTSTART` of something that is there all day.
+fn whole(day: &str) -> String {
+    format!("DTSTART;VALUE=DATE:{day}")
+}
+
+/// Write the calendar `id` with `events` into `folder`: the name of each, and
+/// the lines for when it is.
 fn write(folder: &Path, id: &str, events: &[(&str, String)]) -> TestResult {
-    let mut text = "BEGIN:VCALENDAR\r\n".to_owned();
-    for (name, when) in events {
-        text +=
-            &format!("BEGIN:VEVENT\r\nUID:{name}\r\nSUMMARY:{name}\r\n{when}\r\nEND:VEVENT\r\n");
-    }
-    text += "END:VCALENDAR\r\n";
+    let events = events.iter().map(|(name, when)| {
+        format!("BEGIN:VEVENT\r\nUID:{name}\r\nSUMMARY:{name}\r\n{when}\r\nEND:VEVENT\r\n")
+    });
+    let events: Vec<_> = events.collect();
+    let text = format!("BEGIN:VCALENDAR\r\n{}END:VCALENDAR\r\n", events.concat());
     Ok(fs::write(folder.join(format!("{id}.ics")), text)?)
 }
 
@@ -47,25 +53,22 @@ async fn calendars(hub: &Hub, all: &[(&str, &str)]) -> Result<Calendars, TestErr
 #[tokio::test]
 async fn somebody_sees_what_is_in_the_calendars() -> TestResult {
     let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
-    let today = hub.home.clock().now().date();
-    let on = |days: i64| day(today + Duration::days(days));
-    let whole = |days| format!("DTSTART;VALUE=DATE:{}", on(days));
+    let hub = hub_in(&folder).await?;
+    let dentist = "DTSTART:20261227T090000\r\nDTEND:20261227T093000\r\nLOCATION:Main street";
     let family = [
-        ("Today", whole(0)),
-        ("Before", whole(-1)),
+        ("Lunch", whole("20261224")),
+        ("Before", whole("20261223")),
+        // It was over before the page was opened.
         (
-            "Dentist",
-            format!(
-                "DTSTART:{0}T090000\r\nDTEND:{0}T093000\r\nLOCATION:Main street",
-                on(3)
-            ),
+            "Breakfast",
+            "DTSTART:20261224T080000\r\nDTEND:20261224T083000".to_owned(),
         ),
-        ("Last", whole(13)),
-        ("Too late", whole(14)),
+        ("Dentist", dentist.to_owned()),
+        ("Last", whole("20270106")),
+        ("Too late", whole("20270107")),
     ];
     write(folder.path(), "family", &family)?;
-    write(folder.path(), "bins", &[("Paper", whole(3))])?;
+    write(folder.path(), "bins", &[("Paper", whole("20261227"))])?;
     let calendars = calendars(&hub, &[("family", "Family"), ("bins", "Bins")]).await?;
     let mut browser = hub.signed_in("en").await?;
 
@@ -77,8 +80,8 @@ async fn somebody_sees_what_is_in_the_calendars() -> TestResult {
     let mut rest = &*page.body;
     // All day first, and then by the time.
     let expected = [
-        "Today · ",
-        ">Today<",
+        "Today · Thursday, 24 December",
+        ">Lunch<",
         "Family",
         ">Paper<",
         "Bins",
@@ -91,10 +94,10 @@ async fn somebody_sees_what_is_in_the_calendars() -> TestResult {
     for words in expected {
         let (_, behind) = rest
             .split_once(words)
-            .ok_or(format!("no {words}: {rest}"))?;
+            .ok_or_else(|| format!("no {words}: {rest}"))?;
         rest = behind;
     }
-    for name in ["Before", "Too late"] {
+    for name in ["Before", "Breakfast", "Too late"] {
         assert!(!page.body.contains(name), "{name}");
     }
     calendars.stop().await;
@@ -105,10 +108,8 @@ async fn somebody_sees_what_is_in_the_calendars() -> TestResult {
 #[tokio::test]
 async fn one_calendar_alone_is_not_named() -> TestResult {
     let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
-    let today = day(hub.home.clock().now().date());
-    let when = format!("DTSTART;VALUE=DATE:{today}");
-    write(folder.path(), "family", &[("Party", when)])?;
+    let hub = hub_in(&folder).await?;
+    write(folder.path(), "family", &[("Party", whole("20261224"))])?;
     let calendars = calendars(&hub, &[("family", "Family")]).await?;
     let page = hub.signed_in("en").await?.get("/days").await?.body;
     assert!(page.contains("Party"), "{page}");
@@ -121,7 +122,7 @@ async fn one_calendar_alone_is_not_named() -> TestResult {
 #[tokio::test]
 async fn a_calendar_that_nobody_can_read_is_named() -> TestResult {
     let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
+    let hub = hub_in(&folder).await?;
     write(folder.path(), "family", &[])?;
     let calendars = calendars(&hub, &[("family", "Family"), ("bins", "Bins")]).await?;
     let mut browser = hub.signed_in("en").await?;
@@ -136,7 +137,7 @@ async fn a_calendar_that_nobody_can_read_is_named() -> TestResult {
 #[tokio::test]
 async fn a_home_without_a_calendar_has_no_way_to_the_page() -> TestResult {
     let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
+    let hub = hub_in(&folder).await?;
     let mut browser = hub.signed_in("en").await?;
     assert!(!browser.get("/").await?.body.contains("/days"));
     // Somebody has kept the address.
@@ -150,7 +151,7 @@ async fn a_home_without_a_calendar_has_no_way_to_the_page() -> TestResult {
 #[tokio::test]
 async fn the_page_is_for_somebody_who_is_signed_in() -> TestResult {
     let folder = Scratch::new()?;
-    let hub = Hub::start(folder.path()).await?;
+    let hub = hub_in(&folder).await?;
     let answer = hub.browser("en").get("/days").await?;
     assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
     hub.stop().await
