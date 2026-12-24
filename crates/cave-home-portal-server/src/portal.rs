@@ -6,6 +6,7 @@ use crate::changes::Changes;
 use crate::codes::Codes;
 use crate::connection;
 use crate::door::{Door, Peer};
+use crate::energy::EnergySource;
 use crate::entrance::Entrance;
 use crate::error::PortalError;
 use crate::greeting::{self, Greeted};
@@ -42,7 +43,6 @@ const EVERY_NOW_AND_THEN: Duration = Duration::from_secs(60 * 60);
 const STATE_CHANGED: &str = "state_changed";
 
 /// A Portal that can start: its files are there, and nothing of it runs yet.
-#[derive(Debug)]
 #[must_use = "the Portal has not been started"]
 pub struct PreparedPortal {
     name: Option<String>,
@@ -52,6 +52,7 @@ pub struct PreparedPortal {
     file: KeptFile,
     kept: Kept,
     entrance: Entrance,
+    energy: Option<Arc<dyn EnergySource>>,
     new_devices: NewDevices,
 }
 
@@ -95,6 +96,7 @@ impl PreparedPortal {
             file,
             kept,
             entrance: Entrance::default(),
+            energy: None,
             new_devices: NewDevices::default(),
         })
     }
@@ -112,6 +114,12 @@ impl PreparedPortal {
             new_devices,
             ..self
         }
+    }
+
+    /// Have a page about the energy of the home, as `energy` knows it.
+    pub fn with_energy(self, energy: Arc<dyn EnergySource>) -> Self {
+        let energy = Some(energy);
+        Self { energy, ..self }
     }
 
     /// The sign-in for the people of the home: where its file is, and whether
@@ -148,6 +156,7 @@ impl PreparedPortal {
             file,
             kept,
             entrance,
+            energy,
             new_devices,
         } = self;
         let streams = Arc::new(Streams::default());
@@ -180,6 +189,7 @@ impl PreparedPortal {
                 changes,
                 streams,
                 register: Arc::new(register),
+                energy,
             }),
             entrance,
             log,
@@ -235,6 +245,15 @@ impl Portal {
     /// The listening socket could not be used some time before.
     pub async fn stop(self) -> io::Result<()> {
         self.run_until(ready(())).await
+    }
+}
+
+impl fmt::Debug for PreparedPortal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut prepared = f.debug_struct("PreparedPortal");
+        prepared.field("name", &self.name);
+        prepared.field("sign_in", &self.sign_in);
+        prepared.finish_non_exhaustive()
     }
 }
 

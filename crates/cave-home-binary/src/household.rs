@@ -25,6 +25,7 @@ use crate::configuration::{
     DeviceSettings, HomeSettings, PageSettings, Reading, Settings, Unencrypted,
 };
 use crate::encryption::{Encryption, Lookout, Wording};
+use crate::energies::Energies;
 use crate::log::{hide, log_line};
 use crate::memory::Memory;
 use crate::messaging::{Messaging, MessagingConfig, Ports};
@@ -42,6 +43,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -282,6 +284,7 @@ impl PreparedHousehold {
             log_line(&line);
         }
         let orders = Orders::default();
+        let memory = Memory::default();
         let with = With {
             home: home.clone(),
             folder: core.folder.clone(),
@@ -290,8 +293,7 @@ impl PreparedHousehold {
             orders: orders.clone(),
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
-            // The page can be given a clone of it as well.
-            memory: Memory::default(),
+            memory: memory.clone(),
         };
         household.counter = match Counter::open(&core.folder, orders.clone()) {
             Ok(counter) => Some(counter),
@@ -316,7 +318,7 @@ impl PreparedHousehold {
         let encryption = household.encryption.as_deref();
         let (folder, looks_around) = (core.folder, core.looks_around);
         let new_devices = NewDevices::new(move || newcomers::look(&folder, looks_around));
-        household.page = page.map(|page| page.start(home, encryption, new_devices));
+        household.page = page.map(|page| page.start(home, encryption, memory, new_devices));
         household
     }
 }
@@ -560,12 +562,15 @@ impl Page {
         self,
         home: &Home,
         encryption: Option<&Encryption>,
+        memory: Memory,
         new_devices: NewDevices,
     ) -> Portal {
         let sign_in = self.portal.sign_in();
         let is_new = sign_in.is_new();
         let where_it_is = sign_in_is_in("family", is_new, sign_in.path());
+        let energy = Arc::new(Energies::new(memory, home.clock().clone()));
         let portal = self.portal.with_entrance(self.entrance);
+        let portal = portal.with_energy(energy);
         let portal = portal.with_new_devices(new_devices);
         let page = portal.start(self.listener, home.clone());
         log_line(&where_it_is);

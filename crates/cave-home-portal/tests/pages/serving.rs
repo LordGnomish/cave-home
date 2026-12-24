@@ -2,6 +2,7 @@
 //! What the server needs to send the pages: files, addresses, headers. And
 //! whether page, style sheet and script fit together.
 
+use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
 use crate::new_devices::{bridge, page_of_new_devices};
 use crate::{
@@ -48,6 +49,8 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     for (domain, state) in devices_with_a_page() {
         pages.push(("device", page_of_a_device(domain, state, Lang::En)?));
     }
+    let energy = pages_about_energy(Lang::En)?.into_iter();
+    pages.extend(energy.map(|page| ("energy", page)));
     Ok(pages)
 }
 

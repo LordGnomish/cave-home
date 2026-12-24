@@ -14,6 +14,7 @@
 //! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], [`field::TOKEN`], and [`field::NAMED`] for everything closed | the same, for everything in the home or in the room |
 //! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
 //! | `POST` [`Address::Room`] with [`REMOVE_ROOM`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`HOME`], or as for [`ACTION`] |
+//! | `GET` [`Time::path`] | [`Pages::energy`], with [`PAGE_HEADERS`] |
 //! | `GET` [`NEW_DEVICES`] | [`Pages::new_devices`], with [`PAGE_HEADERS`] |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
@@ -44,6 +45,8 @@
 //! [`Pages::room`]: crate::page::Pages::room
 //! [`Pages::new_devices`]: crate::page::Pages::new_devices
 //! [`Pages::sign_out`]: crate::page::Pages::sign_out
+//! [`Time::path`]: crate::page::Time::path
+//! [`Pages::energy`]: crate::page::Pages::energy
 //! [`Pages::home`]: crate::page::Pages::home
 //! [`Pages::sign_in`]: crate::page::Pages::sign_in
 //! [`Pages::problem`]: crate::page::Pages::problem
@@ -51,7 +54,7 @@
 //! [`Problem::place`]: crate::page::Problem::place
 //! [`Problem::status`]: crate::page::Problem::status
 
-use crate::palette::{Colour, Palette, WHITES};
+use crate::palette::{Colour, Palette, WHITES, sources};
 use crate::theme::{Mode, Theme};
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -77,6 +80,11 @@ pub const TRUST_FILE: &str = "/certificate/cave-home.crt";
 
 /// By this a phone knows what to do with it.
 pub const TRUST_FILE_TYPE: &str = "application/x-x509-ca-cert";
+
+/// The page about the energy of the home today. [`Time::path`] has the others.
+///
+/// [`Time::path`]: crate::page::Time::path
+pub const ENERGY: &str = "/energy";
 
 /// The page for signing out, and where its forms go.
 pub const SIGN_OUT: &str = "/sign-out";
@@ -413,6 +421,7 @@ fn colours(accent: Colour) -> (String, String) {
     let variables = |mode| {
         let look = Palette::new(accent, mode);
         let [warm, white, cold] = WHITES;
+        let [sun, battery, grid] = sources(mode);
         [
             ("page", look.page),
             ("tile", look.tile),
@@ -427,6 +436,9 @@ fn colours(accent: Colour) -> (String, String) {
             ("warm", warm),
             ("white", white),
             ("cold", cold),
+            ("sun", sun),
+            ("battery", battery),
+            ("grid", grid),
         ]
         .map(|(name, colour)| format!("--{name}: {colour};"))
         .join(" ")
