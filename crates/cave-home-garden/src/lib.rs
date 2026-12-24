@@ -66,6 +66,7 @@
 //! ```
 
 pub mod advice;
+pub mod ecowitt;
 pub mod frost;
 pub mod label;
 pub mod light;

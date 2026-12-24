@@ -8,7 +8,9 @@ use super::adapter::Shared;
 use super::config::{ControllerSettings, Pace};
 use super::net::{DONE, NOT_PERMITTED, NoAnswer, ask, result};
 use super::orders::{Answer, NotDone, Order, Orders, Waiting};
-use super::said::{self, Now, OLDEST, Options, Program, ProgramKey, Sensor, Starter};
+use super::said::{
+    self, MOST_STATIONS, Now, OLDEST, Options, Program, ProgramKey, Sensor, Starter,
+};
 use super::shown::Entities;
 use super::view::{Known, View};
 use super::words::Trouble;
@@ -439,7 +441,13 @@ impl Keeper {
 
     /// The same for what ends water. Without an answer, it may still run.
     async fn stop(&self, path: &str, fields: &str) -> Answer {
-        match self.say_twice(path, fields).await {
+        let mut said = self.say_twice(path, fields).await;
+        if said == Err(NoAnswer::Away) {
+            // It may be there again in a moment.
+            sleep(self.pace().soon).await;
+            said = self.say(path, fields).await;
+        }
+        match said {
             Err(NoAnswer::Away) => Err(NotDone::MayRun),
             said => taken(said, NotDone::MayRun),
         }
@@ -465,18 +473,21 @@ impl Keeper {
     /// only its own run, and the other one is closed.
     async fn close(&self, station: usize) -> Answer {
         let done = self.say_close(station).await;
-        let is_refused = is_refused(done);
-        let mut stations = self.known.iter().flat_map(|known| &known.stations);
-        let has_leaders = stations.any(|station| station.is_leader);
-        let is_to_be_seen = is_refused || (done.is_ok() && has_leaders);
+        // Each look tells whether the controller knows of such stations. Which ones
+        // there are is read more rarely, and may have changed since.
+        let can_be_held = self
+            .known
+            .as_ref()
+            .is_some_and(|known| known.now.tells_held());
+        let is_to_be_seen = is_refused(done) || (done.is_ok() && can_be_held);
         if !is_to_be_seen {
             return done;
         }
-        let Some(now) = self.now(station).await else {
+        let Some(now) = self.now().await else {
             return done.and(Err(NotDone::MayRun));
         };
         if now.is_open(station) && now.is_held(station) {
-            return self.close_leaders(station).await;
+            return self.close_leaders(station, &now).await;
         }
         let is_closed = !now.is_open(station) && now.run(station).is_none();
         if is_closed { Ok(()) } else { done }
@@ -486,11 +497,18 @@ impl Keeper {
         self.stop("/cm", &format!("sid={station}&en=0")).await
     }
 
-    /// Close every station that opens `station` with it.
-    async fn close_leaders(&self, station: usize) -> Answer {
-        let said = self.ask("/je", "").await;
-        let leaders = said.map(|said| said::leaders_of(&said, station));
-        let leaders = leaders.unwrap_or_default();
+    /// Close every station that holds `station` open `now`. One that only waits for
+    /// its turn keeps it.
+    async fn close_leaders(&self, station: usize, now: &Now) -> Answer {
+        let Ok(said) = self.ask_twice("/je").await else {
+            return Err(NotDone::MayRun);
+        };
+        let mut leaders = said::leaders_of(&said, station);
+        // The stations of one run open one after the other. As long as none shows that
+        // it is the one, all are closed: less water, and not more.
+        if leaders.iter().any(|leader| now.is_open(*leader)) {
+            leaders.retain(|leader| now.is_open(*leader));
+        }
         if leaders.is_empty() {
             return Err(NotDone::Together);
         }
@@ -505,10 +523,19 @@ impl Keeper {
         all
     }
 
-    /// How it is with `station` at this moment.
-    async fn now(&self, station: usize) -> Option<Now> {
-        let said = self.ask("/jc", "").await.ok()?;
-        Now::of(&said, station + 1)
+    /// How it is in the garden at this moment.
+    async fn now(&self) -> Option<Now> {
+        let said = self.ask_twice("/jc").await.ok()?;
+        Now::of(&said, MOST_STATIONS)
+    }
+
+    /// Ask once more if there is no answer: a rule waits for this one, to go on.
+    async fn ask_twice(&self, path: &str) -> Result<Value, NoAnswer> {
+        match self.ask(path, "").await {
+            Err(NoAnswer::Password) => Err(NoAnswer::Password),
+            Err(_) => self.ask(path, "").await,
+            said => said,
+        }
     }
 
     /// Open `station`. The controller closes it after so many seconds.
@@ -524,7 +551,7 @@ impl Keeper {
         }
         // It says that also of one that runs, or that has its turn soon. Whoever
         // wants it open has what they want then.
-        let now = self.now(station).await;
+        let now = self.now().await;
         let is_on_its_way = now.is_some_and(|now| now.run(station).is_some());
         if is_on_its_way { Ok(()) } else { done }
     }
