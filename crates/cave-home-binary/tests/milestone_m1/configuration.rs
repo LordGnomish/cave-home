@@ -19,7 +19,9 @@ const FILE: &str = "configuration.yaml";
 const COPY: &str = "configuration.last-good.yaml";
 
 /// What a home says at every start and stop, whatever is in its files.
-const ALWAYS: [&str; 10] = [
+const ALWAYS: [&str; 11] = [
+    // Only on a Linux that is older than what a home is made for.
+    "cave-home: this computer has Linux ",
     "Starting your home",
     "cave-home: a new sign-in for",
     "cave-home: the sign-in for",

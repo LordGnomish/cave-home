@@ -14,7 +14,7 @@ use serde_json::Value as Json;
 use super::numbers::{kind_name, ordinal, place};
 use super::python::{Given, Number, default_for, error, is_equal, is_in, is_iterable, items, real};
 use super::value::{printed, to_json};
-use super::{Answer, both, text};
+use super::{Answer, both, text, work};
 
 /// Steps a search may take in a text before it is given up.
 const LONGEST_SEARCH: usize = 1_000_000;
@@ -127,10 +127,13 @@ fn register_filters(env: &mut Environment<'static>) {
     });
     env.add_filter("to_json", |value: Value, given: Rest<Value>| {
         let given = Given::new(given, &["ensure_ascii", "pretty_print", "sort_keys"])?;
+        work::goes_through_all(&value)?;
         let is_set = |name: &str| given.get(name).is_some_and(|value| value.is_true());
         written_json(&value, is_set("ensure_ascii"), is_set("pretty_print"))
     });
-    env.add_filter("string", |value: Value| printed(&value));
+    env.add_filter("string", |value: Value| {
+        work::goes_through_all(&value).map(|()| printed(&value))
+    });
     env.add_filter("random", |value: Value| {
         let all = items(&value)?;
         let place = chance(all.len()).ok_or_else(|| error("`random` needs something"))?;

@@ -101,6 +101,25 @@ pub(crate) const WHITES: [Colour; 3] = [
     Colour::new(0xb4, 0xd0, 0xff),
 ];
 
+/// The colours for the sun, the battery and the grid in the picture of the energy.
+/// They are not the accent of the home: somebody who sees no red or no green tells
+/// them apart as well, on a tile and on a page, in the light and in the dark look.
+/// Nobody has to read anything on them, and the numbers are in a table.
+pub(crate) const fn sources(mode: Mode) -> [Colour; 3] {
+    match mode {
+        Mode::Light => [
+            Colour::new(0xf4, 0x72, 0x30),
+            Colour::new(0x00, 0xb8, 0x94),
+            Colour::new(0x25, 0x7d, 0xe0),
+        ],
+        Mode::Dark => [
+            Colour::new(0xe7, 0x66, 0x24),
+            Colour::new(0x00, 0xa8, 0x88),
+            Colour::new(0x33, 0x8c, 0xed),
+        ],
+    }
+}
+
 /// How much of the accent colour is in the tile of something that is on, in
 /// 100. More of it, and the quiet text on the tile of a home with a black or a
 /// white accent becomes hard to read.

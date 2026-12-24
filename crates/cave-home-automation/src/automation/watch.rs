@@ -32,6 +32,7 @@ use super::checks::{
     Measure, Said, duration, has_one_of, is_enabled, is_same, is_targeted, is_there, kind_of,
     said_by, targeted, value_of,
 };
+use super::circles::CALM;
 use super::places::zone_event;
 use super::plan::{
     Aim, At, Change, EntityWatch, Kind, Length, Limit, Named, PlannedTrigger, Side, Watched, Which,
@@ -58,6 +59,8 @@ pub struct Firing {
     pub context: Option<Context>,
     /// `trigger`, and the variables of the trigger itself.
     pub variables: Variables,
+    /// It has [waited](CALM) for that (`for`).
+    pub is_calm: bool,
 }
 
 /// Who follows a trigger: a rule, or a step of one that waits for it.
@@ -1059,6 +1062,7 @@ impl Watch {
                 let firing = Firing {
                     context,
                     variables: said,
+                    is_calm: period >= CALM,
                 };
                 self.begin_wait(&mut memory, period, firing);
             }
@@ -1222,6 +1226,11 @@ impl Watch {
 
     /// Starts the follower, with `trigger` and the variables of the trigger.
     fn fire(&self, context: Option<Context>, said: Variables) {
+        self.fire_after(context, said, false);
+    }
+
+    /// The same, after a [wait](CALM) if it `is_calm`.
+    fn fire_after(&self, context: Option<Context>, said: Variables, is_calm: bool) {
         let trigger: Value = said.into_iter().collect();
         let mut variables = Variables::from([("trigger".to_owned(), trigger)]);
         for (name, value) in &self.label.variables {
@@ -1236,7 +1245,11 @@ impl Watch {
                 }
             }
         }
-        let firing = Firing { context, variables };
+        let firing = Firing {
+            context,
+            variables,
+            is_calm,
+        };
         self.around.follower.clone().start(firing);
     }
 
@@ -1289,7 +1302,13 @@ impl Watch {
             let wait = memory.waits.next.pop_front();
             drop(memory);
             if let Some(Wait { firing, cause, .. }) = wait {
-                self.safely(|| cause.of(|| self.fire(firing.context, firing.variables)));
+                let Firing {
+                    context,
+                    variables,
+                    is_calm,
+                } = firing;
+                let fire = || self.fire_after(context, variables, is_calm);
+                self.safely(|| cause.of(fire));
             }
         }
     }
