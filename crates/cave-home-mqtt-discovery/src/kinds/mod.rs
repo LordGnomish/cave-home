@@ -215,6 +215,10 @@ fn is_assumed(fields: Fields<'_>, state_topic: Option<&String>) -> Result<bool, 
 /// look like.
 const MAX_PATTERN: usize = 64 * 1024;
 
+/// The most bytes of the words for it. Reading them takes the longer the more
+/// there are.
+const LONGEST_FORM: usize = 1024;
+
 /// How something has to look, in the words of the device. The search for it is
 /// made ready each time it is used: it takes much more than the words, and is
 /// seldom needed.
@@ -227,7 +231,8 @@ impl Form {
         let Some(given) = fields.get(name) else {
             return Ok(None);
         };
-        let form = given.as_str().map(|form| Self(form.to_owned()));
+        let form = given.as_str().filter(|form| form.len() <= LONGEST_FORM);
+        let form = form.map(|form| Self(form.to_owned()));
         let form = form.filter(|form| form.search().is_some());
         form.map(Some).ok_or(Problem::Value(name))
     }

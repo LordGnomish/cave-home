@@ -325,12 +325,12 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
     assert_eq!(
         lines,
         [
-            "the device at `homeassistant/sensor/gate/config` is not shown: such locks are left to `nuki`"
+            "the device at `homeassistant/sensor/gate/config` is left to `nuki`, the part of your home that has such locks"
         ]
     );
-    // A home has nothing less than that in its log.
+    // The home has the lock by the other part, so nobody is warned.
     let level = *log.level.lock().unwrap_or_else(PoisonError::into_inner);
-    assert_eq!(level, Some(Level::WARN));
+    assert_eq!(level, Some(Level::INFO));
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert_eq!(hub.ids(), ["switch.garden_gate_gate"]);
     // With the lock itself all of it goes.
@@ -341,15 +341,19 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
         .await?;
     hub.until_it_is_gone("switch.garden_gate_gate").await?;
     log.take(0).await?;
-    // One that only sounds like it is none, and nor is one without a device.
-    for (name, topic) in [("other", "nukis/1/set"), ("far", "home/nuki/1/set")] {
+    // One that only sounds like it is none, and nor is one without a number.
+    for (name, topic) in [
+        ("other", "nukis/1/set"),
+        ("far", "home/nuki/1/set"),
+        ("make", "nuki/gate/set"),
+    ] {
         let other = json!({ "name": name, "command_topic": topic, "unique_id": name });
         device
             .say(&format!("homeassistant/lock/{name}/config"), other)
             .await?;
         hub.until_it_is(&format!("lock.{name}"), "unlocked").await?;
     }
-    assert_eq!(hub.ids(), ["lock.far", "lock.other"]);
+    assert_eq!(hub.ids(), ["lock.far", "lock.make", "lock.other"]);
     // Once it is another one, it is there with all it has.
     let mut own = lock;
     own["~"] = json!("gate");
@@ -357,7 +361,7 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
         .say("homeassistant/lock/gate/config", says(own))
         .await?;
     device.say("homeassistant/sensor/gate/config", "").await?;
-    hub.until("all of it is there", |hub| hub.ids().len() == 4)
+    hub.until("all of it is there", |hub| hub.ids().len() == 5)
         .await?;
     log.take(0).await?;
     hub.stop().await

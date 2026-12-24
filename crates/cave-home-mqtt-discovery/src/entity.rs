@@ -325,8 +325,11 @@ impl Entity {
             .filter(|(name, value)| is_free(name) && !is_of_a_password(name, value))
             .take(MAX_ATTRIBUTES)
             .take_while(|(name, value)| {
-                bytes = bytes.saturating_add(name.len() + size(value));
-                bytes <= MAX_ATTRIBUTE_BYTES && room.takes(name, value)
+                // Of something long this one looks only at the beginning.
+                room.takes(name, value) && {
+                    bytes = bytes.saturating_add(name.len() + size(value));
+                    bytes <= MAX_ATTRIBUTE_BYTES
+                }
             })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
@@ -428,12 +431,19 @@ pub fn device_key(device: &DeviceInfo) -> Option<String> {
 }
 
 /// The part of the home for a device with one of its topics, for its state or
-/// for commands, below a word of [`WITH_A_PART`].
+/// for commands, below a word of [`WITH_A_PART`] and the number of a device. That
+/// part knows nothing else below this word, so the rest is shown from here.
 fn left_to(fields: Fields<'_>) -> Option<&'static str> {
     let is_topic = |name: &str| name.ends_with("topic") && !name.starts_with("availability");
+    let is_number = |word: &str| word.bytes().all(|sign| sign.is_ascii_hexdigit());
     let topics = fields.0.iter().filter(|(name, _)| is_topic(name));
-    let mut words = topics.filter_map(|(_, topic)| Some(topic.as_str()?.split_once('/')?.0));
-    words.find_map(|word| WITH_A_PART.into_iter().find(|part| *part == word))
+    let mut topics = topics.filter_map(|(_, topic)| topic.as_str());
+    topics.find_map(|topic| {
+        let mut words = topic.split('/');
+        let part = words.next()?;
+        words.next().filter(|word| is_number(word))?;
+        WITH_A_PART.into_iter().find(|known| *known == part)
+    })
 }
 
 fn unique_id(fields: Fields<'_>) -> Result<Option<String>, Problem> {

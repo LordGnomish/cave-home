@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The five kinds of light, with the attributes Home Assistant has for them
-//! (`components/light/__init__.py`, release 2026.5.2).
+//! (`components/light/entity.py`).
 
 use crate::device::{Device, Plugged, lamp, light};
 use crate::support::{Hub, Scratch, TestError, TestResult};

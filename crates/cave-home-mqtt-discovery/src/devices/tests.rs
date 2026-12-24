@@ -989,6 +989,22 @@ fn what_a_thing_keeps_has_a_weight() -> TestResult {
     Ok(())
 }
 
+/// How a text has to look is said in few words.
+#[test]
+fn a_form_has_a_size() -> TestResult {
+    let folder = Folder::new("form")?;
+    let mut room = Room::new(folder.home()?)?;
+    for (name, length, is_there) in [("a", 1024, true), ("b", 1025, false)] {
+        let pattern = format!("[{}]", "a".repeat(length - 2));
+        let says = json!({ "name": name, "command_topic": "c", "pattern": pattern });
+        let place = format!("homeassistant/text/{name}/config");
+        room.say(&place, &says.to_string(), false)?;
+        let state = room.home.states().get(&format!("text.{name}"));
+        assert_eq!(state.is_some(), is_there, "{length}");
+    }
+    Ok(())
+}
+
 /// Only a text is a password, and it stays one.
 #[test]
 fn only_a_text_is_a_password() -> TestResult {

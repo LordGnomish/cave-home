@@ -372,8 +372,8 @@ impl Shown {
     ///
     /// What the bridge says is gone, is gone. What is only not there when
     /// somebody looks may come back: a bridge that has just started does not
-    /// know everything yet, and with an entity the name and the room are lost
-    /// that a person has given it.
+    /// know everything yet. The home remembers the name and the room that a
+    /// person has given to what is removed.
     fn remove_missing(&mut self, view: &View, deleted: &HashSet<String>) -> Result<bool, Refused> {
         let there: HashSet<(&str, &str)> = view
             .things

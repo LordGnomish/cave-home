@@ -112,8 +112,9 @@
 //! announcement is removed then. It comes back when the other one has gone.
 //!
 //! A lock of Nuki is left to the part of the home for these locks, whatever it
-//! calls itself: what has a topic below `nuki/`, for a state or for commands, is
-//! not shown from here, and if that is a lock, nothing else of its device is.
+//! calls itself: what has a topic below `nuki/` and the number of a lock, for a
+//! state or for commands, is not shown from here, and if that is a lock, nothing
+//! else of its device is.
 //!
 //! # Templates
 //!
@@ -139,6 +140,7 @@
 //! | things that belong to no device | [`MAX_ENTITIES_WITHOUT_DEVICE`] | the next one is left out |
 //! | a template | 4096 bytes, 64 products, 10 000 steps, fewer the more there is to look at, 256 KiB of text; its filters can add four times what it is given, or 4 KiB, and look at 20 000 items; what goes to every item of a list has 255 bytes; a list is sorted by four names | the announcement is left out, or the message is not used |
 //! | a word that a device says of itself | 255 bytes | it is not used |
+//! | how a text or a code has to look | 1 KiB, and 64 KiB to search for it | the thing is left out |
 //! | attributes of a thing | 128, with 16 KiB, and 64 KiB of memory | the first ones that have room are used |
 //! | what an event has with it | 16 KiB, and 64 KiB of memory | the event is not used |
 //! | what the home is told of one thing | 20 states at once, then 5 a second | the last state is told when it is time |

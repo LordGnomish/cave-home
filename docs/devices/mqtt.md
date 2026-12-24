@@ -19,8 +19,9 @@ A device or a bridge needs this in its settings:
 | User | `home` |
 | Password | the one that `sudo cat /var/lib/cave-home/device-sign-in.txt` shows |
 
-The connection is **not encrypted yet**: keep port 1883 inside the network of
-your home.
+A device that can encrypt its connection takes port `8883` instead: [how that
+works, and how to allow nothing else](https.md). Keep port 1883 inside the network
+of your home.
 
 ## Who introduces itself
 
@@ -34,8 +35,8 @@ your home.
   `configuration.yaml`.
 - **Devices with Tasmota and robot vacuums with Valetudo** need none of this.
   Your home knows them anyway, and shows a device that does both once.
-- **Locks of Nuki** are not shown yet. A part of your home that is made for them is
-  still to come.
+- **Locks of Nuki** have [a part of their own](nuki.md) in your home. What they say
+  of themselves here is not used.
 
 Nobody has tried this with a real device yet. The announcements that your home
 has been tested with are our own.
@@ -81,7 +82,8 @@ mqtt:
 With `discovery: false` your home adds nobody and hears nobody. Those that were
 in it before stay on the page, as not available.
 
-What else stands in `mqtt:` in Home Assistant is not used: the address and the
+`server` in the same section is about [encrypted connections](https.md). What else
+stands in `mqtt:` in Home Assistant is not used: the address and the
 sign-in of another computer, because your devices sign in to your home, and
 things that somebody has described by hand.
 

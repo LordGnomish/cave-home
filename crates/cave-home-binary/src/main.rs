@@ -10,12 +10,13 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
-use std::io;
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
+use cave_home_binary::certificate;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
@@ -90,6 +91,10 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::CheckConfig { flags } => check_config(flags),
+        Command::Certificate { language, flags } => match the_home(flags) {
+            Ok(cfg) => say(certificate::explain(&cfg, *language)),
+            Err(code) => code,
+        },
         Command::Found { wanted, flags } => match resolve(Some(flags)) {
             Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
             Err(code) => code,
@@ -132,13 +137,20 @@ fn dispatch(command: &Command) -> ExitCode {
         ),
         Command::Backup { flags, .. }
         | Command::BackupCheck { flags, .. }
-        | Command::BackupNewKey { flags }
+        | Command::BackupNewKey { flags, .. }
+        | Command::BackupKeep { flags, .. }
         | Command::BackupStatus { flags }
         | Command::Restore { flags, .. } => match resolve(Some(flags)) {
             Ok(cfg) => say(about_copies(command, &cfg)),
             Err(code) => code,
         },
     }
+}
+
+/// Where a new key is shown: a person sees it on a terminal, or `is_wanted`.
+fn screen(out: &mut io::Stdout, is_wanted: bool) -> copies::Screen<'_> {
+    let is_seen = is_wanted || out.is_terminal();
+    copies::Screen { out, is_seen }
 }
 
 /// Do what `command` says about the Hue bridges of the home with its data in
@@ -163,12 +175,23 @@ fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
     let (data_dir, home) = (Path::new(&cfg.data_dir), &cfg.node_name);
     match command {
         Command::BackupCheck { file, .. } => copies::check(file, &mut io::stdin().lock()),
-        Command::BackupNewKey { .. } => copies::new_key(data_dir, home),
+        Command::BackupKeep { keep, .. } => copies::keep(data_dir, home, *keep),
+        Command::BackupNewKey { print_key, .. } => {
+            copies::new_key(data_dir, home, screen(&mut io::stdout(), *print_key))
+        }
         Command::Restore { src, replace, .. } => {
             copies::restore(data_dir, src, *replace, &mut io::stdin().lock())
         }
-        Command::Backup { dest, .. } => {
-            copies::make(data_dir, home, dest.as_deref(), &mut io::stdout())
+        Command::Backup {
+            dest, print_key, ..
+        } => {
+            let mut out = io::stdout();
+            copies::make(
+                data_dir,
+                home,
+                dest.as_deref(),
+                screen(&mut out, *print_key),
+            )
         }
         _ => copies::status(data_dir, home),
     }
@@ -220,6 +243,15 @@ fn of_the_household() -> Result<Config, ExitCode> {
     Config::from_layers(&[ConfigLayer::defaults(), flags]).map_err(|error| failed(&error))
 }
 
+/// The home that `flags` mean: that of the service, unless they name another one.
+fn the_home(flags: &ConfigLayer) -> Result<Config, ExitCode> {
+    if flags.data_dir.is_none() {
+        of_the_household()
+    } else {
+        resolve(Some(flags))
+    }
+}
+
 /// Resolve the layered config. File and environment layers are empty here (the
 /// loaders are Phase 1b); CLI flags are merged on top of the built-in defaults.
 fn resolve(flags: Option<&ConfigLayer>) -> Result<Config, ExitCode> {
@@ -247,20 +279,23 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match role {
+    let begins = match role {
         // Also what `run` prints: nothing about roles for the household.
-        ServeRole::Server => println!("Starting your home (Ctrl-C to stop)…"),
-        ServeRole::Agent | ServeRole::Etcd => println!(
+        ServeRole::Server => "Starting your home (Ctrl-C to stop)…".to_owned(),
+        ServeRole::Agent | ServeRole::Etcd => format!(
             "Starting your home as an {} node (Ctrl-C to stop)…",
             role.as_str()
         ),
-    }
+    };
+    // Where there is no room for it, as in a file on a full disk, this line is
+    // lost like those of the log, and the home starts.
+    let _ = writeln!(io::stdout(), "{begins}");
     let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
     log::close();
     match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cave-home: {e}");
+            let _ = writeln!(io::stderr(), "cave-home: {e}");
             ExitCode::FAILURE
         }
     }

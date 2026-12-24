@@ -4,15 +4,13 @@
 //! (<https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery>). They need
 //! no section: whatever signs in to the home and says what it is, is a part of it.
 //!
-//! Of what Home Assistant has had in that section two fields count, `discovery`
-//! and `discovery_prefix`. The rest is about a connection that this home does not
-//! need, and about things that do not introduce themselves.
+//! Two fields count here, `discovery` and `discovery_prefix`. The section is read in
+//! one place for everybody ([`DeviceSettings`]).
 
 use super::{Adapter, FIRST_PAUSE, LONGEST_PAUSE, NotNow, With};
-use crate::configuration::{HomeSettings, Reading, Section, all_of};
+use crate::configuration::{DeviceSettings, HomeSettings, Reading};
 use crate::log::log_line;
 use crate::messaging::Clients;
-use cave_home_configuration::{Expected, Node, Value};
 use cave_home_hub::Home;
 use cave_home_mqtt_discovery::{MqttDiscovery, Settings};
 use std::future::Future;
@@ -24,74 +22,17 @@ pub struct Announced;
 
 const WHAT: &str = "your devices that introduce themselves";
 
-/// What the topics of the announcements begin with for everybody who changes
-/// nothing.
-const USUAL_PREFIX: &str = "homeassistant";
-
-/// What else can stand in the section: the connection to the devices
-/// (`config_integration.py` of the integration), and each kind of thing.
-const UNUSED: [&str; 41] = [
-    "alarm_control_panel",
-    "binary_sensor",
-    "birth_message",
-    "broker",
-    "button",
-    "camera",
-    "certificate",
-    "client_cert",
-    "client_id",
-    "client_key",
-    "climate",
-    "cover",
-    "date",
-    "datetime",
-    "device_tracker",
-    "event",
-    "fan",
-    "humidifier",
-    "image",
-    "keepalive",
-    "lawn_mower",
-    "light",
-    "lock",
-    "notify",
-    "number",
-    "password",
-    "port",
-    "protocol",
-    "scene",
-    "select",
-    "sensor",
-    "siren",
-    "switch",
-    "text",
-    "time",
-    "update",
-    "username",
-    "vacuum",
-    "valve",
-    "water_heater",
-    "will_message",
-];
-
 impl Adapter for Announced {
     const NAME: &'static str = WHAT;
     type Settings = Settings;
     type Running = Kept;
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Settings> {
-        let written = reading.section("mqtt", settings);
-        // Who says no means it, also next to a slip.
-        let says_no = |node: &Node| {
-            let wish = node.field("discovery").map(Node::to_bool);
-            matches!(wish, Some(Ok(false)))
-        };
-        if reading.is_in_doubt("mqtt") && reading.whatever_counts("mqtt").iter().any(says_no) {
-            return None;
-        }
-        // A home without the section has them all the same.
-        let (is_wanted, settings) = written.unwrap_or_else(|| (true, Settings::default()));
-        is_wanted.then_some(settings)
+        let prefix = DeviceSettings::read(reading).announced?;
+        Some(Settings {
+            prefix,
+            ..Settings::default()
+        })
     }
 
     async fn start(settings: &Settings, with: &With) -> Result<Kept, NotNow> {
@@ -218,54 +159,6 @@ async fn keep<R, S, E>(
             }
         };
     }
-}
-
-/// Whether the home wants them, and where they say what they are.
-fn settings(section: &Section<'_>) -> Option<(bool, Settings)> {
-    let node = section.one()?;
-    if let Value::List(things) = &node.value {
-        // Home Assistant takes the things one after the other as well.
-        if !things.is_empty() {
-            section
-                .found
-                .note(&node.place, not_used("what stands in `mqtt`"));
-        }
-        return Some((true, Settings::default()));
-    }
-    let block = node.block(WHAT, section.found)?;
-    let is_wanted = block.take("discovery", Node::to_bool).unwrap_or(true);
-    let prefix = block.take("discovery_prefix", prefix);
-    let unused: Vec<_> = UNUSED
-        .into_iter()
-        .filter_map(|name| block.field(name))
-        .collect();
-    if let Some(first) = unused.iter().map(|field| &field.place).min() {
-        let names: Vec<String> = unused.iter().map(|field| field.name.clone()).collect();
-        let names = format!("{} of `mqtt`", all_of(&names));
-        section.found.note(first, not_used(&names));
-    }
-    block.finish();
-    let prefix = prefix.unwrap_or_else(|| USUAL_PREFIX.to_owned());
-    let settings = Settings {
-        prefix,
-        ..Settings::default()
-    };
-    Some((is_wanted, settings))
-}
-
-fn not_used(what: &str) -> String {
-    format!(
-        "{what} is not used: devices sign in to your home themselves, and are in it when they say \
-         what they are"
-    )
-}
-
-/// What the topics begin with: a word, or several with a slash between them.
-fn prefix(node: &Node) -> Result<String, Expected> {
-    let prefix = node.to_text()?.trim().trim_end_matches('/').to_owned();
-    let is_one = !prefix.is_empty() && !prefix.contains(['+', '#', '\0']);
-    let expected = Expected::Said("what your devices put in front, such as `homeassistant`");
-    is_one.then_some(prefix).ok_or(expected)
 }
 
 #[cfg(test)]
@@ -428,7 +321,7 @@ mod tests {
             ("mqtt: {discovery_prefix: a/#}\n", "`discovery_prefix`"),
             ("mqtt: {discovery_prefix: \"/\"}\n", "`discovery_prefix`"),
             ("mqtt: {discover: false}\n", "did you mean `discovery`"),
-            ("mqtt: yes\n", "your devices that introduce themselves"),
+            ("mqtt: yes\n", "what there is to say about your devices"),
         ] {
             let (prefix, told) = read(text)?;
             assert_eq!(prefix.as_deref(), Some("homeassistant"), "{text}");

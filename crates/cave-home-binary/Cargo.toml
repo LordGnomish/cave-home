@@ -92,6 +92,7 @@ cave-home-helpers             = { path = "../cave-home-helpers" }
 cave-home-freeathome          = { path = "../cave-home-freeathome" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
+cave-home-lock                = { path = "../cave-home-lock" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
 cave-home-zigbee              = { path = "../cave-home-zigbee" }
@@ -114,7 +115,14 @@ tracing                       = "0.1"
 # The sign-in for the household's devices: made at the first start, in a file.
 cave-home-sign-in             = { path = "../cave-home-sign-in" }
 
+# The encrypted connections: which certificate the page and the port for the devices
+# show, and the authority of the home.
+cave-home-tls                 = { path = "../cave-home-tls" }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
 # The page of the home, the Portal, for the phones of the family.
+# Its words, for the command `certificate`.
+cave-home-portal              = { path = "../cave-home-portal" }
 cave-home-portal-server       = { path = "../cave-home-portal-server" }
 
 # HTTP/1.1 on the home's own port, as in the server of the Portal: since 1.12 it
@@ -130,13 +138,12 @@ socket2    = { version = "0.6", features = ["all"] }
 # TLS for the apiserver listener (off by default; the plain-HTTP path is the
 # baseline). `ring` is the offline crypto provider — matching cave-home-unifi —
 # so no aws-lc-sys C/network build is pulled in.
-tokio-rustls   = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
 rustls         = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 rustls-pemfile = { version = "2", optional = true }
 
 [features]
 # Serve the apiserver over HTTPS (and, with a client CA configured, mTLS).
-tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile"]
+tls = ["dep:rustls", "dep:rustls-pemfile"]
 
 [dev-dependencies]
 # The Zigbee stick of the family in the tests.
@@ -152,6 +159,8 @@ futures-util = "0.3"
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+# A phone and a device that encrypt their connections.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [lints]
 workspace = true

@@ -14,13 +14,15 @@
 //! No real device has been connected yet.
 //!
 //! What came after the milestone and needs the same people is here as well:
-//! [`by_hand`], [`configuration`], and a file for each kind of devices.
+//! [`by_hand`], [`chosen`], [`configuration`], and a file for each kind of
+//! devices.
 
 #[path = "../address/mod.rs"]
 mod address;
 mod announced;
 mod browser;
 mod by_hand;
+mod chosen;
 mod configuration;
 mod criterion;
 mod esphome;

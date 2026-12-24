@@ -958,9 +958,9 @@ impl Devices {
             other.is_said_to_be_left && (is_same || other.id == held.id)
         });
         if let Some(part) = held.entity.description.left_to.filter(|_| !is_said) {
-            tracing::warn!(
+            tracing::info!(
                 target: "cave_home_mqtt_discovery",
-                "the device at `{}` is not shown: such locks are left to `{part}`",
+                "the device at `{}` is left to `{part}`, the part of your home that has such locks",
                 held.source
             );
         }

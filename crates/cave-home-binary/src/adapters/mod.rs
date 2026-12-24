@@ -32,6 +32,7 @@ mod house;
 mod hue;
 mod knx;
 mod messages;
+mod nuki;
 mod opendtu;
 mod opengarage;
 mod opensprinkler;
@@ -65,7 +66,8 @@ const ALL: &[Entry] = &[
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
-    // Behind it: what both know is found by the one that knows more about it.
+    entry::<nuki::Nuki>(),
+    // Behind them: what both know is found by the one that knows more about it.
     entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
