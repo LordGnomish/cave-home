@@ -163,6 +163,7 @@ impl Keeper {
         keeper.address = Some(device.address);
         keeper.password = device.password;
         keeper.expected = device.mac.map(|mac| mac.to_ascii_uppercase());
+        keeper.is_in_settings(keeper.expected.as_deref());
         keeper.coiot_port = device.coiot_port;
         keeper.try_at = Some(Instant::now());
         keeper.place = Some(place);
@@ -173,8 +174,17 @@ impl Keeper {
     pub fn with(mut self, kept: Kept) -> Self {
         let now = Instant::now();
         self.heard = now.checked_sub(kept.age()).unwrap_or(now);
+        self.is_in_settings(Some(kept.known.mac()));
         self.known = Some(kept.known);
         self
+    }
+
+    /// The device `mac` is the one in the settings, if this one has an address
+    /// from there.
+    fn is_in_settings(&self, mac: Option<&str>) {
+        let mac = mac.filter(|_| self.address.is_some());
+        let mut in_settings = self.shared.in_settings.lock();
+        in_settings.extend(mac.map(str::to_owned));
     }
 
     /// For a device that has found the hub before it was started again.
@@ -293,12 +303,12 @@ impl Keeper {
 
     /// Something calls that says it is the device.
     fn is_called(&mut self, line: Box<Line>, said: Said) {
-        let is_awake = self.known.is_some() && self.sleeps().is_none();
-        if self.address.is_some() && is_awake {
-            // One that does not sleep is asked at its address.
-            self.try_soon();
-        } else {
+        if self.address.is_none() || self.sleeps().is_some() {
             self.call = Some((line, said));
+        } else if self.told != Some(Trouble::WrongPassword) {
+            // Only what sleeps is let in by its call. Everything else is asked
+            // at its address, and not before its time if the password is wrong.
+            self.try_soon();
         }
     }
 
@@ -326,18 +336,36 @@ impl Keeper {
         let Some(known) = &self.known else {
             return Ok(());
         };
-        let mac = known.mac().to_owned();
-        let is_late = self.is_late(Instant::now());
-        if let Some(memory) = self.shared.memory.as_ref().filter(|_| is_late) {
-            memory.forget(&mac);
+        let (mac, name) = (known.mac().to_owned(), known.name());
+        if self.is_late(Instant::now()) {
+            if let Some(memory) = &self.shared.memory {
+                memory.forget(&mac);
+            }
+            let cleared = self.clear();
+            self.known = None;
+            return cleared;
         }
-        if is_late || self.shared.places.take(&mac, &self.seat).is_err() {
+        if self.shared.places.take(&mac, &self.seat).is_err() {
             self.known = None;
             return Ok(());
         }
         self.says(None);
-        self.shared.places.is_in(&self.seat);
+        self.shared.places.is_in(&self.seat, &name);
         self.show()
+    }
+
+    /// Have nothing of the device in the home that is available. One that has
+    /// found the hub by itself leaves it: nobody waits for that one any more.
+    fn clear(&mut self) -> Result<(), Refused> {
+        let known = self.known.as_ref().filter(|_| self.address.is_none());
+        match known.map(Known::mac) {
+            Some(mac) if !self.shared.in_settings.lock().contains(mac) => {
+                self.shown.leave(mac, &self.shared.remembered)
+            }
+            // They are added again when it is back: it can be in the home by
+            // another address in the meantime.
+            _ => self.shown.clear(),
+        }
     }
 
     /// Let go of the device: it was found at its address.
@@ -441,6 +469,7 @@ impl Keeper {
         {
             return Err(End::Trouble(Trouble::OtherDevice));
         }
+        self.is_in_settings(Some(mac));
         if self.known.as_ref().is_some_and(|known| known.mac() != mac) {
             self.known = None;
             self.shown.clear()?;
@@ -497,7 +526,9 @@ impl Keeper {
         if let (None, Some(mac)) = (&self.address, &self.expected) {
             self.shared.refused.lock().remove(mac);
         }
-        self.shared.places.is_in(&self.seat);
+        if let Some(known) = &self.known {
+            self.shared.places.is_in(&self.seat, &known.name());
+        }
         self.is_fine();
         self.orders.open();
     }
@@ -523,9 +554,16 @@ impl Keeper {
     /// Whether the device that is meant, or that was here last, has found the
     /// hub by itself.
     fn is_visitor(&self) -> bool {
+        self.visitor().is_some()
+    }
+
+    /// Its MAC address and its name then.
+    fn visitor(&self) -> Option<(&str, String)> {
         let known = self.known.as_ref().map(Known::mac);
-        let mac = known.or(self.expected.as_deref()).or(self.guest.as_deref());
-        mac.is_some_and(|mac| self.shared.places.is_visitor(mac))
+        let mac = known
+            .or(self.expected.as_deref())
+            .or(self.guest.as_deref())?;
+        Some((mac, self.shared.places.visitor(mac)?))
     }
 
     fn says(&self, trouble: Option<Trouble>) {
@@ -536,11 +574,10 @@ impl Keeper {
             if let Some(address) = &self.address {
                 status.address = address.clone();
             }
-            if let Some(known) = &self.known {
-                status.name = Some(known.name());
-                status.mac = Some(known.mac().to_owned());
-            } else if let Some(guest) = &self.guest {
-                status.mac = Some(guest.clone());
+            let known = self.known.as_ref().map(|known| (known.mac(), known.name()));
+            if let Some((mac, name)) = known.or_else(|| self.visitor()) {
+                status.name = Some(name);
+                status.mac = Some(mac.to_owned());
             }
         }
     }
@@ -643,11 +680,9 @@ impl Keeper {
             tracing::warn!(target: LOG, "the Shelly device{name}{place} is not in your home: {message}");
         }
         self.told = Some(trouble);
-        // They are added again when it is back: it can be in the home by
-        // another address in the meantime.
-        let hidden = self.shown.clear();
+        let cleared = self.clear();
         self.shared.places.give_up(&self.seat);
-        hidden
+        cleared
     }
 }
 

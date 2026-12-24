@@ -20,8 +20,8 @@ use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
 
 /// How many pages of components a device may have (`MAX_ITERATIONS` of
-/// aioshelly has ten).
-const PAGES: usize = 20;
+/// aioshelly).
+const PAGES: usize = 128;
 
 /// How much longer a valve behind a gateway takes to answer: it sleeps, and
 /// looks now and then (`BLU_TRV_TIMEOUT`).
@@ -215,10 +215,14 @@ impl Keeper {
         let Some(mut known) = talk.coming.take() else {
             return Ok(());
         };
-        if talk.is_call && !sleeps && self.address.is_none() {
+        if talk.is_call && !sleeps {
             // Only sensors with a battery find the hub by themselves. For all
-            // others it is told an address, and nobody can say to be them.
-            return Err(End::Asleep);
+            // others it is told an address, and they are asked there.
+            return Err(if self.address.is_some() {
+                End::Again
+            } else {
+                End::Asleep
+            });
         }
         talk.revision = known.revisions().1;
         let mac = known.info.mac.clone();
@@ -228,7 +232,8 @@ impl Keeper {
         self.known = Some(Known::Later(known));
         self.show_later(talk)?;
         if has_all {
-            self.shown.forget(&mac, |_, _| true)?;
+            // One that sleeps was not asked what else it has.
+            self.shown.forget(&mac, !sleeps, |_, _| true)?;
         } else {
             // It has not said what else it has, so nothing of it is gone.
             talk.read_at = Some(Instant::now() + self.pace().look);
@@ -242,10 +247,12 @@ impl Keeper {
     }
 
     /// Read the components a household has made or paired, page by page.
-    /// Returns whether the device has said all of them.
+    /// Returns whether this is all of them: only what a whole list leaves out is
+    /// gone.
     async fn read_components(&mut self, talk: &mut Talk) -> Result<bool, End> {
         let mut count = 0;
-        let mut has_all = true;
+        let mut revision = None;
+        let (mut has_room, mut has_all) = (true, false);
         for _ in 0..PAGES {
             let params = json!({
                 "dynamic_only": true, "include": ["status", "config"], "offset": count,
@@ -261,21 +268,31 @@ impl Keeper {
                     break;
                 }
             };
-            let components = page["components"].as_array().cloned().unwrap_or_default();
+            let Some(components) = page["components"].as_array() else {
+                break;
+            };
+            // Somebody has changed something since the last page: this one is of
+            // another list, in which each may have another place.
+            let of = page["cfg_rev"].as_u64();
+            if count > 0 && of != revision {
+                break;
+            }
+            revision = of;
             let known = match (&mut talk.coming, &mut self.known) {
                 (Some(coming), _) => coming,
                 (None, Some(Known::Later(known))) => known,
                 _ => break,
             };
-            known.learn(&components);
+            has_room &= known.learn(components);
             count += components.len();
-            let total = page["total"].as_u64().unwrap_or_default();
-            if components.is_empty() || u64::try_from(count).is_ok_and(|count| count >= total) {
+            let total = page["total"].as_u64();
+            has_all = total.is_some_and(|total| u64::try_from(count).is_ok_and(|all| all >= total));
+            if components.is_empty() || has_all {
                 break;
             }
         }
         self.read_valves(talk).await?;
-        Ok(has_all)
+        Ok(has_all && has_room)
     }
 
     /// Whether the valves of radiators behind a gateway follow it, which only

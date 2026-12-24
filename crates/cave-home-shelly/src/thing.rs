@@ -13,6 +13,10 @@ use serde_json::{Value, json};
 /// The name of this device family in the home.
 pub const PLATFORM: &str = "shelly";
 
+/// What the home calls the address by which a gateway knows a valve
+/// (`CONNECTION_BLUETOOTH`, `helpers/device_registry.py`).
+pub const BLUETOOTH: &str = "bluetooth";
+
 pub const BINARY_SENSOR: &str = "binary_sensor";
 pub const BUTTON: &str = "button";
 pub const CLIMATE: &str = "climate";

@@ -190,8 +190,9 @@ impl Known {
     }
 
     /// Take a page of the components a household has made or paired
-    /// (`Shelly.GetComponents`).
-    pub fn learn(&mut self, components: &[Value]) {
+    /// (`Shelly.GetComponents`). Returns whether there was room for all of them.
+    pub fn learn(&mut self, components: &[Value]) -> bool {
+        let mut has_room = true;
         let mut all = self.size();
         for component in components {
             let Some(key) = text(component, &["key"]) else {
@@ -201,15 +202,16 @@ impl Known {
             let mut config = part("config").unwrap_or_default();
             config.extend(part("attrs").unwrap_or_default());
             let status = part("status").unwrap_or_default();
+            let with = all + size_of(&config) + size_of(&status) + 2 * key.len() + 8;
+            let is_new = !self.extra.iter().any(|known| known == key);
             // The status takes the place of the one before.
-            all += size_of(&config) + size_of(&status) + 2 * key.len() + 8;
-            if all - size(&self.status[key]).min(all) > MOST {
-                return;
+            let is_too_long = with - size(&self.status[key]).min(with) > MOST;
+            if is_too_long || (is_new && self.extra.len() >= PARTS) {
+                has_room = false;
+                continue;
             }
-            if !self.extra.iter().any(|known| known == key) {
-                if self.extra.len() >= PARTS {
-                    return;
-                }
+            all = with;
+            if is_new {
                 self.extra.push(key.to_owned());
             }
             if let Value::Object(all) = &mut self.config {
@@ -220,6 +222,7 @@ impl Known {
                 all.insert(key.to_owned(), Value::Object(status));
             }
         }
+        has_room
     }
 
     /// Whether the valve `key` follows its gateway.
@@ -374,8 +377,8 @@ mod tests {
                 "status": {"value": value},
             })
         };
-        known.learn(&[one(200, 1), json!({"status": {}}), one(201, 1)]);
-        known.learn(&[one(200, 2)]);
+        assert!(known.learn(&[one(200, 1), json!({"status": {}}), one(201, 1)]));
+        assert!(known.learn(&[one(200, 2)]));
         assert_eq!(known.extra, ["number:200", "number:201"]);
         assert_eq!(
             known.settings("number:200"),
@@ -383,8 +386,11 @@ mod tests {
         );
         assert_eq!(known.status["number:200"], json!({"value": 2}));
         let many: Vec<Value> = (0..PARTS + 5).map(|id| one(id, 1)).collect();
-        known.learn(&many);
+        assert!(!known.learn(&many), "there is no room for all of them");
         assert_eq!(known.extra.len(), PARTS);
+        // One that is known goes on changing, also behind one that is too much.
+        assert!(!known.learn(&[one(PARTS + 9, 1), one(200, 3)]));
+        assert_eq!(known.status["number:200"], json!({"value": 3}));
         Ok(())
     }
 

@@ -436,13 +436,17 @@ impl View<'_> {
             let status = &known.status[*key];
             let has_position = is_yes(status, &["pos_control"]);
             let has_slats = is_yes(known.settings(key), &["slat", "enable"]);
+            let place_of = |name: &str| at(status, &[name]).and_then(Value::as_i64);
             let state = match text(status, &["state"]) {
                 Some("opening") => "opening",
                 Some("closing") => "closing",
+                // Some call it `stopped` at the bottom as well.
+                Some(_) if has_position && place_of("current_pos") == Some(0) => "closed",
+                Some(_) if has_position => "open",
                 Some("closed") => "closed",
                 // One that has never measured its way knows where it went last,
                 // and before that nothing at all.
-                Some("stopped") if !has_position => match text(status, &["last_direction"]) {
+                Some("stopped") => match text(status, &["last_direction"]) {
                     Some("close") => "closed",
                     Some(_) => "open",
                     None => thing::UNKNOWN,
@@ -450,7 +454,6 @@ impl View<'_> {
                 Some(_) => "open",
                 None => thing::UNKNOWN,
             };
-            let place_of = |name: &str| at(status, &[name]).and_then(Value::as_i64);
             let mut features = thing::COVER_BASE;
             if has_position {
                 features |= thing::COVER_POSITION;
@@ -640,6 +643,9 @@ impl View<'_> {
             }
         }
         for (_, key) in known.parts("motion") {
+            if known.settings(key)["enable"] == json!(false) {
+                continue;
+            }
             if let Some(motion) = at(&known.status, &[key, "motion"]) {
                 let (place, _) = self.one_of(key, "motion");
                 let unique_id = format!("{key}-motion");
@@ -868,7 +874,7 @@ impl View<'_> {
             let place = Place {
                 device: DeviceInfo {
                     identifiers: vec![(PLATFORM.to_owned(), address.to_owned())],
-                    connections: vec![("bluetooth".to_owned(), address.to_owned())],
+                    connections: vec![(thing::BLUETOOTH.to_owned(), address.to_owned())],
                     manufacturer: Some("Shelly".to_owned()),
                     model: Some("Shelly BLU TRV".to_owned()),
                     name: Some(name.clone()),

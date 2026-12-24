@@ -204,7 +204,7 @@ async fn a_sensor_that_does_not_call_any_more_leaves_nothing_behind() -> TestRes
     let (hub, _) = at_home()?;
     calls(&hub, &bath).await?;
     until_all_are_gone(&hub).await?;
-    assert!(hub.home.devices().list().is_empty());
+    assert_eq!(hub.home.devices().list().len(), 0);
     // It has a new battery and another name: the rules find it as before.
     bath.with(|model| {
         model.config["sys"]["device"]["name"] = json!("Laundry");

@@ -2,7 +2,7 @@
 //! What the home has of one device, and how it becomes what the device says.
 
 use crate::orders::{Orders, Way};
-use crate::thing::{PLATFORM, Reading, Target, Thing};
+use crate::thing::{BLUETOOTH, PLATFORM, Reading, Target, Thing};
 use crate::words::Language;
 use cave_home_hub::{
     Attributes, Context, Control, Event, EventOrigin, Home, NewEntity, OwnEntity, Refused,
@@ -10,6 +10,7 @@ use cave_home_hub::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use time::OffsetDateTime;
 use time::macros::format_description;
 
@@ -53,9 +54,15 @@ pub struct Press {
     pub generation: u64,
 }
 
-/// The first number of what a household makes or pairs. The device gives a
-/// number again as soon as it is free.
-const LENT: u64 = 200;
+/// The first number of what a household connects, makes or pairs: 100 for a
+/// probe at an add-on, and 200 for everything else. The device gives a number
+/// again as soon as it is free.
+const LENT: u64 = 100;
+
+/// How many entities of guests the home is asked to remember between a start
+/// and the next one. It remembers a thousand altogether, and those of all others
+/// are among them.
+const REMEMBERED: usize = 200;
 
 /// Whether something else can get the unique id that ends with `part` one day:
 /// `boolean:200-boolean_generic`, but not `switch:0`.
@@ -150,40 +157,109 @@ impl Shown {
     /// Remove what the home has of the device `mac` from before and what is not
     /// there any more, if `is_gone` says so for its domain and its unique id.
     ///
+    /// What may get the number of something else is forgotten, or the next one
+    /// would have the name, the room and the rules of this one. If it is not
+    /// `is_sure` that it is gone, it is remembered as well.
+    ///
     /// # Errors
     /// [`Refused::Stopped`]
     pub fn forget(
         &mut self,
         mac: &str,
+        is_sure: bool,
         is_gone: impl Fn(&str, &str) -> bool,
     ) -> Result<(), Refused> {
-        let there = |domain: &str, unique_id: &str| {
+        let there = |own: &OwnEntity| {
             let mut entities = self.entities.iter();
-            entities.any(|((one, id), entity)| {
-                *one == domain && id == unique_id && entity.reported.is_some()
+            entities.any(|((domain, id), entity)| {
+                *domain == own.domain() && id == own.unique_id() && entity.reported.is_some()
             })
         };
         let start = format!("{mac}-");
-        let mut gone = Vec::new();
-        for own in self.home.own_entities(PLATFORM) {
-            if own.unique_id().starts_with(&start)
-                && !there(own.domain(), own.unique_id())
-                && is_gone(own.domain(), own.unique_id())
-            {
-                gone.push(own);
-            }
+        let is_lent = |own: &OwnEntity| {
+            let part = own.unique_id().strip_prefix(&start);
+            is_sure && part.is_some_and(has_lent_number)
+        };
+        let gone = self.all_of(mac).into_iter();
+        let gone = gone.filter(|own| !there(own) && is_gone(own.domain(), own.unique_id()));
+        // A device is remembered with the last thing that is.
+        let (lent, own): (Vec<_>, Vec<_>) = gone.partition(is_lent);
+        for own in &lent {
+            unless_stopped(own.forget())?;
         }
-        for own in gone {
-            let part = own.unique_id().get(start.len()..).unwrap_or_default();
-            unless_stopped(if has_lent_number(part) {
-                own.forget()
-            } else {
-                own.remove()
-            })?;
+        for own in &own {
+            unless_stopped(own.remove())?;
+        }
+        for own in lent.iter().chain(&own) {
             self.entities
                 .retain(|(domain, id), _| *domain != own.domain() || id != own.unique_id());
         }
         Ok(())
+    }
+
+    /// Everything the home has of the device `mac`, also from before the last
+    /// start. The valves it speaks for are known by an address of their own.
+    fn all_of(&self, mac: &str) -> Vec<OwnEntity> {
+        let mut starts = vec![format!("{mac}-")];
+        let devices = self.home.devices().list();
+        let identity = (PLATFORM.to_owned(), mac.to_owned());
+        let whole = devices
+            .iter()
+            .find(|device| device.identifiers.contains(&identity));
+        for device in &devices {
+            if whole.is_some() && device.via_device_id.as_ref() == whole.map(|whole| &whole.id) {
+                let valves = device.connections.iter();
+                let valves = valves.filter(|(kind, _)| kind == BLUETOOTH);
+                starts.extend(valves.map(|(_, address)| format!("{address}-")));
+            }
+        }
+        let mut own = self.home.own_entities(PLATFORM);
+        own.retain(|own| {
+            let mut starts = starts.iter();
+            starts.any(|start| own.unique_id().starts_with(start))
+        });
+        own
+    }
+
+    /// Take everything of the device `mac` out of the home: it has found the hub
+    /// by itself, and does not come any more. When it comes again, it has its
+    /// entity ids again. `remembered` is how many entities of guests the home has
+    /// been asked to remember.
+    ///
+    /// If a person has given a name or a room to anything of it, all of it stays
+    /// and is not available.
+    ///
+    /// # Errors
+    /// [`Refused::Stopped`]
+    pub fn leave(&mut self, mac: &str, remembered: &AtomicUsize) -> Result<(), Refused> {
+        let all = self.all_of(mac);
+        if all.iter().any(|own| self.is_named(own)) {
+            return self.clear();
+        }
+        self.entities.clear();
+        for own in all {
+            let is_remembered = remembered.fetch_add(1, Ordering::Relaxed) < REMEMBERED;
+            unless_stopped(if is_remembered {
+                own.remove()
+            } else {
+                own.forget()
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Whether a person has given a name or a room to this entity, or to its
+    /// device.
+    fn is_named(&self, own: &OwnEntity) -> bool {
+        let entity = own.id().and_then(|id| self.home.entities().get(&id));
+        entity.is_some_and(|entity| {
+            let device = entity.device_id;
+            let device = device.and_then(|id| self.home.devices().get(&id));
+            entity.name.is_some()
+                || entity.area_id.is_some()
+                || device
+                    .is_some_and(|device| device.name_by_user.is_some() || device.area_id.is_some())
+        })
     }
 
     /// Nobody knows how anything is.
