@@ -7,6 +7,7 @@
 //! (<https://developers.meethue.com/develop/application-design-guidance/hue-system-performance/>).
 
 use super::light::{Abilities, Now, turn_off};
+use super::view::Switched;
 use crate::errors::HueError;
 use crate::v2::controllers::base::V2Request;
 use crate::v2::transport::{ANSWER_LIMIT, ReqwestTransport};
@@ -172,6 +173,28 @@ pub struct Target {
     pub can: Abilities,
     /// The devices of its lamps. One of them shows which it is by itself.
     pub devices: Vec<String>,
+}
+
+/// The switch for something of the bridge that is no lamp.
+pub struct Switch {
+    pub link: Arc<Link>,
+    pub switched: Switched,
+    /// The id of its resource.
+    pub id: String,
+}
+
+impl Control for Switch {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async move {
+            let is_on = match command {
+                Command::TurnOn(_) => true,
+                Command::TurnOff(_) => false,
+                _ => return Err(ControlError::NotSupported),
+            };
+            let body = self.switched.body(is_on);
+            self.link.send(self.switched.kind, &self.id, body).await
+        })
+    }
 }
 
 /// The way from the home to a [`Target`].

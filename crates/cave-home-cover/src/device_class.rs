@@ -82,6 +82,49 @@ impl Features {
 }
 
 impl DeviceClass {
+    /// All of them.
+    pub const ALL: [Self; 9] = [
+        Self::Garage,
+        Self::Blind,
+        Self::Shade,
+        Self::Awning,
+        Self::Curtain,
+        Self::Shutter,
+        Self::Gate,
+        Self::Door,
+        Self::Window,
+    ];
+
+    /// Its word in Home Assistant (`CoverDeviceClass`,
+    /// `components/cover/const.py`).
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Garage => "garage",
+            Self::Blind => "blind",
+            Self::Shade => "shade",
+            Self::Awning => "awning",
+            Self::Curtain => "curtain",
+            Self::Shutter => "shutter",
+            Self::Gate => "gate",
+            Self::Door => "door",
+            Self::Window => "window",
+        }
+    }
+
+    /// The one with this word.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.word() == word)
+    }
+
+    /// Whether it opens the way into the house. The page of the home does not
+    /// take such a thing for a blind, and asks before it closes everything.
+    #[must_use]
+    pub const fn is_a_way_in(self) -> bool {
+        matches!(self, Self::Garage | Self::Gate | Self::Door)
+    }
+
     /// The set of features a typical example of this class ships with. A caller
     /// that knows better (e.g. from device discovery) can override per device;
     /// this is the sensible default.
@@ -113,6 +156,16 @@ impl DeviceClass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_class_has_a_word_of_its_own() {
+        for class in DeviceClass::ALL {
+            assert_eq!(DeviceClass::from_word(class.word()), Some(class));
+        }
+        assert_eq!(DeviceClass::from_word("lamp"), None);
+        assert!(DeviceClass::Garage.is_a_way_in() && DeviceClass::Gate.is_a_way_in());
+        assert!(!DeviceClass::Awning.is_a_way_in());
+    }
 
     #[test]
     fn minimal_supports_nothing_optional() {

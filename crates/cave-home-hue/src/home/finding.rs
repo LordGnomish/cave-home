@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/discovery.py (discover_nupnp)
-// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/config_flow.py (async_step_init, async_step_zeroconf)
+// Source: home-assistant-libs/aiohue aiohue/discovery.py (discover_nupnp)
+// Source: home-assistant/core homeassistant/components/hue/config_flow.py (async_step_init, async_step_zeroconf)
 //! Finding a Hue bridge, so that nobody has to look up its address.
 //!
 //! The home asks its own network ([`find_bridges`]). Hue knows the bridges of
 //! a home as well, by the address the home has on the internet; it is asked
 //! only when a person wants that ([`ask_hue_for_bridges`]).
 
-use super::pairing::{About, PairingError, look_at};
+use super::pairing::{About, PairingError, digits, look_at};
 use super::words::Language;
 use crate::discovery::{NupnpEntry, URL_NUPNP};
 use crate::util::bridge_id;
@@ -52,6 +52,14 @@ pub struct FoundBridge {
     /// It cannot be used: it is a round one, or needs an update.
     /// [`PairingError::TooOld`] has the words for it.
     pub is_too_old: bool,
+}
+
+impl FoundBridge {
+    /// The last six digits of its id, which are printed on it.
+    #[must_use]
+    pub fn digits(&self) -> &str {
+        digits(&self.bridge_id)
+    }
 }
 
 /// Why no bridge was found.

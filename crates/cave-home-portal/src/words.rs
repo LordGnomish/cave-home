@@ -19,9 +19,9 @@ use crate::label::Lang;
 /// `{}` in a text is the place for a value, a file name for example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Words {
-    en: &'static str,
-    de: &'static str,
-    tr: &'static str,
+    pub(crate) en: &'static str,
+    pub(crate) de: &'static str,
+    pub(crate) tr: &'static str,
 }
 
 impl Words {
@@ -195,11 +195,18 @@ pub const EMPTY_ROOM: Words = Words {
     tr: "Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç.",
 };
 
-/// At the end of the home, above the names of the rooms without a device.
-pub const EMPTY_ROOMS: Words = Words {
-    en: "Empty rooms",
-    de: "Leere Räume",
-    tr: "Boş odalar",
+/// The same for a room with a robot, say, which has no tile yet.
+pub const UNSHOWN_HERE: Words = Words {
+    en: "There is something in this room that has no page here yet.",
+    de: "In diesem Raum ist etwas, das hier noch keine Seite hat.",
+    tr: "Bu odada henüz sayfası olmayan bir şey var.",
+};
+
+/// At the end of the home, above the names of the rooms without a tile.
+pub const OTHER_ROOMS: Words = Words {
+    en: "Other rooms",
+    de: "Weitere Räume",
+    tr: "Diğer odalar",
 };
 
 /// The button on the page of such a room.
@@ -328,6 +335,13 @@ pub const BACK: Words = Words {
     tr: "Evinle yeniden bağlantı kuruldu.",
 };
 
+/// While a lock or a blind has not said that it is there.
+pub const MOVING: Words = Words {
+    en: "It is moving. That can take half a minute.",
+    de: "Es bewegt sich. Das kann eine halbe Minute dauern.",
+    tr: "Hareket ediyor. Yarım dakika sürebilir.",
+};
+
 /// A button or a sign-in did nothing, and the home did not say why.
 pub const FAILED: Words = Words {
     en: "That did not work. Wait a moment and try again.",
@@ -365,6 +379,12 @@ pub const YESTERDAY: Words = Words {
     en: "yesterday",
     de: "gestern",
     tr: "dün",
+};
+
+pub const TOMORROW: Words = Words {
+    en: "tomorrow",
+    de: "morgen",
+    tr: "yarın",
 };
 
 /// The months, in front of the time.
@@ -810,11 +830,139 @@ pub const HIGH: Words = Words {
     tr: "Yüksek",
 };
 
+/// The buttons at the ends of the slider for the speed of a fan.
+pub const SLOWER: Words = Words {
+    en: "Slower",
+    de: "Langsamer",
+    tr: "Daha yavaş",
+};
+
+pub const FASTER: Words = Words {
+    en: "Faster",
+    de: "Schneller",
+    tr: "Daha hızlı",
+};
+
+/// A player that plays: music, a film, the news.
+pub const PLAYING: Words = Words {
+    en: "Playing",
+    de: "Läuft",
+    tr: "Oynatılıyor",
+};
+
+/// One that waits where it is.
+pub const PAUSED: Words = Words {
+    en: "Paused",
+    de: "Pause",
+    tr: "Duraklatıldı",
+};
+
+/// The buttons of a player.
+pub const PLAY: Words = Words {
+    en: "Play",
+    de: "Abspielen",
+    tr: "Oynat",
+};
+
+pub const PAUSE: Words = Words {
+    en: "Pause",
+    de: "Pause",
+    tr: "Duraklat",
+};
+
+/// Its two buttons that are a drawing, for a screen reader.
+pub const PREVIOUS: Words = Words {
+    en: "Previous track",
+    de: "Vorheriger Titel",
+    tr: "Önceki parça",
+};
+
+pub const NEXT: Words = Words {
+    en: "Next track",
+    de: "Nächster Titel",
+    tr: "Sonraki parça",
+};
+
+/// How loud a player is, next to its slider.
+pub const VOLUME: Words = Words {
+    en: "Volume",
+    de: "Lautstärke",
+    tr: "Ses düzeyi",
+};
+
+/// The buttons at the ends of that.
+pub const QUIETER: Words = Words {
+    en: "Quieter",
+    de: "Leiser",
+    tr: "Sesi azalt",
+};
+
+pub const LOUDER: Words = Words {
+    en: "Louder",
+    de: "Lauter",
+    tr: "Sesi artır",
+};
+
+/// In place of how loud it is, when it is silent.
+pub const MUTED: Words = Words {
+    en: "Muted",
+    de: "Stumm",
+    tr: "Sessiz",
+};
+
+/// The button for that, and the one for the end of it.
+pub const MUTE: Words = Words {
+    en: "Mute",
+    de: "Ton aus",
+    tr: "Sesi kapat",
+};
+
+pub const UNMUTE: Words = Words {
+    en: "Sound on",
+    de: "Ton an",
+    tr: "Sesi aç",
+};
+
+/// Above the list of where the sound of a player can come from.
+pub const SOURCE: Words = Words {
+    en: "Source",
+    de: "Quelle",
+    tr: "Kaynak",
+};
+
 /// In a list, as long as the device has not said which one it is.
 pub const CHOOSE: Words = Words {
     en: "Please choose",
     de: "Bitte wählen",
     tr: "Lütfen seç",
+};
+
+/// Before a garage, a gate or a door opens. The name and the room are in it.
+pub const ASK_OPEN: Words = Words {
+    en: "Open {}?",
+    de: "{} öffnen?",
+    tr: "{} açılsın mı?",
+};
+
+/// The answer.
+pub const YES_OPEN: Words = Words {
+    en: "Yes, open",
+    de: "Ja, öffnen",
+    tr: "Evet, aç",
+};
+
+/// The same for a lock.
+pub const ASK_UNLOCK: Words = Words {
+    en: "Unlock {}?",
+    de: "{} entriegeln?",
+    tr: "{}: kilit açılsın mı?",
+};
+
+/// The answer.
+pub const YES_UNLOCK: Words = Words {
+    en: "Yes, unlock",
+    de: "Ja, entriegeln",
+    tr: "Evet, kilidi aç",
 };
 
 /// The field for the code that a lock wants.
@@ -930,6 +1078,14 @@ pub const NO_COOKIE_ENTRY: Words = Words {
          Seite mit einer anderen App oder auf einem anderen Handy oder Computer.",
     tr: "Olmadı. Yeniden dene. Yine olursa bu sayfayı başka bir uygulamayla ya da başka bir \
          telefonda veya bilgisayarda aç.",
+};
+
+/// On the page for signing in, when the hub could not write down that somebody
+/// has signed out.
+pub const OUT_FOR_NOW: Words = Words {
+    en: "You are signed out, but only until your hub starts again: its disk or memory card takes nothing new. Have a look at that, and then sign out once more.",
+    de: "Du bist abgemeldet, aber nur bis dein Hub neu startet: Seine Festplatte oder Speicherkarte nimmt nichts Neues an. Sieh dort nach und melde dich dann noch einmal ab.",
+    tr: "Çıkış yapıldı, ama yalnızca hub'ın yeniden başlayana kadar: diski ya da hafıza kartı yeni bir şey kaydetmiyor. Ona bir bak, sonra bir kez daha çıkış yap.",
 };
 
 // ---- signing out ------------------------------------------------------------
@@ -1069,6 +1225,20 @@ pub const NOT_POSSIBLE_NEXT: Words = Words {
     tr: "Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene.",
 };
 
+/// A device was asked, and has not done it.
+pub const NOT_DONE: Words = Words {
+    en: "The device has not done it",
+    de: "Das Gerät hat es nicht getan",
+    tr: "Cihaz bunu yapmadı",
+};
+
+/// What to do then. A lock may be jammed, or does not take the code.
+pub const NOT_DONE_NEXT: Words = Words {
+    en: "Have a look at it, and check the code if you have typed one. Then try again.",
+    de: "Sieh dort nach, und prüfe den Code, wenn du einen eingegeben hast. Versuche es dann noch einmal.",
+    tr: "Ona bir bak, kod yazdıysan onu da kontrol et. Sonra yeniden dene.",
+};
+
 /// The lock wants another code.
 pub const WRONG_CODE: Words = Words {
     en: "The code is not right",
@@ -1081,6 +1251,41 @@ pub const WRONG_CODE_NEXT: Words = Words {
     en: "Check it and try again.",
     de: "Prüfe ihn und versuche es noch einmal.",
     tr: "Kontrol et ve yeniden dene.",
+};
+
+/// The lock has had five codes that did not work.
+pub const NO_CODE_NOW: Words = Words {
+    en: "The lock takes no code at the moment",
+    de: "Das Schloss nimmt gerade keinen Code an",
+    tr: "Kilit şu anda kod kabul etmiyor",
+};
+
+/// What to do then.
+pub const NO_CODE_NOW_NEXT: Words = Words {
+    en: "After five that did not work it waits for a minute. Then try again.",
+    de: "Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal.",
+    tr: "İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene.",
+};
+
+/// A page of before has sent a form that lets people in, without the question.
+pub const ASK_FIRST: Words = Words {
+    en: "Nothing has opened yet",
+    de: "Es wurde noch nichts geöffnet",
+    tr: "Henüz bir şey açılmadı",
+};
+
+/// What to do then.
+pub const ASK_FIRST_NEXT: Words = Words {
+    en: "Press the button once more and answer the question.",
+    de: "Drücke den Knopf noch einmal und beantworte die Frage.",
+    tr: "Düğmeye bir kez daha bas ve soruyu yanıtla.",
+};
+
+/// The same for somebody who sees the question.
+pub const ANSWER_FIRST: Words = Words {
+    en: "Answer the question first.",
+    de: "Beantworte zuerst die Frage.",
+    tr: "Önce soruyu yanıtla.",
 };
 
 /// A room that somebody has removed.
@@ -1157,7 +1362,8 @@ pub const ALL: &[Words] = &[
     CHECK_BATTERY,
     DEVICES,
     EMPTY_ROOM,
-    EMPTY_ROOMS,
+    UNSHOWN_HERE,
+    OTHER_ROOMS,
     REMOVE_ROOM,
     LIGHTS_OFF,
     BLINDS_DOWN,
@@ -1175,11 +1381,13 @@ pub const ALL: &[Words] = &[
     PASSWORD_FILE,
     LOST,
     BACK,
+    MOVING,
     FAILED,
     STANDS_STILL,
     WAY_BACK,
     LAST_CHANGE,
     YESTERDAY,
+    TOMORROW,
     JANUARY,
     FEBRUARY,
     MARCH,
@@ -1245,7 +1453,26 @@ pub const ALL: &[Words] = &[
     LOW,
     MEDIUM,
     HIGH,
+    SLOWER,
+    FASTER,
+    PLAYING,
+    PAUSED,
+    PLAY,
+    PAUSE,
+    PREVIOUS,
+    NEXT,
+    VOLUME,
+    QUIETER,
+    LOUDER,
+    MUTED,
+    MUTE,
+    UNMUTE,
+    SOURCE,
     CHOOSE,
+    ASK_OPEN,
+    YES_OPEN,
+    ASK_UNLOCK,
+    YES_UNLOCK,
     CODE,
     SET,
     SAME_DEVICE,
@@ -1261,6 +1488,7 @@ pub const ALL: &[Words] = &[
     SLOW_ENTRY,
     LATER_ENTRY,
     NO_COOKIE_ENTRY,
+    OUT_FOR_NOW,
     SIGN_OUT,
     SIGN_OUT_HERE,
     SIGN_OUT_EVERYWHERE,
@@ -1280,8 +1508,15 @@ pub const ALL: &[Words] = &[
     NOT_ALL_NEXT,
     NOT_POSSIBLE,
     NOT_POSSIBLE_NEXT,
+    NOT_DONE,
+    NOT_DONE_NEXT,
     WRONG_CODE,
     WRONG_CODE_NEXT,
+    NO_CODE_NOW,
+    NO_CODE_NOW_NEXT,
+    ASK_FIRST,
+    ASK_FIRST_NEXT,
+    ANSWER_FIRST,
     GONE_ROOM,
     OTHER_ROOM_NEXT,
     ROOM_EXISTS,

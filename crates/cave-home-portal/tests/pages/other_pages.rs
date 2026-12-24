@@ -134,6 +134,7 @@ fn an_entry_that_did_not_arrive_as_it_should_says_what_to_try() -> TestResult {
         for (entry, says) in [
             (Entry::Failed { name: "home" }, words::FAILED),
             (Entry::NoCookie { name: "home" }, words::NO_COOKIE_ENTRY),
+            (Entry::OutForNow { name: "home" }, words::OUT_FOR_NOW),
         ] {
             let page = html::document(&pages(&theme, lang).sign_in(entry))?;
             let message = message(&page).ok_or("no message")?;
@@ -198,7 +199,9 @@ fn a_problem_has_a_name_a_next_step_and_a_way_back() -> TestResult {
 #[test]
 fn a_problem_is_answered_as_one() {
     let numbers = Problem::ALL.map(Problem::status);
-    let expected = [404, 403, 404, 503, 503, 422, 422, 404, 409, 422, 500];
+    let expected = [
+        404, 403, 404, 503, 503, 422, 422, 422, 429, 409, 404, 409, 422, 500,
+    ];
     assert_eq!(numbers, expected);
 }
 

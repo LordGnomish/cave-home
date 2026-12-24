@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -163,9 +164,19 @@ impl Alarms {
 
     /// The clock stands somewhere else, where the sun rises at another time.
     pub fn has_moved(&self) {
+        self.set_anew(|moments| matches!(moments, Moments::BySun(_)));
+    }
+
+    /// The clock goes by another time zone, in which it shows another time.
+    pub fn has_another_zone(&self) {
+        self.set_anew(|_| true);
+    }
+
+    /// Those with such moments are due at others from now on.
+    fn set_anew(&self, is_concerned: impl Fn(&Moments) -> bool) {
         let now = self.shared.face.hands.read();
         for alarm in self.shared.set.lock().alarms.values_mut() {
-            if matches!(alarm.moments, Moments::BySun(_)) {
+            if is_concerned(&alarm.moments) {
                 alarm.due = alarm.next(now.shown, &self.shared.face);
             }
         }
@@ -189,7 +200,14 @@ async fn keep(alarms: Arc<Shared>, mut before: Reading) {
         let due = alarms.set.lock().due(before, now, &alarms.face);
         before = now;
         for ring in due {
-            ring();
+            // Whatever goes wrong there is no reason for the others to be late.
+            if catch_unwind(AssertUnwindSafe(|| ring())).is_err() {
+                tracing::error!(
+                    target: "cave_home_automation::clock",
+                    "something that goes by the clock has ended in the middle, and is tried again \
+                     at its next time"
+                );
+            }
         }
         let first = alarms.set.lock().first();
         let Some(first) = first else {

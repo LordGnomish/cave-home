@@ -36,12 +36,12 @@ linux_min_kernel = "7.1"
 
 [ratios]
 # First-party crate: there is no upstream to count against. Counted, not
-# estimated: 51 entries under [[mapped]], 14 under [[unmapped]].
-fill_ratio              = 0.78
-fill_ratio_basis        = "51 [[mapped]] of 65 [[mapped]] + [[unmapped]] entries in this file"
+# estimated: 55 entries under [[mapped]], 16 under [[unmapped]].
+fill_ratio              = 0.77
+fill_ratio_basis        = "55 [[mapped]] of 71 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.78 / (0.78 + (1-0.78)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.77 / (0.77 + (1-0.77)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -62,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair/find/forget, unifi phones, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -120,8 +120,8 @@ spec = "Async runtime + process launch: boot the control plane in-process, serve
 ours = "src/server.rs::run"
 
 [[mapped]]
-spec = "OS signal handling (SIGTERM/SIGINT) -> dependency-ordered graceful shutdown; the signals are listened for before anything of the home starts, so that one during the start stops it in order as well"
-ours = "src/server.rs::run (signal trigger) + src/supervisor.rs (ordered wind-down)"
+spec = "OS signal handling (SIGTERM/SIGINT/SIGHUP) -> dependency-ordered graceful shutdown; the signals are listened for before anything of the home starts, so that one during the start stops it in order as well. SIGHUP is left alone when whoever has started the home has it ignored, as `nohup` does"
+ours = "src/signals.rs, src/server.rs::run (signal trigger) + src/supervisor.rs (ordered wind-down)"
 
 [[mapped]]
 spec = "Per-component start/stop wiring with restart-on-failure + bounded restart budget"
@@ -136,7 +136,7 @@ spec = "The address and the port for the household's devices as layered settings
 ours = "src/config.rs::Config::{device_addr,device_port}, src/cli.rs (--device-bind, --device-port), src/config.rs::Config::summary"
 
 [[mapped]]
-spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by default, where cavehomectl looks for it; --bind, --port. When other computers can reach it, the log says once at the start that whoever does can change the home, because it does not ask for a sign-in yet; it goes by the address of the socket and says nothing for 127.0.0.0/8 and ::1, nor when the listener asks for certificates (feature tls with a client CA)"
+spec = "The home's own port is for programs on this computer: 127.0.0.1:6443 by default, where the README has kubectl ask; --bind, --port. When other computers can reach it, the log says once at the start that whoever does can change the home, because it does not ask for a sign-in yet; it goes by the address of the socket and says nothing for 127.0.0.0/8 and ::1, nor when the listener asks for certificates (feature tls with a client CA)"
 ours = "src/config.rs::ConfigLayer::defaults, src/server.rs::{RuntimeConfig::server,announce,open_to_others}"
 
 [[mapped]]
@@ -160,11 +160,19 @@ spec = "A path means what it says: what stands behind the name of an object is 4
 ours = "src/apirest.rs::{handle,create,replace,patch,keeps_its_name}, cave-home-apiserver-rs src/handler.rs::{check_place,check_new_name}"
 
 [[mapped]]
-spec = "A pod is started once, whatever becomes of its status, and what is left of one that is gone is removed"
+spec = "A request means what it says: labelSelector and fieldSelector for lists and watches, limit and continue (every piece has the version of the first one), dryRun is 400 because nothing is only tried here, the preconditions of a DELETE are 409 when they do not hold; what cannot be read is 400. A list is written object by object and is no larger than the room for answers: 507 without limit, fewer objects with it. A new object has no status, but for a node, and one of a kind without namespaces has none"
+ours = "src/apirest.rs::{list,Selection,Piece,can_be_deleted,create}, src/own_port/watch.rs, cave-home-apiserver-rs src/registry.rs::{Registry::objects_after,Registry::watch_next_matching}"
+
+[[mapped]]
+spec = "What a request cannot change, as in Kubernetes 1.38: labels, annotations and finalizers that are none (422, or 400 in a new object), what is immutable, the node of a pod, a new finalizer of an object that is going (422), the namespaces default, kube-system and kube-public (403). DeleteOptions are read in the query and in the body. An object goes with its last finalizer. A patch of another kind than merge and strategic merge is 415, sendInitialEvents is 422"
+ours = "src/apirest/rules.rs, src/apirest.rs::{patch,goes_if_it_can,options_of}, src/own_port/watch.rs::beginning"
+
+[[mapped]]
+spec = "A pod is started once, whatever it says of itself and whatever becomes of its status; what is left of one that is gone is removed, and the images that no other pod names"
 ours = "src/lifecycle.rs::PodRuntime::reconcile"
 
 [[mapped]]
-spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users"
+spec = "One sign-in for the household's devices, no anonymous access: created on the first start in <data folder>/device-sign-in.txt for its owner only, 24 characters from 19 without look-alikes (101.9 bits) from the operating system's random source, read on every later start, never overwritten, never printed; refused when damaged or open to other users. A household can put a name and a password of its own there, those that its devices have already for example"
 ours = "src/sign_in.rs::SignIn"
 
 [[mapped]]
@@ -176,11 +184,11 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), inverters and meters with SunSpec, evcc and inverters behind an OpenDTU (cave-home-solar-sunspec, -evcc, -hoymiles; sections `sunspec`, `evcc`, `opendtu`), the forecast for the roofs (cave-home-solar-forecast; section `solar_forecast`, <data folder>/solar-forecast.json), the energy of the home (cave-home-energy; section `energy`, <data folder>/energy.json), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
-ours = "src/adapters/{tasmota,hue,knx,freeathome,opensprinkler,vacuums,sunspec,evcc,opendtu,forecast,energy,messages}.rs, src/messaging.rs::Clients"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridges that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json, and hue-bridge-<id>.json for each further one), a KNX installation (cave-home-knx; section `knx`), light strips with WLED (cave-home-lighting-wled; section `wled`, a list of their addresses), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), a UniFi console with the phones of the people it is to follow, the Wi-Fi for guests, cameras and doors (cave-home-unifi; section `unifi`, <data folder>/unifi.json), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), inverters and meters with SunSpec, evcc and inverters behind an OpenDTU (cave-home-solar-sunspec, -evcc, -hoymiles; sections `sunspec`, `evcc`, `opendtu`), the forecast for the roofs (cave-home-solar-forecast; section `solar_forecast`, <data folder>/solar-forecast.json), the energy of the home (cave-home-energy; section `energy`, <data folder>/energy.json), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,wled,freeathome,unifi,opensprinkler,vacuums,sunspec,evcc,opendtu,forecast,energy,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
-spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
+spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are and when somebody has come in at a door that knows them (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
 ours = "src/adapters/{presence,history}.rs"
 
 [[mapped]]
@@ -188,20 +196,24 @@ spec = "Every adapter is entered in one table: how its sections are read, how it
 ours = "src/adapters/mod.rs::{ALL,Adapter,Adapters}"
 
 [[mapped]]
-spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before. A section that the home does not know is a line, and one that looks like a slip is a mistake"
-ours = "src/configuration/{mod,home}.rs"
+spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (name, for every page; latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before; without a `time_zone` it goes by that of the computer, and a line says so when somebody puts that right while the home runs. A section that the home does not know is a line, and one that looks like a slip is a mistake"
+ours = "src/configuration/{mod,home}.rs, src/household.rs::follow_the_time_zone"
 
 [[mapped]]
 spec = "A mistake in `configuration.yaml` never stops the home and takes nothing away that worked: the section is as it was when it was last all right, from <data folder>/configuration.last-good.yaml, which has the names of the secrets and not the secrets, and says in which file the rules are if they have one of their own; without that the home starts without it, and in `homeassistant` the fields that are right count. A file in which nobody can tell where a section begins is what it was before as a whole. Everything a person has to change is a line with the file, the line in it and what to write instead, never with a secret; so is a file that other users of the computer can change, and `secrets.yaml` if they can read it"
 ours = "src/configuration/mod.rs::{Reading,Settings,Copy}, src/kept.rs"
 
 [[mapped]]
-spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the settings, the rules and `notifications.yaml` as a start does and says the same about them, also in a home without configuration.yaml: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1"
+spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the settings, the rules, `notifications.yaml` and the two sign-ins as a start does and says the same about them, also in a home without configuration.yaml: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1"
 ours = "src/configuration/mod.rs::check, src/automations.rs::look"
 
 [[mapped]]
-spec = "`hue pair <address> [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. The words of the bridge for a person are in the log whenever that changes"
+spec = "`hue pair [address] [--ask-hue] [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. Without an address it looks in the network of the home, takes the only bridge that is new or asks for the number of one; Hue on the internet is asked only with `--ask-hue`. Another bridge stays. `hue find` lists the bridges and changes nothing, `hue forget <digits>` removes one when somebody has said yes; without that the lamps of a bridge whose file is missing stay. The words of the bridge for a person are in the log whenever that changes"
 ours = "src/pairing.rs, src/adapters/hue.rs::watch"
+
+[[mapped]]
+spec = "`unifi phones [--data-dir <path>]` shows what is on the Wi-Fi of the console in the settings at this moment, without the guests, as lines that can stand in these settings: a person chooses whom the home is to follow. It asks the console once, works while the home runs, and keeps nothing of the answer"
+ours = "src/phones.rs, src/adapters/unifi.rs::to_ask, src/configuration/mod.rs::Reading::section_now"
 
 [[mapped]]
 spec = "A way from a command to the home that runs, for every adapter that wants one: a socket in the data folder, <data folder>/orders.sock, which only the user of the home and root can open, and which is there as long as the home runs. An order is a few words for an adapter, which tells what happens until it is done; what nobody waits for any more is dropped"
@@ -269,7 +281,7 @@ priority = "next"
 note     = "The file is read at the start only. `check-automations` cannot say what a home does not have: only a running home knows that, and nothing asks it from outside. The parts of the format that the reader refuses are listed in crates/cave-home-automation/parity.manifest.toml."
 
 [[unmapped]]
-area     = "Settings: a change without a new start, `name` and the units of the home, packages, the sections of Home Assistant for which there is no adapter yet"
+area     = "Settings: a change without a new start, the units of the home, packages, the sections of Home Assistant for which there is no adapter yet"
 priority = "next"
 note     = "The files are read at the start only. The home says at every start which fields and sections it does nothing with yet."
 
@@ -314,7 +326,7 @@ priority = "later"
 note     = "cave-home-mqtt says when a device could not sign in and when too much waits, and not who comes and goes. The control plane has a line when a part starts and stops, from `info` on."
 
 [[unmapped]]
-area     = "Device messaging: a sign-in and rights for each device, a password of the household's own choice, an encrypted connection for devices, messages and sessions that outlive a restart"
+area     = "Device messaging: a sign-in and rights for each device, an encrypted connection for devices, messages and sessions that outlive a restart"
 priority = "later"
 note     = "Every signed-in device may send and receive everything. cave-home-mqtt has topic rules and TLS / WebSocket listeners that the hub does not use yet; it keeps nothing on disk."
 
@@ -402,8 +414,12 @@ designed_for = "`devices` as a process, with a file the home core has written: n
 ours         = "tests/program.rs (what the devices are called in a rule)"
 
 [[spec_test]]
-designed_for = "A Hue bridge in the program as a process: one that does not answer holds up nothing, a damaged file is a line. With a bridge that answers it is tested in cave-home-hue"
-ours         = "tests/program.rs (a Hue bridge)"
+designed_for = "A Hue bridge in the program as a process: one that does not answer holds up nothing, a damaged file is a line. `hue find`, `hue pair` without an address and `hue forget` with bridges that answer in the network of the computer; skipped with a line where that carries no multicast"
+ours         = "tests/program.rs (a Hue bridge), tests/hue.rs"
+
+[[spec_test]]
+designed_for = "A UniFi console in the program as a process: Mira's phone, a ring and somebody at a door each start a rule, the page shows the door and the Wi-Fi for guests, and nothing of anybody else is on the page, in the log, in a file or in the history; mistakes and a wrong password are sentences without what is secret; another console at the same address is not told the password; the list of the phones can be copied into the settings. What else such a console does is tested in cave-home-unifi, with the same simulated one"
+ours         = "tests/milestone_m1/unifi.rs::*, src/adapters/unifi.rs::tests::*, src/phones.rs::tests::*"
 
 [[spec_test]]
 designed_for = "A robot vacuum in the program as a process: it stands in configuration.yaml with a secret password, a rule sends it off, and one that does not answer is a line with what to do. What else such a robot does is tested in cave-home-vacuum"
@@ -458,8 +474,8 @@ designed_for = "`configuration.yaml` in the program as a process: a home with ev
 ours         = "tests/milestone_m1/configuration.rs, tests/readme.rs::the_settings_of_the_readme_are_all_right"
 
 [[spec_test]]
-designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a bridge that is not there"
-ours         = "src/adapters/mod.rs::tests::*, tests/milestone_m1/configuration.rs"
+designed_for = "The adapters: the order of start and stop, one that is slow, never or later, pauses, a stop that takes too long, with a clock that the test turns; messages whose port is free later; a history that has no people in it; a KNX file with mistakes; a light strip that a rule switches, one without power, one that was found, and addresses that are none; a bridge that is not there"
+ours         = "src/adapters/{mod,wled}.rs::tests::*, tests/milestone_m1/{configuration,light_strip}.rs"
 
 [[spec_test]]
 designed_for = "Zigbee in the program as a process, with an imitated stick on a socket: a lamp and a plug join, are in `devices`, a rule has one follow the other, both are there after a restart, one is removed; a code on a label; a damaged file; a stick with the network of another home. Orders over the socket: who is heard, what is no order, somebody who does not wait for the end"
@@ -494,7 +510,7 @@ designed_for = "What the log says about a home whose own port other computers ca
 ours         = "src/server.rs::tests (a_home_that_*, the_log_says_*, what_a_home_says_*), tests/program.rs::a_home_for_this_computer_says_nothing_about_others"
 
 [[spec_test]]
-designed_for = "The program as a process: exit codes and messages, the home core starts after the devices can connect, SIGTERM stops it first, then the devices and then the control plane, the password in no output; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
+designed_for = "The program as a process: exit codes and messages, the home core starts after the devices can connect, SIGTERM stops it first, then the devices and then the control plane, and so does SIGHUP unless it is ignored from the start, the password in no output; a full disk under the log takes nothing but its lines; started with room for few connections and given more, on either port, it goes on, serves the device that is signed in, takes a new one and answers /healthz when the connections are gone, says so once in its log, and stops in order on SIGTERM in the meantime"
 ours         = "tests/program.rs::*"
 
 [[spec_test]]

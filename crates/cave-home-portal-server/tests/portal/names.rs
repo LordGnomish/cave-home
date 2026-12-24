@@ -92,6 +92,30 @@ async fn a_name_that_is_the_same_is_no_other_name() -> TestResult {
     hub.stop().await
 }
 
+/// Whoever copies a name from somewhere may copy more than there is to see.
+#[tokio::test]
+async fn a_name_has_nothing_in_it_that_nobody_sees() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let lamp = hub.add("light", "Lamp", Some(("on", json!({}))))?;
+    let mut browser = hub.signed_in("en").await?;
+    let page = format!("/device/{lamp}");
+    let fields = [
+        ("name", "\u{1}Reading \u{7f}lamp\r\n"),
+        ("room", ""),
+        ("new-room", "Kit\u{8}chen\u{85}"),
+    ];
+    let answer = save(&mut browser, &page, &fields).await?;
+    assert_eq!(answer.leads_to(), Some(&*page), "{answer:?}");
+    assert_eq!(
+        name_and_room(&hub, &lamp)?,
+        there("Reading lamp", "kitchen")
+    );
+    let room = hub.home.areas().get("kitchen").ok_or("no room")?;
+    assert_eq!(room.name, "Kitchen");
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_new_room_is_made_for_a_device() -> TestResult {
     let folder = Scratch::new()?;
