@@ -287,7 +287,7 @@ fn printed(arguments: &[String]) -> Option<String> {
                 name: "home",
                 password_file: "device-sign-in.txt",
             },
-            has_calendars: false,
+            has_calendars: what == "home",
         }),
         room if room == "room" || pages.refused.is_some() => pages.room(&RoomView {
             room: home.area("living")?,

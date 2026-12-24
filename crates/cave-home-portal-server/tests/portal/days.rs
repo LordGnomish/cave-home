@@ -4,13 +4,17 @@
 
 use crate::serving::has_headers;
 use crate::support::{Hub, Scratch, TestError, TestResult};
+use cave_home_automation::event_bus::{EVENT_CALL_SERVICE, Event};
 use cave_home_calendar::home::{CalendarConfig, Calendars, CalendarsConfig, Source};
 use cave_home_hub::TestClock;
 use cave_home_portal::label::Lang;
 use cave_home_portal::serving::PAGE_HEADERS;
 use cave_home_portal::words;
+use serde_json::json;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::channel;
 use time::macros::datetime;
 
 /// The home of `folder` on 24 December 2026, at nine in the morning in Berlin.
@@ -64,7 +68,7 @@ async fn somebody_sees_what_is_in_the_calendars() -> TestResult {
             "DTSTART:20261224T080000\r\nDTEND:20261224T083000".to_owned(),
         ),
         ("Dentist", dentist.to_owned()),
-        ("Last", whole("20270106")),
+        ("Last", "DTSTART:20270106T200000".to_owned()),
         ("Too late", whole("20270107")),
     ];
     write(folder.path(), "family", &family)?;
@@ -126,7 +130,16 @@ async fn a_calendar_that_nobody_can_read_is_named() -> TestResult {
     write(folder.path(), "family", &[])?;
     let calendars = calendars(&hub, &[("family", "Family"), ("bins", "Bins")]).await?;
     let mut browser = hub.signed_in("en").await?;
+    let (sender, asked) = channel();
+    let note = move |event: &Event| {
+        let _ = sender.send(event.data["service_data"]["entity_id"].clone());
+    };
+    let bus = hub.home.bus();
+    let _listening = bus.async_listen_dyn(EVENT_CALL_SERVICE, Arc::new(note));
     let page = browser.get("/days").await?.body;
+    // The log would have a line for one that nobody has read, at every visit.
+    let asked: Vec<_> = asked.try_iter().collect();
+    assert_eq!(asked, [json!(["calendar.family"])]);
     assert!(page.contains("Bins cannot be reached right now."), "{page}");
     assert!(!page.contains("Family"), "{page}");
     assert!(!page.contains(words::NOTHING_PLANNED.text(Lang::En)));

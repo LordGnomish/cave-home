@@ -22,6 +22,13 @@ calendar:
 is `calendar.bins`. The
 state is `on` while something in the calendar goes on, and `off` otherwise.
 
+## The next days on a page
+
+As soon as your home has a calendar there is a link "The next days" at the top of
+its page. It shows today and the thirteen days after it, with everything that is
+in your calendars. What is over is not there any more. Load the page again to see
+what has been added since. When a calendar cannot be read, the page says which one.
+
 ## A calendar of your own
 
 With `own: true` your home keeps the calendar itself. Your rules write something

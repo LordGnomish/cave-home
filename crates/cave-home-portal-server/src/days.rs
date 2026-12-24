@@ -65,14 +65,16 @@ pub fn are_there(home: &Home) -> bool {
 /// Ask every calendar of `home`.
 pub async fn of(home: &Home) -> Ahead {
     let calendars = home.states().all(Some("calendar"));
-    let now = home.clock().now();
+    let today = home.clock().now().date();
     let mut silent = Vec::new();
     let mut events = Vec::new();
     for calendar in &calendars {
+        // The home would write a line into the log each time that it is asked
+        // for one that is not available.
         let answer = if calendar.state == UNAVAILABLE {
             None
         } else {
-            ask(home, &calendar.entity_id, now).await
+            ask(home, &calendar.entity_id).await
         };
         let Some(answer) = answer else {
             silent.push(calendar.name());
@@ -82,7 +84,7 @@ pub async fn of(home: &Home) -> Ahead {
         let read = answer.iter();
         events.extend(read.filter_map(|event| Event::read(event, home.clock(), name.as_deref())));
     }
-    let (days, is_all) = sorted(now.date(), &events);
+    let (days, is_all) = sorted(today, &events);
     Ahead {
         days,
         silent,
@@ -90,11 +92,10 @@ pub async fn of(home: &Home) -> Ahead {
     }
 }
 
-/// The events of the calendar `id` from `now` on, `None` if it does not say.
-async fn ask(home: &Home, id: &str, now: OffsetDateTime) -> Option<Vec<Value>> {
+/// The events of the calendar `id` from now on, `None` if it does not say.
+async fn ask(home: &Home, id: &str) -> Option<Vec<Value>> {
     let data = json!({
         "entity_id": id,
-        "start_date_time": now.format(&Rfc3339).ok()?,
         // Until the last day is over, whatever time it is now, and also when
         // the clocks are changed in between.
         "duration": { "days": DAYS + 1 },
