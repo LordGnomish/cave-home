@@ -28,13 +28,25 @@ async fn at_noon() -> Result<(Hub, TestClock, Vitocal), crate::support::TestErro
     Ok((hub, hands, pump))
 }
 
+/// Wait until the extra heat ends in this `minute`. The clock of the test goes on by
+/// itself, so on a busy computer it is not the first second of it.
+async fn until_the_minute(hub: &Hub, minute: &str) -> TestResult {
+    hub.until(minute, |hub| {
+        let until = hub.attribute(EXTRA, "until");
+        until
+            .as_str()
+            .is_some_and(|until| until.starts_with(minute))
+    })
+    .await
+}
+
 #[tokio::test]
 async fn the_hot_water_gets_warmer_for_two_hours() -> TestResult {
     let (hub, hands, pump) = at_noon().await?;
     hub.call("switch.turn_on", EXTRA, json!({})).await?;
     hub.until_it_is(EXTRA, "on").await?;
     assert_eq!(hub.state(HOT_WATER).as_deref(), Some("52"));
-    assert_eq!(hub.attribute(EXTRA, "until"), "2026-02-03T14:00:00+00:00");
+    until_the_minute(&hub, "2026-02-03T14:00:").await?;
     hands.pass(Duration::from_secs(119 * 60));
     // Nothing happens before the time is over: this is sent after it.
     hub.call("switch.turn_on", "switch.heat_pump_quiet_times", json!({}))
@@ -302,8 +314,7 @@ async fn it_is_for_a_day_at_most() -> TestResult {
     assert_eq!(pump.written(), Vec::<Value>::new());
     let one = json!({ "duration": { "days": 1 } });
     hub.call("heat_pump.extra_heat", EXTRA, one).await?;
-    hub.until_it_has(EXTRA, "until", json!("2026-02-04T12:00:00+00:00"))
-        .await?;
+    until_the_minute(&hub, "2026-02-04T12:00:").await?;
     hub.stop_adapter().await?;
     for wrong in [
         json!({ "minutes": 1441 }),
@@ -332,8 +343,7 @@ async fn a_note_of_the_way_back_is_for_a_day_at_most_as_well() -> TestResult {
     std::fs::write(&path, note.to_string())?;
     hub.look_after(vec![Open3e::default().table()], quick())
         .await?;
-    hub.until_it_has(EXTRA, "until", json!("2026-02-04T12:00:00+00:00"))
-        .await?;
+    until_the_minute(&hub, "2026-02-04T12:00:").await?;
     hub.stop().await
 }
 
