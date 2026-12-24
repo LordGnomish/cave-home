@@ -143,6 +143,7 @@ plug_in() {
     ip netns exec home setsid perl tasmota.pl "$host" "$(password)" "$topic" "$@" >/dev/null 2>&1 &
     echo $! > "/trial/$topic.pid"
 }
+porch_is_not() { [ "$(cat /trial/porch.is)" != "$1" ]; }
 is() { [ "$(cat "/trial/$1.is")" = "$2" ]; }
 
 # The devices of the trial, with what the log says that they need.
@@ -546,13 +547,49 @@ after_the_restart() {
     nothing_is_lost
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
 
+    step "Without the internet it is installed, follows its rules, and comes back from a copy"
+    # The way out leads to a router that nobody has.
+    local router cable own
+    router=$(ip route show default)
+    cable=${router#* dev }
+    cable=${cable%% *}
+    own=$(ip -4 -oneline address show dev "$cable" | awk '{ print $4; exit }')
+    systemctl stop cave-home
+    apt-get remove --yes cave-home >/dev/null 2>&1
+    # shellcheck disable=SC2086  # these are several words
+    ip route del $router
+    ip route add default via "${own%.*}.254" dev "$cable"
+    if curl --silent --max-time 5 --output /dev/null https://www.debian.org/; then fail "there is a way out"; fi
+    install -o anna -m 644 newer.deb "/media/anna/stick/cave-home_0.9_$(dpkg --print-architecture).deb"
+    follow "Without the internet"
+    the_home_works
+    nothing_is_lost
+    the_family_is_at_home
+    local porch
+    porch=$(cat porch.is)
+    if is door ON; then kill -USR1 "$(cat door.pid)"; soon is door OFF; soon tile_says Door Off; fi
+    kill -USR1 "$(cat door.pid)"
+    soon is door ON
+    soon porch_is_not "$porch"
+    cave-home backup > /tmp/said || fail "a copy without the internet"
+    rm "$data/automations.yaml"
+    answer=$key
+    follow "Bring it back"
+    answer=y
+    the_home_works
+    nothing_is_lost
+    the_family_is_at_home
+    ip route del default
+    # shellcheck disable=SC2086  # these are several words
+    ip route add $router
+
     # A second home from the same day, what is left when the power fails while a
     # copy is brought back, and two folders that somebody has named themselves.
-    mkdir "$before-2" /var/lib/.cave-home.restoring /var/lib/cave-home.before-the-holidays "$before-2-old-lamps"
-    touch "$before-2/device-sign-in.txt"
+    mkdir "$before-7" /var/lib/.cave-home.restoring /var/lib/cave-home.before-the-holidays "$before-7-old-lamps"
+    touch "$before-7/device-sign-in.txt"
     follow "Remove everything"
     [ -n "$(ls /media/anna/stick)" ] || fail "the copies are gone"
-    rmdir /var/lib/cave-home.before-the-holidays "$before-2-old-lamps" || fail "a folder of the household is gone"
+    rmdir /var/lib/cave-home.before-the-holidays "$before-7-old-lamps" || fail "a folder of the household is gone"
     local left
     left=$(find / -xdev \( -path /trial -o -path /proc -o -path /home -o -path /media -o -path /root -o -path '/var/log' \) -prune \
         -o -name '*cave-home*' -print)
@@ -649,6 +686,15 @@ after_the_restart() {
     [ -L "$data" ] || fail "the trial did not get the folder of such a unit"
     grep --quiet '^cave-home:' /etc/passwd && fail "the user is not one of systemd's own"
     password > /trial/password
+    apt-get install --yes ./newer.deb </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the installation"; }
+    step "A purge while that unit still runs the home deletes nothing"
+    apt-get purge --yes cave-home </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the purge"; }
+    said "Nothing of your home was deleted"
+    the_home_works
+    same "$(password)" "$(cat /trial/password)" "the password"
+    systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
+    systemctl restart cave-home
+    the_home_works
     apt-get install --yes ./newer.deb </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the installation"; }
     # The old unit comes before that of the package, and the package says so.
     said "sudo mv /etc/systemd/system/cave-home.service"

@@ -69,6 +69,8 @@ The line takes the newest file of cave-home from that folder and installs it.
 At the end it says that your home is installed. If it also says that a download
 was done "unsandboxed", that is all right.
 
+If this computer has no internet, see [Without the internet](#without-the-internet).
+
 ## See that it runs
 
 ```sh
@@ -292,6 +294,24 @@ and not by a person.
 Then go on with [Install it](#install-it), or with [Update it](#update-it) if
 your home runs already. A release that comes later is an update as well,
 if its number is higher than the one your home has.
+
+## Without the internet
+
+Your home can be installed without it, and never asks for it. On a computer that
+has the internet, [get the file](#get-the-file) and copy it to a USB stick. Plug
+the stick into the computer of your home. The first line shows its folder. Write
+that in the second line, in the place of `/media/stick`:
+
+```sh
+ls -d /media/*/*
+```
+
+```sh
+sudo apt install "$(ls -t /media/stick/cave-home_*.deb | head -n 1)"
+```
+
+That one file is enough: what else it needs is part of every Debian and
+Raspberry Pi OS that starts. An update goes the same way.
 
 ## On a small PC
 
