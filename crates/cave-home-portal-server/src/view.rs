@@ -6,12 +6,14 @@
 //! (`cave_home_portal::viewmodel`). Everything is in the order of the ids,
 //! which stay when somebody changes a name.
 
+use crate::changes::Changes;
 use cave_home_hub::command::Code;
 use cave_home_hub::{Clock, Home, State, color};
-use cave_home_portal::area::{self, Area, Domain, Entity};
+use cave_home_portal::alarm::Alarm;
+use cave_home_portal::area::{self, Area, Domain, Entity, Unshown};
 use cave_home_portal::moment::Moment;
 use cave_home_portal::palette::Colour;
-use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::viewmodel::{self, EntityState, OPENS, UNHEARD};
 use serde_json::Value;
 use std::collections::HashMap;
 use time::OffsetDateTime;
@@ -24,8 +26,8 @@ pub struct View {
 }
 
 impl View {
-    /// `home` as it is now. A device of a kind there is no tile for is left
-    /// out.
+    /// `home` as it is now. Of a device of a kind there is no tile for it has the
+    /// name.
     pub fn of(home: &Home) -> Self {
         let mut shown = area::Home::new();
         for room in rooms(home) {
@@ -36,6 +38,12 @@ impl View {
             if let Some((device, reported)) = placed(home, &state) {
                 states.insert(device.id.clone(), reported);
                 shown.add_entity(device);
+            } else if is_a_device(&state.entity_id) {
+                let room = home.entities().area_of(&state.entity_id);
+                shown.add_unshown(Unshown {
+                    name: state.name(),
+                    room: room.map(|room| room.name),
+                });
             }
         }
         Self {
@@ -43,6 +51,61 @@ impl View {
             states,
         }
     }
+
+    /// The same with a note at what has said nothing since the home was started.
+    pub fn with(mut self, changes: &Changes) -> Self {
+        for device in self.home.entities() {
+            if let Some(state) = self.states.remove(&device.id) {
+                let noted = noted(device, state, changes);
+                self.states.insert(device.id.clone(), noted);
+            }
+        }
+        self
+    }
+}
+
+/// Whether `id` is that of something that stands in a home and has no tile. What
+/// is not a device, such as a rule, and what is a part of one, such as a button,
+/// is nothing that anybody misses.
+fn is_a_device(id: &str) -> bool {
+    const DEVICES: [&str; 7] = [
+        "alarm_control_panel",
+        "humidifier",
+        "lawn_mower",
+        "siren",
+        "vacuum",
+        "valve",
+        "water_heater",
+    ];
+    let domain = id.split_once('.').map(|(domain, _)| domain);
+    domain.is_some_and(|domain| DEVICES.contains(&domain))
+}
+
+/// `state` of `device`, with a note if that has said nothing since the home was
+/// started. A scene has nothing to say.
+pub fn noted(device: &Entity, state: EntityState, changes: &Changes) -> EntityState {
+    if device.domain == Domain::Scene || changes.has_heard(&device.id) {
+        state
+    } else {
+        state.with_string(UNHEARD, "yes")
+    }
+}
+
+/// What is dangerous at this moment, for every page.
+pub fn alarms(home: &Home, changes: &Changes) -> Vec<Alarm> {
+    let dangers = changes.dangers().into_iter();
+    dangers
+        .filter_map(|(id, danger)| {
+            let name = home.states().get(&id)?.name();
+            let room = home.entities().area_of(&id).map(|room| room.name);
+            Some(Alarm {
+                danger,
+                id,
+                name,
+                room,
+            })
+        })
+        .collect()
 }
 
 /// The rooms of `home`, in the order of their ids.
@@ -79,7 +142,7 @@ pub fn places(home: &Home) -> Places {
 
 /// [`tile`] with the room of the device, for a page.
 pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
-    let (mut device, mut reported) = tile(state)?;
+    let (mut device, mut reported) = tile(home, state)?;
     if let Some(room) = home.entities().area_of(&device.id) {
         device.area = Some(room.id);
         device.area_name = Some(room.name);
@@ -110,10 +173,26 @@ pub fn moment(clock: &Clock, then: OffsetDateTime) -> Moment {
 
 /// The device behind `state` and what it has reported, `None` if there is no
 /// tile for its kind. The room is not in it.
-pub fn tile(state: &State) -> Option<(Entity, EntityState)> {
+pub fn tile(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
     let domain = kind(&state.entity_id)?;
     let device = Entity::new(&state.entity_id, state.name(), domain, None::<String>);
-    Some((device, reported(domain, state)))
+    let mut reported = reported(domain, state);
+    if domain == Domain::Scene {
+        reported = reported.with_list(OPENS, lets_in(home, state));
+    }
+    Some((device, reported))
+}
+
+/// The names of what people come in by and `scene` opens.
+fn lets_in(home: &Home, scene: &State) -> Vec<String> {
+    let opens = scene.attributes.get("opens").and_then(Value::as_array);
+    let ids = opens.into_iter().flatten().filter_map(Value::as_str);
+    ids.filter_map(|id| {
+        let domain = kind(id)?;
+        let state = home.states().get(id)?;
+        viewmodel::is_an_entrance(domain, &reported(domain, &state)).then(|| state.name())
+    })
+    .collect()
 }
 
 /// The kind of tile for the device `id`.

@@ -5,6 +5,7 @@
 //! cave-home-sign-in, which makes and reads the file, says how it looks and
 //! who can read it.
 
+use cave_home_portal::serving::SIGN_IN_FILE;
 use cave_home_sign_in::{Purpose, counts};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -32,7 +33,7 @@ use subtle::ConstantTimeEq;
 pub struct People;
 
 impl Purpose for People {
-    const FILE_NAME: &'static str = "portal-sign-in.txt";
+    const FILE_NAME: &'static str = SIGN_IN_FILE;
     const USER_NAME: &'static str = "family";
     const GROUPS: usize = 3;
     const REMARK: &'static str = "\

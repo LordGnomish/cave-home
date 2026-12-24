@@ -27,7 +27,7 @@ use tokio::time::timeout;
 /// it either.
 pub async fn carry_out(home: &Home, id: &str, word: &str, is_sure: bool) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
-    let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
+    let (device, reported) = view::tile(home, &state).ok_or(Problem::NoDevice)?;
     if is_silent(&device, &reported) {
         return Err(Problem::SilentDevice.into());
     }
@@ -155,6 +155,7 @@ mod tests {
             ("lock", "locked", "unlock", TIME_FOR_A_MOTOR),
             ("lock", "unlocked", "lock", TIME_FOR_A_MOTOR),
             ("cover", "closed", "open", TIME_FOR_A_MOTOR),
+            ("scene", "unknown", "run", TIME_FOR_A_MOTOR),
         ] {
             let id = hub.add_silent(domain, word, state)?;
             let begun = Instant::now();
