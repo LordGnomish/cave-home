@@ -142,16 +142,17 @@ impl Devices<'_> {
     /// Have each of `identifiers` be a device of its own. If a home has taken
     /// several of them for one device, the first one keeps it, and the others are
     /// new devices in the same room. What belongs to them goes there when its
-    /// adapter adds it the next time.
+    /// adapter adds it the next time. Returns whether there was one like that.
     ///
     /// # Errors
     /// [`Refused::Stopped`]
-    pub fn tell_apart(&self, identifiers: &BTreeSet<(String, String)>) -> Result<(), Refused> {
+    pub fn tell_apart(&self, identifiers: &BTreeSet<(String, String)>) -> Result<bool, Refused> {
         let _turn = self.0.turn()?;
-        if self.0.known.read().tell_apart(identifiers) {
+        let is_new = self.0.known.read().tell_apart(identifiers);
+        if is_new {
             self.0.has_changed();
         }
-        Ok(())
+        Ok(is_new)
     }
 }
 
