@@ -10,8 +10,16 @@ const FLOOR: (u32, u32) = (7, 1);
 /// new enough or if that is not to be known.
 #[must_use]
 pub fn remark(release: &str) -> Option<String> {
-    let _ = (release, FLOOR);
-    None
+    let mut numbers = release.trim_end().split(|c: char| !c.is_ascii_digit());
+    let mut number = || numbers.next()?.parse::<u32>().ok();
+    let version = (number()?, number()?);
+    (version < FLOOR).then(|| {
+        format!(
+            "this computer has Linux {}.{}, and your home is made for Linux {}.{} or newer: it \
+             may work all the same, and nobody promises it",
+            version.0, version.1, FLOOR.0, FLOOR.1
+        )
+    })
 }
 
 /// What the system of this computer calls itself, `7.3.4+deb14-arm64` for

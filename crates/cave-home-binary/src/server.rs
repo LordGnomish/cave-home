@@ -61,6 +61,7 @@ use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
 use crate::own_port::serve;
 use crate::signals::Signals;
+use crate::system;
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -569,6 +570,9 @@ const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
 /// I/O errors from the runtime or signal registration.
 pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
     let signals = Signals::new()?;
+    if let Some(remark) = system::remark(&system::release()) {
+        log_line(&remark);
+    }
     run_until(cfg, signals.first()).await
 }
 

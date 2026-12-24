@@ -78,6 +78,12 @@ fn output_of(command: &mut Command) -> Result<Output, TestError> {
     Ok(program.wait_with_output()?)
 }
 
+/// How many lines the program says before it looks at the home: that it starts,
+/// and what there is to say about the Linux of this computer.
+fn before_the_home() -> usize {
+    1 + usize::from(system::remark(&system::release()).is_some())
+}
+
 /// The program ended with a failing exit code. Returns what it said.
 fn refused(output: &Output) -> String {
     assert!(!output.status.success(), "{:?}", output.status);
@@ -1033,7 +1039,7 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
         // Nothing of the home has run, and the file is for the person to
         // decide on.
         let printed = String::from_utf8(output.stdout)?;
-        assert_eq!(printed.lines().count(), 1, "{printed}");
+        assert_eq!(printed.lines().count(), before_the_home(), "{printed}");
         assert_eq!(fs::read_to_string(&path)?, content);
     }
     Ok(())
@@ -1074,7 +1080,7 @@ fn a_second_home_on_the_same_data_folder_does_not_start() -> TestResult {
     }
     // Nothing of it has run, and the first one does not mind.
     let printed = String::from_utf8(second.stdout)?;
-    assert_eq!(printed.lines().count(), 1, "{printed}");
+    assert_eq!(printed.lines().count(), before_the_home(), "{printed}");
     first.expect_healthy()?;
 
     // Now it ends without a stop, as with a power cut. Nothing it has left is
