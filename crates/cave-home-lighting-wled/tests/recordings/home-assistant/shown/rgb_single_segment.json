@@ -201,5 +201,13 @@
     0.217
    ]
   }
+ },
+ "switch.wled_rgb_light_nightlight": {
+  "state": "off",
+  "attributes": {
+   "duration": 60,
+   "friendly_name": "WLED RGB Light Nightlight",
+   "target_brightness": 0
+  }
  }
 }
