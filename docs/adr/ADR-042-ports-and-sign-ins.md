@@ -70,6 +70,22 @@ well.
 
 Encrypted connections are the subject of ADR-037 (#122).
 
+### 2026-12-24: an address for devices that only send
+
+Autopilot, pending founder ratification. A weather station cannot be asked, cannot
+sign in and speaks no HTTPS: it sends a form to an address that somebody has typed
+into it. No port is opened for it. It uses that of the page:
+
+- `POST /api/webhook/<word>`, as in Home Assistant, is taken without a sign-in. The
+  word is 128 random bits that the home makes at the first start with the section
+  (`weather-station.txt`, for its owner only). With another word, and in a home
+  without the section, the answer is the one for any page that does not exist.
+- A message has at most 16 KiB and ten seconds, and an address takes 60 in a minute.
+  A home has at most eight stations.
+- It stays plain HTTP also with `https_only: true`, and under any name. Whoever reads
+  along in the network of the home learns the word, and can then tell the home a wrong
+  weather, and nothing else.
+
 ## What was considered
 
 - **One port for everything.** The page and the interface for programs could

@@ -2,6 +2,7 @@
 //! How the page of a home is reached: encrypted or not, under which names, and
 //! through which proxies.
 
+use crate::deliveries::Deliveries;
 use cave_home_tls::{Name, Network};
 use parking_lot::RwLock;
 use std::fmt;
@@ -31,6 +32,8 @@ pub struct Entrance {
     ///
     /// [`serving::TRUST`]: cave_home_portal::serving::TRUST
     pub trust: Option<Arc<Trust>>,
+    /// Where devices leave what they have to say.
+    pub deliveries: Deliveries,
 }
 
 impl fmt::Debug for Entrance {

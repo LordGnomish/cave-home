@@ -108,6 +108,7 @@ impl Encryption {
                 },
                 None => Trust::Missing,
             })),
+            ..Entrance::default()
         }
     }
 

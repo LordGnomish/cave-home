@@ -536,6 +536,47 @@ async fn a_station_that_another_one_holds_open_is_closed() -> TestResult {
     Ok(())
 }
 
+/// Two stations open the lawn, and one of them has its turn later. Closing the
+/// lawn now takes nothing out of the queue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_that_waits_to_open_others_keeps_its_turn() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.leads(2, &[0, 1]);
+        garden.bundles.insert(3, vec![0]);
+        garden.queued(3, 1, 600, crate::controller::NOW + 3600);
+    })
+    .await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.lawn", "open").await?;
+    hub.call("valve.close_valve", "valve.lawn", json!({}))
+        .await?;
+    assert_eq!(garden.asked("/cm"), ["/cm?sid=0&en=0", "/cm?sid=2&en=0"]);
+    assert_eq!(garden.garden.lock().settings["ps"][3][0], 1);
+    hub.until_it_is("valve.lawn", "closed").await?;
+    hub.stop().await
+}
+
+/// Somebody has just told the controller that one station opens others. The home
+/// has not read that yet, and closes the valve all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_that_opens_others_since_a_moment_ago_is_closed() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.runs(0, 99, 300);
+        garden.settings["bap"] = json!([0]);
+    })
+    .await?;
+    let mut pace = impatient();
+    pace.settings = std::time::Duration::from_secs(600);
+    let hub = Hub::set_up(vec![told(&garden)?], pace)?;
+    hub.until_it_is("valve.lawn", "open").await?;
+    garden.change(|garden| garden.leads(2, &[0, 1]));
+    hub.call("valve.close_valve", "valve.lawn", json!({}))
+        .await?;
+    assert_eq!(garden.asked("/cm"), ["/cm?sid=0&en=0", "/cm?sid=2&en=0"]);
+    hub.until_it_is("valve.lawn", "closed").await?;
+    hub.stop().await
+}
+
 /// Nobody can tell which one it is. The answer says what helps.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_station_that_stays_open_with_others_is_told_so() -> TestResult {
