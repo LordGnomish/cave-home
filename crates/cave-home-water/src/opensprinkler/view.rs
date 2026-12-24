@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A garden in the words of the home: domains, classes, units and attributes as
-//! Home Assistant 2026.5.2 has them (`components/valve`, `number`, `sensor`,
+//! Home Assistant has them (`components/valve`, `number`, `sensor`,
 //! `binary_sensor`). It has no `OpenSprinkler` of its own.
 
 use super::PLATFORM;
@@ -173,7 +173,9 @@ impl View<'_> {
 
     fn switch(&self) -> Thing {
         let now = &self.known.now;
-        let can_pause = now.is_paused.is_some();
+        // Before 2.2.1(1) a pause is only switched: one that has ended in between
+        // would begin again.
+        let can_pause = now.is_paused.is_some() && self.known.options.is_from(221, 1);
         self.whole(
             "switch",
             "watering",
@@ -191,7 +193,9 @@ impl View<'_> {
     /// The hours that are left. One that has begun counts.
     fn rain_delay(&self) -> Thing {
         let now = &self.known.now;
-        let left = now.delayed_until.map_or(0, |end| end - now.clock);
+        let left = now
+            .delayed_until
+            .map_or(0, |end| end.saturating_sub(now.clock));
         let hours = left.div_ceil_by(3600).to_string();
         let until = now.delayed_until.and_then(|end| self.known.time(end));
         self.whole("number", "rain-delay", words::RAIN_DELAY, Some(hours))
@@ -330,6 +334,7 @@ impl View<'_> {
             .with([
                 ("device_class", json!("water")),
                 ("supported_features", json!(can)),
+                ("is_closed", json!(!is_open)),
                 ("station", json!(station + 1)),
                 ("waiting", json!(run.is_some() && !is_open)),
                 ("started_by", json!(starter)),
