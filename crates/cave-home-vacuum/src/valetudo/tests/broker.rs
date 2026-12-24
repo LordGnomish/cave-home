@@ -974,10 +974,12 @@ async fn a_found_robot_that_has_another_name_now() -> TestResult {
 #[tokio::test]
 async fn two_robots_exchange_their_names() -> TestResult {
     let server = server();
-    let mut alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+    let (mut alfa, zeta) = TestRobot::start_two(
+        named(ROBBIE, "Alfa", "up"),
+        named("PlainBlueFox", "Zeta", "down"),
+    )
+    .await?;
     let port = alfa.address.port();
-    let there = std::net::SocketAddr::from(([127, 0, 0, 2], port));
-    let zeta = TestRobot::start_at(there, named("PlainBlueFox", "Zeta", "down")).await?;
     let mut up = speaker(&server, "up", "Alfa", "127.0.0.1").await?;
     let mut down = speaker(&server, "down", "Zeta", "127.0.0.2").await?;
     let config = VacuumConfig {
