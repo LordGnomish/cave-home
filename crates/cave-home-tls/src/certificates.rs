@@ -72,9 +72,13 @@ pub struct Certificates {
     acceptor: TlsAcceptor,
 }
 
+/// Reads the files of the household, as [`Pair::read_in_time`].
+type Read = fn(&Files, SystemTime) -> Result<Pair, Trouble>;
+
 /// The certificate that somebody has brought.
 struct Household {
     files: Files,
+    read: Read,
     /// The last one that was all right.
     good: Option<Pair>,
     /// Why the files were no good when they were looked at last. The two of them do
@@ -99,6 +103,17 @@ impl Certificates {
         names: &[Name],
         written: &[Name],
         now: SystemTime,
+        say: impl FnMut(String),
+    ) -> Result<Self, Trouble> {
+        let household = files.map(|files| Household::of(files, Pair::read_in_time));
+        Self::with(data_dir, household, (names, written), now, say)
+    }
+
+    fn with(
+        data_dir: &Path,
+        mut of_the_household: Option<Household>,
+        (names, written): (&[Name], &[Name]),
+        now: SystemTime,
         mut say: impl FnMut(String),
     ) -> Result<Self, Trouble> {
         let mut own = match Own::load_or_create(data_dir, names) {
@@ -111,12 +126,6 @@ impl Certificates {
                 Own::for_now(names)?
             }
         };
-        let mut of_the_household = files.map(|files| Household {
-            files,
-            good: None,
-            before: None,
-            said: None,
-        });
         let folder = data_dir.join(FOLDER);
         let is_there = |household: &Household| household.files.certificate.exists();
         let was_brought = of_the_household.as_ref().is_some_and(is_there);
@@ -222,10 +231,20 @@ impl Certificates {
 }
 
 impl Household {
+    const fn of(files: Files, read: Read) -> Self {
+        Self {
+            files,
+            read,
+            good: None,
+            before: None,
+            said: None,
+        }
+    }
+
     /// The certificate to be shown, `None` if there is none that can be.
     fn look(&mut self, now: SystemTime, is_first: bool, say: impl FnMut(String)) -> Option<Pair> {
         let path = self.files.certificate.clone();
-        let trouble = match Pair::read_in_time(&self.files, now) {
+        let trouble = match (self.read)(&self.files, now) {
             Ok(pair) => {
                 self.before = None;
                 let ends = pair.ends();
@@ -272,5 +291,63 @@ impl Household {
             self.said = Some(line.clone());
             say(line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    static IS_THERE: AtomicBool = AtomicBool::new(false);
+
+    /// Files on a drive in the network, which does not answer at first.
+    fn slowly(files: &Files, now: SystemTime) -> Result<Pair, Trouble> {
+        let begun = Instant::now();
+        while !IS_THERE.load(Ordering::Relaxed) && begun.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Pair::read_in_time(files, now)
+    }
+
+    /// The home starts all the same, and shows them as soon as they are there.
+    #[test]
+    fn a_start_does_not_wait_for_files_that_do_not_answer() -> TestResult {
+        let folder = std::env::temp_dir().join(format!("cave-home-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        let made = rcgen::generate_simple_self_signed(["home.example.org".to_owned()])?;
+        let files = Files {
+            certificate: folder.join("fullchain.pem"),
+            key: folder.join("privkey.pem"),
+        };
+        std::fs::write(&files.certificate, made.cert.pem())?;
+        std::fs::write(&files.key, made.signing_key.serialize_pem())?;
+        let (names, now) = (["hub.local".parse()?], SystemTime::now());
+        let mut said = Vec::new();
+        let begun = Instant::now();
+        let household = Some(Household::of(files, slowly));
+        let certificates = Certificates::with(&folder, household, (&names, &[]), now, |line| {
+            said.push(line)
+        });
+        let waited = begun.elapsed();
+        let mut certificates = certificates?;
+        let is_shown = certificates.is_of_the_household();
+        IS_THERE.store(true, Ordering::Relaxed);
+        certificates.look(&names, &[], now, |line| said.push(line));
+        let is_shown_then = certificates.is_of_the_household();
+        std::fs::remove_dir_all(&folder)?;
+        assert!(waited.as_secs() < 8, "{waited:?}");
+        assert!(!is_shown);
+        assert!(is_shown_then);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].contains("do not answer"), "{said:?}");
+        assert!(
+            said[1].contains("your home shows the certificate in"),
+            "{said:?}"
+        );
+        Ok(())
     }
 }
