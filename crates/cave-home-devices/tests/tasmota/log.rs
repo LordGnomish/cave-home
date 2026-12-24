@@ -298,6 +298,30 @@ async fn what_a_lamp_has_not_answered_when_it_goes_is_a_line() -> TestResult {
     hub.stop().await
 }
 
+/// A lamp that has said goodbye to the broker cannot be told anything, and
+/// whoever wants something of it learns that at once. When the home notices that
+/// it has gone, there is nothing more to say.
+#[tokio::test]
+async fn what_was_refused_at_once_is_no_line() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let id = "switch.reading_lamp";
+    let mut lamp = lamp().plug_in(&hub).await?;
+    hub.until_it_is(id, "off").await?;
+    // It has said everything it was asked for, and then something by itself.
+    lamp.is_asked("Status", "11").await?;
+    lamp.is_asked("Status", "5").await?;
+    lamp.press(0)?;
+    hub.until_it_is(id, "on").await?;
+    lamp.leaves().await?;
+    assert!(hub.call("switch.turn_off", id, json!({})).await.is_err());
+    hub.says("tele/lamp/LWT", "Offline").await?;
+    hub.until_it_is(id, "unavailable").await?;
+    assert_eq!(log.lines(), [""; 0]);
+    hub.stop().await
+}
+
 /// Only what was wanted of it is named, in one line.
 #[tokio::test]
 async fn an_output_that_was_told_nothing_is_not_named() -> TestResult {

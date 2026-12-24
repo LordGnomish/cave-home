@@ -6,23 +6,27 @@ use futures::future::BoxFuture;
 use thiserror::Error;
 
 /// The way from the home to one thing a device does. The adapter of a device
-/// family has one for each entity it adds
-/// ([`Home::add_entity`](crate::Home::add_entity)).
+/// family has one for each entity it adds ([`Home::add`](crate::Home::add)).
+///
+/// It is dropped when the entity is removed or added again, and when the home
+/// stops. It may wait then for a thread of the adapter, and that one may still
+/// have something to report.
 pub trait Control: Send + Sync {
     /// Ask the device for `command`.
     ///
     /// It is done when the device has been asked, not when it has obeyed: the
     /// home believes only what the device then reports
-    /// ([`Home::report`](crate::Home::report)). The future may be dropped where
-    /// it is: when the home stops while an automation asks, or when somebody
-    /// else who asks does not wait any longer.
+    /// ([`OwnEntity::report`](crate::OwnEntity::report)). The future may be
+    /// dropped where it is: when the home stops while an automation asks, or when
+    /// somebody else who asks does not wait any longer.
     ///
     /// # Errors
-    /// The device was not asked. The error is that of the service call.
+    /// The device was not asked, or it was and has not done it. The error is that
+    /// of the service call.
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>>;
 }
 
-/// Why a device was not asked.
+/// Why a device does not do what somebody wants.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ControlError {
     /// It has no such function.
@@ -36,4 +40,10 @@ pub enum ControlError {
     /// own.
     #[error("{0}")]
     Unsuitable(String),
+    /// It was asked, and it has not done it: its bolt is jammed, it did not come
+    /// to its end, or the bridge between refuses. An adapter that is told so while
+    /// it asks returns this with the reason, for a person. It does not have to
+    /// wait for that.
+    #[error("the device has not done it: {0}")]
+    NotDone(String),
 }

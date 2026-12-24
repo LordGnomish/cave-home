@@ -133,10 +133,7 @@ async fn a_lamp_comes_with_its_code_and_goes_when_somebody_says_so() -> TestResu
     // The code is typed, so it is in no list of programs.
     let output = asked(folder, &["matter", "add"], &format!("{DIGITS}\n"))?;
     let added = String::from_utf8(output.stdout)?;
-    assert!(
-        added.starts_with("Type the code of the device: "),
-        "{added}"
-    );
+    assert!(added.starts_with("Type the code of the device:"), "{added}");
     assert!(added.contains(LAMP) && added.contains(DOOR), "{added}");
     assert!(lamp.is_member());
     let known = does(folder, &["matter", "devices"])?;

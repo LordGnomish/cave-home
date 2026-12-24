@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The service `calendar.get_events`.
 //!
-//! # Upstream: `homeassistant/components/calendar/__init__.py`
-//!   (`SERVICE_GET_EVENTS_SCHEMA`, `async_get_events_service`), release 2026.5.2
+//! # Upstream: `homeassistant/components/calendar/services.py`
+//!   (`SERVICE_GET_EVENTS_SCHEMA`, `async_get_events_service`)
 
 use super::calendars::PLATFORM;
 use crate::feed::{Calendar, Event, home_second};
@@ -126,6 +126,7 @@ fn said(event: &Event) -> Map<String, Value> {
     };
     say("description", event.description());
     say("location", event.location());
+    say("status", event.status());
     said
 }
 

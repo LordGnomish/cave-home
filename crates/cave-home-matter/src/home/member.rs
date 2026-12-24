@@ -846,7 +846,7 @@ async fn say(session: &Session, tells: Vec<Tell>) -> Result<(), Failed> {
         told.map_err(|error| match error {
             MatterError::Status { .. } => {
                 tracing::debug!(target: LOG, "{error}");
-                Failed::Refused(ControlError::Unreachable(
+                Failed::Refused(ControlError::NotDone(
                     "it is there and does not want to".to_owned(),
                 ))
             }

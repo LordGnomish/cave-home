@@ -581,12 +581,48 @@ fn lock() -> TestResult<Memory> {
     ))
 }
 
-/// An order for a lock is for now. One that could not be done is not done
-/// later, and whoever has given it is told.
+/// The lock opens, and its answer gets lost. Then somebody locks it by hand.
+/// Whoever has given the order is told that nobody knows, and it is over.
 #[tokio::test]
 async fn an_order_for_a_lock_is_for_now() -> TestResult {
+    let (house, device) = House::with(lock()?.talkative()).await?;
+    let id = "lock.example_lamp";
+    let unlock = json!({"entity_id": id});
+    device.refuse(0x101, 1, NO_ANSWER);
+    let begin = std::time::Instant::now();
+    let by_hand = async {
+        until(|| !device.heard().is_empty()).await?;
+        device.set(at(1, 0x101, 0), Value::from(2_u8)).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        device.set(at(1, 0x101, 0), Value::from(1_u8)).await;
+        device.refuse(0x101, 1, 0);
+        TestResult::Ok(())
+    };
+    let (told, locked) = tokio::join!(house.call("lock.unlock", unlock.clone()), by_hand);
+    let took = begin.elapsed();
+    locked?;
+    assert!(told.is_err());
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    device.end_sessions().await;
+    let before = device.sessions();
+    until(|| device.sessions() != before).await?;
+    house.is(id, "locked").await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(device.heard().len(), 1);
+    assert_eq!(house.state(id).as_deref(), Some("locked"));
+    // The next one is another one.
+    house.call("lock.unlock", unlock).await?;
+    house.is(id, "unlocked").await?;
+    assert_eq!(device.heard().len(), 2);
+    Ok(())
+}
+
+/// The lock cannot be reached, and says that it is slow, so that everything is
+/// tried again for half a minute. An order that could not be done is not done
+/// later.
+#[tokio::test]
+async fn an_order_for_a_lock_that_could_not_be_done_is_over() -> TestResult {
     let relay = Relay::new().await?;
-    // It says that it is slow, so everything is tried again for half a minute.
     let mut memory = lock()?.patient();
     memory.seen_at = Some(relay.address);
     let house = House::new().await?;
@@ -604,30 +640,8 @@ async fn an_order_for_a_lock_is_for_now() -> TestResult {
     tokio::time::sleep(Duration::from_secs(20)).await;
     assert_eq!(device.heard(), []);
     house.is("lock.example_lamp", "locked").await?;
-    // The next one is another one.
     house.call("lock.unlock", unlock).await?;
     house.is("lock.example_lamp", "unlocked").await
-}
-
-/// It is done, and the answer gets lost. Nobody does it once more after that.
-#[tokio::test]
-async fn an_order_for_a_lock_without_an_answer_is_not_given_again_later() -> TestResult {
-    let (house, device) = House::with(lock()?.talkative()).await?;
-    device.refuse(0x101, 1, NO_ANSWER);
-    let unlock = json!({"entity_id": "lock.example_lamp"});
-    let begin = std::time::Instant::now();
-    let told = house.call("lock.unlock", unlock).await;
-    let took = begin.elapsed();
-    assert!(told.is_err());
-    assert!(took < Duration::from_secs(15), "{took:?}");
-    device.refuse(0x101, 1, 0);
-    device.end_sessions().await;
-    let (full, resumed) = device.sessions();
-    until(|| device.sessions() != (full, resumed)).await?;
-    house.is("lock.example_lamp", "locked").await?;
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(device.heard().len(), 1);
-    Ok(())
 }
 
 /// Some bridges have a name for something and never say it. The rest of what
