@@ -51,6 +51,7 @@
 
 mod accept;
 pub mod frame;
+mod line;
 mod local;
 mod log;
 mod mailbox;
@@ -1124,6 +1125,18 @@ pub const DEFAULT_MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 /// and it is how long its socket is still held.
 pub const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long the system tries to get to a client what a [`Server`] that has not
+/// been told otherwise has written for it: 20 seconds.
+///
+/// A device in a Wi-Fi is out of reach now and then, while it changes to another
+/// access point for example. The system tries again after a fifth of a second or
+/// more, and each pause is twice as long as the one before, so it has tried up to
+/// six times by then. Much longer would be too late for whatever opens a door:
+/// the home gives a lock half a minute to say what it has done. The Keep Alive is
+/// no help there. With one of 300 seconds, as there are locks that name it, a
+/// connection can stall for 450.
+pub const DEFAULT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// What a listener holds each of its connections to.
 #[derive(Clone, Copy)]
 struct Limits {
@@ -1138,6 +1151,8 @@ struct Limits {
     max_queued_bytes: usize,
     /// [`Server::with_close_timeout`].
     close_timeout: Duration,
+    /// [`Server::with_delivery_timeout`].
+    delivery_timeout: Duration,
     /// [`Server::with_max_in_flight`], [`Server::with_max_waiting_messages`],
     /// [`Server::with_max_waiting_bytes`],
     /// [`Server::with_max_stored_sessions`] and
@@ -1164,6 +1179,7 @@ impl Limits {
         connect_timeout: DEFAULT_CONNECT_TIMEOUT,
         max_queued_bytes: DEFAULT_MAX_QUEUED_BYTES,
         close_timeout: DEFAULT_CLOSE_TIMEOUT,
+        delivery_timeout: DEFAULT_DELIVERY_TIMEOUT,
         sessions: SessionLimits::DEFAULT,
         retained: RetainedLimits::DEFAULT,
         save_times: SaveTimes::DEFAULT,
@@ -1252,6 +1268,14 @@ impl Limits {
 /// taken over or closed is not held to any. The listeners do not assign a
 /// Keep Alive of their own (Server Keep Alive, 5.0 §3.2.2.3.14).
 ///
+/// # A connection that stalls
+///
+/// A connection that has something for its client and does not get it there ends
+/// after about 20 seconds, whatever the Keep Alive
+/// ([`with_delivery_timeout`](Self::with_delivery_timeout)). So a device that is
+/// out of reach for some minutes does not hear afterwards what it was told
+/// before.
+///
 /// # When a session ends
 ///
 /// The session of a client, with its subscriptions and the messages at `QoS`
@@ -1329,8 +1353,8 @@ impl Server {
     /// A server with the [`DEFAULT_MAX_PACKET_SIZE`], the
     /// [`DEFAULT_MAX_PROPERTIES`], the [`DEFAULT_MAX_TOPIC_FILTERS`], the
     /// [`DEFAULT_CONNECT_TIMEOUT`], the [`DEFAULT_MAX_QUEUED_BYTES`], the
-    /// [`DEFAULT_CLOSE_TIMEOUT`], and the limits on sessions and on retained
-    /// messages of `broker` ([`Broker::set_session_limits`],
+    /// [`DEFAULT_CLOSE_TIMEOUT`], the [`DEFAULT_DELIVERY_TIMEOUT`], and the limits
+    /// on sessions and on retained messages of `broker` ([`Broker::set_session_limits`],
     /// [`Broker::set_retained_limits`]). Unless it has been given others these
     /// are [`DEFAULT_MAX_IN_FLIGHT`], [`DEFAULT_MAX_WAITING_MESSAGES`],
     /// [`DEFAULT_MAX_WAITING_BYTES`], [`DEFAULT_MAX_STORED_SESSIONS`],
@@ -1576,6 +1600,40 @@ impl Server {
     #[must_use]
     pub const fn close_timeout(&self) -> Duration {
         self.limits.close_timeout
+    }
+
+    /// Set how long the system tries to get to a client what has been written for
+    /// it; the default is [`DEFAULT_DELIVERY_TIMEOUT`], which gives the reason for
+    /// the number. Call it before the listeners are started; it applies to the
+    /// connections accepted afterwards.
+    ///
+    /// The time passes while a client does not acknowledge what was sent to it,
+    /// because it is out of reach, or has no room for it, because it does not read
+    /// (tcp(7), `TCP_USER_TIMEOUT`). Then the connection has ended, and what was on
+    /// its way in it is gone. The broker hears of it as of every connection that
+    /// is lost: the Will is published, and the session is kept or discarded as
+    /// usual. A server may do that whatever the Keep Alive (3.1.1 §3.1.2.10, 5.0
+    /// §3.1.2.10). A connection over which there is nothing to say can be silent
+    /// for as long as its Keep Alive allows.
+    ///
+    /// A message at `QoS` 1 or 2 that has not been acknowledged comes again on the
+    /// next connection of its session, however late that is (5.0 and 3.1.1 §4.4
+    /// `[MQTT-4.4.0-1]`). One at `QoS` 0 arrives once or not at all (§4.3.1).
+    ///
+    /// The system keeps the time, and can take a second more to notice. Where it is
+    /// not Linux, it has a time of its own. `timeout` is taken as a millisecond
+    /// when it is shorter.
+    #[must_use]
+    pub const fn with_delivery_timeout(mut self, timeout: Duration) -> Self {
+        self.limits.delivery_timeout = timeout;
+        self
+    }
+
+    /// How long the system tries to get something to a client
+    /// ([`Self::with_delivery_timeout`]).
+    #[must_use]
+    pub const fn delivery_timeout(&self) -> Duration {
+        self.limits.delivery_timeout
     }
 
     /// Set how many messages at `QoS` 1 and 2 are under way to a client at a
@@ -1969,11 +2027,7 @@ impl Server {
     /// The error of `accept` that says that the listening socket cannot be
     /// used. The connections that are open then stay open.
     pub async fn serve_tcp(&self, listener: TcpListener) -> io::Result<()> {
-        self.accept_each(listener, |hub, sock, limits, deadline| async move {
-            let _ = sock.set_nodelay(true);
-            serve_stream(hub, sock, limits, deadline).await;
-        })
-        .await
+        self.accept_each(listener, serve_stream).await
     }
 
     /// [`serve_tcp`](Self::serve_tcp) for a household whose devices have to come
@@ -1993,7 +2047,6 @@ impl Server {
             let may_come = address.as_ref().is_ok_and(|address| may_come(*address));
             async move {
                 if may_come {
-                    let _ = sock.set_nodelay(true);
                     serve_stream(hub, sock, limits, deadline).await;
                 } else if let Ok(address) = address {
                     drop(sock);
@@ -2067,8 +2120,9 @@ impl Server {
 
     /// The accept loop of every listener: `serve` each connection in a task
     /// of its own, until the server is told to stop or the listening socket
-    /// cannot be used. Next to that it keeps the [`timer`] and sees to it that
-    /// what has changed is [saved](saving).
+    /// cannot be used. The system is told first how it is to treat the connection
+    /// ([`line`]). Next to that it keeps the [`timer`] and sees to it that what has
+    /// changed is [saved](saving).
     async fn accept_each<S, F>(&self, listener: TcpListener, serve: S) -> io::Result<()>
     where
         S: Fn(Arc<Hub>, TcpStream, Limits, Deadline) -> F + Sync,
@@ -2085,6 +2139,7 @@ impl Server {
                 let Some(seat) = self.hub.seat(peer.ip(), self.limits.connections) else {
                     continue;
                 };
+                line::set_up(&sock, self.limits.delivery_timeout);
                 let limits = Limits {
                     surplus: seat.surplus,
                     ..self.limits

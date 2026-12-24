@@ -22,7 +22,7 @@ mod device;
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::{LocalClient, Server};
+use cave_home_mqtt::runtime::{DEFAULT_DELIVERY_TIMEOUT, LocalClient, Server};
 use device::{Device, KINDS, Kind, Listeners, STALLS, Stall};
 use futures_util::future::try_join_all;
 use std::collections::BTreeSet;
@@ -156,5 +156,36 @@ async fn an_order_arrives_when_the_connection_goes_on_soon() -> TestResult {
         .map(|(name, what)| (&**name, &**what))
         .collect();
     assert_eq!(heard, all.collect::<Vec<_>>());
+    Ok(())
+}
+
+#[test]
+fn the_system_tries_for_20_seconds_unless_set() {
+    assert_eq!(DEFAULT_DELIVERY_TIMEOUT, Duration::from_secs(20));
+    let server = open();
+    assert_eq!(server.delivery_timeout(), DEFAULT_DELIVERY_TIMEOUT);
+    let server = server.with_delivery_timeout(Duration::from_secs(1));
+    assert_eq!(server.delivery_timeout(), Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn a_set_time_is_how_long_the_system_tries() -> TestResult {
+    let server = open().with_delivery_timeout(Duration::from_secs(1));
+    let mut home = Home::of(server).await?;
+    let heard = home.stalls_for(Duration::from_secs(5)).await?;
+    assert_eq!(heard, []);
+    the_home_knows_that_they_are_gone(&mut home).await
+}
+
+/// The time counts only while something is on its way. How long a device may say
+/// nothing is up to its Keep Alive, and these have named none.
+#[tokio::test]
+async fn a_connection_over_which_there_is_nothing_to_say_stays() -> TestResult {
+    let server = open().with_delivery_timeout(Duration::from_millis(500));
+    let mut home = Home::of(server).await?;
+    sleep(Duration::from_secs(2)).await;
+    for device in &mut home.devices {
+        device.is_served().await?;
+    }
     Ok(())
 }

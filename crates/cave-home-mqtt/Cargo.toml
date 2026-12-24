@@ -26,6 +26,7 @@ runtime = [
     "dep:tokio-tungstenite",
     "dep:futures-util",
     "dep:tracing",
+    "dep:socket2",
 ]
 
 [dependencies]
@@ -53,6 +54,9 @@ futures-util = { version = "0.3", default-features = false, features = [
     "std", "sink",
 ], optional = true }
 tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+# How long the system tries to get something to a device (tcp(7),
+# `TCP_USER_TIMEOUT`). tokio has socket2 already.
+socket2 = { version = "0.6", features = ["all"], optional = true }
 
 [dev-dependencies]
 # `test-util` is the clock that tests can pause.
