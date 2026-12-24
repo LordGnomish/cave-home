@@ -236,7 +236,7 @@ async fn whoever_signs_out_over_https_is_out_on_the_plain_page_too() -> TestResu
     let cookie = format!("{}; cave-home-session={plain}", house.sign_in().await?);
     let answer = house.sign_out(&cookie).await?;
     assert_eq!(cookies_in(&answer), BOTH, "{answer}");
-    // Also for somebody who has read the cookie on the way.
+    // The session has ended, and not only its cookie is gone.
     assert_eq!(phone.get("/").await?.leads_to(), Some("/sign-in"));
     assert_eq!(other.get("/").await?.status, 200);
     house.hub.stop().await
