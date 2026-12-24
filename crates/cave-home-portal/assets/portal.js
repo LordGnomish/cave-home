@@ -29,6 +29,8 @@
   // take to be answered.
   const patience = Number(body.dataset.patience) * 1000;
   const inTime = 10000;
+  // The same for what has a motor: a lock answers when its bolt has moved.
+  const onTheWay = 45000;
 
   // Asks the home for something, and waits so long at most. Returns the request,
   // and what ends it before that. Chrome before 72 and Firefox before 61 leave
@@ -367,16 +369,33 @@
 
   // ---- buttons ----
 
+  // What is waited for until a motor is there. The page says so meanwhile. Most
+  // of them answer at once, and nobody has to read that.
+  const moving = new Set();
+  const waitFor = async (done) => {
+    moving.add(done);
+    const soon = setTimeout(() => {
+      if (body.dataset.connection !== "lost") show(body.dataset.moving, 45);
+    }, 1000);
+    await done;
+    clearTimeout(soon);
+    moving.delete(done);
+    if (moving.size === 0 && notice.textContent === body.dataset.moving) tell("");
+  };
+
   // Sends a form. The promise is for the moment at which that has worked, or
   // the page says why it has not.
   const send = (form) => {
+    const time = form.dataset.moves ? onTheWay : inTime;
     // Not `form.action`: that is the field with this name.
-    const [request, end] = ask(form.getAttribute("action"), inTime, {
+    const [request, end] = ask(form.getAttribute("action"), time, {
       method: "POST",
       body: new URLSearchParams(new FormData(form)),
     });
-    tell("");
-    return outcome(request, end);
+    if (notice.textContent !== body.dataset.moving) tell("");
+    const done = outcome(request, end);
+    if (form.dataset.moves) waitFor(done);
+    return done;
   };
 
   const outcome = async (request, end) => {
@@ -444,11 +463,26 @@
       if (wasHere) focus(question.querySelector("summary"));
     }
   };
+  const closeLater = () => {
+    clearTimeout(unanswered);
+    unanswered = setTimeout(closeQuestions, 60000);
+  };
+  // The page may have come with one that is open.
+  const first = document.querySelector(".question");
+  if (first && first.closest("details").open) closeLater();
+
+  // When the page has moved under the finger.
+  let moved = -1000;
 
   // The button of a question. The second tap of a double tap does not close it
   // again. A question that opens below the edge of the screen comes into sight,
   // so far that its answer is above the finger: whoever taps on does not say yes.
   document.addEventListener("click", (event) => {
+    if (performance.now() - moved < 1000) {
+      // It was for what was there before.
+      event.preventDefault();
+      return;
+    }
     const button = event.target.closest("summary");
     const place = button && button.closest("[data-entity], .together");
     if (!place) return;
@@ -457,8 +491,9 @@
       return;
     }
     touch(button);
-    clearTimeout(unanswered);
-    unanswered = setTimeout(closeQuestions, 60000);
+    // Nobody has read the answer yet that is about to be there.
+    touch(spotOf(button, place));
+    closeLater();
     const question = button.closest("details");
     const { clientY } = event;
     setTimeout(() => {
@@ -467,7 +502,7 @@
       if (!question.open || below <= 0) return;
       const answers = question.querySelectorAll("button");
       const last = answers[answers.length - 1].getBoundingClientRect();
-      touch(spotOf(button, place));
+      moved = performance.now();
       scrollBy(0, Math.min(Math.max(below, last.bottom + 24 - clientY), top));
     });
   });
@@ -484,7 +519,10 @@
       event.preventDefault();
       return;
     }
-    if (place.dataset.panel && new FormData(form).has("value")) {
+    // Where there is a field it shows at once what was chosen. The speeds of a
+    // fan are buttons and nothing else, and the panel is a new one afterwards.
+    const control = form.closest(".control");
+    if (control && fieldOf(control) && new FormData(form).has("value")) {
       event.preventDefault();
       pick(form);
       return;
@@ -618,9 +656,16 @@
     }
     const [[about, form]] = chosen;
     chosen.delete(about);
+    // The other one of two temperatures goes along. What somebody has set a
+    // moment ago the device may not have said yet.
+    const other = form.querySelector("[name=other]");
+    const field = other && document.getElementById(other.dataset.of);
+    if (field && held.has(field.closest(".control"))) other.value = field.value;
     sending = true;
     sent = performance.now();
-    await send(form);
+    const request = send(form);
+    // Whoever sends a blind somewhere else does not wait until it is there.
+    if (!form.dataset.moves) await request;
     sending = false;
     askNext();
   };
@@ -647,11 +692,14 @@
   };
 
   // A button with a value: the next ten of a slider, the next half degree, or a
-  // colour. It counts in hundredths: those of a step add up without a rest.
+  // colour. The form has the next one after what the device says, where a slider
+  // may only be close to that. After the first press it goes on from the slider,
+  // and counts in hundredths: those of a step add up without a rest.
   const pick = (form) => {
-    const field = fieldOf(form.closest(".control"));
+    const control = form.closest(".control");
+    const field = fieldOf(control);
     const step = Math.round(form.dataset.step * 100);
-    if (step) {
+    if (step && held.has(control)) {
       const by = Math.abs(step);
       const at = Math.round(field.value * 100) / by;
       field.value = ((step < 0 ? Math.ceil(at) - 1 : Math.floor(at) + 1) * by) / 100;
@@ -737,15 +785,7 @@
     load();
   };
 
-  // Which day it is. A page says "yesterday", and is wrong the next day.
-  let today = new Date().getDate();
-
   const check = () => {
-    const now = new Date().getDate();
-    if (now !== today) {
-      today = now;
-      load();
-    }
     if (!stream) return;
     // Until the stream is there, this is an answer like any other.
     const limit = stream.readyState === EventSource.OPEN ? patience : inTime;
@@ -763,7 +803,11 @@
   };
 
   setInterval(check, 5000);
-  document.addEventListener("visibilitychange", hurry);
+  document.addEventListener("visibilitychange", () => {
+    // A tablet that sleeps has no minute. Whoever wakes it up has not asked.
+    if (document.visibilityState === "hidden") closeQuestions();
+    hurry();
+  });
   addEventListener("online", hurry);
   // A page that somebody comes back to is as it was, without its stream.
   addEventListener("pagehide", () => {

@@ -286,7 +286,7 @@ impl PreparedHousehold {
             at_home: AtHome::default(),
             memory: memory.clone(),
         };
-        household.counter = match Counter::open(&core.folder, orders) {
+        household.counter = match Counter::open(&core.folder, orders.clone()) {
             Ok(counter) => Some(counter),
             Err(reason) => {
                 log_line(&format!(
@@ -299,6 +299,7 @@ impl PreparedHousehold {
             }
         };
         household.adapters = Adapters::start(core.parts, with).await;
+        orders.all_are_there();
         let copy = settings.to_keep();
         let rules = automations::follow_those(home, &core.folder, settings.rules, log_line);
         household.adapters.rules_are_there();

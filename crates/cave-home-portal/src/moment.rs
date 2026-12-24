@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! When something happened, in words.
+//! When something happened, or will happen, in words.
 
 use crate::label::Lang;
 use crate::words::{self, Words};
 
 /// From so many days on the year is said as well. Before that nobody takes a
-/// day of the last year for one of this year.
-const ANOTHER_YEAR: u32 = 300;
+/// day of the last year, or of the next one, for one of this year.
+const ANOTHER_YEAR: u64 = 300;
 
 /// A moment on the clock of the home. The server reads it there; this crate
 /// knows no clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Moment {
-    /// How long ago that was in days of the calendar: 0 is today, and 1 is
-    /// yesterday, even if it is an hour ago.
-    pub days_ago: u32,
+    /// How long ago that was in days of the calendar: 0 is today, 1 is yesterday,
+    /// even if it is an hour ago, and -1 is tomorrow.
+    pub days_ago: i64,
     pub year: i32,
     /// 1 is January.
     pub month: u8,
@@ -29,7 +29,8 @@ impl Moment {
         let day = match self.days_ago {
             0 => return self.time(),
             1 => words::YESTERDAY.text(lang).to_owned(),
-            days if days < ANOTHER_YEAR => self.date(lang),
+            -1 => words::TOMORROW.text(lang).to_owned(),
+            days if days.unsigned_abs() < ANOTHER_YEAR => self.date(lang),
             _ => format!("{} {}", self.date(lang), self.year),
         };
         format!("{day}, {}", self.time())
@@ -59,5 +60,13 @@ impl Moment {
         let leap = year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
         let day = (year + leap + shift + i32::from(self.day)).rem_euclid(7);
         words::WEEKDAYS[usize::try_from(day).unwrap_or(0)]
+    }
+
+    /// The same where it stands alone: `Yesterday, 14:20`.
+    pub(crate) fn alone(self, lang: Lang) -> String {
+        let text = self.text(lang);
+        let mut rest = text.chars();
+        let first = rest.next().into_iter().flat_map(char::to_uppercase);
+        first.chain(rest).collect()
     }
 }

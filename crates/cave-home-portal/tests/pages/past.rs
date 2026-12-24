@@ -31,7 +31,7 @@ fn when(at: i64) -> Moment {
     };
     let time = at.rem_euclid(DAY);
     Moment {
-        days_ago: u32::try_from(days_ago).unwrap_or(0),
+        days_ago,
         year: 2026,
         month,
         day: number(day),
@@ -455,6 +455,7 @@ fn a_page_asks_only_about_what_a_device_measures_or_does() {
     let temperature = Some(Wanted::Attribute("current_temperature"));
     for (domain, state, expected) in [
         (Domain::Light, state("on"), Some(Wanted::OnAndOff)),
+        (Domain::Fan, state("on"), Some(Wanted::OnAndOff)),
         (Domain::Lock, state("locked"), Some(Wanted::OnAndOff)),
         (Domain::Cover, state("open"), Some(Wanted::OnAndOff)),
         (Domain::BinarySensor, class("door"), Some(Wanted::OnAndOff)),

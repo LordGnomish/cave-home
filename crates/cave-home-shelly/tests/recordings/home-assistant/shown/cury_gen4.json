@@ -1,0 +1,186 @@
+{
+ "cloud-cloud": {
+  "state": "off",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "cury:0-cury_away_mode": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Test name Away mode"
+  }
+ },
+ "cury:0-cury_left": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Test name Left slot"
+  }
+ },
+ "cury:0-cury_left_boost": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Test name Left slot boost"
+  }
+ },
+ "cury:0-cury_left_level": {
+  "state": "100",
+  "attributes": {
+   "friendly_name": "Test name Left slot level",
+   "state_class": "measurement",
+   "unit_of_measurement": "%"
+  }
+ },
+ "cury:0-cury_left_vial": {
+  "state": "Shelly",
+  "attributes": {
+   "friendly_name": "Test name Left slot vial"
+  }
+ },
+ "cury:0-cury_mode": {
+  "state": "living_room",
+  "attributes": {
+   "friendly_name": "Test name Mode",
+   "options": [
+    "hall",
+    "bedroom",
+    "living_room",
+    "lavatory_room",
+    "none",
+    "reception",
+    "workplace"
+   ]
+  }
+ },
+ "cury:0-cury_right": {
+  "state": "on",
+  "attributes": {
+   "friendly_name": "Test name Right slot"
+  }
+ },
+ "cury:0-cury_right_boost": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Test name Right slot boost"
+  }
+ },
+ "cury:0-cury_right_level": {
+  "state": "93",
+  "attributes": {
+   "friendly_name": "Test name Right slot level",
+   "state_class": "measurement",
+   "unit_of_measurement": "%"
+  }
+ },
+ "cury:0-cury_right_vial": {
+  "state": "Aqua Noire",
+  "attributes": {
+   "friendly_name": "Test name Right slot vial"
+  }
+ },
+ "cury:0-cury_rotation": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Rotation"
+  }
+ },
+ "cury:0-cury_tilt": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Tilt"
+  }
+ },
+ "cury:0-left_slot_intensity": {
+  "state": "70",
+  "attributes": {
+   "friendly_name": "Test name Left slot intensity",
+   "max": 100,
+   "min": 0,
+   "mode": "slider",
+   "step": 1,
+   "unit_of_measurement": "%"
+  }
+ },
+ "cury:0-right_slot_intensity": {
+  "state": "45",
+  "attributes": {
+   "friendly_name": "Test name Right slot intensity",
+   "max": 100,
+   "min": 0,
+   "mode": "slider",
+   "step": 1,
+   "unit_of_measurement": "%"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "1.8.99-dev144746",
+   "latest_version": "1.8.99-dev144746",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "1.8.99-dev144746",
+   "latest_version": "1.8.99-dev144746",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-26T12:31:05+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-49",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}

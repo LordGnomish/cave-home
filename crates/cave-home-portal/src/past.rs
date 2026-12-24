@@ -58,9 +58,12 @@ pub enum Wanted {
 #[must_use]
 pub fn wanted(domain: Domain, state: &EntityState) -> Option<Wanted> {
     match domain {
-        Domain::Light | Domain::Switch | Domain::Lock | Domain::Cover | Domain::MediaPlayer => {
-            Some(Wanted::OnAndOff)
-        }
+        Domain::Light
+        | Domain::Switch
+        | Domain::Fan
+        | Domain::Lock
+        | Domain::Cover
+        | Domain::MediaPlayer => Some(Wanted::OnAndOff),
         // Who is at home is not remembered, and is not asked about either.
         Domain::BinarySensor => {
             (state.text("device_class") != Some("presence")).then_some(Wanted::OnAndOff)

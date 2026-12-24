@@ -6,6 +6,7 @@ use crate::html::{self, Element};
 use crate::serving::style_sheet;
 use crate::{FORM_TOKEN, States, TestResult, page_of, page_of_a_room, pages};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
+use cave_home_portal::control::{A_LITTLE, Wish};
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::viewmodel::EntityState;
@@ -60,21 +61,42 @@ fn asked(place: &Element) -> (Vec<&str>, Vec<&str>) {
 #[test]
 fn what_people_come_in_by_asks_before_it_opens() -> TestResult {
     let nothing: &[&str] = &[];
-    for (state, on_the_tile, on_its_page) in [
-        ("closed", (nothing, &["open"][..]), &["stop", "close"][..]),
-        ("closing", (nothing, &["open"]), &["stop", "close"]),
-        ("unknown", (&["close"], &["open"]), &["stop", "close"]),
-        // The last one is there and would do nothing.
-        ("open", (&["close"], nothing), &["stop", "close", "open"]),
-        ("opening", (&["close"], nothing), &["stop", "close", "open"]),
+    let open = &["open"][..];
+    let others = &["stop", "close"][..];
+    // This one is there and would do nothing, so it does not ask either.
+    let does_nothing = &["stop", "close", "open"][..];
+    for (state, position, on_the_tile, on_its_page) in [
+        ("closed", None, (nothing, open), (others, open)),
+        ("closing", None, (nothing, open), (others, open)),
+        ("unknown", None, (&["close"][..], open), (others, open)),
+        // Perhaps it is open a little, and opens further.
+        ("open", None, (&["close"], nothing), (others, open)),
+        ("open", Some(40.0), (&["close"], nothing), (others, open)),
+        (
+            "open",
+            Some(100.0),
+            (&["close"], nothing),
+            (does_nothing, nothing),
+        ),
+        (
+            "opening",
+            None,
+            (&["close"], nothing),
+            (does_nothing, nothing),
+        ),
     ] {
         for class in ["door", "garage", "gate"] {
-            let state = cover(state, class);
-            let (at_once, asks) = on_the_tile;
-            let expected = (at_once.to_vec(), asks.to_vec());
-            assert_eq!(asked(&tile(Domain::Cover, &state, Lang::En)?), expected);
-            let expected = (on_its_page.to_vec(), asks.to_vec());
-            assert_eq!(asked(&panel(Domain::Cover, &state, Lang::En)?), expected);
+            let mut state = cover(state, class);
+            if let Some(position) = position {
+                state = state.with_number("position", position);
+            }
+            let both = |(at_once, asks): (&[&'static str], &[&'static str])| {
+                (at_once.to_vec(), asks.to_vec())
+            };
+            let tile = tile(Domain::Cover, &state, Lang::En)?;
+            assert_eq!(asked(&tile), both(on_the_tile), "{state:?}");
+            let panel = panel(Domain::Cover, &state, Lang::En)?;
+            assert_eq!(asked(&panel), both(on_its_page), "{state:?}");
         }
     }
     // Nobody comes in by these.
@@ -125,7 +147,7 @@ fn the_question_names_the_door_and_its_room() -> TestResult {
         (
             Lang::Tr,
             unlocks,
-            "Tor (Zimmer-A) kilidi açılsın mı?",
+            "Tor (Zimmer-A): kilit açılsın mı?",
             "Evet, kilidi aç",
         ),
     ] {
@@ -163,6 +185,106 @@ fn the_question_names_the_door_and_its_room() -> TestResult {
     Ok(())
 }
 
+/// Some actuators are made for blinds, and say of a garage as well that it has
+/// slats. To turn them would open it, a little with each press and without a
+/// question.
+#[test]
+fn a_door_has_no_slats() -> TestResult {
+    let slats = ["open_slats", "stop_slats", "close_slats", "slats"];
+    for (class, has_them) in [
+        ("door", false),
+        ("garage", false),
+        ("gate", false),
+        ("blind", true),
+    ] {
+        let state = cover("closed", class)
+            .with_number("supported_features", 255.0)
+            .with_number("position", 0.0)
+            .with_number("tilt_position", 0.0);
+        let panel = panel(Domain::Cover, &state, Lang::En)?;
+        let forms = panel.all("form").into_iter();
+        let words: Vec<_> = forms
+            .filter_map(|form| sent(form).remove("action"))
+            .collect();
+        for word in slats {
+            assert_eq!(words.contains(&word), has_them, "{class} {word}");
+            let wish = Wish::read(Domain::Cover, &state, word, "50");
+            assert_eq!(wish.is_some(), has_them, "{class} {word}");
+        }
+    }
+    Ok(())
+}
+
+/// Far enough for the cat, and for nobody else. That is behind the question as
+/// well, on the page of a door that can stop on its way.
+#[test]
+fn a_door_that_is_closed_can_be_opened_a_little() -> TestResult {
+    let nearly = f64::from(A_LITTLE) - 1.0;
+    for (state, features, position, has_it) in [
+        ("closed", Some(15.0), Some(0.0), true),
+        ("closed", Some(15.0), None, true),
+        // It says where it is, so it can be told where to go.
+        ("closed", None, Some(0.0), true),
+        ("open", Some(15.0), Some(nearly), true),
+        ("closing", Some(15.0), Some(nearly), true),
+        // This would close it.
+        ("open", Some(15.0), Some(f64::from(A_LITTLE)), false),
+        ("open", Some(15.0), Some(40.0), false),
+        // Nobody knows how far it is open.
+        ("open", Some(15.0), None, false),
+        ("unknown", Some(15.0), None, false),
+        ("opening", Some(15.0), Some(nearly), false),
+        // It goes all the way or not at all.
+        ("closed", Some(11.0), Some(0.0), false),
+        ("closed", Some(6.0), Some(0.0), false),
+    ] {
+        for class in ["door", "garage", "gate", "blind"] {
+            let mut state = cover(state, class);
+            for (name, number) in [("supported_features", features), ("position", position)] {
+                if let Some(number) = number {
+                    state = state.with_number(name, number);
+                }
+            }
+            let has_it = has_it && class != "blind";
+            let panel = panel(Domain::Cover, &state, Lang::En)?;
+            let (_, behind) = asked(&panel);
+            assert_eq!(behind.contains(&"a_little"), has_it, "{state:?}");
+            assert_eq!(behind.last() == Some(&"a_little"), has_it, "{state:?}");
+            let wish = Wish::read(Domain::Cover, &state, "a_little", "");
+            assert_eq!(wish, has_it.then_some(Wish::ALittle), "{state:?}");
+            // The tile is for what people do most.
+            let tile = tile(Domain::Cover, &state, Lang::En)?;
+            assert!(!asked(&tile).1.contains(&"a_little"));
+        }
+    }
+    let state = cover("closed", "garage").with_number("supported_features", 15.0);
+    for (lang, says) in Lang::ALL
+        .into_iter()
+        .zip(["Open a little", "Etwas öffnen", "Biraz aç"])
+    {
+        let panel = panel(Domain::Cover, &state, lang)?;
+        let question = panel.only("details")?;
+        let answers = question.all("form");
+        let words: Vec<String> = answers.iter().map(|form| form.words()).collect();
+        assert_eq!(words.len(), 2, "{words:?}");
+        assert_eq!(words[1], says);
+        // It is an answer, and the door takes its time for it.
+        assert_eq!(sent(answers[1]).get("sure"), Some(&"yes"));
+        assert!(answers[1].get("data-moves").is_some());
+    }
+    Ok(())
+}
+
+/// A gate that has nothing but "open" has no empty line above the question.
+#[test]
+fn a_gate_that_only_opens_has_the_question_alone() -> TestResult {
+    let state = cover("closed", "gate").with_number("supported_features", 1.0);
+    let panel = panel(Domain::Cover, &state, Lang::En)?;
+    assert_eq!(asked(&panel), (vec![], vec!["open"]));
+    assert_eq!(panel.all_with_class("moves").len(), 0);
+    Ok(())
+}
+
 /// A finger that only wants to scroll would open it on the way, and so would the
 /// buttons next to the slider. The page says how far it is open, and has the
 /// other buttons.
@@ -196,8 +318,14 @@ fn the_button_of_a_door_stays_where_it_is() -> TestResult {
     }
     let locked = EntityState::on_off("locked");
     assert!(marked(&tile(Domain::Lock, &locked, Lang::En)?));
-    let rule = "\n.tile[data-door] form,\n.tile .ask {\n  flex: 1 0 100%;\n}";
-    assert!(style_sheet()?.contains(rule));
+    // In a line of its own, and at the top of that tile: the one next to it may be
+    // taller, and the button is not to move when the question opens.
+    for rule in [
+        "\n.tile[data-door] form,\n.tile .ask {\n  flex: 1 0 100%;\n}",
+        "\n.tile[data-door] {\n  align-content: flex-start;\n}",
+    ] {
+        assert!(style_sheet()?.contains(rule), "{rule}");
+    }
     Ok(())
 }
 
