@@ -32,6 +32,7 @@ mod history;
 mod house;
 mod hue;
 mod knx;
+mod matter;
 mod messages;
 mod nuki;
 mod opendtu;
@@ -79,6 +80,7 @@ const ALL: &[Entry] = &[
     entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<matter::MatterDevices>(),
     entry::<zigbee::ZigbeeStick>(),
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
@@ -459,6 +461,7 @@ mod tests {
         ("your devices that introduce themselves", &[]),
         ("your Hue bridge", &[Kind::HueBridge]),
         ("your KNX installation", &[Kind::KnxGateway]),
+        ("Matter", &[Kind::MatterToAdd]),
         (
             "your Zigbee stick",
             &[Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick],

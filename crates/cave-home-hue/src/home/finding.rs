@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue aiohue/discovery.py (discover_nupnp)
 // Source: home-assistant/core homeassistant/components/hue/config_flow.py (async_step_init, async_step_zeroconf)

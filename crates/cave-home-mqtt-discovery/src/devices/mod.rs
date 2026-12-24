@@ -10,7 +10,7 @@ use crate::notes::Notes;
 use crate::routes::{MOST_WILDCARDS_OF_A_DEVICE, Number, Routes, is_wildcard};
 use crate::template::Said;
 use crate::wish::{AskError, Wish};
-use cave_home_hub::{Control, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
+use cave_home_hub::{Control, DeviceEntry, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
 use serde_json::{Map, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -82,6 +82,8 @@ struct Held {
     unique_id: String,
     /// The device it is counted for.
     device: Option<String>,
+    /// The device in that one that it belongs to, if it does.
+    within: Option<String>,
     /// Its place in the home, `None` if it is not shown.
     shown: Option<Shown>,
     /// How the home shows it, `None` if it has not been told yet.
@@ -143,6 +145,8 @@ pub struct Devices {
     /// The devices, by what each is known by first, and how many things have
     /// none.
     families: HashMap<String, Family>,
+    /// The devices in a device, and how many things each has.
+    within: HashMap<String, usize>,
     alone: usize,
     /// What the home knows from before and nobody has announced again yet, by
     /// domain and unique id.
@@ -162,6 +166,14 @@ pub struct Devices {
     /// A message at which the tests have the hub fail.
     #[cfg(test)]
     fails_at: Option<&'static str>,
+}
+
+/// What the device in a device is known by that a thing belongs to, if it does.
+fn within(description: &Description) -> Option<String> {
+    let device = description.device.as_ref();
+    device
+        .filter(|_| description.parent.is_some())
+        .and_then(device_key)
 }
 
 /// What `work` makes, `None` if the hub fails at it. What a device says can be
@@ -189,6 +201,7 @@ impl Devices {
             by_unique_id: HashMap::new(),
             by_source: HashMap::new(),
             families: HashMap::new(),
+            within: HashMap::new(),
             alone: 0,
             hearing: None,
             #[cfg(test)]
@@ -433,10 +446,8 @@ impl Devices {
             Err(problem) => return Ok(Err(problem)),
         };
         self.next += 1;
-        self.count(
-            held.device.as_ref(),
-            held.entity.description.device.as_ref(),
-        );
+        self.count(held.device.as_ref(), held.entity.description.whole_device());
+        self.count_within(held.within.as_ref());
         let unique = (held.domain(), held.unique_id.clone());
         self.by_unique_id.insert(unique, number);
         self.by_id.insert(held.id.clone(), number);
@@ -497,8 +508,12 @@ impl Devices {
         let is_known = self.remembered.contains(&unique);
         // One the household has already is not taken away from it.
         description.is_wanted |= is_known;
-        let device = description.device.as_ref().and_then(device_key);
+        let device = description.whole_device().and_then(device_key);
+        let within = within(description);
         self.check_room(device.as_ref(), is_known)?;
+        if !is_known {
+            self.check_devices(device.as_ref(), within.as_ref())?;
+        }
         if !is_known && self.held.len() + self.remembered.len() >= MAX_ENTITIES {
             return Err(Problem::HomeFull);
         }
@@ -511,6 +526,7 @@ impl Devices {
             hash,
             unique_id: unique.1,
             device,
+            within,
             shown: None,
             told: None,
             even: None,
@@ -519,6 +535,24 @@ impl Devices {
             due: None,
             is_said_to_be_left: false,
         })
+    }
+
+    /// Whether there is room for `device` and the one `within` it, if the home
+    /// does not have them.
+    fn check_devices(
+        &self,
+        device: Option<&String>,
+        within: Option<&String>,
+    ) -> Result<(), Problem> {
+        let new = [
+            device.is_some_and(|device| !self.families.contains_key(device)),
+            within.is_some_and(|within| !self.within.contains_key(within)),
+        ];
+        let new = new.into_iter().filter(|is_new| *is_new).count();
+        if new > 0 && self.families.len() + self.within.len() + new > MAX_DEVICES {
+            return Err(Problem::HomeFull);
+        }
+        Ok(())
     }
 
     /// Whether there is room for one more thing of `device`.
@@ -532,7 +566,6 @@ impl Devices {
         };
         match self.families.get(device) {
             Some(family) if family.count >= MAX_ENTITIES_OF_A_DEVICE => Err(Problem::DeviceFull),
-            None if !is_known && self.families.len() >= MAX_DEVICES => Err(Problem::HomeFull),
             _ => Ok(()),
         }
     }
@@ -578,6 +611,24 @@ impl Devices {
         }
     }
 
+    /// Count one more thing of a device in a device.
+    fn count_within(&mut self, within: Option<&String>) {
+        if let Some(within) = within {
+            *self.within.entry(within.clone()).or_default() += 1;
+        }
+    }
+
+    /// The same for one less.
+    fn uncount_within(&mut self, within: Option<&String>) {
+        let Some((within, count)) = within.and_then(|within| self.within.remove_entry(within))
+        else {
+            return;
+        };
+        if count > 1 {
+            self.within.insert(within, count - 1);
+        }
+    }
+
     /// The same for one less.
     fn uncount(&mut self, device: Option<&String>) {
         let Some(device) = device else {
@@ -592,18 +643,31 @@ impl Devices {
         }
     }
 
-    /// `device` as the home is told. The home keeps every name it has ever
-    /// heard for a device, and every room, so there is an end to both.
-    fn settle(&self, mut device: DeviceInfo) -> DeviceInfo {
-        let known = self.home.devices().list().into_iter().find(|known| {
+    /// `device` as the home has it, if it does.
+    fn known(&self, device: &DeviceInfo) -> Option<DeviceEntry> {
+        let devices = self.home.devices().list();
+        devices.into_iter().find(|known| {
             let mut identifiers = device.identifiers.iter();
             identifiers.any(|name| known.identifiers.contains(name))
                 || device
                     .connections
                     .iter()
                     .any(|name| known.connections.contains(name))
-        });
-        if let Some(known) = known {
+        })
+    }
+
+    /// The room `device` is in, or will be once the home knows it.
+    fn room(&self, device: &DeviceInfo) -> Option<String> {
+        let Some(known) = self.known(device) else {
+            return device.suggested_area.clone();
+        };
+        Some(self.home.areas().get(&known.area_id?)?.name)
+    }
+
+    /// `device` as the home is told. The home keeps every name it has ever
+    /// heard for a device, and every room, so there is an end to both.
+    fn settle(&self, mut device: DeviceInfo) -> DeviceInfo {
+        if let Some(known) = self.known(&device) {
             for (names, known) in [
                 (&mut device.identifiers, &known.identifiers),
                 (&mut device.connections, &known.connections),
@@ -673,8 +737,10 @@ impl Devices {
         let Some(held) = self.held.get(&number) else {
             return Ok(Ok(()));
         };
-        let device = entity.description.device.as_ref().and_then(device_key);
+        let device = entity.description.whole_device().and_then(device_key);
+        let within = within(&entity.description);
         let is_other = held.device != device;
+        let is_elsewhere = held.within != within;
         // What the household has is not taken away from it by a device.
         entity.description.is_wanted |= held.shown.is_some();
         let checked = if is_other {
@@ -682,6 +748,13 @@ impl Devices {
         } else {
             Ok(())
         };
+        let checked = checked.and_then(|()| {
+            if is_other || is_elsewhere {
+                self.check_devices(device.as_ref(), within.as_ref())
+            } else {
+                Ok(())
+            }
+        });
         let topics = entity.topics();
         let checked =
             checked.and_then(|()| self.check_topics(&topics, device.as_ref(), Some(number)));
@@ -690,8 +763,13 @@ impl Devices {
         }
         if is_other {
             let before = held.device.clone();
-            self.count(device.as_ref(), entity.description.device.as_ref());
+            self.count(device.as_ref(), entity.description.whole_device());
             self.uncount(before.as_ref());
+        }
+        if is_elsewhere {
+            let before = self.held.get(&number).and_then(|held| held.within.clone());
+            self.count_within(within.as_ref());
+            self.uncount_within(before.as_ref());
         }
         let Some(held) = self.held.get_mut(&number) else {
             return Ok(Ok(()));
@@ -701,6 +779,7 @@ impl Devices {
             self.look_at = self.look_at.or(Some(now.0 + SOON));
         }
         held.device = device;
+        held.within = within;
         entity.take_over(&held.entity);
         let before = held.entity.topics();
         let is_same = held.entity.description == entity.description;
@@ -751,10 +830,28 @@ impl Devices {
             name,
             object_id,
             device,
+            parent,
             ..
         } = description;
         let unique = (domain, unique_id);
-        let device = device.map(|device| self.settled(key.as_ref(), device));
+        let device = if let Some((device, parent)) = device.clone().zip(parent.as_ref()) {
+            // It is in the room of the device it is a part of.
+            let suggested_area = self.room(parent);
+            Some(self.settle(DeviceInfo {
+                suggested_area,
+                ..device
+            }))
+        } else {
+            device.map(|device| self.settled(key.as_ref(), device))
+        };
+        // The first id says where it is, and what it is a part of.
+        let room = device.as_ref().and_then(|device| self.room(device));
+        let object_id = object_id.or_else(|| {
+            let parent = parent.and_then(|parent| parent.name);
+            let is_more = room.is_some() || parent.is_some();
+            let words: Vec<String> = room.into_iter().chain(parent).collect();
+            is_more.then(|| format!("{} {name}", words.join(" ")))
+        });
         let Some(held) = self.held.get(&number) else {
             return Ok(());
         };
@@ -857,6 +954,7 @@ impl Devices {
             self.look_at = self.look_at.or_else(|| Some(Instant::now()));
         }
         self.uncount(held.device.as_ref());
+        self.uncount_within(held.within.as_ref());
         self.by_unique_id.remove(&(held.domain(), held.unique_id));
         self.by_id.remove(&held.id);
     }
@@ -981,10 +1079,10 @@ impl Devices {
     /// Whether the thing `held` is to be shown from here, and not by another part
     /// of the home.
     fn is_ours(&self, held: &Held) -> bool {
-        let device = held.entity.description.device.as_ref();
+        let description = &held.entity.description;
         !held.is_left()
             && !self.is_of_one_left(held)
-            && device.is_none_or(|device| !self.is_native(device))
+            && !description.is_of(|device| self.is_native(device))
     }
 
     /// Whether the lock of its device is left to another part of the home.

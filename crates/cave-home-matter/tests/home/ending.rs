@@ -2,7 +2,7 @@
 //! The end, in any order.
 
 use crate::TestResult;
-use crate::device::{DIGITS, Device, Memory, at};
+use crate::device::{DIGITS, Device, Memory, NO_ANSWER, at};
 use crate::support::{Folder, House, until};
 use cave_home_matter::home::{Matter, MatterConfig};
 use cave_home_matter::store::FILE_NAME;
@@ -57,6 +57,44 @@ async fn a_stop_does_not_wait_for_a_device_that_is_not_there() -> TestResult {
     let begin = Instant::now();
     house.stop().await?;
     assert!(begin.elapsed() < Duration::from_secs(5));
+    Ok(())
+}
+
+/// The system does not wait for long when the hub is to stop. A lamp that is
+/// being removed says nothing any more, and neither does one that is being added.
+#[tokio::test]
+async fn a_stop_ends_in_time_whatever_is_going_on() -> TestResult {
+    let (house, silent) = House::with(Memory::lamp()?).await?;
+    silent.refuse(0x3E, 0x0A, NO_ANSWER);
+    let new = Device::start(Memory::lamp()?, &house.network).await?;
+    new.refuse(0x3E, 0x04, NO_ANSWER);
+    let both = async { tokio::join!(house.matter.remove(LAMP), house.matter.add(DIGITS)) };
+    let cut = tokio::time::timeout(Duration::from_secs(1), both).await;
+    assert!(cut.is_err());
+    let begin = Instant::now();
+    let house = house.restart().await?;
+    assert!(begin.elapsed() < Duration::from_secs(9));
+    // What somebody has removed is gone, and what is not added is not there.
+    assert_eq!(house.matter.devices().await, []);
+    assert_eq!(house.entities(), Vec::<String>::new());
+    Ok(())
+}
+
+/// A person who asks which devices there are wants to know which are away.
+#[tokio::test]
+async fn a_device_that_is_away_is_told_from_the_others() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let is_there = |devices: &[cave_home_matter::home::Device]| {
+        let all = devices.iter().map(|one| one.is_there);
+        all.collect::<Vec<_>>()
+    };
+    assert_eq!(is_there(&house.matter.devices().await), [true]);
+    let (folder, network) = house.stop().await?;
+    drop(lamp.stop().await?);
+    let house = House::again(folder, network).await?;
+    let devices = house.matter.devices().await;
+    assert_eq!(is_there(&devices), [false]);
+    assert_eq!(devices[0].entities, [LAMP]);
     Ok(())
 }
 

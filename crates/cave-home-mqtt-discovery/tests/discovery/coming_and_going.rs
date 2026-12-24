@@ -11,21 +11,21 @@ async fn a_lamp_goes_when_its_announcement_goes() -> TestResult {
     let first = plug_in(&hub, "reading").await?;
     let second = plug_in(&hub, "kitchen").await?;
     first.say_for_later(&place("reading"), "").await?;
-    hub.until_it_is_gone("light.reading").await?;
-    assert_eq!(hub.ids(), ["light.kitchen"]);
+    hub.until_it_is_gone("light.hall_reading").await?;
+    assert_eq!(hub.ids(), ["light.hall_kitchen"]);
     assert_eq!(hub.home.devices().list().len(), 1);
     // What it still says is about nothing.
     first.say("reading/state", json!({ "state": "ON" })).await?;
     second
         .say("kitchen/state", json!({ "state": "ON" }))
         .await?;
-    hub.until_it_is("light.kitchen", "on").await?;
-    assert_eq!(hub.ids(), ["light.kitchen"]);
+    hub.until_it_is("light.hall_kitchen", "on").await?;
+    assert_eq!(hub.ids(), ["light.hall_kitchen"]);
     // It can come back. The broker has kept how it is.
     first
         .say_for_later(&place("reading"), lamp("reading"))
         .await?;
-    hub.until_it_is("light.reading", "off").await?;
+    hub.until_it_is("light.hall_reading", "off").await?;
     hub.stop().await
 }
 
@@ -36,11 +36,11 @@ async fn a_lamp_without_power_is_not_available_and_comes_back_as_it_says() -> Te
     let lamp = plug_in(&hub, "reading").await?;
     let mut changes = Changes::of(&hub.home, "state_changed");
     lamp.say("reading/there", "offline").await?;
-    hub.until_it_is("light.reading", "unavailable").await?;
+    hub.until_it_is("light.hall_reading", "unavailable").await?;
     lamp.say("reading/there", "online").await?;
     lamp.say("reading/state", json!({ "state": "ON" })).await?;
-    hub.until_it_is("light.reading", "on").await?;
-    let states = changes.so_far("light.reading");
+    hub.until_it_is("light.hall_reading", "on").await?;
+    let states = changes.so_far("light.hall_reading");
     assert_eq!(states, ["unavailable", "off", "on"]);
     hub.stop().await
 }
@@ -58,7 +58,7 @@ async fn an_announcement_that_changes_keeps_the_id() -> TestResult {
     other["icon"] = json!("mdi:moon-full");
     device.say_for_later(&place("reading"), &other).await?;
     hub.until("it has another name", |hub| {
-        hub.attribute("light.reading", "friendly_name") == "Moon"
+        hub.attribute("light.hall_reading", "friendly_name") == "Moon"
     })
     .await?;
     device
@@ -67,10 +67,10 @@ async fn an_announcement_that_changes_keeps_the_id() -> TestResult {
     device
         .say("moon/state", json!({ "state": "ON", "brightness": 2 }))
         .await?;
-    hub.until_it_is("light.reading", "on").await?;
-    assert_eq!(hub.attribute("light.reading", "brightness"), 2);
-    assert_eq!(hub.attribute("light.reading", "icon"), "mdi:moon-full");
-    assert_eq!(hub.ids(), ["light.reading"]);
+    hub.until_it_is("light.hall_reading", "on").await?;
+    assert_eq!(hub.attribute("light.hall_reading", "brightness"), 2);
+    assert_eq!(hub.attribute("light.hall_reading", "icon"), "mdi:moon-full");
+    assert_eq!(hub.ids(), ["light.hall_reading"]);
     let devices = hub.home.devices().list();
     let names: Vec<_> = devices
         .iter()
@@ -94,8 +94,11 @@ async fn a_change_that_is_wrong_leaves_the_lamp_as_it_was() -> TestResult {
     device
         .say("reading/state", json!({ "state": "ON" }))
         .await?;
-    hub.until_it_is("light.reading", "on").await?;
-    assert_eq!(hub.attribute("light.reading", "friendly_name"), "reading");
+    hub.until_it_is("light.hall_reading", "on").await?;
+    assert_eq!(
+        hub.attribute("light.hall_reading", "friendly_name"),
+        "reading"
+    );
     hub.stop().await
 }
 
@@ -117,8 +120,8 @@ async fn what_is_not_wanted_is_not_shown() -> TestResult {
     device
         .say("reading/state", json!({ "state": "ON" }))
         .await?;
-    hub.until_it_is("light.reading", "on").await?;
-    assert_eq!(hub.ids(), ["light.reading"]);
+    hub.until_it_is("light.hall_reading", "on").await?;
+    assert_eq!(hub.ids(), ["light.hall_reading"]);
     device.say(topic, signal(true)).await?;
     hub.until_it_is("sensor.signal", "unknown").await?;
     device.say("signal", "-50").await?;

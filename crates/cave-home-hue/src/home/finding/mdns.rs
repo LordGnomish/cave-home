@@ -89,6 +89,13 @@ pub async fn ask(
                     }
                 }
             };
+            if told
+                .get(&from.ip())
+                .is_some_and(|told| *told >= MOST_OF_ONE)
+            {
+                // Nobody reads more of whoever has had their say.
+                continue;
+            }
             for bridge in read(&message[..length], from.ip()) {
                 let places = if is_wanted(&bridge) {
                     &mut wanted

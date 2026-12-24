@@ -41,7 +41,7 @@ fill_ratio              = 0.78
 fill_ratio_basis        = "56 [[mapped]] of 72 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.77 / (0.77 + (1-0.77)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.78 / (0.78 + (1-0.78)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -62,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair/find/forget, unifi phones, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair/find/forget, unifi phones, matter add/devices/remove, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -184,8 +184,8 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridges that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json, and hue-bridge-<id>.json for each further one), a KNX installation (cave-home-knx; section `knx`), light strips with WLED (cave-home-lighting-wled; section `wled`, a list of their addresses), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), a UniFi console with the phones of the people it is to follow, the Wi-Fi for guests, cameras and doors (cave-home-unifi; section `unifi`, <data folder>/unifi.json), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), inverters and meters with SunSpec, evcc and inverters behind an OpenDTU (cave-home-solar-sunspec, -evcc, -hoymiles; sections `sunspec`, `evcc`, `opendtu`), the forecast for the roofs (cave-home-solar-forecast; section `solar_forecast`, <data folder>/solar-forecast.json), the energy of the home (cave-home-energy; section `energy`, <data folder>/energy.json), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
-ours = "src/adapters/{tasmota,hue,knx,wled,freeathome,unifi,opensprinkler,vacuums,sunspec,evcc,opendtu,forecast,energy,messages}.rs, src/messaging.rs::Clients"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridges that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json, and hue-bridge-<id>.json for each further one), a KNX installation (cave-home-knx; section `knx`), light strips with WLED (cave-home-lighting-wled; section `wled`, a list of their addresses), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), a UniFi console with the phones of the people it is to follow, the Wi-Fi for guests, cameras and doors (cave-home-unifi; section `unifi`, <data folder>/unifi.json), a Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json), devices with Matter (cave-home-matter; <data folder>/matter-home.json or the section `matter`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), inverters and meters with SunSpec, evcc and inverters behind an OpenDTU (cave-home-solar-sunspec, -evcc, -hoymiles; sections `sunspec`, `evcc`, `opendtu`), the forecast for the roofs (cave-home-solar-forecast; section `solar_forecast`, <data folder>/solar-forecast.json), the energy of the home (cave-home-energy; section `energy`, <data folder>/energy.json), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+ours = "src/adapters/{tasmota,hue,knx,wled,freeathome,unifi,zigbee,matter,opensprinkler,vacuums,sunspec,evcc,opendtu,forecast,energy,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
 spec = "Where the home is, the sun, zones and people (cave-home-presence; sections `homeassistant`, `zone`, `person`, `sun`), and that the home remembers what happens, without where people are and when somebody has come in at a door that knows them (cave-home-history; sections `recorder`, `history`), next to the home core (Component::Core)"
@@ -222,6 +222,10 @@ ours = "src/phones.rs, src/adapters/unifi.rs::to_ask, src/configuration/mod.rs::
 [[mapped]]
 spec = "A way from a command to the home that runs, for every adapter that wants one: a socket in the data folder, <data folder>/orders.sock, which only the user of the home and root can open, and which is there as long as the home runs. An order is a few words for an adapter, which tells what happens until it is done; what nobody waits for any more is dropped"
 ours = "src/orders.rs::{Orders,Counter,give}"
+
+[[mapped]]
+spec = "`matter add` adds a Matter device that is in the network with the code from its box, which it asks for unless it stands in the command, and says what it is called in the home, also in a home that has none yet; `matter devices` shows them, with those that cannot be reached; `matter remove <entity>` says what goes with the device, asks, and removes it, without a question with `--yes`"
+ours = "src/adapters/matter.rs, src/cli.rs::{parse_matter,agrees}, src/main.rs::{ask,give_an_order,order_after_asking}"
 
 [[mapped]]
 spec = "A Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json) and its devices in the home. `zigbee join [--code]` lets devices join for four minutes and says what each is called in the home, `zigbee devices` shows them, `zigbee remove <entity>` removes one with everything that belongs to it, and `zigbee new-network --forget-devices` begins a new network where another one is lost with that, once and never as a setting"
@@ -508,6 +512,10 @@ ours         = "tests/readme.rs::{the_first_rule_of_the_readme_switches_a_lamp,t
 [[spec_test]]
 designed_for = "The log: a condition without an answer, a rule that still runs and one that fails, with a real home core; levels, crates, form, length, once in an hour; names and rooms that cannot be saved, in the program as a process; a home whose log nobody reads any more goes on and stops in order."
 ours         = "tests/log.rs::*, src/log.rs::tests::*, tests/program.rs (what the parts of the home say; a_home_whose_log_nobody_reads_any_more_goes_on_and_stops_in_order)"
+
+[[spec_test]]
+designed_for = "Matter in the program as a process, with an imitated lamp that the home finds in the network: it is added with its code, is in `devices`, a rule switches it, it is there after a restart and goes when somebody agrees; a code with a slip; a device with nothing to show; a damaged key; a stop while a device is looked for. Orders over the socket: who is heard, what is no order, somebody who does not wait for the end"
+ours         = "tests/milestone_m1/matter.rs, src/orders.rs::tests::*, src/adapters/matter.rs::tests::*"
 
 [[spec_test]]
 designed_for = "SIGTERM while the home starts, before any of its tasks has had its turn"

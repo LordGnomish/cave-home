@@ -2,7 +2,9 @@
 //! Motion, temperature, light, battery, doors and buttons, and the rules that
 //! go by them.
 
-use super::house::{House, connect, group, house, quick, sensors, until, watched};
+use super::house::{
+    House, bridge_itself, connect, group, house, lamp, quick, sensors, until, watched,
+};
 use super::support::{TestError, TestResult, within};
 use cave_home_hub::{DeviceInfo, Event, Home, HomeConfig, NewEntity};
 use serde_json::{Value, json};
@@ -541,6 +543,49 @@ async fn two_devices_that_were_one_are_told_apart() -> TestResult {
         device(&house.home, "light.lamp_2")
     );
     house.stop().await
+}
+
+/// The bridge has only just started and names one output a moment after the other,
+/// in either order.
+#[tokio::test]
+async fn two_devices_that_were_one_are_told_apart_when_the_second_comes_later() -> TestResult {
+    for (first, second) in [(1, 2), (2, 1)] {
+        let name = |number: u8| format!("Lamp {number}");
+        let mut known = vec![bridge_itself()];
+        known.extend(lamp(first, &name(first)));
+        let mut house = House::start(known).await?;
+        within(house.devices.stop()).await?;
+        for own in house.home.own_entities("hue") {
+            own.forget()?;
+        }
+        let both = ["d1", "d2"].map(|id| ("hue".to_owned(), id.to_owned()));
+        for number in [1, 2] {
+            let one = NewEntity {
+                platform: "hue".to_owned(),
+                unique_id: format!("l{number}"),
+                domain: "light".to_owned(),
+                name: name(number),
+                device: Some(DeviceInfo {
+                    identifiers: both.to_vec(),
+                    ..DeviceInfo::default()
+                }),
+            };
+            house.home.add(one, None)?;
+        }
+        house.devices = connect(&house.folder, &house.home, quick())?;
+        house.is(&format!("light.lamp_{first}"), "off").await?;
+        let new = Value::Array(lamp(second, &name(second)));
+        house.bridge.happens("add", &new)?;
+        house.is(&format!("light.lamp_{second}"), "off").await?;
+        let device = |id: &str| {
+            let entity = house.home.entities().get(id);
+            entity.and_then(|entity| entity.device_id)
+        };
+        assert!(device("light.lamp_1").is_some());
+        assert_ne!(device("light.lamp_1"), device("light.lamp_2"), "{first}");
+        house.stop().await?;
+    }
+    Ok(())
 }
 
 /// The switches of a sensor without a battery were away before the start and are
