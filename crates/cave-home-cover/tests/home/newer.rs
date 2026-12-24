@@ -139,6 +139,21 @@ async fn a_stop_before_the_press_has_gone_out_takes_it_back() -> TestResult {
     house.stop().await
 }
 
+/// Somebody has pressed it in the app a moment ago.
+#[tokio::test]
+async fn a_gate_that_somebody_else_has_moved_is_left_alone_for_a_while() -> TestResult {
+    let house = with_one_button(Duration::from_secs(3600)).await?;
+    house.tahoma.happens(&json!({
+        "name": "ExecutionRegisteredEvent", "execId": "other",
+        "actions": [{ "deviceURL": GATE, "commands": [{ "name": "cycle" }] }],
+    }));
+    house.until_heard().await?;
+    let said = house.refused("cover.close_cover", "cover.drive").await?;
+    assert!(said.contains("may still move"), "{said}");
+    assert_eq!(house.tahoma.orders(), []);
+    house.stop().await
+}
+
 /// The box had no time for it, so the gate stands still.
 #[tokio::test]
 async fn a_press_that_was_refused_does_not_count() -> TestResult {

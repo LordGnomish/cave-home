@@ -192,10 +192,18 @@ impl Runs {
         why.filter(|_| !is_heard).map(|why| (run.device, why))
     }
 
-    /// Somebody else has the box do something with `device` under this id.
-    pub fn by_others(&mut self, id: &str, device: &str, way: Option<Way>) {
+    /// Somebody else has the box do `command` with `device` under this id.
+    pub fn by_others(&mut self, id: &str, device: &str, command: &str, way: Option<Way>) {
         if self.going.contains_key(id) {
             return;
+        }
+        if command == ONE_BUTTON {
+            // Whoever has pressed it, the next press would stop it.
+            let press = Press {
+                since: Instant::now(),
+                is_out: true,
+            };
+            self.moved.insert(device.to_owned(), press);
         }
         self.others.entry(id.to_owned()).or_default().push(Other {
             device: device.to_owned(),

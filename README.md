@@ -252,6 +252,10 @@ corrected, that part of the file is as it was before.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
+- **A heat pump of Viessmann** is two lines there, and once
+  `sudo cave-home vicare sign-in`: [the page about it](docs/devices/heat-pump.md)
+  says how. It goes over the internet, by way of the maker. Nobody has tried a
+  real one yet.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has

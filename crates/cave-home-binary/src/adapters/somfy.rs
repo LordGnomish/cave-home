@@ -29,14 +29,15 @@ impl Adapter for Somfy {
     }
 
     async fn start(settings: &SomfyConfig, with: &With) -> Result<Self::Running, NotNow> {
-        let line = format!("your home connects to your Somfy box at {}", settings.host);
-        log_line(&with.hiding.without_secrets(&line));
         let started = Self::Running::start(settings, &with.home);
         let somfy = started.map_err(|error| match error {
             // Somebody can put the file right while the home runs.
             SomfyError::Stored { .. } => NotNow::Later(Some(error.to_string())),
             error => NotNow::Never(error.to_string()),
         })?;
+        // Not at each try before that.
+        let line = format!("your home connects to your Somfy box at {}", settings.host);
+        log_line(&with.hiding.without_secrets(&line));
         first_word(|| somfy.status() != SomfyStatus::Connecting).await;
         Ok(somfy)
     }

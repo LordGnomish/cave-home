@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::certificate;
-use cave_home_binary::cli::{self, Command, ServeRole};
+use cave_home_binary::cli::{self, Command, ServeRole, SignInOrOut};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
@@ -107,6 +107,7 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::UnifiPhones { flags } => unifi_phones(flags),
+        Command::Vicare { what, flags } => vicare(flags, *what),
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
             Ok(cfg) => {
                 let folder = Path::new(&cfg.data_dir);
@@ -338,6 +339,25 @@ fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
         Ok(runtime) => say(runtime.block_on(phones::list(Path::new(&cfg.data_dir)))),
         Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
     }
+}
+
+/// Sign in with the maker of the heat pump, with somebody at a browser, or out.
+fn vicare(flags: &ConfigLayer, what: SignInOrOut) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    let folder = Path::new(&cfg.data_dir);
+    if what == SignInOrOut::Out {
+        return say(pairing::sign_out_vicare(folder));
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return say(Err(format!("cave-home cannot ask the maker: {error}"))),
+    };
+    let ask = |what: &str| println!("{what}");
+    let typed = pairing::typed_at(io::stdin());
+    say(runtime.block_on(pairing::sign_in_vicare(folder, ask, typed)))
 }
 
 /// Print what a command has found out. What a person has to do something about

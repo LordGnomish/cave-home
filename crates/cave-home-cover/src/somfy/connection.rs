@@ -595,7 +595,7 @@ impl Connection {
             let device = self.shared.devices.lock().get(url).cloned();
             let Some(device) = device else { continue };
             let way = things::way_of(&device, &self.shared.wish(&device), command);
-            self.shared.runs.lock().by_others(id, url, way);
+            self.shared.runs.lock().by_others(id, url, command, way);
         }
     }
 
