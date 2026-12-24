@@ -7,7 +7,7 @@
 //!   does not.
 //! - Without one, what is said to the thing on the bus is all there is to know.
 
-use crate::installation::{Groups, Sync};
+use crate::installation::Groups;
 use crate::telegram::{GroupTelegram, Payload};
 use crate::{GroupAddress, GroupService};
 
@@ -158,10 +158,6 @@ impl<T> Point<T> {
 
     pub fn groups(&self) -> impl Iterator<Item = GroupAddress> + '_ {
         self.to.0.iter().chain(&self.from.0).copied()
-    }
-
-    pub fn question(&self, sync: Sync) -> Option<(GroupAddress, Sync)> {
-        Some((self.state()?, sync))
     }
 
     pub fn hear(&mut self, telegram: &GroupTelegram) -> Heard {

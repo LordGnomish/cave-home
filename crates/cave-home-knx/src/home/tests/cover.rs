@@ -66,12 +66,7 @@ impl Bench {
         payload: Payload,
         voice: Voice,
     ) -> Result<Heard, crate::KnxError> {
-        let telegram = GroupTelegram {
-            source: IndividualAddress::from_raw(0x1101),
-            destination: GroupAddress::parse(group)?,
-            service: GroupService::Write,
-            payload,
-        };
+        let telegram = telegram(GroupService::Write, group, payload)?;
         if voice.is_own() {
             self.blind.is_over(telegram.destination);
         }
@@ -134,12 +129,37 @@ impl Bench {
         Ok(self.turn_of(again.into_iter().collect(), Voice::Own))
     }
 
+    /// Somebody has asked `group`, and this is the answer.
+    fn answers(&mut self, group: &str, payload: Payload) -> Result<Heard, crate::KnxError> {
+        let telegram = telegram(GroupService::Response, group, payload)?;
+        Ok(self.blind.hear(&telegram, Voice::Other, self.now))
+    }
+
+    /// Whether the home says that nobody has told it where it is.
+    fn is_assumed(&self) -> bool {
+        let (_, attributes) = self.blind.shown(self.now);
+        attributes.get("assumed_state") == Some(&true.into())
+    }
+
     fn state(&self) -> (String, u64) {
         let (state, attributes) = self.blind.shown(self.now);
         let position = attributes.get("current_position");
         let position = position.and_then(serde_json::Value::as_u64);
         (state.unwrap_or_default(), position.unwrap_or(999))
     }
+}
+
+fn telegram(
+    service: GroupService,
+    group: &str,
+    payload: Payload,
+) -> Result<GroupTelegram, crate::KnxError> {
+    Ok(GroupTelegram {
+        source: IndividualAddress::from_raw(0x1101),
+        destination: GroupAddress::parse(group)?,
+        service,
+        payload,
+    })
 }
 
 /// A group and what the hub says to it.
@@ -279,7 +299,8 @@ fn a_way_back_that_has_to_wait() -> TestResult {
     bench.hears(LONG, UP, Voice::Own)?;
     assert_eq!(bench.waits(3400), []);
     assert_eq!(bench.waits(100), one(STEP, UP));
-    // The older command was to stop all. One that stands is left where it is.
+    // The older command was to stop all. One that stands is left where it is, and
+    // that is known.
     let mut bench = Bench::closed()?;
     bench.wants(50);
     bench.hears(LONG, UP, Voice::Order)?;
@@ -291,7 +312,7 @@ fn a_way_back_that_has_to_wait() -> TestResult {
     bench.now += ms(500);
     assert_eq!(bench.blind.is_back(bench.now), None);
     assert_eq!(bench.waits(0), []);
-    assert_eq!(bench.state(), (String::new(), 999));
+    assert_eq!(bench.state(), ("open".to_owned(), 20));
     Ok(())
 }
 
@@ -597,25 +618,13 @@ fn the_way_is_that_of_the_moment() -> TestResult {
 #[test]
 fn an_answer_moves_nothing() -> TestResult {
     let mut bench = Bench::closed()?;
-    let answer = |group: &str, payload| -> Result<GroupTelegram, crate::KnxError> {
-        Ok(GroupTelegram {
-            source: IndividualAddress::from_raw(0x1101),
-            destination: GroupAddress::parse(group)?,
-            service: GroupService::Response,
-            payload,
-        })
-    };
-    let heard = bench
-        .blind
-        .hear(&answer(LONG, UP)?, Voice::Other, bench.now);
-    assert_eq!(heard, Heard::default());
+    assert_eq!(bench.answers(LONG, UP)?, Heard::default());
     assert_eq!(bench.state(), ("closed".to_owned(), 0));
     bench.wants(50);
     bench.hears(LONG, UP, Voice::Order)?;
     bench.waits(2000);
-    for telegram in [answer(LONG, DOWN)?, answer(STEP, UP)?] {
-        let heard = bench.blind.hear(&telegram, Voice::Other, bench.now);
-        assert_eq!(heard, Heard::default());
+    for (group, value) in [(LONG, DOWN), (STEP, UP)] {
+        assert_eq!(bench.answers(group, value)?, Heard::default());
     }
     assert_eq!(bench.state(), ("opening".to_owned(), 20));
     assert_eq!(bench.waits(3000), one(STEP, UP));
@@ -627,17 +636,11 @@ fn an_answer_moves_nothing() -> TestResult {
 #[test]
 fn an_answer_about_the_last_place() -> TestResult {
     let mut bench = Bench::with("position_address: 3/3/1, travelling_time_down: 10")?;
-    let answer = GroupTelegram {
-        source: IndividualAddress::from_raw(0x1101),
-        destination: GroupAddress::parse("3/3/1")?,
-        service: GroupService::Response,
-        payload: Payload::Bytes(vec![102]),
-    };
-    bench.blind.hear(&answer, Voice::Other, bench.now);
+    bench.answers("3/3/1", Payload::Bytes(vec![102]))?;
     assert_eq!(bench.state(), ("open".to_owned(), 60));
     bench.hears("3/3/1", Payload::Bytes(vec![204]), Voice::Other)?;
     bench.waits(1000);
-    bench.blind.hear(&answer, Voice::Other, bench.now);
+    bench.answers("3/3/1", Payload::Bytes(vec![102]))?;
     assert_eq!(bench.state(), ("closing".to_owned(), 50));
     Ok(())
 }
@@ -704,10 +707,56 @@ fn a_bus_that_is_gone_for_long() -> TestResult {
     );
     assert_eq!(bench.waits(0), []);
     assert_eq!(bench.state(), ("open".to_owned(), 100));
-    // One that stood may be anywhere by now.
+    // One that stood is still there, as far as anybody knows.
     bench.blind.forget(bench.now);
+    bench.now += ms(60_000);
     assert_eq!(bench.blind.is_back(bench.now), None);
-    assert_eq!(bench.state(), (String::new(), 999));
+    assert_eq!(bench.waits(0), []);
+    assert_eq!(bench.state(), ("open".to_owned(), 100));
+    Ok(())
+}
+
+/// What the bus has said since there is a connection is sure. What the home knew
+/// before that may be wrong by now, and it says so.
+#[test]
+fn what_nobody_has_said_since_a_break() -> TestResult {
+    let fields = "position_address: 3/3/1, position_state_address: 3/2/1, move_long_address: \
+                  3/0/1, move_short_address: 3/1/1, travelling_time_down: 10, \
+                  travelling_time_up: 10";
+    let hundred = |hundredths: u8| Payload::Bytes(vec![hundredths]);
+    let mut bench = Bench::with(fields)?;
+    assert!(bench.is_assumed());
+    for (group, value, is_sure) in [
+        (LONG, UP, true),
+        (AT, hundred(255), true),
+        // Somebody wants it at a place that it finds itself.
+        ("3/3/1", hundred(51), true),
+        // A step, or a stop, says nothing about the place.
+        (STEP, UP, false),
+    ] {
+        let place = bench.state();
+        bench.blind.forget(bench.now);
+        assert_eq!(bench.blind.is_back(bench.now), None);
+        assert_eq!(bench.state(), place, "{group}");
+        assert!(bench.is_assumed(), "{group}");
+        bench.hears(group, value, Voice::Other)?;
+        assert_eq!(bench.is_assumed(), !is_sure, "{group}");
+        bench.waits(10_000);
+    }
+    // It is asked for the place where it was sent last. That it is there is more than
+    // a guess, and that it went up or down once is nothing about where it is.
+    bench.blind.forget(bench.now);
+    bench.answers(LONG, DOWN)?;
+    assert!(bench.is_assumed());
+    bench.answers("3/3/1", hundred(204))?;
+    assert_eq!(bench.state(), ("open".to_owned(), 20));
+    assert!(!bench.is_assumed());
+    // One that is still on its way is not there yet.
+    bench.hears(LONG, UP, Voice::Other)?;
+    bench.waits(1000);
+    bench.blind.forget(bench.now);
+    bench.answers("3/3/1", hundred(204))?;
+    assert_eq!(bench.state(), ("opening".to_owned(), 30));
     Ok(())
 }
 
