@@ -7,7 +7,8 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::pending;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc};
 
@@ -57,6 +58,7 @@ struct Owner {
     /// Whether the home has it.
     is_in: bool,
     news: mpsc::Sender<News>,
+    is_to_leave: Arc<AtomicBool>,
 }
 
 impl Owner {
@@ -72,8 +74,17 @@ pub struct Seat {
     number: usize,
     is_visitor: bool,
     sender: mpsc::Sender<News>,
+    is_to_leave: Arc<AtomicBool>,
     pub news: mpsc::Receiver<News>,
     pub knocks: broadcast::Receiver<Knock>,
+}
+
+impl Seat {
+    /// Whether somebody has found the device at its address, and waits for
+    /// this one to let go of it.
+    pub fn is_to_leave(&self) -> bool {
+        self.is_to_leave.load(Ordering::Relaxed)
+    }
 }
 
 /// The next message of a device that nobody looks after. If more have come than
@@ -114,6 +125,7 @@ impl Places {
             number: self.seats.fetch_add(1, Ordering::Relaxed),
             is_visitor,
             sender,
+            is_to_leave: Arc::default(),
             news,
             knocks: self.knocks.subscribe(),
         }
@@ -152,15 +164,27 @@ impl Places {
         }
     }
 
-    /// Have `seat` look after the device `mac`, whoever has it. Returns the way
-    /// to whoever had it, which is closed as soon as they have ended.
-    pub fn claim(&self, mac: &str, seat: &Seat) -> Option<mpsc::Sender<News>> {
+    /// Have `seat` look after the device `mac`, also if somebody has it that
+    /// has called. Returns the way to them, which is closed as soon as they
+    /// have ended.
+    ///
+    /// # Errors
+    /// Somebody has found it at another address.
+    pub fn claim(&self, mac: &str, seat: &Seat) -> Result<Option<mpsc::Sender<News>>, Taken> {
         let mut owners = self.owners.lock();
-        let before = owners.remove(mac);
+        let before = owners
+            .get(mac)
+            .filter(|owner| owner.seat != seat.number && owner.has_it());
+        if before.is_some_and(|owner| !owner.is_visitor) {
+            return Err(Taken::Twice);
+        }
+        let before = before.map(|owner| {
+            owner.is_to_leave.store(true, Ordering::Relaxed);
+            owner.news.clone()
+        });
         Self::put(&mut owners, mac, seat);
         drop(owners);
-        let before = before.filter(|owner| owner.seat != seat.number)?;
-        Some(before.news)
+        Ok(before)
     }
 
     fn put(owners: &mut HashMap<String, Owner>, mac: &str, seat: &Seat) {
@@ -171,6 +195,7 @@ impl Places {
             is_waiting: false,
             is_in: false,
             news: seat.sender.clone(),
+            is_to_leave: seat.is_to_leave.clone(),
         };
         owners.insert(mac.to_owned(), owner);
     }
@@ -272,6 +297,24 @@ mod tests {
         drop(one);
         assert!(!places.is_visitor(mac) && places.owner(mac).is_none());
         assert_eq!(places.take(mac, &two), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn only_somebody_who_has_called_has_to_leave() {
+        let places = Places::default();
+        let (guest, one, two) = (places.seat(true), places.seat(false), places.seat(false));
+        let mac = "00005E005311";
+        assert_eq!(places.take(mac, &guest), Ok(()));
+        assert!(matches!(places.claim(mac, &one), Ok(Some(_))));
+        assert!(guest.is_to_leave());
+        // It has it already, and nobody else gets it.
+        assert!(matches!(places.claim(mac, &one), Ok(None)));
+        assert!(matches!(places.claim(mac, &two), Err(Taken::Twice)));
+        assert!(!one.is_to_leave());
+        // Whoever only waits stays where they are.
+        places.wait_for(mac, &one);
+        assert!(matches!(places.claim(mac, &two), Ok(None)));
+        assert!(!one.is_to_leave());
     }
 
     #[tokio::test]
