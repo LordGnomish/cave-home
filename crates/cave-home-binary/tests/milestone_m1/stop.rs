@@ -15,7 +15,7 @@ use cave_home_binary::cli::ServeRole;
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::server::{Listeners, RuntimeConfig, run_until_on_listeners_with_home};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, Event, Home, NewEntity, Refused,
+    Attributes, BoxFuture, Command, Control, ControlError, Event, Home, NewEntity, Refused, State,
 };
 use serde_json::json;
 use std::net::SocketAddr;
@@ -28,23 +28,32 @@ use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinHandle;
 
 /// A home that runs, and everything a person knows of it.
-struct Hub {
-    home: Home,
-    page: SocketAddr,
-    people: SignIn,
+pub struct Hub {
+    pub home: Home,
+    pub page: SocketAddr,
+    pub people: SignIn,
     access: Access,
-    stop: oneshot::Sender<()>,
-    running: JoinHandle<std::io::Result<()>>,
+    pub stop: oneshot::Sender<()>,
+    pub running: JoinHandle<std::io::Result<()>>,
 }
 
 impl Hub {
     async fn start(data_dir: &Path) -> Result<Self, TestError> {
+        Self::start_with(data_dir, |_| {}).await
+    }
+
+    /// The same, with something that only a test can say in its `settings`.
+    pub async fn start_with(
+        data_dir: &Path,
+        settings: impl FnOnce(&mut RuntimeConfig),
+    ) -> Result<Self, TestError> {
         let flags = ConfigLayer {
             data_dir: Some(data_dir.to_string_lossy().into_owned()),
             ..ConfigLayer::empty(Layer::Flags)
         };
         let config = Config::from_layers(&[ConfigLayer::defaults(), flags])?;
-        let config = RuntimeConfig::for_role(ServeRole::Server, &config);
+        let mut config = RuntimeConfig::for_role(ServeRole::Server, &config);
+        settings(&mut config);
         let here = own_address();
         let own = TcpListener::bind((here, 0)).await?;
         let devices = TcpListener::bind((here, 0)).await?;
@@ -106,17 +115,30 @@ impl Hub {
     }
 
     /// Wait until the state of `id` is `state`.
-    async fn until_it_is(&self, id: &str, state: &str) -> TestResult {
+    pub async fn until_it_is(&self, id: &str, state: &str) -> TestResult {
+        self.until(id, |now| now.state == state).await?;
+        Ok(())
+    }
+
+    /// Wait until the state of `id` is as `wanted`, and return it.
+    pub async fn until(
+        &self,
+        id: &str,
+        wanted: impl Fn(&State) -> bool,
+    ) -> Result<State, TestError> {
         let (sender, mut changes) = unbounded_channel();
         let hear = move |_: &Event| {
             let _ = sender.send(());
         };
         let bus = self.home.bus();
         let _listening = bus.async_listen_dyn("state_changed", Arc::new(hear));
-        while !self.home.states().is_state(id, state) {
-            within(&format!("{id} is {state}"), changes.recv()).await?;
+        loop {
+            let state = self.home.states().get(id);
+            if let Some(state) = state.as_ref().filter(|state| wanted(state)) {
+                return Ok(state.clone());
+            }
+            within(&format!("a change of {id}, {state:?}"), changes.recv()).await?;
         }
-        Ok(())
     }
 }
 

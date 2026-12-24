@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The copies that a running home makes by itself, by the clock of that home.
 
-use cave_home_backup::{About, Backup, BackupError, Nightly, NightlySettings, RecoveryKey};
+use cave_home_backup::{About, Backup, BackupError, Kind, Nightly, NightlySettings, RecoveryKey};
 use cave_home_hub::{Event, Home, HomeConfig, ListenerHandle, State, TestClock};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -39,6 +39,16 @@ struct Living {
     _listeners: [ListenerHandle; 2],
 }
 
+/// What makes the copies of the home in `folder`. A program has one of its own: it
+/// makes none any more when it was stopped.
+fn backup_of(folder: &Path) -> Backup {
+    let about = About {
+        program: "1.4.0".to_owned(),
+        home: "Our home".to_owned(),
+    };
+    Backup::new(folder.join("home"), about)
+}
+
 impl Living {
     fn at(moment: OffsetDateTime) -> TestResult<Self> {
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
@@ -61,12 +71,8 @@ impl Living {
             home.bus().async_listen_dyn(name, Arc::new(listener))
         };
         let listeners = [listen("backup_made"), listen("backup_failed")];
-        let about = About {
-            program: "1.4.0".to_owned(),
-            home: "Our home".to_owned(),
-        };
         Ok(Self {
-            backup: Backup::new(folder.join("home"), about),
+            backup: backup_of(&folder),
             folder,
             home,
             hands,
@@ -93,7 +99,8 @@ impl Living {
             look_every,
             ..NightlySettings::default()
         };
-        Ok(Nightly::start(&self.home, self.backup.clone(), settings)?)
+        let backup = backup_of(&self.folder);
+        Ok(Nightly::start(&self.home, backup, settings)?)
     }
 
     /// Be where the command is while it chooses a place or makes a copy, until
@@ -142,6 +149,20 @@ impl Living {
         Ok(self.events())
     }
 
+    /// What the home says is wrong with its copies: the word for it, and the
+    /// sentence. `None` if nothing is.
+    async fn problem(&self) -> TestResult<Option<(String, String)>> {
+        let problem = self
+            .until_state(PROBLEM, |state| state.state != "unknown")
+            .await?;
+        let text = |name: &str| {
+            let text = problem.attributes.get(name);
+            text.and_then(|text| text.as_str()).map(str::to_owned)
+        };
+        assert_eq!(problem.state == "on", text("kind").is_some(), "{problem:?}");
+        Ok(text("kind").zip(text("reason")))
+    }
+
     async fn until_state(&self, id: &str, wanted: impl Fn(&State) -> bool) -> TestResult<State> {
         let begun = Instant::now();
         loop {
@@ -154,6 +175,21 @@ impl Living {
             }
             sleep(Duration::from_millis(5)).await;
         }
+    }
+}
+
+/// Wait until the home has found out by itself that something is wrong, whatever
+/// its entities say from before.
+async fn until_wrong(nightly: &Nightly) -> TestResult<Kind> {
+    let begun = Instant::now();
+    loop {
+        if let Some(kind) = nightly.state().kind {
+            return Ok(kind);
+        }
+        if begun.elapsed() > WAIT {
+            return Err(format!("{:?}", nightly.state()).into());
+        }
+        sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -372,6 +408,38 @@ async fn a_home_that_finds_the_command_at_its_copies_waits_for_it_only() -> Test
     Ok(())
 }
 
+/// Somebody has just set the home up, and starts it more than once while they do.
+/// That there are no copies is a problem when a night has gone by in which there
+/// could have been one, and then it is one after the next start as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_has_to_think_of_copies_on_the_first_evening() -> TestResult {
+    // Seven in the evening on the wall, and a quarter past.
+    let living = Living::at(datetime!(2027-06-10 16:00 UTC))?;
+    let nightly = living.start()?;
+    assert_eq!(living.problem().await?, None);
+    living.hands.pass(HOUR / 4);
+    sleep(QUIET).await;
+    assert_eq!(living.problem().await?, None);
+    nightly.stop().await;
+
+    let nightly = living.start()?;
+    // Ten minutes before the last quiet minute of the night.
+    living.hands.set(datetime!(2027-06-11 01:40 UTC));
+    sleep(QUIET).await;
+    assert_eq!(living.problem().await?, None);
+    assert!(nightly.state().problem.is_none());
+    living.hands.set(datetime!(2027-06-11 01:51 UTC));
+    let said = living.until_state(PROBLEM, |state| state.state == "on");
+    assert_eq!(said.await?.attributes["kind"], "no_place");
+    nightly.stop().await;
+
+    // Nobody waits for another night.
+    let nightly = living.start()?;
+    assert_eq!(until_wrong(&nightly).await?, Kind::NoPlace);
+    nightly.stop().await;
+    Ok(())
+}
+
 /// The command may need an hour for its copy. The home asks again when it looks
 /// at its clock the next time, and not all the while.
 #[tokio::test(flavor = "multi_thread")]
@@ -394,6 +462,112 @@ async fn a_home_that_waits_for_the_command_is_in_no_hurry() -> TestResult {
     // A person who asks once more does not wait for that.
     nightly.copy_now().await?;
     assert_eq!(living.copies()?.len(), 1);
+    nightly.stop().await;
+    Ok(())
+}
+
+/// A small computer has no clock that goes on without power. At the first start it
+/// is the day its system was made, until the network says which day it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clock_that_is_put_right_is_no_night() -> TestResult {
+    let living = Living::at(datetime!(2027-01-02 03:04 UTC))?;
+    let nightly = living.start()?;
+    assert_eq!(living.problem().await?, None);
+    living.hands.set(datetime!(2027-06-10 16:00 UTC));
+    sleep(QUIET).await;
+    assert_eq!(living.problem().await?, None);
+    nightly.stop().await;
+    let nightly = living.start()?;
+    sleep(QUIET).await;
+    assert_eq!(living.problem().await?, None);
+    // The other way round: what was written down is from the future.
+    living.hands.set(datetime!(2027-06-01 16:00 UTC));
+    sleep(QUIET).await;
+    assert_eq!(living.problem().await?, None);
+    living.hands.pass(24 * HOUR);
+    living
+        .until_state(PROBLEM, |state| state.state == "on")
+        .await?;
+    nightly.stop().await;
+    Ok(())
+}
+
+/// A page says it in the language of its reader, and a rule goes by it: each kind
+/// of problem has a word.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_wrong_has_a_word() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let nightly = living.start()?;
+    nightly.copy_now().await?;
+    assert_eq!(living.problem().await?, None);
+    let away = living.folder.join("away");
+    fs::rename(living.stick(), &away)?;
+    assert!(nightly.copy_now().await.is_err());
+    let events = living.until_events(2).await?;
+    assert_eq!(events[1].data["kind"], "not_there");
+    assert_eq!(living.problem().await?.ok_or("nothing")?.0, "not_there");
+    // The next start reads it.
+    nightly.stop().await;
+    let nightly = living.start()?;
+    assert_eq!(until_wrong(&nightly).await?, Kind::NotThere);
+
+    fs::rename(&away, living.stick())?;
+    let link = living.folder.join("home/history");
+    std::os::unix::fs::symlink("nowhere", &link)?;
+    nightly.copy_now().await?;
+    let (kind, reason) = living.problem().await?.ok_or("nothing")?;
+    assert_eq!(kind, "incomplete");
+    assert!(reason.contains("`history`"), "{reason}");
+    fs::remove_file(link)?;
+    nightly.copy_now().await?;
+    assert_eq!(living.problem().await?, None);
+    nightly.stop().await;
+
+    fs::write(living.folder.join("home/backup.json"), "{")?;
+    let nightly = living.start()?;
+    let said = living.until_state(PROBLEM, |state| state.state == "on");
+    assert_eq!(said.await?.attributes["kind"], "other");
+    nightly.stop().await;
+    Ok(())
+}
+
+/// A line for cron from before makes a copy at seventeen minutes past three, and
+/// that is the one of this night. The home does not make another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_that_was_made_this_night_counts() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    // This home has its quiet minute after that.
+    let mut number = 0;
+    let next = loop {
+        let _ = fs::remove_file(living.folder.join("home/backup.json"));
+        let _ = fs::remove_file(living.stick().join("about-these-copies.txt"));
+        living.choose()?;
+        let nightly = living.start()?;
+        let begun = Instant::now();
+        while nightly.state().next.is_none() {
+            assert!(begun.elapsed() < WAIT, "no next one");
+            sleep(Duration::from_millis(5)).await;
+        }
+        let next = nightly.state().next.ok_or("no next one")?;
+        nightly.stop().await;
+        if next.to_string().as_str() > "2027-06-11T00:20:00Z" {
+            break next;
+        }
+        number += 1;
+        assert!(number < 100, "it is always early");
+    };
+    living.hands.set(datetime!(2027-06-11 00:17 UTC));
+    let by_clock = living.home.clock().clone();
+    backup_of(&living.folder).by_clock(by_clock).make()?;
+    let nightly = living.start()?;
+    living.hands.set(datetime!(2027-06-11 02:30 UTC));
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?.len(), 1, "{next}");
+    // The next night has one of its own.
+    living.hands.set(datetime!(2027-06-12 01:51 UTC));
+    living.until_events(1).await?;
+    assert_eq!(living.copies()?.len(), 2);
     nightly.stop().await;
     Ok(())
 }

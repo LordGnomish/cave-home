@@ -123,8 +123,9 @@ Everything your home knows is in `/var/lib/cave-home`: the two sign-ins (each
 file says how you can choose a password yourself), the names of your devices
 (`names-and-rooms.json`), your rules, and the key that your phones trust
 (`certificates`).
-[Save a copy of it](docs/backup.md) on a USB stick now and then, and before every
-update: that is one command.
+With a USB stick and one command your home makes [a copy of it](docs/backup.md)
+every night. As long as there is none, the page of your home reminds you, from the
+second day on. Before every update, make one yourself: `sudo cave-home backup`.
 
 Names and rooms are changed on the page. The hub reads the file with them only when
 it starts, so stop it first if you want to change something in there.

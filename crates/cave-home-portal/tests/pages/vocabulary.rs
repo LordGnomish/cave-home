@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Every word a page shows is from the vocabulary of its language.
 
+use crate::backup::{KINDS, with_a_problem};
 use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
 use crate::{
@@ -70,6 +71,10 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         page_with_a_question(lang)?,
     ];
     all.extend(pages_about_energy(lang)?);
+    for (kind, _) in KINDS {
+        let (home, states) = with_a_problem(Home::new(), States::new(), kind);
+        all.push(page_of(&home, &states, lang)?);
+    }
     for problem in Problem::ALL {
         all.push(html::document(&pages.problem(problem))?);
         let refused = Some(problem);

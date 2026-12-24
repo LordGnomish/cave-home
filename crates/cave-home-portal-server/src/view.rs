@@ -10,7 +10,7 @@ use crate::changes::Changes;
 use cave_home_hub::command::Code;
 use cave_home_hub::{Clock, Home, State, color};
 use cave_home_portal::alarm::Alarm;
-use cave_home_portal::area::{self, Area, Domain, Entity, Unshown};
+use cave_home_portal::area::{self, Area, Domain, Entity, Own, Unshown};
 use cave_home_portal::moment::Moment;
 use cave_home_portal::palette::Colour;
 use cave_home_portal::viewmodel::{self, EntityState, OPENS, UNHEARD};
@@ -27,7 +27,8 @@ pub struct View {
 
 impl View {
     /// `home` as it is now. Of a device of a kind there is no tile for it has the
-    /// name.
+    /// name. What the home says about itself is no device, and is there if it says
+    /// something.
     pub fn of(home: &Home) -> Self {
         let mut shown = area::Home::new();
         for room in rooms(home) {
@@ -35,16 +36,22 @@ impl View {
         }
         let mut states = HashMap::new();
         for state in home.states().all(None) {
-            if let Some((device, reported)) = placed(home, &state) {
-                states.insert(device.id.clone(), reported);
-                shown.add_entity(device);
-            } else if is_a_device(&state.entity_id) {
-                let room = home.entities().area_of(&state.entity_id);
-                shown.add_unshown(Unshown {
-                    name: state.name(),
-                    room: room.map(|room| room.name),
-                });
-            }
+            let Some((device, reported)) = placed(home, &state) else {
+                if is_a_device(&state.entity_id) {
+                    let room = home.entities().area_of(&state.entity_id);
+                    shown.add_unshown(Unshown {
+                        name: state.name(),
+                        room: room.map(|room| room.name),
+                    });
+                }
+                continue;
+            };
+            match about_the_home(&device) {
+                Some(what) if !what.says_something(&reported) => continue,
+                Some(_) => shown.say_own(device.clone()),
+                None => shown.add_entity(device.clone()),
+            };
+            states.insert(device.id, reported);
         }
         Self {
             home: shown,
@@ -108,6 +115,26 @@ pub fn alarms(home: &Home, changes: &Changes) -> Vec<Alarm> {
         .collect()
 }
 
+/// What `device` says about the home as a whole. One that a person has put into a
+/// room is a device like all the others.
+pub fn about_the_home(device: &Entity) -> Option<Own> {
+    device.own.filter(|_| device.area.is_none())
+}
+
+/// The platform of what the home says about its copies, and what each of the two
+/// is called there (`cave_home_backup::Nightly`).
+const BACKUP: &str = "backup";
+const OWN: [(&str, Own); 2] = [("problem", Own::BackupProblem), ("last", Own::LastBackup)];
+
+/// What the entity `id` says about the home itself, and the name that a person has
+/// given it.
+pub fn own(home: &Home, id: &str) -> Option<(Own, Option<String>)> {
+    let entity = home.entities().get(id);
+    let entity = entity.filter(|entity| entity.platform == BACKUP)?;
+    let (_, own) = OWN.iter().find(|(name, _)| entity.unique_id == *name)?;
+    Some((*own, entity.name))
+}
+
 /// The rooms of `home`, in the order of their ids.
 pub fn rooms(home: &Home) -> Vec<Area> {
     let rooms = home.areas().list().into_iter();
@@ -143,6 +170,10 @@ pub fn places(home: &Home) -> Places {
 /// [`tile`] with the room of the device, for a page.
 pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
     let (mut device, mut reported) = tile(home, state)?;
+    if let Some((own, given)) = own(home, &device.id) {
+        device.own = Some(own);
+        device.name = given.unwrap_or_default();
+    }
     if let Some(room) = home.entities().area_of(&device.id) {
         device.area = Some(room.id);
         device.area_name = Some(room.name);
@@ -251,6 +282,7 @@ fn reported(domain: Domain, state: &State) -> EntityState {
             }
             value
         }
+        Domain::BinarySensor => return with_texts(shown, state, &["kind"]),
         _ => return shown,
     };
     if let Some(value) = value {

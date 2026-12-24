@@ -98,6 +98,10 @@ impl Events {
                 break event;
             }
             match self.stream.poll_next(context) {
+                // What the home says about itself comes and goes.
+                Poll::Ready(Some(Next::Device(id))) if self.is_about_the_home(&id) => {
+                    break self.home_changed();
+                }
                 Poll::Ready(Some(Next::Device(id))) => {
                     // One that is gone by now is the next news, and one that
                     // is not on the page is none.
@@ -127,6 +131,14 @@ impl Events {
         let silence = Instant::now() + LONGEST_SILENCE;
         self.silence.as_mut().reset(silence);
         Poll::Ready(Some(event))
+    }
+
+    /// Whether this is the page of the home, and `id` what the home says about
+    /// itself there.
+    fn is_about_the_home(&self, id: &str) -> bool {
+        self.page == Address::Home
+            && view::own(&self.home, id).is_some()
+            && self.home.entities().area_of(id).is_none()
     }
 
     /// `None` if there is no other danger than before. Every page is told.

@@ -1,8 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What can go wrong, as sentences for the person at the hub.
 
+use serde::{Deserialize, Serialize};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+
+/// What is wrong with the copies of a home, in a word. The sentence is in one
+/// language and has names of files in it; a page has words of its own for each of
+/// these, and a rule goes by them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Kind {
+    /// Nobody has said yet where they go.
+    NoPlace,
+    /// The stick or the drive for them is not there.
+    NotThere,
+    /// There is no room for another one.
+    NoRoom,
+    /// The home may not write there.
+    NotAllowed,
+    /// What was read again was not what was written.
+    WornOut,
+    /// The last one lacks something.
+    Incomplete,
+    /// One has been in the making for too long.
+    TooLong,
+    /// Anything else, for which one has to read the sentence.
+    #[default]
+    Other,
+}
 
 /// Why there is no copy, or no home from one. Each is a sentence that says what
 /// is wrong and what to do about it.
@@ -11,7 +38,7 @@ use std::path::{Path, PathBuf};
 pub enum BackupError {
     #[error(
         "nobody has said yet where the copies of your home go — plug in a USB stick and say \
-         `cave-home backup <folder of the stick>`"
+         `sudo cave-home backup <folder of the stick>`"
     )]
     NoPlaceChosen,
 
@@ -203,6 +230,19 @@ pub enum BackupError {
 }
 
 impl BackupError {
+    /// What is wrong, in a word.
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::NoPlaceChosen => Kind::NoPlace,
+            Self::NotThere { .. } => Kind::NotThere,
+            Self::Full { .. } | Self::FullOfCopies { .. } => Kind::NoRoom,
+            Self::Place { reason, .. } if is_forbidden(reason) => Kind::NotAllowed,
+            Self::NotAsWritten { .. } => Kind::WornOut,
+            _ => Kind::Other,
+        }
+    }
+
     /// What the operating system has said, if it was that.
     #[must_use]
     pub const fn reason(&self) -> Option<&io::Error> {
@@ -235,4 +275,12 @@ impl BackupError {
             _ => Self::Restore { folder, reason },
         }
     }
+}
+
+/// Whether `reason` is that somebody may not write in a folder, or nobody.
+fn is_forbidden(reason: &io::Error) -> bool {
+    matches!(
+        reason.kind(),
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
+    )
 }

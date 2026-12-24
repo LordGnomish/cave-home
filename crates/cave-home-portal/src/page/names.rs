@@ -6,7 +6,7 @@
 //! nobody should write into them by mistake. A name is for the people of the
 //! home. What rules and scenes go by is the id, and that stays.
 
-use super::{ANY_DIRECTION, Pages, hidden, shown};
+use super::{ANY_DIRECTION, Pages, called, hidden, shown};
 use crate::area::{Area, Entity};
 use crate::html::Markup;
 use crate::page::Problem;
@@ -27,7 +27,10 @@ impl Pages<'_> {
     ) {
         self.names(main, words::NAME_AND_ROOM, action, |form| {
             hidden(form, field::ENTITY, &device.id);
-            self.name_field(form, field::NAME, words::NAME, &device.name);
+            let name = device
+                .own
+                .map_or(&*device.name, |_| called(device, self.lang));
+            self.name_field(form, field::NAME, words::NAME, name);
             self.label(form, field::ROOM, words::ROOM);
             let select = [("id", field::ROOM), ("name", field::ROOM)];
             form.element("select", &select, |select| {

@@ -4,25 +4,118 @@
 //!
 //! They work on the files in the data folder, whether the home runs or not.
 //! cave-home-backup says what a copy is, and what can go wrong with one.
+//!
+//! The home that runs makes one every night by itself ([`backup_of`]), as the user it
+//! runs as, and only where the system lets it write. These commands are root's, so
+//! that they ask the home whether it can do there what they have just done
+//! ([`answer`]).
 
+use crate::configuration::HomeSettings;
+use crate::log::one_line;
+use crate::orders;
 use crate::version::BuildInfo;
 use cave_home_backup::{
-    About, Backup, BackupError, Choice, Chosen, Keep, RecoveryKey, Restore, check as check_copy,
-    look_at, may_restore,
+    About, Backup, BackupError, Choice, Chosen, Keep, Kind, RecoveryKey, Restore, STICK,
+    check as check_copy, lines_for_a_stick, look_at, may_restore,
 };
 use std::fmt::Write as _;
 use std::io::{BufRead, ErrorKind, Write};
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 
 /// What a command has to say, or the sentence with which it fails.
 type Said = Result<String, String>;
 
-fn backup_of(data_dir: &Path, home: &str) -> Backup {
+/// What a home is called in its copies if nobody has given it a name.
+const WITHOUT_A_NAME: &str = "cave-home";
+
+/// The longest name that a line has room for.
+const LONGEST_NAME: usize = 60;
+
+/// Where it is said how a home gets a place that it can write to.
+pub const HOW_IT_MAY: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/backup.md\
+                          #when-your-home-may-not-write-there";
+
+/// The name for which the home that runs takes orders about its copies.
+pub(crate) const ORDERS: &str = "backup";
+
+/// The one that it knows: try to write where the copies go. The answer is why it
+/// cannot, and empty if it can.
+const TRY: &str = "try";
+
+/// How long it tries. A drive may stop answering without an error.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// What makes the copies of the home in `data_dir`, which is called `home`: for the
+/// commands, and for the home itself every night. Nothing else does, so that one of
+/// them has everything that the other has.
+pub(crate) fn backup_of(data_dir: &Path, home: &str) -> Backup {
     let about = About {
         program: BuildInfo::current().version.to_owned(),
         home: home.to_owned(),
     };
     Backup::new(data_dir, about)
+}
+
+/// What the home with these `settings` is called in its copies.
+#[must_use]
+pub fn name_of(settings: &HomeSettings) -> String {
+    let name = settings.name.as_deref().map(str::trim);
+    let name = name.filter(|name| !name.is_empty());
+    one_line(name.unwrap_or(WITHOUT_A_NAME), LONGEST_NAME)
+}
+
+/// What the home that runs says to an order about its copies, those of `backup`.
+///
+/// # Errors
+/// It cannot say, and why, for whoever has asked.
+pub(crate) async fn answer(backup: Backup, words: Vec<String>) -> Said {
+    if words != [TRY] {
+        return Err("Your home does not know this order.".to_owned());
+    }
+    let (sender, tried) = oneshot::channel();
+    // The end of the program does not wait for this thread, as it would for one of
+    // the runtime: it may never come back.
+    let thread = thread::Builder::new().name("backup".to_owned());
+    let started = thread.spawn(move || sender.send(backup.can_write()));
+    let tried = match started {
+        Ok(_) => timeout(PATIENCE, tried).await.ok().and_then(Result::ok),
+        Err(_) => None,
+    };
+    match tried {
+        Some(Ok(())) => Ok(String::new()),
+        // It writes there at this moment.
+        Some(Err(BackupError::Busy)) | None => {
+            Err("Your home cannot say that at the moment.".to_owned())
+        }
+        Some(Err(error)) => Ok(error.to_string()),
+    }
+}
+
+/// Why the home that runs with its data in `data_dir` cannot write where the copies
+/// go. `None` if it can, and if nobody can say.
+fn why_not_at_night(data_dir: &Path) -> Option<String> {
+    let answer = orders::give(data_dir, ORDERS, &[TRY.to_owned()], |_| {});
+    answer.ok().filter(|why| !why.is_empty())
+}
+
+/// What a person does then. `lines` are those to type, if it is a stick that some
+/// lines open for the home.
+fn what_to_do(lines: Option<Vec<String>>) -> String {
+    lines.map_or_else(
+        || format!("What to do about that is in {HOW_IT_MAY}"),
+        |lines| {
+            format!(
+                "This stick is open for one person only. These lines have the system open it for \
+                 your home, from the next start of your hub on:\n\n    {}\n\nAfter that start, \
+                 say `sudo cave-home backup {STICK}`. More about it is in {HOW_IT_MAY}",
+                lines.join("\n    ")
+            )
+        },
+    )
 }
 
 /// `error` for a person at the hub.
@@ -98,11 +191,22 @@ pub fn make(data_dir: &Path, home: &str, folder: Option<&str>, mut screen: Scree
         || "There is a new copy of your home, and it is whole".to_owned(),
         |warning| format!("{warning}.\nThere is a new copy of everything else"),
     );
-    Ok(format!(
+    let mut said = format!(
         "{what}: {} ({}).",
         made.folder.join(&made.name).display(),
         size(made.bytes)
-    ))
+    );
+    if let Some(why) = why_not_at_night(data_dir) {
+        // Writing to a text does not fail.
+        let _ = write!(
+            said,
+            "\n\nBut your home itself can make none there at night: {why}. {}",
+            what_to_do(lines_for_a_stick(data_dir, &made.folder))
+        );
+    } else if folder.is_some() {
+        said.push_str("\nFrom now on your home makes one there every night by itself.");
+    }
+    Ok(said)
 }
 
 fn to_write_down(key: &RecoveryKey, day: Option<String>) -> String {
@@ -205,6 +309,11 @@ pub fn status(data_dir: &Path, home: &str) -> Said {
     if let Some(problem) = status.problem {
         said.push_str("\nThe last attempt after that did not work: ");
         said.push_str(&problem.what);
+        if problem.kind == Kind::NotAllowed {
+            said.push_str(
+                ".\n`sudo cave-home backup` makes one now, and says what to do about it.",
+            );
+        }
     }
     let day = backup.key_day().map_err(failed)?;
     let day = day.map_or_else(String::new, |day| format!(" It is of {day}."));
@@ -231,7 +340,7 @@ pub fn check(file: &str, typed: &mut dyn BufRead) -> Said {
     Ok(format!(
         "This copy is whole, and your key opens it: `{}` as it was on {}, with {} files ({}). \
          Nothing was changed.{lacks}",
-        contents.home,
+        one_line(&contents.home, LONGEST_NAME),
         contents.when(),
         contents.files(),
         size(contents.bytes())
@@ -309,7 +418,131 @@ fn size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::size;
+    use super::{
+        HOW_IT_MAY, HomeSettings, ORDERS, Screen, WITHOUT_A_NAME, answer, backup_of, make, name_of,
+        size, what_to_do,
+    };
+    use crate::orders::{Counter, Orders};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tokio::task::spawn_blocking;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A folder with a home and a stick, removed when the test is over.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> std::io::Result<Self> {
+            static NUMBER: AtomicU32 = AtomicU32::new(0);
+            let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+            let name = format!("cave-home-copies-{}-{number}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&folder);
+            for name in ["home", "stick"] {
+                std::fs::create_dir_all(folder.join(name))?;
+            }
+            Ok(Self(folder))
+        }
+
+        /// What the command says that makes a copy there.
+        async fn copy(&self) -> Result<String, Box<dyn std::error::Error>> {
+            let (home, stick) = (self.0.join("home"), self.0.join("stick"));
+            // The home that runs has to answer it meanwhile.
+            let said = spawn_blocking(move || {
+                let mut out = Vec::new();
+                let screen = Screen {
+                    out: &mut out,
+                    is_seen: true,
+                };
+                make(&home, WITHOUT_A_NAME, stick.to_str(), screen)
+            });
+            Ok(said.await??)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The copy of the command is there, and root who has made it has to know that
+    /// there will be none at night.
+    #[tokio::test]
+    async fn a_home_that_cannot_write_there_itself_is_told_about() -> TestResult {
+        let folder = Folder::new()?;
+        let by_itself = "makes one there every night by itself";
+        // It does not run, and nobody can ask it.
+        let said = folder.copy().await?;
+        assert!(said.contains(by_itself), "{said}");
+        let orders = Orders::default();
+        let counter = Counter::open(&folder.0.join("home"), orders.clone())?;
+        for (says, expected) in [
+            (Ok(""), by_itself),
+            (Ok("nobody may"), "there at night: nobody may. What to do"),
+            // It is not said then.
+            (Err("it makes a copy"), by_itself),
+        ] {
+            let _taking = orders.take_for(ORDERS, move |words, _| async move {
+                assert_eq!(words, ["try"]);
+                says.map(str::to_owned).map_err(str::to_owned)
+            });
+            let said = folder.copy().await?;
+            assert!(said.contains("There is a new copy of your home"), "{said}");
+            assert!(said.contains(expected), "{said}");
+            assert_eq!(said.contains(HOW_IT_MAY), says == Ok("nobody may"));
+        }
+        counter.close().await;
+        Ok(())
+    }
+
+    /// Whoever can do something about it with some lines finds them there.
+    #[test]
+    fn a_stick_that_the_desktop_has_opened_comes_with_its_lines() {
+        let said = what_to_do(Some(vec!["sudo one".to_owned(), "sudo two".to_owned()]));
+        assert!(
+            said.contains(":\n\n    sudo one\n    sudo two\n\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("`sudo cave-home backup /media/stick`"),
+            "{said}"
+        );
+        assert!(said.ends_with(HOW_IT_MAY) && what_to_do(None).ends_with(HOW_IT_MAY));
+    }
+
+    /// The home says why it cannot write there, and nothing if it can.
+    #[tokio::test]
+    async fn the_home_tries_to_write_there_when_it_is_asked() -> TestResult {
+        let folder = Folder::new()?;
+        let backup = backup_of(&folder.0.join("home"), WITHOUT_A_NAME);
+        let ask = |word: &str| answer(backup.clone(), vec![word.to_owned()]);
+        assert!(ask("try").await?.contains("nobody has said yet"));
+        folder.copy().await?;
+        assert_eq!(ask("try").await?, "");
+        assert!(ask("dance").await.is_err());
+        std::fs::rename(folder.0.join("stick"), folder.0.join("away"))?;
+        assert!(ask("try").await?.contains("is not there"));
+        Ok(())
+    }
+
+    /// What the family calls its home stands in each copy, and is shown by `check`.
+    #[test]
+    fn a_copy_has_the_name_of_the_home() {
+        for (name, expected) in [
+            (None, WITHOUT_A_NAME),
+            (Some(" "), WITHOUT_A_NAME),
+            (Some(" Villa\n"), "Villa"),
+            (Some("Villa \u{1b}[1m"), "Villa  [1m"),
+        ] {
+            let settings = HomeSettings {
+                name: name.map(str::to_owned),
+                ..HomeSettings::default()
+            };
+            assert_eq!(name_of(&settings), expected);
+        }
+    }
 
     #[test]
     fn a_size_is_said_in_the_unit_a_person_expects() {

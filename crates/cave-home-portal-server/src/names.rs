@@ -25,7 +25,11 @@ pub fn of_a_device(home: &Home, id: &str, form: &Form) -> Result<(), Problem> {
     let chosen = form.field(field::ROOM).ok_or(Problem::OldPage)?;
     let new_room = name(form, field::NEW_ROOM)?;
     // One that the device has given itself may be longer than a field takes.
-    let new_name = if given.trim() == now.trim() {
+    let new_name = if view::own(home, id).is_some_and(|(own, _)| own.is_called(given.trim())) {
+        // The page has shown it in the language of its reader. It is no name that
+        // somebody gives.
+        Some(String::new())
+    } else if given.trim() == now.trim() {
         None
     } else {
         Some(name(form, field::NAME)?)

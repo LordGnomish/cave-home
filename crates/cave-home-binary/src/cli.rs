@@ -1127,9 +1127,9 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   Each copy is locked. The first time you see a key: write it down on paper.
   Nobody can open a copy without it, not even you.
 
-  Your home does not make copies by itself yet: say `cave-home backup` now
-  and then. Old copies are removed by themselves. All of the last two days
-  stay, and always the last one that has everything in it.
+  Once you have named a folder, your home makes a copy there every night by
+  itself, as long as it runs. Old copies are removed by themselves. All of the
+  last two days stay, and always the last one that has everything in it.
 
   Options:
     --print-key          show a new key also where no person seems to read it,

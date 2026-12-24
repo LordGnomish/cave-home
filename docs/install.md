@@ -228,12 +228,17 @@ sudo cave-home backup /media/stick
 The first time, this shows a **key**. Write it down on paper: the copy is locked,
 and nobody can open it without the key, not even you. It is shown only once.
 
-From then on `sudo cave-home backup` is enough. Do that now and then, and before
-every update: your home does not do it by itself yet. It goes on running
-meanwhile. Not in the copy is `/etc/default/cave-home`, how your home is started.
+Leave the stick in the hub: from then on your home makes a copy there every night
+by itself, and its page says when the last one was made. A stick that the desktop
+has opened is open for you alone, and your home cannot write to it. The command
+says so at its end, with the lines that change that.
 
-[A copy of your home](backup.md) has the rest: a copy every night, how to see
-whether it is good, and what to do without the key.
+Before every update, make one yourself with `sudo cave-home backup`. Your home goes
+on running meanwhile. Not in the copy is `/etc/default/cave-home`, how your home is
+started.
+
+[A copy of your home](backup.md) has the rest: how to see whether a copy is good,
+what to do without the key, and a message to your phones when something is wrong.
 
 ## Bring it back
 

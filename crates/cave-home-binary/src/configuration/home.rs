@@ -139,11 +139,15 @@ impl HomeSettings {
     /// home if somebody has written one, and knowing where it stands.
     #[must_use]
     pub fn clock(&self) -> Clock {
-        let clock = self
-            .time_zone
-            .as_ref()
-            .map_or_else(|| Ok(Clock::system()), |zone| Clock::system().in_zone(zone));
-        let clock = clock.unwrap_or_else(|_| Clock::system());
+        self.clock_by(&Clock::system())
+    }
+
+    /// The same, where `computer` is the clock of the computer.
+    #[must_use]
+    pub fn clock_by(&self, computer: &Clock) -> Clock {
+        let zone = self.time_zone.as_ref();
+        let clock = zone.and_then(|zone| computer.clone().in_zone(zone).ok());
+        let clock = clock.unwrap_or_else(|| computer.clone());
         clock.set_place(self.place);
         clock
     }

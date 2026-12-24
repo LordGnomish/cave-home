@@ -7,6 +7,9 @@
 //!
 //! This module is pure data + lookup; it holds no network or protocol state.
 
+use crate::label::Lang;
+use crate::words::{self, Words};
+
 /// The device classes the Portal knows how to render. This is the Lovelace-class
 /// "domain" set, named in plain terms. New domains are added here as the rest of
 /// cave-home grows.
@@ -78,6 +81,32 @@ impl Domain {
     }
 }
 
+/// Something that the home says about itself: it is no device and stands in no
+/// room. A page has its name in the language of the reader, until a person gives
+/// it another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Own {
+    /// When the last copy of the home was made.
+    LastBackup,
+    /// What is wrong with the copies of the home.
+    BackupProblem,
+}
+
+impl Own {
+    pub(crate) const fn name(self) -> Words {
+        match self {
+            Self::LastBackup => words::LAST_BACKUP,
+            Self::BackupProblem => words::BACKUP_PROBLEM,
+        }
+    }
+
+    /// Whether `name` is what a page calls it, in any language.
+    #[must_use]
+    pub fn is_called(self, name: &str) -> bool {
+        Lang::ALL.iter().any(|lang| self.name().text(*lang) == name)
+    }
+}
+
 /// One controllable / observable thing in the home. `id` is an opaque stable
 /// handle (never shown to the resident); `name` is the friendly name and `area`
 /// the room it lives in.
@@ -93,6 +122,9 @@ pub struct Entity {
     pub area: Option<String>,
     /// What people call that room, for a question that names it.
     pub area_name: Option<String>,
+    /// What the home says with it about itself, if it is that. Its name is empty
+    /// unless a person has given it one.
+    pub own: Option<Own>,
 }
 
 impl Entity {
@@ -111,6 +143,7 @@ impl Entity {
             domain,
             area: area.map(Into::into),
             area_name: None,
+            own: None,
         }
     }
 }
@@ -145,6 +178,7 @@ pub struct Home {
     areas: Vec<Area>,
     entities: Vec<Entity>,
     unshown: Vec<Unshown>,
+    own: Vec<Entity>,
 }
 
 /// A device of a kind that no page can show yet.
@@ -194,6 +228,19 @@ impl Home {
     #[must_use]
     pub fn unshown(&self) -> &[Unshown] {
         &self.unshown
+    }
+
+    /// Have the home say `own` about itself, after what it says already.
+    pub fn say_own(&mut self, own: Entity) -> &mut Self {
+        self.own.push(own);
+        self
+    }
+
+    /// What the home says about itself at this moment. A home that says nothing
+    /// has nothing to say.
+    #[must_use]
+    pub fn own(&self) -> &[Entity] {
+        &self.own
     }
 
     /// All rooms, in insertion order.

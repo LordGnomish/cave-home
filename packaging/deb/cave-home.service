@@ -41,6 +41,11 @@ ExecStartPre=-+/usr/bin/find /var/lib/cave-home -xdev -type f -perm /077 -exec /
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
+# The home makes its copies on a stick or a drive, and this is where a system puts
+# them (docs/backup.md). One that is connected later is open without this line; one
+# that is there at the start could only be read. `-`: not every computer has all of
+# these folders.
+ReadWritePaths=-/media -/mnt -/run/media
 ProtectHome=yes
 PrivateTmp=yes
 # Of the devices of this computer only those that Zigbee sticks show up as, at

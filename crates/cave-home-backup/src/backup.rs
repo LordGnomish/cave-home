@@ -338,6 +338,38 @@ impl Backup {
         Ok(last.is_some_and(|last| last.folder.join(last.name).is_file()))
     }
 
+    /// See whether this program can write where the copies go, without making one.
+    ///
+    /// The home makes those of every night as the user it runs as, and with the
+    /// limits it has. That root can write there says nothing about that.
+    ///
+    /// # Errors
+    /// Why it cannot, or that a copy is being made just now.
+    pub fn can_write(&self) -> Result<(), BackupError> {
+        let settings = self.settings()?;
+        let _lock = self.lock()?;
+        let place = Place::open(&settings.folder, &settings.home, &self.data_dir)?;
+        // It goes again at the end of this.
+        let copy = place.begin()?;
+        let written = (&copy.file).write_all(b"?");
+        written.map_err(|reason| BackupError::writing(&settings.folder, reason))
+    }
+
+    /// Write down that the home goes without a place for its copies, and since
+    /// when, for its next start.
+    pub(crate) fn goes_without_place(&self, since: Timestamp) -> Result<(), BackupError> {
+        let _lock = self.lock()?;
+        // The command may have chosen one by now, and said how that went.
+        if Settings::load(&self.data_dir)?.is_some() {
+            return Ok(());
+        }
+        let status = Status {
+            without_place_since: Some(since),
+            ..self.status()?
+        };
+        status.save(&self.data_dir)
+    }
+
     /// Have a copy that is being made come to its end, and make no other. It is
     /// for a program that stops.
     pub fn stop(&self) {
@@ -368,6 +400,7 @@ impl Backup {
                     before.last_whole
                 },
                 problem: None,
+                without_place_since: None,
             },
             Err(BackupError::Stopped) => before,
             Err(error) => Status {
@@ -377,7 +410,9 @@ impl Backup {
                     since: before.problem.map_or(now, |problem| problem.since),
                     tried: now,
                     what: error.to_string(),
+                    kind: error.kind(),
                 }),
+                without_place_since: None,
             },
         };
         if let Err(error) = status.save(&self.data_dir) {
@@ -410,6 +445,11 @@ impl Backup {
             });
         };
         let place = Place::open(&settings.folder, &settings.home, &self.data_dir)?;
+        if let Err(error) = place.give() {
+            // The copy is made all the same, and the command says whether the home
+            // can make the next one.
+            tracing::debug!(target: "cave_home_backup", "{}: {error}", settings.folder.display());
+        }
         let there = place.copies()?;
         let mut made = self.now();
         while there.contains_key(&made) {

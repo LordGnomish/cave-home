@@ -7,6 +7,7 @@
 //! letter.
 
 mod alarms;
+mod backup;
 mod browsers;
 mod device;
 mod energy;

@@ -33,7 +33,7 @@ mod sign_out;
 mod warmth;
 
 use crate::alarm::Alarm;
-use crate::area::{Area, Domain, Entity, Home, Unshown};
+use crate::area::{Area, Domain, Entity, Home, Own, Unshown};
 use crate::card::Card;
 use crate::dashboard::Dashboard;
 use crate::html::{Attribute, Markup};
@@ -298,12 +298,12 @@ struct Section<'a> {
 
 impl Pages<'_> {
     /// The page of the home: its favourites and scenes, then its rooms, one
-    /// tile for each device.
+    /// tile for each device, and at the end what the home says about itself.
     ///
     /// What the dashboard names and the home does not have is left out. So are
     /// the cards nothing is drawn for yet: the summary of a room, the voice
     /// assistant and everything for developers. A room without a device is a
-    /// link at the end. A home with nothing to show says how its first device
+    /// link at the end. A home without a device to show says how the first one
     /// gets in.
     #[must_use]
     pub fn home(&self, view: &HomeView<'_>) -> String {
@@ -333,6 +333,7 @@ impl Pages<'_> {
                     self.other_rooms(main, view.home);
                 }
                 self.unshown(main, view.home.unshown());
+                self.about_the_home(main, view, &address);
             });
             self.below(body, &address);
         })
@@ -357,6 +358,22 @@ impl Pages<'_> {
                 }
             }
         });
+    }
+
+    /// What the home says about itself, if it says something.
+    fn about_the_home(&self, main: &mut Markup, view: &HomeView<'_>, address: &Address) {
+        if view.home.own().is_empty() {
+            return;
+        }
+        let backup = Section {
+            id: "backup".to_owned(),
+            class: None,
+            heading: words::BACKUP.text(self.lang),
+            icon: None,
+            room: None,
+            devices: view.home.own().iter().collect(),
+        };
+        self.section(main, &backup, view.states, address);
     }
 
     /// The links at the top of a page: to the home, and to `room` if what the
@@ -658,7 +675,7 @@ impl Pages<'_> {
         let unknown = EntityState::unavailable();
         let state = state.unwrap_or(&unknown);
         let tile = viewmodel::tile(entity, state, self.lang);
-        let name = shown(&tile.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
+        let name = called(entity, self.lang);
         let hidden_fields = |form: &mut Markup, action: &str| {
             hidden(form, field::ENTITY, &entity.id);
             hidden(form, field::ACTION, action);
@@ -752,6 +769,10 @@ impl Pages<'_> {
         }
         if let (true, Some(hint)) = (silent, hint(entity.domain)) {
             about.text_in("p", &[("class", "hint")], hint.text(self.lang));
+        }
+        if entity.own == Some(Own::BackupProblem) && tile.active {
+            let what = viewmodel::about_the_backup(state).text(self.lang);
+            about.text_in("p", &[("class", "hint")], what);
         }
     }
 
@@ -962,6 +983,13 @@ const ANY_DIRECTION: (&str, &str) = ("dir", "auto");
 /// A name in the middle of a line.
 fn name_in(markup: &mut Markup, name: &str) {
     markup.text_in("bdi", &[], name);
+}
+
+/// What a page calls `entity`.
+fn called(entity: &Entity, lang: Lang) -> &str {
+    let own = entity.own.map(Own::name);
+    let instead = own.unwrap_or(words::DEVICE_WITHOUT_NAME);
+    shown(&entity.name, instead.text(lang))
 }
 
 /// `name`, or `instead` if there is nothing to see in it.

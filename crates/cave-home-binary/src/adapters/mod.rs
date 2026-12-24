@@ -19,6 +19,7 @@
 
 mod announced;
 mod calendars;
+mod copies;
 mod energy;
 mod esphome;
 mod evcc;
@@ -57,6 +58,7 @@ use crate::log::log_line;
 use crate::memory::Memory;
 use crate::messaging::Clients;
 use crate::orders::Orders;
+use cave_home_backup::NightlySettings;
 use cave_home_configuration::Configuration;
 use cave_home_finder::Known;
 use cave_home_hub::{BoxFuture, Home};
@@ -100,6 +102,8 @@ const ALL: &[Entry] = &[
     // What they do is for all the others.
     entry::<helpers::Helpers>(),
     entry::<groups::Groups>(),
+    // One that is being made ends when the home begins to stop.
+    entry::<copies::Copies>(),
     // The last one: what the others have is not new.
     entry::<finder::LooksAround>(),
 ];
@@ -195,6 +199,8 @@ pub struct With {
     pub memory: Memory,
     /// What the adapters of this home have. [`Adapters::start`] fills it.
     pub at_home: AtHome,
+    /// How often the home looks whether it is time for a copy, and the like.
+    pub copies: NightlySettings,
 }
 
 /// What the adapters of a home have.
@@ -450,7 +456,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 28] = [
+    const FINDS: [(&str, &[Kind]); 29] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -487,6 +493,7 @@ mod tests {
         ("the messages to your phones", &[]),
         ("the part with your timers, scenes and scripts", &[]),
         ("the part with your groups", &[]),
+        ("the copies of your home", &[]),
         ("the search for new devices", &[]),
     ];
 
@@ -617,6 +624,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                copies: NightlySettings::default(),
             }))
         }
 
@@ -630,6 +638,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                copies: NightlySettings::default(),
             }
         }
     }

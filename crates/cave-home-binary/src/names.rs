@@ -52,14 +52,16 @@ pub fn list(data_dir: &Path) -> Result<String, String> {
     let Some(devices) = devices(&known) else {
         return Err(HomeError::Damaged { path, line: None }.to_string());
     };
-    if devices.is_empty() {
+    // A home begins with what it says about its copies, and still waits for its
+    // first device.
+    if devices.iter().all(|device| device.is_the_home) {
         return Ok(nothing_yet(&path));
     }
     let width = devices.iter().map(|device| device.id.len()).max();
     let width = width.unwrap_or_default();
     let mut said =
         String::from("What your devices are called in a rule, and on the page of your home:\n");
-    for Device { id, name, room } in devices {
+    for Device { id, name, room, .. } in devices {
         let room = room.map_or_else(String::new, |room| format!(", {room}"));
         // Writing to a text does not fail.
         let _ = write!(said, "\n  {id:width$}   {name}{room}");
@@ -80,6 +82,8 @@ struct Device {
     id: String,
     name: String,
     room: Option<String>,
+    /// Whether it is about the home itself.
+    is_the_home: bool,
 }
 
 /// What `known` says about devices, in the order of their ids. `None` if it is
@@ -114,6 +118,7 @@ fn line(entity: &Value, room: Option<&str>, rooms: &HashMap<&str, &str>) -> Opti
         room: room
             .and_then(|room| rooms.get(room))
             .map(|room| short(room)),
+        is_the_home: text(entity, "platform") == Some(cave_home_backup::PLATFORM),
     })
 }
 

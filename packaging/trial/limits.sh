@@ -37,7 +37,7 @@ declare -A limits=(
     [SystemCallFilter]=watch-other-programs
 )
 # Lines that are there for the program, or say how and not what.
-others=" Type EnvironmentFile Environment ExecStartPre ExecStart Restart RestartSec TimeoutStopSec StateDirectory StateDirectoryMode SystemCallErrorNumber SystemCallArchitectures SupplementaryGroups "
+others=" Type EnvironmentFile Environment ExecStartPre ExecStart Restart RestartSec TimeoutStopSec StateDirectory StateDirectoryMode ReadWritePaths SystemCallErrorNumber SystemCallArchitectures SupplementaryGroups "
 
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
@@ -54,9 +54,10 @@ reached() {
 
 chmod 755 /trial
 chmod 644 /trial/reach.pl
-# Things that only the limits keep the program from.
-mkdir -p /srv/open
-chmod 1777 /srv/open
+# Things that only the limits keep the program from, and a folder below the one for
+# sticks, where it has to write.
+mkdir -p /srv/open /media/open
+chmod 1777 /srv/open /media/open
 mkdir -p /usr/lib/modules/trial
 chmod 755 /home/anna
 echo here > /tmp/of-somebody-else

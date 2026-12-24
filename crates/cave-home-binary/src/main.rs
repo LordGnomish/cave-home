@@ -180,7 +180,9 @@ fn in_the_folder(flags: &ConfigLayer, work: impl FnOnce(&Path) -> ExitCode) -> E
 
 /// Do what `command` says about the copies of the home.
 fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
-    let (data_dir, home) = (Path::new(&cfg.data_dir), &cfg.node_name);
+    let data_dir = Path::new(&cfg.data_dir);
+    // As the home that runs calls itself, which makes those of every night.
+    let home = &copies::name_of(&HomeSettings::read(&mut Reading::of(data_dir)));
     match command {
         Command::BackupCheck { file, .. } => copies::check(file, &mut io::stdin().lock()),
         Command::BackupKeep { keep, .. } => copies::keep(data_dir, home, *keep),

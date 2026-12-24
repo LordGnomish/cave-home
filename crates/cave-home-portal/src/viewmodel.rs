@@ -9,7 +9,7 @@
 //! "Locked"), an icon, and the action(s) the resident can take — localised
 //! EN / DE / TR.
 
-use crate::area::{Domain, Entity};
+use crate::area::{Domain, Entity, Own};
 use crate::control;
 use crate::label::{Lang, Phrase};
 use crate::moment::Moment;
@@ -28,7 +28,8 @@ pub struct EntityState {
     /// Named numeric attributes (brightness 0..=255, temperature, position %, …).
     pub numbers: Vec<(String, f64)>,
     /// Named string attributes (`unit`; `device_class` for what a sensor means
-    /// by on and off; `colour` for the one a light shows, as `#rrggbb`, …).
+    /// by on and off; `colour` for the one a light shows, as `#rrggbb`; `kind` for
+    /// what is wrong with the copies of the home; …).
     pub strings: Vec<(String, String)>,
     /// Named lists (`supported_color_modes`, `effect_list`).
     pub lists: Vec<(String, Vec<String>)>,
@@ -587,6 +588,35 @@ fn on_and_off(class: Option<&str>, lang: Lang) -> [&'static str; 2] {
         "safety" => words([words::NOT_SAFE, words::SAFE]),
         "presence" => words([words::AT_HOME, words::AWAY]),
         _ => phrases([Phrase::On, Phrase::Off]),
+    }
+}
+
+impl Own {
+    /// Whether the home has something to say about it at this moment. That nothing
+    /// is wrong is no news, and neither is that nothing has happened yet: on the
+    /// first evening there is a lamp to add, and no copy to miss.
+    #[must_use]
+    pub fn says_something(self, state: &EntityState) -> bool {
+        match self {
+            Self::LastBackup => state.moment.is_some(),
+            Self::BackupProblem => state.is_truthy(),
+        }
+    }
+}
+
+/// What is wrong with the copies of the home that is in this `state`, and what to
+/// do. The words for it are those of cave-home-backup (`Kind`), which has a
+/// sentence as well: that is in one language and names files of the hub.
+pub(crate) fn about_the_backup(state: &EntityState) -> Words {
+    match state.text("kind").unwrap_or_default() {
+        "no_place" => words::NO_BACKUP_YET,
+        "not_there" => words::BACKUP_NOT_THERE,
+        "no_room" => words::BACKUP_NO_ROOM,
+        "not_allowed" => words::BACKUP_NOT_ALLOWED,
+        "worn_out" => words::BACKUP_WORN_OUT,
+        "incomplete" => words::BACKUP_INCOMPLETE,
+        "too_long" => words::BACKUP_TOO_LONG,
+        _ => words::NO_NEW_BACKUP,
     }
 }
 

@@ -175,6 +175,8 @@ fn a_home_comes_back_on_a_new_card() -> TestResult {
     assert!(said.contains("same disk"), "{said}");
     let copy = family.copy()?;
     assert!(said.contains(&copy), "{said}");
+    // The home that runs was asked, and can write there too.
+    assert!(said.contains("every night by itself"), "{said}");
     drop(running);
 
     let said = done(&family.say(&["backup", "check", &copy], "home", &key)?)?;

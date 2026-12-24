@@ -33,6 +33,7 @@ use crate::network::{Addresses, Host, Known, Place};
 use crate::orders::{self, Counter, Orders};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
+use cave_home_backup::NightlySettings;
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{
     DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
@@ -129,6 +130,8 @@ struct Core {
     parts: Vec<Box<dyn Part>>,
     /// The address of this computer for the phones of the family.
     address: String,
+    /// About the copies of the home.
+    copies: NightlySettings,
 }
 
 /// What device messaging starts with.
@@ -203,12 +206,7 @@ impl PreparedHousehold {
                 let home = Home::prepare_in(taken, core.clone()).map_err(io::Error::other)?;
                 let page = cfg.page.as_ref();
                 let address = page.map_or("0.0.0.0", |page| &page.bind_addr);
-                Some(Core::prepare(
-                    home,
-                    (reading, &written.home),
-                    cfg.connected_devices,
-                    address,
-                ))
+                Some(Core::prepare(home, (reading, &written.home), cfg, address))
             }
             _ => None,
         };
@@ -291,6 +289,7 @@ impl PreparedHousehold {
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
             memory: memory.clone(),
+            copies: core.copies,
         };
         household.counter = match Counter::open(&core.folder, orders.clone()) {
             Ok(counter) => Some(counter),
@@ -320,23 +319,24 @@ impl PreparedHousehold {
 
 impl Core {
     /// Has everybody read what the household has written about `home`, whose `about`
-    /// has been read already. Without `connected_devices` it is a home of its own, and
-    /// nothing brings devices into it.
+    /// has been read already. Without connected devices in `cfg` it is a home of its
+    /// own, and nothing brings devices into it.
     fn prepare(
         home: PreparedHome,
         (mut reading, about): (Reading, &HomeSettings),
-        connected_devices: bool,
+        cfg: &RuntimeConfig,
         address: &str,
     ) -> Self {
-        let is_there = |part| connected_devices || part != Component::Integrations;
+        let is_there = |part| cfg.connected_devices || part != Component::Integrations;
         let parts = adapters::read(&mut reading, about, is_there);
         Self {
-            home: home.with_clock(about.clock()),
+            home: home.with_clock(about.clock_by(&cfg.clock)),
             name: about.name.clone(),
             folder: reading.folder().to_owned(),
             settings: reading.finish(),
             parts,
             address: address.to_owned(),
+            copies: cfg.copies,
         }
     }
 }
