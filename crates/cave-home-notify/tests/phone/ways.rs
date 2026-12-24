@@ -9,6 +9,7 @@ use cave_home_notify::{Limits, SECRETS_FILE, Settings};
 use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -148,9 +149,12 @@ async fn a_way_without_encryption_is_named() -> TestResult {
     let mut settings = "people:\n  - name: Anna\nother_ways:\n".to_owned();
     let mut secrets = String::new();
     for (name, kind, address, has_secret, _) in cases {
-        settings += &format!("  - name: {name}\n    type: {kind}\n    address: {address}\n");
+        writeln!(
+            settings,
+            "  - name: {name}\n    type: {kind}\n    address: {address}"
+        )?;
         if has_secret {
-            secrets += &format!("{name}: b7b7b7\n");
+            writeln!(secrets, "{name}: b7b7b7")?;
         }
     }
     scratch.write(SECRETS_FILE, &secrets)?;
