@@ -164,6 +164,10 @@ spec = "A request means what it says: labelSelector and fieldSelector for lists 
 ours = "src/apirest.rs::{list,Selection,Piece,can_be_deleted,create}, src/own_port/watch.rs, cave-home-apiserver-rs src/registry.rs::{Registry::objects_after,Registry::watch_next_matching}"
 
 [[mapped]]
+spec = "What a request cannot change, as in Kubernetes 1.38: labels, annotations and finalizers that are none (422, or 400 in a new object), what is immutable, the node of a pod, a new finalizer of an object that is going (422), the namespaces default, kube-system and kube-public (403). DeleteOptions are read in the query and in the body. An object goes with its last finalizer. A patch of another kind than merge and strategic merge is 415, sendInitialEvents is 422"
+ours = "src/apirest/rules.rs, src/apirest.rs::{patch,goes_if_it_can,options_of}, src/own_port/watch.rs::beginning"
+
+[[mapped]]
 spec = "A pod is started once, whatever it says of itself and whatever becomes of its status; what is left of one that is gone is removed, and the images that no other pod names"
 ours = "src/lifecycle.rs::PodRuntime::reconcile"
 

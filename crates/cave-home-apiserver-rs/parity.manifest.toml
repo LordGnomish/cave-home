@@ -130,6 +130,18 @@ spec = "What a registry holds has an end: 1000 events and 8 MiB of history for e
 ours = "src/registry.rs::{Limits, Registry::watch_from, Registry::watch_next, Registry::patch_by_home}, src/json.rs::{Value::weight, Value::parse_within}"
 
 [[mapped]]
+spec = "Strategic merge patch: lists with a merge key are merged by it, sets of texts are joined, all others are replaced; $patch (replace, delete), $retainKeys, $deleteFromPrimitiveList, $setElementOrder; the merge keys are those of the OpenAPI document of Kubernetes 1.38.0 for the kinds that are here"
+ours = "src/strategic.rs::apply_strategic_patch"
+
+[[mapped]]
+spec = "Field selectors by kind: metadata.name for all, metadata.namespace where there are some, and those of pods, nodes, namespaces, secrets, services and jobs, with the default for what an object does not say; any other field is 400"
+ours = "src/selector.rs::FieldSelector::{parse_for,matches}"
+
+[[mapped]]
+spec = "A PATCH from outside is for the object it names: another resourceVersion is 409, another uid or deletionTimestamp 422, another name 400. The uids of a registry are its own"
+ours = "src/registry.rs::Registry::{patch_checked,next_uid}"
+
+[[mapped]]
 spec = "A watch with a selector: an object that begins to match is ADDED, one that matches no more is DELETED (Kubernetes API Concepts, 'Efficient detection of changes'). The versions of a registry can begin where the caller says, and the newest event of each kind is always kept"
 ours = "src/registry.rs::{Registry::watch_next_matching, Registry::starting_at, History::add}"
 
@@ -270,9 +282,9 @@ priority = "phase-1b"
 note     = "ADR-004: audit.k8s.io/v1 Event records at the ResponseComplete stage + a pluggable AuditSink (with an in-memory backend) are implemented + tested (src/audit.rs) and wired into the handler. Still deferred: the audit Policy (per-resource Level rules: None/Metadata/Request/RequestResponse), the RequestReceived stage, and the file/webhook backends — all layered over the same event + sink."
 
 [[unmapped]]
-area     = "Strategic Merge Patch (the k8s list-merge-key strategy) + Server-Side Apply (field management / managedFields)"
+area     = "Server-Side Apply (field management / managedFields)"
 priority = "phase-2"
-note     = "ADR-004: Merge Patch (RFC 7396) and JSON Patch (RFC 6902) are implemented; strategic-merge-patch and SSA apply/conflict are a later patch-strategy refinement over the same value tree + ObjectMeta model."
+note     = "ADR-004: Merge Patch (RFC 7396), JSON Patch (RFC 6902) and the strategic merge patch are implemented. An apply patch is 415 at the home's own port, because taken for another kind of patch it would replace lists and what others have set."
 
 [[unmapped]]
 area     = "Cascading garbage collection of dependents via ownerReferences (the GC controller)"
