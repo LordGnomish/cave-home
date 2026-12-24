@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `climate`: heaters, thermostats and air conditioners
-//! (`components/climate/__init__.py`).
+//! (`components/climate/services.py`).
 //!
 //! | service | takes |
 //! |---|---|
@@ -140,7 +140,7 @@ fn mode(fields: Fields<'_>) -> Result<Option<HvacMode>, String> {
     })
 }
 
-/// `SET_TEMPERATURE_SCHEMA` and `async_service_temperature_set`.
+/// `SET_TEMPERATURE_SCHEMA` and `_async_service_temperature_set`.
 fn temperature(fields: Fields<'_>) -> Result<Choose, String> {
     let degrees = |name| fields.get(name).map(Field::number);
     let (to, low, high) = (degrees(TO), degrees(LOW), degrees(HIGH));

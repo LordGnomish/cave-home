@@ -13,7 +13,7 @@
 //! device is told is what Home Assistant 2026.5.2 makes of it, read in its
 //! source (Apache-2.0). The tests compare the two: Home Assistant's own code has
 //! been given the announcements in `tests/data`, and its answers are next to
-//! them.
+//! them. Where the two differ, the tests say why.
 //!
 //! ```no_run
 //! use cave_home_hub::{Home, HomeConfig};
@@ -59,7 +59,15 @@
 //! | `cover` | with position and tilt |
 //! | `lock` | with a code, and opening the door |
 //! | `climate` | with one temperature or two, humidity, modes, presets, fan and swing |
-//! | `number`, `select` | everything |
+//! | `number`, `select`, `text` | everything |
+//! | `fan` | with speeds, presets, turning and direction |
+//! | `valve` | with a position |
+//! | `siren` | with tones, duration and volume |
+//! | `vacuum` | without its rooms |
+//! | `humidifier`, `water_heater` | with modes |
+//! | `alarm_control_panel` | with a code, that is compared here or by the device |
+//! | `update` | with what is new, and beginning it |
+//! | `device_automation` | a trigger, as an `event` that a rule can wait for |
 //!
 //! Each of them can say in three ways whether it is there (one topic, several
 //! with `availability_mode`, or none at all), and can have attributes of its
@@ -96,12 +104,17 @@
 //! # A device that the hub speaks to itself
 //!
 //! A Tasmota device can introduce itself here and be in the home by the adapter
-//! for Tasmota devices as well. It is in the home once, by its own adapter,
-//! which needs no set-up on the device and knows it by its hardware address. The
-//! announcement is set aside if it gives the same address, in full or by its
-//! last six digits as a name of the device. That can be later, when the
-//! other adapter finds the device; the entity from the announcement is removed
-//! then. It comes back when the other one has gone.
+//! for Tasmota devices as well. So can a device with `ESPHome`, a robot vacuum with
+//! Valetudo and an inverter behind `OpenDTU`. It is in the home once, by its own
+//! adapter. The announcement is set aside if it gives the same hardware address,
+//! in full or by its last six digits as a name of the device; for a robot and an
+//! inverter, if it gives the same name or serial number. That can be later, when the other adapter finds the device; the entity from the
+//! announcement is removed then. It comes back when the other one has gone.
+//!
+//! A lock of Nuki is left to the part of the home for these locks, whatever it
+//! calls itself: what has a topic below `nuki/` and the number of a lock, for a
+//! state or for commands, is not shown from here, and if that is a lock, nothing
+//! else of its device is.
 //!
 //! # Templates
 //!
@@ -121,10 +134,15 @@
 //! | things of one device | [`MAX_ENTITIES_OF_A_DEVICE`] | the next one is left out |
 //! | things, devices | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
 //! | an announcement | 32 KiB for one thing, 256 KiB for a device | it is left out |
+//! | what all parts of a device have in common | 4 KiB, 16 topics that say whether they are there, 512 parts | it is left out |
+//! | what `~` puts into the topics of a thing | 64 KiB | it is left out |
 //! | any other message | 1 MiB | it is not looked at |
 //! | things that belong to no device | [`MAX_ENTITIES_WITHOUT_DEVICE`] | the next one is left out |
-//! | a template | 4096 bytes, 64 products, 10 000 steps for a message, fewer for a long one, 256 KiB of text | the announcement is left out, or the message is not used |
-//! | attributes of a thing | 128, with 16 KiB | the message is not used |
+//! | a template | 4096 bytes, 64 products, 10 000 steps, fewer the more there is to look at, 256 KiB of text; its filters can add four times what it is given, or 4 KiB, and look at 20 000 items; what goes to every item of a list has 255 bytes; a list is sorted by four names | the announcement is left out, or the message is not used |
+//! | a word that a device says of itself | 255 bytes | it is not used |
+//! | how a text or a code has to look | 1 KiB, and 64 KiB to search for it | the thing is left out |
+//! | attributes of a thing | 128, with 16 KiB, and 64 KiB of memory | the first ones that have room are used |
+//! | what an event has with it | 16 KiB, and 64 KiB of memory | the event is not used |
 //! | what the home is told of one thing | 20 states at once, then 5 a second | the last state is told when it is time |
 //! | topics with a wildcard | 8 for a device, 64 in all | the next thing is left out |
 //! | names of a device, rooms that devices make | 8 of a kind, 64 | the next name, or the room, is not used |
@@ -143,10 +161,11 @@
 //!
 //! # What is not here
 //!
-//! The other kinds (`fan`, `alarm_control_panel`, `camera`, `vacuum` and more),
-//! and what has no entity (`device_automation`, `tag`). Units of a sensor stay: a
-//! thermometer in degrees Fahrenheit shows those. A thing that is
-//! `enabled_by_default: false` is not shown, because the home has no way yet to
+//! The other kinds (`camera`, `date`, `lawn_mower`, `scene` and more), and what
+//! has no entity (`tag`). A rule cannot say `trigger: device` for a button yet;
+//! it waits for the event. Units of a sensor stay: a thermometer in degrees
+//! Fahrenheit shows those. A thing that is `enabled_by_default: false` is not
+//! shown, because the home has no way yet to
 //! switch it on. `parity.manifest.toml` has the whole list.
 
 mod abbreviations;
@@ -164,6 +183,8 @@ mod notes;
 mod routes;
 mod template;
 mod text;
+mod version;
+mod weight;
 mod wish;
 
 pub use adapter::{MqttDiscovery, Settings};

@@ -326,6 +326,33 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
     }
 }
 
+/// The covers that people come in by, of the device classes of Home Assistant
+/// (`homeassistant/components/cover/const.py`, `CoverDeviceClass`, release
+/// 2026.12.3).
+const ENTRANCES: [&str; 3] = ["door", "garage", "gate"];
+
+/// Whether people come in by a device: every lock, and a cover that has said it
+/// is one of these.
+pub(crate) fn is_an_entrance(domain: Domain, state: &EntityState) -> bool {
+    match domain {
+        Domain::Lock => true,
+        Domain::Cover => {
+            let class = state.text("device_class");
+            class.is_some_and(|class| ENTRANCES.contains(&class))
+        }
+        _ => false,
+    }
+}
+
+/// Whether a page asks before a device of `domain` does `kind`: it would let
+/// people in, or move a heavy door above them.
+///
+/// To close, to lock and to stop is always one press.
+#[must_use]
+pub fn asks_first(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
+    matches!(kind, ActionKind::Open | ActionKind::Unlock) && is_an_entrance(domain, state)
+}
+
 /// Whether a light, a switch, a player or a thermostat is on.
 fn is_on(domain: Domain, state: &EntityState) -> bool {
     match domain {

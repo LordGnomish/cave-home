@@ -12,6 +12,9 @@
 //! web page of a lamp. That is done once for each device, and a device can try
 //! as often as it likes, so the password is long: 24 characters, each drawn
 //! evenly from 19, are 101.9 bits.
+//!
+//! Whoever has typed another name and another password into their lamps already
+//! can put those into the file instead.
 
 use cave_home_sign_in::Purpose;
 
@@ -20,7 +23,8 @@ pub use cave_home_sign_in::SignInError;
 /// The name of the file in the data folder.
 pub const FILE_NAME: &str = "device-sign-in.txt";
 
-/// The name every device signs in with.
+/// The name every device signs in with, unless the household has another one in
+/// the file ([`SignIn::name`](cave_home_sign_in::SignIn::name)).
 pub const USER_NAME: &str = "home";
 
 /// The devices of the household.
@@ -36,6 +40,11 @@ The sign-in for the devices in your home.
 
 Type this name and this password, dashes included, into every device that
 connects to your home. Small letters and digits only.
+
+You can put a name and a password of your own in their place, the ones that
+your devices have already, for example. The password then needs 15 to 64
+characters, and blanks and dashes do not count. Your home takes both at its
+next start.
 
 Keep this file private. Your home reads it at every start and never
 changes it. If you delete it, the next start makes a new sign-in, and
