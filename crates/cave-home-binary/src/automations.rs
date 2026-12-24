@@ -6,8 +6,9 @@
 //! `configuration.yaml` ([`crate::configuration`]), which can be in several
 //! files. [`Rules`] knows where. [`follow_those`] has the running home do what
 //! they say, once at every start: what changes in the files counts from the next
-//! start on. [`rest`] ends that before the home stops. [`check`] reads a file in
-//! the same way without a home.
+//! start on. The home ends that itself before it stops
+//! ([`Home::stop_automations`]), and [`say_what_ends`] names what is not done
+//! then. [`check`] reads a file in the same way without a home.
 //!
 //! # A mistake in the file
 //!
@@ -35,6 +36,7 @@ mod missing;
 
 use crate::configuration::Text;
 use crate::kept::keep;
+use crate::log::one_line;
 use cave_home_automation::automation::AutomationEngine;
 use cave_home_automation::rules::{self, MAX_BYTES, Note, Problem, ProblemKind, Rule, RuleFile};
 use cave_home_automation::{EventBus, InMemoryEventBus, ServiceRegistry, StateMachine};
@@ -413,15 +415,20 @@ fn instead_of_them<L: FnMut(&str)>(
     (none(), nodes)
 }
 
-/// Have `home` follow no rule any more, because it is about to stop.
+/// Give `log` a line for each rule of `home` that is in the middle of its steps.
 ///
-/// What is heard of its devices from now on comes from the stop, and is no
-/// reason to switch anything. What a rule has begun goes on until the home
-/// stops.
-pub fn rest(home: &Home) {
-    let automations = home.automations();
-    for rule in automations.list() {
-        let _ = automations.remove(&rule.config.id);
+/// It ends there with the home, and does not go on after the next start: one that
+/// has opened a door and was to close it later leaves it open.
+pub fn say_what_ends<L: FnMut(&str)>(home: &Home, mut log: L) {
+    for rule in home.states().all(Some("automation")) {
+        let runs = rule.attributes.get("current");
+        if runs.and_then(serde_json::Value::as_u64) > Some(0) {
+            log(&format!(
+                "the rule \"{}\" ends in the middle of its steps, because your home stops: look \
+                 whether it has left something open or on",
+                one_line(&rule.name(), 100)
+            ));
+        }
     }
 }
 

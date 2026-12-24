@@ -155,7 +155,10 @@ impl Messaging {
             .map_err(|error| {
                 io::Error::new(
                     error.kind(),
-                    format!("your devices can no longer connect to your home: {error}"),
+                    format!(
+                        "your devices can no longer connect to your home ({error}) — restart your \
+                         hub"
+                    ),
                 )
             })
     }
