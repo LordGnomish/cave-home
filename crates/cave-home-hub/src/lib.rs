@@ -90,7 +90,8 @@
 //!   which gives it the call as it stands.
 //!
 //! Where a person or an automation meets the home, it behaves as Home
-//! Assistant does, release 2026.5.2.
+//! Assistant does. Which release of it that is, and what is different here, is in
+//! `parity.manifest.toml`.
 
 mod abilities;
 mod automations;
@@ -111,6 +112,8 @@ mod saving;
 pub mod service;
 mod services;
 mod storage;
+#[cfg(test)]
+mod testing;
 mod views;
 
 use std::collections::BTreeMap;
@@ -127,7 +130,7 @@ pub use views::{Areas, Devices, Entities, States};
 
 // What the interface is made of, so that an adapter needs no other crate.
 pub use cave_home_automation::automation::{Automation, AutomationConfig};
-pub use cave_home_automation::calendar::{CalendarEvent, Calendars};
+pub use cave_home_automation::calendar::{CalendarEvent, Calendars, Said};
 pub use cave_home_automation::clock::{Clock, TestClock, UnknownZone};
 pub use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, HassError, ListenerHandle, ServiceRegistry, State,

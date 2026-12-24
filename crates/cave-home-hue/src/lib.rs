@@ -44,7 +44,7 @@
 //!
 //! What a person reads about the bridge, and the names of its sensors, are in
 //! `home`, in English, German and Turkish. The rest of this crate has no
-//! texts for a person; they are in the Portal admin module + cavectl.
+//! texts for a person.
 
 #![allow(clippy::module_name_repetitions)]
 #![allow(clippy::missing_errors_doc)]

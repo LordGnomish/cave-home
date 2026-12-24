@@ -39,7 +39,7 @@ license = "Apache-2.0"
 
 [[upstream]]
 repo    = "home-assistant-libs/aiohue"
-release = "4.9.3"
+release = "4.9.4"
 subpath = "aiohue"
 license = "Apache-2.0"
 
@@ -371,9 +371,9 @@ priority = "phase-2"
 note     = "Niche legacy v1 API surfaces (sensors-on-rules, schedules-on-bridge). v2 supersedes via behavior_instance."
 
 [[unmapped]]
-area     = "Automations of the Hue app (v2 behavior_instance, behavior_script)"
+area     = "What the automations of the Hue app do, and making new ones (v2 behavior_instance, behavior_script)"
 priority = "phase-1b"
-note     = "They go on in the bridge; the home does not show them."
+note     = "They go on in the bridge; the home switches them on and off, or starts and stops them."
 
 [[unmapped]]
 area     = "HomeKit / Matter resources (homekit, matter, matter_fabric)"

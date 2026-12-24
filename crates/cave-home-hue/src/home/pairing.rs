@@ -322,15 +322,16 @@ impl PairedBridge {
     }
 
     /// The ids of the bridges that are a part of the home with its data in
-    /// `data_dir` and have lost their files.
+    /// `data_dir` and have lost their files. There is none as long as a file cannot
+    /// be used: it may be about any of them.
     #[must_use]
     pub fn lost(data_dir: &Path) -> Vec<String> {
-        let there: BTreeSet<String> = files(data_dir)
+        let there: Result<BTreeSet<String>, StoredError> = Self::all(data_dir)
             .into_iter()
-            .filter_map(|(_, read)| read.ok())
-            .map(|paired| paired.bridge_id)
+            .map(|read| read.map(|paired| paired.bridge_id))
             .collect();
-        known(data_dir).difference(&there).cloned().collect()
+        let lost = there.map(|there| known(data_dir).difference(&there).cloned().collect());
+        lost.unwrap_or_default()
     }
 
     /// Whether the bridge at the address `host` is this one and still takes the
