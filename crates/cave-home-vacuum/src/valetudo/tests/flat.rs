@@ -77,7 +77,7 @@ pub fn layer(kind: &str, about: &Value, [x, y, width, height]: [u32; 4]) -> Valu
     })
 }
 
-fn room(id: &str, name: &str, place: [u32; 4]) -> Value {
+pub fn room(id: &str, name: &str, place: [u32; 4]) -> Value {
     layer(
         "segment",
         &json!({"segmentId": id, "name": name, "active": false}),

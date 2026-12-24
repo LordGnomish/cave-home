@@ -5,9 +5,9 @@
 //! found by what tells it from all others, and it has one place in the home.
 
 use super::control::{Does, Handle, Reach, Reached};
-use super::facts::{Facts, Ids};
+use super::facts::{Ability, Facts, Ids};
 use super::news::{Way, WayId};
-use super::view::{DOCK, Thing, things};
+use super::view::{DOCK, Thing, is_room, things};
 use super::words;
 use crate::label::Lang;
 use cave_home_hub::{
@@ -496,6 +496,18 @@ impl Robots {
         devices.collect()
     }
 
+    /// Whether a person has named the robot `uid` or one of its things, or has put
+    /// it into a room.
+    fn is_seen_to(&self, uid: &str) -> bool {
+        let entities = self.home.entities().list();
+        let mut own = entities
+            .iter()
+            .filter(|entity| entity.platform == PLATFORM && robot_of(&entity.unique_id) == uid);
+        let mut devices = self.devices_of(uid).into_iter();
+        own.any(|entity| entity.name.is_some() || entity.area_id.is_some())
+            || devices.any(|device| device.name_by_user.is_some() || device.area_id.is_some())
+    }
+
     /// The id that the hardware of the robot `uid` had before this start. `None`
     /// if nobody knows it, or its device is that of several robots.
     fn id_from_before(&self, uid: &str) -> Option<String> {
@@ -570,15 +582,16 @@ impl Robots {
             .map(|(name, _)| name.clone())
             .collect();
         for other in others {
+            let is_seen_to = self.is_seen_to(&other);
             let Some(robot) = self.all.get_mut(&other) else {
                 continue;
             };
             robot.ids.topic = None;
             let way = robot.ways.remove_entry(&WayId::Broker(topic.clone()));
-            if robot.ids.system.is_none() && !robot.is_from_before {
+            if robot.ids.system.is_none() && !robot.is_from_before && !is_seen_to {
                 // It never was a robot of its own, and the next one with that name
-                // is another one. One from before stays, with what a person has
-                // called it: only a person knows whether it is gone.
+                // is another one. One from before stays, and so does one that a
+                // person has seen to: only a person knows whether it is gone.
                 let things = self.home.own_entities(PLATFORM).into_iter();
                 for thing in things.filter(|thing| robot_of(thing.unique_id()) == other) {
                     unless_stopped(thing.forget())?;
@@ -675,19 +688,22 @@ impl Robots {
         let keys: BTreeSet<Key> = keys.collect();
         if facts.is_complete && robot.tidied != keys {
             robot.tidied = keys;
-            self.tidy(uid, &things)?;
+            // Without a map it knows no room, and has them again with the next one.
+            let has_lost_its_map = facts.can.has(Ability::Rooms) && facts.rooms.is_empty();
+            self.tidy(uid, &things, has_lost_its_map)?;
         }
         Ok(())
     }
 
     /// Remove from the home what the robot cannot do any more, also what the
-    /// home knows from before this start.
-    fn tidy(&mut self, uid: &str, there: &[Thing]) -> Result<(), Refused> {
+    /// home knows from before this start. Rooms stay if it `has_lost_its_map`.
+    fn tidy(&mut self, uid: &str, there: &[Thing], has_lost_its_map: bool) -> Result<(), Refused> {
         for entity in self.home.own_entities(PLATFORM) {
             let (domain, id) = (entity.domain(), entity.unique_id());
             let part = part_of(id);
             let is_there = |thing: &Thing| thing.domain == domain && thing.part == part;
-            if robot_of(id) != uid || part == DOCK || there.iter().any(is_there) {
+            let can_come_back = part == DOCK || has_lost_its_map && is_room(part);
+            if robot_of(id) != uid || can_come_back || there.iter().any(is_there) {
                 continue;
             }
             unless_stopped(entity.remove())?;
