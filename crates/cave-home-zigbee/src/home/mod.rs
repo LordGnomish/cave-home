@@ -51,6 +51,7 @@ mod lights;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use cave_home_hub::{Context, Control, Event, EventOrigin, Home, OwnEntity, Refused};
 use serde_json::json;
@@ -71,6 +72,26 @@ pub const PLATFORM: &str = "zigbee";
 /// The type of the events on the bus of the home that buttons fire.
 pub const EVENT: &str = "zigbee_event";
 
+/// The device behind the entity `entity_id`, if that is one of this family. It
+/// need not be in the network any more.
+#[must_use]
+pub fn device_of(home: &Home, entity_id: &str) -> Option<Eui64> {
+    let mut own = home.own_entities(PLATFORM).into_iter();
+    address_of(&own.find(|own| own.id().as_deref() == Some(entity_id))?)
+}
+
+/// What the home knows of the device `address`, in the order of the entity ids.
+#[must_use]
+pub fn things_of(home: &Home, address: Eui64) -> Vec<OwnEntity> {
+    let own = home.own_entities(PLATFORM).into_iter();
+    own.filter(|own| address_of(own) == Some(address)).collect()
+}
+
+/// The address with which the unique id of an entity begins.
+fn address_of(own: &OwnEntity) -> Option<Eui64> {
+    own.unique_id().get(..16)?.parse().ok()
+}
+
 /// The Zigbee devices of a home, from the start to the stop.
 ///
 /// It is to be [stopped](Self::stop), before the network and the home are. One
@@ -80,6 +101,9 @@ pub struct Zigbee {
     stop: oneshot::Sender<()>,
     running: JoinHandle<()>,
 }
+
+/// How often things are removed that nobody expects back.
+const DAY: Duration = Duration::from_secs(24 * 3600);
 
 /// An entity that has been added.
 struct Added {
@@ -107,6 +131,9 @@ struct Adapter {
 impl Zigbee {
     /// Keep `home` up to date with the devices of `mesh`, until it is stopped
     /// or one of the two ends. It runs on the runtime this is called on.
+    ///
+    /// A home has one Zigbee network. Whatever it knows from Zigbee belongs to
+    /// this one.
     #[must_use = "it ends when nobody holds it"]
     pub fn start(home: Home, mesh: Mesh) -> Self {
         let (stop, stopped) = oneshot::channel();
@@ -157,16 +184,26 @@ impl Adapter {
             self.device(device)?;
             self.available(address, available)?;
         }
-        self.clear()
+        Ok(())
     }
 
-    /// Remove what the home knows of devices that are not in the network any
-    /// more, also if that is from before the last start.
+    /// Remove what the home knows of devices that nobody expects back, also if
+    /// that is from before the last start.
     fn clear(&self) -> Result<(), Refused> {
         for own in self.home.own_entities(PLATFORM) {
-            let address = own.unique_id().get(..16).and_then(|text| text.parse().ok());
-            if address.is_some_and(|address| self.mesh.is_gone(address)) {
+            if address_of(&own).is_some_and(|address| self.mesh.is_gone(address)) {
                 ended(own.remove())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The network of the devices is gone. Their things stay as they are and
+    /// cannot be reached, until the devices are added again.
+    fn lost(&mut self) -> Result<(), Refused> {
+        for told in std::mem::take(&mut self.devices).into_values() {
+            for Added { own, .. } in told.entities {
+                ended(own.set_available(false))?;
             }
         }
         Ok(())
@@ -174,14 +211,25 @@ impl Adapter {
 
     /// Take what the network tells, until it ends.
     async fn follow(&mut self, mut events: UnboundedReceiver<MeshEvent>) -> Result<(), Refused> {
-        while let Some(event) = events.recv().await {
+        let mut day = tokio::time::interval(DAY);
+        loop {
+            let event = tokio::select! {
+                event = events.recv() => event,
+                _ = day.tick() => {
+                    self.clear()?;
+                    continue;
+                }
+            };
+            let Some(event) = event else {
+                return Ok(());
+            };
             match event {
                 MeshEvent::Device(device) => self.device(device)?,
                 MeshEvent::Available { address, available } => {
                     self.available(address, available)?;
                 }
                 MeshEvent::Removed(address) => self.removed(address)?,
-                MeshEvent::NewNetwork => self.clear()?,
+                MeshEvent::NewNetwork => self.lost()?,
                 MeshEvent::Value {
                     address,
                     endpoint,
@@ -198,7 +246,6 @@ impl Adapter {
                 } => self.command(address, endpoint, cluster, command, &payload)?,
             }
         }
-        Ok(())
     }
 
     /// A device has told what it is: add its entities, or bring what has
@@ -271,8 +318,9 @@ impl Adapter {
             let thing = &added.thing;
             thing.endpoint == place.0 && thing.what.shows(place.1, place.2)
         };
-        // Only values that are shown are kept.
-        if !entities::is_battery(place) && !told.entities.iter().any(|added| concerned(&added)) {
+        // Only values that are shown are kept, and those that say something
+        // before their entity is there.
+        if !entities::comes_early(place) && !told.entities.iter().any(|added| concerned(&added)) {
             return Ok(());
         }
         let is_first = told.values.insert(place, value).is_none();
@@ -419,7 +467,7 @@ mod tests {
         let kept: Vec<_> = kept.values.keys().map(|(_, c, a)| (*c, *a)).collect();
         let colour = [0, 1, 3, 4, 7, 8, 0x4002].map(|attribute| (0x300, attribute));
         let others = [(1, 0x21), (6, 0), (8, 0)];
-        let shown = [&others[..], &colour, &[(0x402, 0)]].concat();
+        let shown = [&others[..], &colour, &[(0x402, 0), (0x500, 2)]].concat();
         assert_eq!(kept, shown);
         mesh.stop().await?;
         home.stop().await?;

@@ -9,6 +9,7 @@ mod connections;
 mod device_page;
 mod events;
 mod home_page;
+mod locks;
 mod names;
 mod restart;
 mod room_page;

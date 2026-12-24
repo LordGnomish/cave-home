@@ -246,3 +246,53 @@ fan:
     );
     hub.stop().await
 }
+
+/// Nobody could stop it: whoever looks at the home and at the log knows.
+#[tokio::test]
+async fn a_blind_that_cannot_be_stopped_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Shutter, move_long_address: 3/0/1, stop_address: 3/1/1, \
+                travelling_time_down: 0.2, travelling_time_up: 0.2}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", Payload::Small(1))?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    interface.behaves(|conduct| {
+        conduct.refuses_group.insert("3/1/1".to_owned(), 9);
+    });
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    assert_eq!(
+        log.line("Shutter").await?,
+        "nothing has taken the stop for \"Shutter\" (address 3/1/1, line 1 of the file) — it \
+         goes on to its end"
+    );
+    hub.until_it_has("cover.shutter", "current_position", json!(100))
+        .await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_without_a_value_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "sensor: {name: Roof, state_address: 6/0/1, type: temperature}";
+    let hub = Hub::start(&interface, text).await?;
+    for value in [[0x0c, 0x1a], [0x7f, 0xff], [0x7f, 0xff]] {
+        interface.says("6/0/1", Payload::Bytes(value.to_vec()))?;
+    }
+    assert_eq!(
+        log.line("Roof").await?,
+        "the device behind \"Roof\" (address 6/0/1, line 1 of the file) says that it has no \
+         value at the moment"
+    );
+    hub.until_it_is("sensor.roof", "unknown").await?;
+    // Something else is wrong with this one.
+    interface.says("6/0/1", Payload::Bytes(vec![1]))?;
+    interface.says("6/0/1", Payload::Bytes(vec![0x0c, 0x1a]))?;
+    hub.until_it_is("sensor.roof", "21.0").await?;
+    assert_eq!(log.count("no value"), 1, "{:?}", log.lines());
+    assert_eq!(log.count("of another kind"), 1, "{:?}", log.lines());
+    hub.stop().await
+}

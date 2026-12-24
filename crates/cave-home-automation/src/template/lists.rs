@@ -336,7 +336,8 @@ fn search_for(pattern: &str, ignores_case: bool) -> Result<Regex, Error> {
         .case_insensitive(ignores_case)
         .backtrack_limit(LONGEST_SEARCH)
         .build()
-        .map_err(|reason| error(format!("`{pattern}` cannot be searched for: {reason}")))
+        // The pattern can be what an entity says, and the reason repeats it.
+        .map_err(|_| error("this pattern cannot be searched for"))
 }
 
 fn given_up(reason: &fancy_regex::Error) -> Error {
@@ -436,7 +437,7 @@ fn register_searches(env: &mut Environment<'static>) {
 
 /// `with` as Python fills it in: `\1` and `\g<name>` are the groups.
 fn filled_in(with: &str, part: &Captures<'_>) -> Result<String, Error> {
-    let no_group = || error(format!("there is no such group in `{with}`"));
+    let no_group = || error("there is no such group in what is put in its place");
     let mut text = String::new();
     let mut signs = with.chars().peekable();
     while let Some(sign) = signs.next() {

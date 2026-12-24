@@ -35,7 +35,11 @@ impl Adapter for Wallboxes {
 }
 
 fn settings(section: &Section<'_>, home: &HomeSettings) -> Option<EvccConfig> {
-    let block = section.one()?.block("evcc", section.found)?;
+    let node = section.one()?;
+    if house::has_nothing(node, "evcc", section.found) {
+        return None;
+    }
+    let block = house::block(node, "evcc", section.found)?;
     let address = house::address(&block, PORT, section.found);
     block.finish();
     Some(EvccConfig {
@@ -81,7 +85,15 @@ mod tests {
     #[test]
     fn there_is_one_evcc_with_an_address() -> TestResult {
         for (section, expected) in [
-            ("", "line 1: `host` is missing: the address of the device"),
+            (
+                "",
+                "line 1: `host` is missing: the address of the device; if there is none any more, \
+                 take `evcc:` out",
+            ),
+            (
+                "{port: 80}",
+                "line 1: `host` is missing: the address of the device",
+            ),
             (
                 "{host: 192.0.2.10, prot: 80}",
                 "line 1: `prot` is not a field of evcc; did you mean `port`?",

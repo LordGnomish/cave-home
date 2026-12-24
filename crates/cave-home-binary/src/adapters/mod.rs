@@ -17,33 +17,40 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod calendars;
 mod energy;
 mod esphome;
 mod evcc;
+mod finder;
 mod forecast;
+mod freeathome;
+mod helpers;
 mod history;
 mod house;
 mod hue;
 mod knx;
 mod messages;
-mod opensprinkler;
 mod opendtu;
+mod opensprinkler;
 mod presence;
 mod sunspec;
 mod tasmota;
 mod vacuums;
+mod zigbee;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use crate::messaging::Clients;
+use crate::orders::Orders;
 use cave_home_configuration::Configuration;
+use cave_home_finder::Known;
 use cave_home_hub::{BoxFuture, Home};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -51,19 +58,26 @@ use tokio::time::{Instant, sleep, timeout_at};
 const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
+    entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<zigbee::ZigbeeStick>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
     entry::<esphome::Esphome>(),
+    entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),
     entry::<messages::Messages>(),
+    // What they do is for all the others.
+    entry::<helpers::Helpers>(),
+    // The last one: what the others have is not new.
+    entry::<finder::LooksAround>(),
 ];
 
 /// How long the home waits for one adapter, at its start and at its stop. Each of
@@ -107,8 +121,22 @@ trait Adapter: 'static {
         with: &With,
     ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send;
 
+    /// The home follows its rules from now on. It is told once, and one that
+    /// starts later than the rules hears it right after its start.
+    fn rules_are_there(_: &Self::Running) {}
+
     fn stop(running: Self::Running) -> impl Future<Output = ()> + Send;
+
+    /// What it has in the home at this moment, so that nobody is told to add it.
+    /// Devices with a hardware address in the home core need not be in it.
+    fn known(_: &Self::Settings, _folder: &Path) -> Vec<Known> {
+        Vec::new()
+    }
 }
+
+/// Says what an adapter has at the moment ([`Adapter::known`]), for the data
+/// folder of the home.
+type Has = Box<dyn Fn(&Path) -> Vec<Known> + Send + Sync>;
 
 /// Why an adapter does not run.
 #[derive(Debug)]
@@ -129,8 +157,23 @@ pub struct With {
     pub devices: Option<Clients>,
     /// The address of this computer for the phones of the family.
     pub address: String,
+    /// Here an adapter says that it takes orders of a person while it runs.
+    pub orders: Orders,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
+    /// What the adapters of this home have. [`Adapters::start`] fills it.
+    pub at_home: AtHome,
+}
+
+/// What the adapters of a home have.
+#[derive(Clone, Default)]
+pub struct AtHome(Arc<Vec<Has>>);
+
+impl AtHome {
+    /// At this moment, in the home with its data in `folder`.
+    fn now(&self, folder: &Path) -> Vec<Known> {
+        self.0.iter().flat_map(|has| has(folder)).collect()
+    }
 }
 
 /// An adapter in the list of all of them.
@@ -145,7 +188,7 @@ const fn entry<A: Adapter>() -> Entry {
         read: |reading, home| {
             let settings = A::read(reading, home)?;
             Some(Box::new(Ready::<A> {
-                settings,
+                settings: Arc::new(settings),
                 running: None,
             }))
         },
@@ -156,12 +199,16 @@ const fn entry<A: Adapter>() -> Entry {
 pub trait Part: Send {
     fn name(&self) -> &'static str;
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>>;
+    /// The rules are there, and it runs.
+    fn rules_are_there(&self);
     /// Does nothing if it does not run.
     fn stop(&mut self) -> BoxFuture<'_, ()>;
+    /// What it has in the home.
+    fn known(&self) -> Has;
 }
 
 struct Ready<A: Adapter> {
-    settings: A::Settings,
+    settings: Arc<A::Settings>,
     running: Option<A::Running>,
 }
 
@@ -177,12 +224,23 @@ impl<A: Adapter> Part for Ready<A> {
         })
     }
 
+    fn rules_are_there(&self) {
+        if let Some(running) = &self.running {
+            A::rules_are_there(running);
+        }
+    }
+
     fn stop(&mut self) -> BoxFuture<'_, ()> {
         Box::pin(async {
             if let Some(running) = self.running.take() {
                 A::stop(running).await;
             }
         })
+    }
+
+    fn known(&self) -> Has {
+        let settings = self.settings.clone();
+        Box::new(move |folder| A::known(&settings, folder))
     }
 }
 
@@ -204,7 +262,11 @@ pub fn read(
 
 /// The adapters of a home that runs.
 #[derive(Default)]
-pub struct Adapters(Vec<Running>);
+pub struct Adapters {
+    all: Vec<Running>,
+    /// Whether the home follows its rules already.
+    rules: watch::Sender<bool>,
+}
 
 struct Running {
     name: &'static str,
@@ -231,19 +293,26 @@ impl Patience {
 
 impl Adapters {
     /// Starts `parts`, one after the other.
-    pub async fn start(parts: Vec<Box<dyn Part>>, with: With) -> Self {
+    pub async fn start(parts: Vec<Box<dyn Part>>, mut with: With) -> Self {
+        with.at_home = AtHome(Arc::new(parts.iter().map(|part| part.known()).collect()));
         let (with, patience) = (Arc::new(with), Patience::begin());
         let mut adapters = Self::default();
         for part in parts {
             let (stop, stopped) = oneshot::channel();
             let (tried, first) = oneshot::channel();
             let name = part.name();
-            let task = tokio::spawn(look_after(part, with.clone(), stopped, tried));
-            adapters.0.push(Running { name, stop, task });
+            let rules = adapters.rules.subscribe();
+            let task = tokio::spawn(look_after(part, with.clone(), rules, stopped, tried));
+            adapters.all.push(Running { name, stop, task });
             // Whatever has come of it, the next one can start.
             let _ = timeout_at(patience.next(), first).await;
         }
         adapters
+    }
+
+    /// The home follows its rules from now on.
+    pub fn rules_are_there(&self) {
+        self.rules.send_replace(true);
     }
 
     /// Stops them, the last one first, and waits until none of them runs any
@@ -254,7 +323,7 @@ impl Adapters {
             name,
             stop,
             mut task,
-        } in self.0.into_iter().rev()
+        } in self.all.into_iter().rev()
         {
             let _ = stop.send(());
             if timeout_at(patience.next(), &mut task).await.is_err() {
@@ -270,6 +339,7 @@ impl Adapters {
 async fn look_after(
     mut part: Box<dyn Part>,
     with: Arc<With>,
+    mut rules: watch::Receiver<bool>,
     mut stop: oneshot::Receiver<()>,
     tried: oneshot::Sender<()>,
 ) {
@@ -294,7 +364,15 @@ async fn look_after(
             () = sleep(pause) => pause = (pause * 2).min(LONGEST_PAUSE),
         }
     }
-    let _ = stop.await;
+    // The home may stop before it has any.
+    let are_there = tokio::select! {
+        _ = &mut stop => false,
+        found = rules.wait_for(|are_there| *are_there) => found.is_ok(),
+    };
+    if are_there {
+        part.rules_are_there();
+        let _ = stop.await;
+    }
     part.stop().await;
 }
 
@@ -358,6 +436,8 @@ mod tests {
         starts: Vec<NotNow>,
         /// How long a start and a stop take.
         slow: Duration,
+        /// How many devices it has.
+        has: usize,
         runs: bool,
     }
 
@@ -366,15 +446,24 @@ mod tests {
             self.name
         }
 
-        fn start<'p>(&'p mut self, _: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
+        fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
             Box::pin(async {
                 self.diary.note(&format!("{} tries", self.name));
+                let all = with.at_home.now(&with.folder).len();
+                if all > 0 {
+                    self.diary.note(&format!("{} sees {all}", self.name));
+                }
                 sleep(self.slow).await;
                 self.starts.pop().map_or(Ok(()), Err)?;
                 self.diary.note(&format!("{} runs", self.name));
                 self.runs = true;
                 Ok(())
             })
+        }
+
+        fn rules_are_there(&self) {
+            self.diary
+                .note(&format!("{} hears of the rules", self.name));
         }
 
         fn stop(&mut self) -> BoxFuture<'_, ()> {
@@ -384,6 +473,11 @@ mod tests {
                 sleep(self.slow).await;
                 self.diary.note(&format!("{} has stopped", self.name));
             })
+        }
+
+        fn known(&self) -> Has {
+            let has = self.has;
+            Box::new(move |_| vec![Known::default(); has])
         }
     }
 
@@ -404,7 +498,9 @@ mod tests {
                 folder,
                 devices: None,
                 address: String::new(),
+                orders: Orders::default(),
                 hiding: Arc::default(),
+                at_home: AtHome::default(),
             }))
         }
 
@@ -414,7 +510,9 @@ mod tests {
                 folder: self.0.folder.clone(),
                 devices: None,
                 address: String::new(),
+                orders: Orders::default(),
                 hiding: Arc::default(),
+                at_home: AtHome::default(),
             }
         }
     }
@@ -431,6 +529,7 @@ mod tests {
             diary: diary.clone(),
             starts: Vec::new(),
             slow: Duration::ZERO,
+            has: 0,
             runs: false,
         }
     }
@@ -497,6 +596,37 @@ mod tests {
         Ok(())
     }
 
+    /// Whoever has something to tell the rules does so when they are there, and one
+    /// that starts later than the rules at once.
+    #[tokio::test(start_paused = true)]
+    async fn they_hear_that_the_rules_are_there() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(actor("a", &diary)),
+            Box::new(Actor {
+                starts: vec![NotNow::Later(None)],
+                ..actor("later", &diary)
+            }),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        sleep(Duration::from_millis(100)).await;
+        expect(&diary, &[(0, "a tries"), (0, "a runs"), (0, "later tries")]);
+        adapters.rules_are_there();
+        sleep(Duration::from_millis(100)).await;
+        expect(&diary, &[(0, "a hears of the rules")]);
+        sleep(Duration::from_secs(1)).await;
+        expect(
+            &diary,
+            &[
+                (1, "later tries"),
+                (1, "later runs"),
+                (1, "later hears of the rules"),
+            ],
+        );
+        adapters.stop().await;
+        Ok(())
+    }
+
     /// A bridge that does not answer holds up nobody, and one that cannot start
     /// is asked again with pauses that grow.
     #[tokio::test(start_paused = true)]
@@ -557,6 +687,28 @@ mod tests {
                 "later has stopped"
             ]
         );
+        Ok(())
+    }
+
+    /// The search for new devices is one of them, and asks what the others have.
+    #[tokio::test(start_paused = true)]
+    async fn each_of_them_can_see_what_all_of_them_have() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> = vec![
+            Box::new(Actor {
+                has: 2,
+                ..actor("a", &diary)
+            }),
+            Box::new(Actor {
+                has: 1,
+                ..actor("b", &diary)
+            }),
+        ];
+        let adapters = Adapters::start(parts, place.with()).await;
+        let lines = diary.take();
+        let seen = lines.iter().filter(|(_, line)| line.ends_with("sees 3"));
+        assert_eq!(seen.count(), 2, "{lines:?}");
+        adapters.stop().await;
         Ok(())
     }
 
@@ -626,7 +778,7 @@ mod tests {
         let mut adapters = Adapters::start(parts, place.with()).await;
         // From now on it hangs.
         let hangs = tokio::spawn(std::future::pending::<()>());
-        let before = std::mem::replace(&mut adapters.0[1].task, hangs);
+        let before = std::mem::replace(&mut adapters.all[1].task, hangs);
         diary.take();
         let begin = Instant::now();
         adapters.stop().await;

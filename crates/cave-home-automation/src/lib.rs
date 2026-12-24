@@ -36,6 +36,7 @@
 #![allow(clippy::missing_panics_doc)]
 
 pub mod automation;
+pub mod calendar;
 pub mod clock;
 pub mod config_entry;
 pub mod context;

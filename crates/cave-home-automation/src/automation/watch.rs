@@ -14,6 +14,8 @@
 //! Each entity of a trigger is watched by itself ([`Watch`]), and what one of
 //! them does ends no wait for another.
 
+mod calendars;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -96,6 +98,7 @@ struct Watching {
     watch: Arc<Watch>,
     _listener: Option<ListenerHandle>,
     _alarm: Option<Alarm>,
+    _reader: Option<calendars::Reader>,
 }
 
 impl Attached {
@@ -213,6 +216,7 @@ enum Eye {
     Home {
         is_stop: bool,
     },
+    Calendar(calendars::Edge),
     /// One of these comes into a state.
     Entities {
         name: String,
@@ -306,6 +310,15 @@ fn eyes(watched: &Watched, around: &Around) -> HassResult<Vec<(Eye, Option<Lengt
             vec![(eye, None)]
         }
         Watched::Homeassistant { is_stop } => vec![(Eye::Home { is_stop: *is_stop }, None)],
+        Watched::Calendar {
+            name,
+            aim,
+            is_end,
+            offset,
+        } => {
+            let edge = calendars::Edge::new(name, aim, *is_end, *offset);
+            vec![(Eye::Calendar(edge), None)]
+        }
         Watched::Entities(watch) => of_kind(watch),
     })
 }
@@ -429,6 +442,14 @@ impl Watching {
             members: Mutex::default(),
         });
         watch.look();
+        if matches!(watch.eye, Eye::Calendar(_)) {
+            return Ok(Self {
+                _reader: Some(calendars::Reader::new(&watch)?),
+                watch,
+                _listener: None,
+                _alarm: None,
+            });
+        }
         if let Some(times) = times {
             let clock = around.sm.clock().clone();
             let ring = watch.clone();
@@ -437,6 +458,7 @@ impl Watching {
                 watch,
                 _listener: None,
                 _alarm: Some(clock.alarm(times, ring)?),
+                _reader: None,
             });
         }
         let see = watch.clone();
@@ -446,6 +468,7 @@ impl Watching {
             watch,
             _listener: Some(listener),
             _alarm: None,
+            _reader: None,
         })
     }
 }
@@ -1090,7 +1113,9 @@ impl Watch {
                 return said;
             }
             Eye::Entities { name, .. } => (name.as_str(), format!("state of {id}")),
-            Eye::Hour { .. } | Eye::HourOf { .. } | Eye::Pattern(_) => return said,
+            Eye::Hour { .. } | Eye::HourOf { .. } | Eye::Pattern(_) | Eye::Calendar(_) => {
+                return said;
+            }
         };
         say("platform", Value::from(platform));
         say("description", Value::from(description));
