@@ -37,6 +37,59 @@ async fn it_is_shown_and_a_new_one_is_taken_without_a_restart() -> TestResult {
     Ok(())
 }
 
+/// A device has been set up with the certificate of the authority, and a phone opens
+/// the address of the hub. Both find what they know, whatever the household brings.
+#[tokio::test]
+async fn whoever_asks_for_another_name_is_shown_the_one_of_the_home() -> TestResult {
+    let (folder, giver) = (Scratch::new()?, Giver::new()?);
+    let now = SystemTime::now();
+    let called = ["hub.local", "192.168.1.20", DOMAIN];
+    let files = write(&folder, &giver.give(&[DOMAIN], now + 40 * DAY)?)?;
+    let mut home = Home::start(&folder, Some(&files), &called, now)?;
+    for name in ["hub.local", "192.168.1.20"] {
+        home.open_own(name).await?.works().await?;
+    }
+    // Both are for this one, and every phone knows that of the household.
+    home.open(giver.der(), DOMAIN).await?.works().await?;
+
+    // The router gives the hub another address.
+    home.names.push("192.168.1.21".parse()?);
+    home.look(now);
+    home.open_own("192.168.1.21").await?.works().await?;
+    home.open(giver.der(), DOMAIN).await?.works().await?;
+
+    // One can be for an address as well.
+    write(
+        &folder,
+        &giver.give(&[DOMAIN, "192.168.1.20"], now + 50 * DAY)?,
+    )?;
+    home.look(now);
+    home.open(giver.der(), "192.168.1.20")
+        .await?
+        .works()
+        .await?;
+    home.open_own("hub.local").await?.works().await?;
+    Ok(())
+}
+
+/// Somebody has made one by hand, with a name only where no browser looks. The log says
+/// that it is shown, and a device can be set up with it all the same.
+#[tokio::test]
+async fn one_that_names_nobody_is_shown_to_whoever_asks() -> TestResult {
+    let (folder, giver) = (Scratch::new()?, Giver::new()?);
+    let now = SystemTime::now();
+    let files = write(&folder, &giver.give(&[], now + 40 * DAY)?)?;
+    let home = Home::start(&folder, Some(&files), &HOME, now)?;
+    assert!(home.certificates.is_of_the_household());
+    for name in [DOMAIN, "hub.local", "192.168.1.20"] {
+        let refused = home.open(giver.der(), name).await.err().ok_or("taken")?;
+        // Another one would be from somebody that this phone does not know.
+        let refused = refused.to_string();
+        assert!(refused.contains("not valid for name"), "{refused}");
+    }
+    Ok(())
+}
+
 /// The two files are written one after the other.
 #[tokio::test]
 async fn half_a_renewal_is_waited_out() -> TestResult {

@@ -155,7 +155,7 @@ async fn a_station_speaks_plainly_in_every_home() -> TestResult {
     let folder = Scratch::new()?;
     let names = ["127.0.0.1".parse()?];
     let now = SystemTime::now();
-    let certificates = Certificates::prepare(folder.path(), None, &names, now, |_| {})?;
+    let certificates = Certificates::prepare(folder.path(), None, &names, &[], now, |_| {})?;
     let entrance = Entrance {
         encryption: Some(certificates.acceptor()),
         plain: Plain::LedOn,
