@@ -433,6 +433,8 @@ What a device is called:
 | Tasmota cihazı | Tasmota device | Tasmota-Gerät |
 | free@home sistemi | free@home system | free@home-Anlage |
 | KNX sistemi | KNX system | KNX-Anlage |
+| güneş invertörü | solar inverter | Wechselrichter |
+| robot süpürge | robot vacuum | Saugroboter |
 | UniFi konsolu | UniFi console | UniFi-Konsole |
 | UniFi kapı zili | UniFi doorbell | UniFi-Türklingel |
 | UniFi kamerası | UniFi camera | UniFi-Kamera |
