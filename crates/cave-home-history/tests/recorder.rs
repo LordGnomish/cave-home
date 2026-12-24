@@ -337,14 +337,46 @@ async fn a_text_that_is_a_password_is_in_no_file() -> TestResult {
     let lamp = add(&home, "light", "Hall")?;
     home.report(&lamp, "on", Attributes::new())?;
     has(&history, &lamp, 2).await?;
-    // Until it says that it is none.
+    // It stays one until the next start, whatever it says.
     let known = || told(&history, &garage);
     assert_eq!(known(), [""; 0]);
-    home.report(&garage, "a poem", mode("text"))?;
-    has(&history, &garage, 1).await?;
+    home.report(&garage, "open please 6", mode("text"))?;
+    let bath = add(&home, "light", "Bath")?;
+    home.report(&bath, "on", Attributes::new())?;
+    has(&history, &bath, 2).await?;
+    assert_eq!(known(), [""; 0]);
     recorder.stop().await?;
+    drop(history);
     assert!(!is_written(&scratch, "open please")?);
+    home.report(&garage, "a poem", mode("text"))?;
+    let recorder = scratch.record(&home)?;
+    has(&recorder.history(), &garage, 1).await?;
+    recorder.stop().await?;
     assert!(is_written(&scratch, "a poem")?);
+    home.stop().await?;
+    Ok(())
+}
+
+/// Other kinds have a `mode` as well, with any word in it, and it is no secret.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_text_can_be_a_password() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    for (kind, first, last) in [
+        ("switch", "off", "on"),
+        ("sensor", "5", "6"),
+        ("number", "5", "6"),
+        ("event", "2026-12-24T08:00:00", "2026-12-24T09:00:00"),
+    ] {
+        let id = add(&home, kind, "Garage")?;
+        home.report(&id, first, mode("box"))?;
+        home.report(&id, last, mode("password"))?;
+        has(&history, &id, 3).await?;
+        assert_eq!(told(&history, &id), ["unknown", first, last]);
+    }
+    recorder.stop().await?;
     home.stop().await?;
     Ok(())
 }
