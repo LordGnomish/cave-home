@@ -46,7 +46,7 @@ impl Keeper {
         // Before it is told a password: another device may be there now.
         match self.meets(&info.mac) {
             // One of this generation never calls: that was something else.
-            Err(End::Visits) => self.claims(&info.mac).await?,
+            Err(End::Visits | End::Calls) => self.claims(&info.mac).await?,
             other => other?,
         }
         if !info.is_new_enough() {

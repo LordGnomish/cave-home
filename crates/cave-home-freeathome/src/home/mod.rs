@@ -124,8 +124,8 @@ impl Default for Pace {
             look_soon: Duration::from_millis(500),
             look_gap: Duration::from_secs(10),
             look_again: Duration::from_secs(15 * 60),
-            // Its name and its room are lost with it, and until then it is
-            // unavailable.
+            // Until then it is unavailable. The home remembers its name and its
+            // room if it comes back later.
             patience: Duration::from_secs(60 * 60),
             // As long as `local-abbfreeathome` waits (`WS_PRIMING_SECONDS`,
             // `api.py`).
