@@ -186,6 +186,27 @@ async fn a_way_without_encryption_is_named() -> TestResult {
     Ok(())
 }
 
+/// The question whether somebody means it is for the phone in their hand.
+#[tokio::test]
+async fn a_question_stays_on_the_phone() -> TestResult {
+    let mut web = Web::new(&[]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "asked", &fields).await?;
+    let button = json!({ "action": "OPEN", "title": "Open", "authenticationRequired": true });
+    let data = json!({ "message": "Somebody rings", "data": { "actions": [button] } });
+    tell(&hub, "ben", data).await?;
+    assert!(web.next().await?.body.contains("Somebody rings"));
+    let message = hub.poll("ben", "/ben/json?poll=1").await?.remove(0);
+    let secret = message["actions"][0]["body"].as_str().unwrap_or_default();
+    let press = hub.http.post(hub.url("/v1/answer")).body(secret.to_owned());
+    json(press).await?;
+    assert_eq!(hub.poll("ben", "/ben/json?poll=1").await?.len(), 2);
+    tell(&hub, "ben", json!({ "message": "next" })).await?;
+    let sent = web.next().await?.body;
+    assert!(sent.contains("\"next\""), "{sent}");
+    Ok(())
+}
+
 /// Two homes: what one says, the other one shows.
 #[tokio::test]
 async fn another_server_for_the_app() -> TestResult {
