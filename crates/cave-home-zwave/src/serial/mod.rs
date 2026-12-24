@@ -23,5 +23,6 @@ pub mod stick;
 pub mod talk;
 
 pub use cave_home_stick_port::Port;
+pub use frame::Message;
 pub use stick::{Cast, News, Outcome, Stick, StickInfo};
 pub use talk::{Patience, StickError};
