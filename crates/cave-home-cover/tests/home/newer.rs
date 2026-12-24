@@ -115,9 +115,18 @@ async fn a_gate_with_one_button_can_be_stopped_while_it_moves() -> TestResult {
 /// The box is still busy, so the gate has not moved, and a press would move it.
 #[tokio::test]
 async fn a_stop_before_the_press_has_gone_out_takes_it_back() -> TestResult {
-    let house = with_one_button(Duration::from_secs(3600)).await?;
+    let house = House::set_up(vec![one_button()], |config| {
+        let wish = Wish {
+            one_button: true,
+            ..Wish::default()
+        };
+        config.wishes.insert("Drive".to_owned(), wish);
+        // The stop comes while the press waits to be tried again.
+        config.pace.busy_pause = Duration::from_secs(1);
+    })
+    .await?;
     let id = "cover.drive";
-    house.tahoma.behave(|manners| manners.busy_orders = 4);
+    house.tahoma.behave(|manners| manners.busy_orders = 1);
     let home = house.home.clone();
     let press = tokio::spawn(async move { call(&home, "cover.open_cover", id, Value::Null).await });
     house
