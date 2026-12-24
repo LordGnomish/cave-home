@@ -796,6 +796,11 @@ fn a_stop_for_the_others() -> TestResult {
     bench.hears("3/4/0", DOWN, Voice::Neighbour)?;
     assert_eq!(bench.waits(0), one(LONG, DOWN));
     bench.hears(LONG, DOWN, Voice::Own)?;
+    // Or stopped and sent back, before this one has been sent on.
+    bench.hears("3/4/0", DOWN, Voice::Neighbour)?;
+    bench.hears("3/0/0", UP, Voice::Neighbour)?;
+    assert_eq!(bench.waits(0), one(LONG, DOWN));
+    bench.hears(LONG, DOWN, Voice::Own)?;
     // All have to be sent on their way once more, and this one stays where it is.
     bench.waits(1000);
     bench.hears("3/4/1", DOWN, Voice::Other)?;
@@ -840,6 +845,10 @@ fn a_place_for_the_others() -> TestResult {
     assert_eq!(bench.state(), ("open".to_owned(), 60));
     // It is there already.
     bench.hears("3/3/0", Payload::Bytes(vec![102]), Voice::Outdated)?;
+    assert_eq!(bench.waits(0), []);
+    // Somebody sends all of them elsewhere, and then the hub does. It goes along.
+    bench.hears("3/3/0", Payload::Bytes(vec![255]), Voice::Other)?;
+    bench.hears("3/3/0", Payload::Bytes(vec![51]), Voice::Neighbour)?;
     assert_eq!(bench.waits(0), []);
     Ok(())
 }

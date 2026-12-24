@@ -39,7 +39,8 @@ pub struct Blind {
     position: Point<u8>,
     angle: Point<u8>,
     travel: Travel,
-    /// Whether it was sent on its way alone, and not together with others.
+    /// Whether it was sent on its way or stopped alone the last time, and not together
+    /// with others.
     is_alone: bool,
     /// Where it is to go with the up or down that the line has from the hub, if that
     /// is no end.
@@ -359,12 +360,13 @@ impl Blind {
         self.again = again;
     }
 
-    /// `voice` has said that it is to stop.
-    fn stops(&mut self, voice: Voice, now: Instant) {
+    /// `voice` has said that it is to stop, to this one alone or to others as well.
+    fn stops(&mut self, is_alone: bool, voice: Voice, now: Instant) {
         // One of its own may be late as well: it was to stop another way then.
         let is_wrong = self.is_wrong_way(voice) && !self.is_stopping();
         let is_moving = self.travel.moving(now).is_some();
         let goal = self.goal(now).filter(|_| is_wrong && is_moving);
+        self.is_alone = is_alone || is_wrong;
         let place = self.place_to_find();
         self.saying = None;
         self.stop = None;
@@ -427,6 +429,10 @@ impl Thing for Blind {
         // An answer tells what was said last, and moves nothing.
         let is_command = telegram.service == GroupService::Write;
         let address = telegram.destination;
+        // Its own address is the first one of each kind, and others listen to the rest as
+        // well. What the hub has said for another thing is not for this one alone.
+        let is_meant =
+            |own: Option<GroupAddress>| own == Some(address) && voice != Voice::Neighbour;
         if is_command && self.config.long.has(address) {
             match bit(&telegram.payload) {
                 Some(value) => {
@@ -436,7 +442,7 @@ impl Thing for Blind {
                     } else {
                         Direction::Up
                     };
-                    let is_alone = self.config.long.first() == Some(address);
+                    let is_alone = is_meant(self.config.long.first());
                     self.moves(direction, is_alone, voice, now);
                     heard.is_news = true;
                 }
@@ -444,7 +450,9 @@ impl Thing for Blind {
             }
         }
         if is_command && (self.config.stop.has(address) || self.config.short.has(address)) {
-            self.stops(voice, now);
+            let own = [&self.config.stop, &self.config.short];
+            let is_alone = own.into_iter().any(|groups| is_meant(groups.first()));
+            self.stops(is_alone, voice, now);
             heard.is_news = true;
             // Where that is it knows best.
             heard.check.extend(self.position.state());
@@ -458,7 +466,7 @@ impl Thing for Blind {
                 let goal = goal.filter(|goal| is_wrong && *goal != position);
                 self.stop = None;
                 self.travel.go_to(position, now);
-                let is_alone = self.target.target() == Some(address);
+                let is_alone = is_meant(self.target.target());
                 self.goes(goal, is_alone || is_wrong, now);
             } else if self.travel.position(now).is_none() {
                 self.travel.is_at(position, now);
