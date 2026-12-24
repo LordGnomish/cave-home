@@ -215,6 +215,10 @@ valetudo:
                 "`host` needs an address such as `192.0.2.30`",
             ),
             (
+                "robots: [{host: 'robbie:opensesame@192.0.2.30'}]",
+                "a name and a password belong in `username` and `password`",
+            ),
+            (
                 "robots: [{username: a, password: b}]",
                 "a robot vacuum needs `host`",
             ),
