@@ -10,6 +10,7 @@
 //! the log says so: a message is never held back because of its colour.
 
 use super::board::Answer;
+use super::limits::Limits;
 use super::message::{Action, Attachment, Event, Message};
 use super::pictures::Pictures;
 use super::post::{Audience, Post};
@@ -72,6 +73,8 @@ pub struct Speaker {
     home: Home,
     post: Arc<Post>,
     pictures: Arc<Pictures>,
+    /// How long after its message a button that asks again works.
+    asks_again_for: u64,
     /// Where the phones find the hub.
     address: String,
     people: Vec<Listed>,
@@ -110,6 +113,7 @@ impl Speaker {
         pictures: Arc<Pictures>,
         people: Vec<Person>,
         no_repeats_within: u64,
+        limits: &Limits,
     ) -> Result<Arc<Self>, Refused> {
         let mut listed = Vec::new();
         for person in people {
@@ -119,6 +123,7 @@ impl Speaker {
         let family = add(home, FAMILY, "Family")?;
         let speaker = Arc::new(Self {
             home: home.clone(),
+            asks_again_for: limits.asks_again_for.as_secs(),
             post,
             address: pictures.address.clone(),
             pictures,
@@ -581,7 +586,8 @@ impl Speaker {
                     secret,
                     says: Value::Object(says),
                     asks: wanted.asks_again.then_some(label),
-                    until: None,
+                    // Whoever was at the door then may be gone.
+                    until: wanted.asks_again.then(|| now + self.asks_again_for),
                 });
                 button
             };

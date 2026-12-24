@@ -106,7 +106,9 @@
 //! switches something off that watches the house. On an iPhone with the app of Home
 //! Assistant it asks for the code of the phone. The ntfy app cannot, so the phone
 //! gets a question, `Open the door?`, with a button of its own: only that one fires
-//! the event, once, and for two minutes.
+//! the event, once, and for two minutes. The first button asks for ten minutes after
+//! its message: whoever rang an hour ago is not at the door any more. Without the
+//! word one tap is enough, and the hub cannot know what a rule makes of it.
 //!
 //! ```yaml
 //! - action: notify.family

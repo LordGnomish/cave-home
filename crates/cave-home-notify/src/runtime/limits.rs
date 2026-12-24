@@ -50,6 +50,8 @@ pub struct Limits {
     /// The bytes of all pictures together. The oldest makes room for a new one,
     /// and one alone can have a quarter.
     pub picture_bytes: usize,
+    /// How long after its message a button that asks again works.
+    pub asks_again_for: Duration,
     /// How long the second button of one that asks again works.
     pub asked_again_for: Duration,
 }
@@ -71,6 +73,7 @@ impl Default for Limits {
             picture_patience: Duration::from_secs(5),
             picture_kept: Duration::from_secs(3 * 60 * 60),
             picture_bytes: 32 * 1024 * 1024,
+            asks_again_for: Duration::from_secs(10 * 60),
             asked_again_for: Duration::from_secs(2 * 60),
         }
     }

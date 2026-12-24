@@ -37,7 +37,7 @@ pub struct Answer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<String>,
     /// Until when it counts, in seconds since 1970, if not for as long as its
-    /// message. It counts once then.
+    /// message. It counts once then, unless it only asks again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<u64>,
 }
@@ -304,11 +304,11 @@ impl Board {
     /// The answer of the button with `secret`, while its message is there.
     pub fn answer(&mut self, secret: &str, now: u64) -> Option<Answer> {
         let answer = self.secrets.get(secret)?.clone();
-        if let Some(until) = answer.until {
+        let has_ended = answer.until.is_some_and(|until| until <= now);
+        if has_ended || (answer.until.is_some() && answer.asks.is_none()) {
             self.secrets.remove(secret);
-            return (now < until).then_some(answer);
         }
-        Some(answer)
+        (!has_ended).then_some(answer)
     }
 
     /// Everything on the board, as what has to happen for it to be there.

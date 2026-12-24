@@ -117,6 +117,7 @@ impl Notifications {
             pictures.clone(),
             settings.people,
             settings.no_repeats_within,
+            &limits,
         )?;
         let wanted = Wanted {
             address: settings.address,
