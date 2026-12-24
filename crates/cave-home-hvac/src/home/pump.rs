@@ -65,6 +65,8 @@ enum Share {
     OnAgain,
     /// One gets warmer.
     MoreDegrees,
+    /// The hot water is heated once.
+    Once,
     /// Whatever else a person or a rule wants.
     People,
     /// Extra heat, and its way back.
@@ -453,10 +455,11 @@ impl Pump {
     ///
     /// Extra heat has half of all, so that the sun leaves something for people.
     /// People have what is left but the last tenth: that is for a circuit that
-    /// somebody switches on again or makes warmer. Nobody stays in the cold because
-    /// it was made colder once too often. Of that tenth the last half is for a
-    /// circuit that is off or cold and is not any more, however many steps somebody
-    /// takes to a warmer room.
+    /// somebody switches on again or makes warmer, and for hot water. Nobody stays in
+    /// the cold because it was made colder once too often. Of that tenth the last half
+    /// is for a circuit that is off or cold and is not any more, and for water that was
+    /// too cold for a shower, however many steps somebody takes to a warmer room.
+    /// Hot water once has the first half, and extra heat counts for that.
     ///
     /// # Errors
     /// It was told so much that its memory is to be spared.
@@ -476,6 +479,7 @@ impl Pump {
                 |of| of != Share::ExtraHeat,
                 |most| most - (most / 10).div_ceil(2),
             )],
+            Share::Once => &[(|_| true, |most| most - (most / 10).div_ceil(2))],
             Share::People => &[(|_| true, nine_tenths)],
             Share::ExtraHeat => &[(|_| true, nine_tenths), (is_extra, |most| most / 2)],
         };
@@ -690,6 +694,7 @@ impl Pump {
                 share = match warmer {
                     Some(Warmer::OnAgain) => Share::OnAgain,
                     Some(Warmer::MoreDegrees) => Share::MoreDegrees,
+                    Some(Warmer::Once) => Share::Once,
                     None => Share::People,
                 };
                 if let Err(why) = self.spare_its_memory(now, 1, share) {
@@ -1801,6 +1806,137 @@ mod tests {
         ] {
             assert_eq!(set(room, degrees(to))?, is_done, "{to}");
         }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Somebody who wants a shower in the evening does not hear that the water was set
+    /// too often in the morning.
+    #[tokio::test]
+    async fn the_hot_water_can_be_made_warm_again() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("water-again")?;
+        let mut now = Instant::now();
+        pump.learn(heating("heating"))?;
+        let off = Command::Climate(Climate::Off);
+        let (_, written) = done(&mut pump, now, Thing::Heating(0), off)?;
+        let (mut writes, mut refused) = (written.len(), 0);
+        let water = Thing::One(water_point());
+        for _ in 0..200 {
+            now += minutes(2);
+            let (answer, written) = done(&mut pump, now, water, Command::Number(10.0))?;
+            writes += written.len();
+            refused += usize::from(answer.is_err());
+            now += minutes(2);
+            let (answer, written) = done(&mut pump, now, water, Command::Number(48.0))?;
+            writes += written.len();
+            assert_eq!(answer, Ok(()));
+        }
+        assert!(refused > 50, "{refused}");
+        assert!(writes <= 100, "{writes}");
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Nobody knows whether it is cold now, and it is to be warm in any case.
+    #[tokio::test]
+    async fn after_an_error_the_water_can_be_warm_as_well() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("water-doubt")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        let water = Thing::One(water_point());
+        for step in 0..89 {
+            now += minutes(4);
+            let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+            assert_eq!(done(&mut pump, now, water, Command::Number(to))?.0, Ok(()));
+        }
+        now += minutes(4);
+        let (colder, _answer) = order(water, Command::Number(10.0));
+        pump.take(colder, now);
+        assert!(pump.next_write(now + minutes(1)).is_some());
+        pump.written(&Err(NotDone::NotTaken));
+        now += minutes(4);
+        let (answer, written) = done(&mut pump, now, water, Command::Number(48.0))?;
+        assert_eq!((answer, written), (Ok(()), vec![Value::Number(48.0)]));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A rule goes up step by step, and somebody presses the button for hot water
+    /// again and again. Neither is to cost the rooms their way back from off.
+    #[tokio::test]
+    async fn the_hot_water_leaves_something_for_the_rooms() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("water-steps")?;
+        let mut now = Instant::now();
+        let once = Reading {
+            value: Some(Value::Yes(false)),
+            takes: Some(Takes::Yes),
+        };
+        let mut readings = heating("heating");
+        readings.insert(What::HotWaterOnce.of(0), once.clone());
+        pump.learn(readings)?;
+        let water = Thing::One(water_point());
+        for step in 0..89 {
+            now += minutes(4);
+            let to = if step % 2 == 0 { 41.0 } else { 42.0 };
+            assert_eq!(done(&mut pump, now, water, Command::Number(to))?.0, Ok(()));
+        }
+        now += minutes(4);
+        let off = Command::Climate(Climate::Off);
+        assert_eq!(done(&mut pump, now, Thing::Heating(0), off)?.0, Ok(()));
+        for degrees in 42..50 {
+            now += minutes(4);
+            let warmer = Command::Number(f64::from(degrees));
+            let answer = done(&mut pump, now, water, warmer)?.0;
+            assert!(matches!(answer, Err(NotDone::Enough(_))), "{degrees}");
+        }
+        let mut pressed = 0;
+        for _ in 0..20 {
+            now += minutes(4);
+            let answer = done(&mut pump, now, Thing::HotWaterNow, Command::Press)?.0;
+            pressed += usize::from(answer.is_ok());
+            // It has made the water hot, and says so.
+            let mut readings = pump.readings.clone();
+            readings.insert(What::HotWaterOnce.of(0), once.clone());
+            pump.taken.clear();
+            pump.learn(readings)?;
+        }
+        assert_eq!(pressed, 5);
+        now += minutes(4);
+        let on = Command::Climate(Climate::On(None));
+        assert_eq!(done(&mut pump, now, Thing::Heating(0), on)?.0, Ok(()));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A rule that presses the button all day, on a day with many clouds: the heat
+    /// pump is not told more than on any other day.
+    #[tokio::test]
+    async fn the_button_has_an_end_beside_extra_heat() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("water-button")?;
+        let mut now = Instant::now();
+        let once = Reading {
+            value: Some(Value::Yes(false)),
+            takes: Some(Takes::Yes),
+        };
+        let mut readings = warm();
+        readings.insert(What::HotWaterOnce.of(0), once.clone());
+        pump.learn(readings)?;
+        for _ in 0..50 {
+            for command in [Command::ON, Command::OFF] {
+                now += minutes(3);
+                let _ = done(&mut pump, now, Thing::ExtraHeat, command)?;
+            }
+        }
+        for _ in 0..200 {
+            now += minutes(3);
+            let _ = done(&mut pump, now, Thing::HotWaterNow, Command::Press)?;
+            // It has made the water hot, and says so.
+            let mut readings = pump.readings.clone();
+            readings.insert(What::HotWaterOnce.of(0), once.clone());
+            pump.taken.clear();
+            pump.learn(readings)?;
+        }
+        assert_eq!(pump.writes.len(), 95);
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }
