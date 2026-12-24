@@ -324,6 +324,10 @@ impl Keeper {
             let is_forgotten = marked.iter().any(|digits| id.ends_with(digits.as_str()));
             if !is_running && !is_forgotten {
                 self.claims.add(id);
+                if !self.unusable.is_empty() {
+                    // Its file may be there and damaged, and that has been said.
+                    continue;
+                }
                 let digits = pairing::digits(id);
                 tracing::warn!(target: "cave_home_hue", "nobody can say how to reach the bridge {digits}: its file is missing. Pair it again, or have the home forget it");
             }

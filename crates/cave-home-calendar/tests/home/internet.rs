@@ -376,7 +376,7 @@ async fn a_disk_that_does_not_take_a_calendar() -> TestResult {
     let scratch = rig.stop().await?;
     let later = (MORNING + Duration::from_secs(3 * 3600), "UTC");
     let rig = Rig::new(scratch, later, config, "[]").await?;
-    rig.until(BINS, "off", "Glass").await?;
+    assert_eq!(rig.message(BINS), "Glass", "it was sent again, and kept");
     rig.stop().await?;
     Ok(())
 }

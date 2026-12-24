@@ -142,12 +142,14 @@ fn measured(value: &Said, measure: Measure) -> Option<String> {
     })
 }
 
-/// A whole number with a point before its last `digits` digits.
+/// A whole number with a point before its last `digits` digits, and without the
+/// noughts at its end but for one, as Home Assistant 2026.12.3 writes it.
 fn with_point(number: i64, digits: usize) -> String {
     let sign = if number < 0 { "-" } else { "" };
     let text = format!("{:0>width$}", number.unsigned_abs(), width = digits + 1);
     let (whole, rest) = text.split_at(text.len() - digits);
-    format!("{sign}{whole}.{rest}")
+    let rest = rest.trim_end_matches('0');
+    format!("{sign}{whole}.{}", if rest.is_empty() { "0" } else { rest })
 }
 
 /// The colour temperature in Kelvin for one in mireds

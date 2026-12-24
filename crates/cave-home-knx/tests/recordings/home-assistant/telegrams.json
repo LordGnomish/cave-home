@@ -1,0 +1,92 @@
+[
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": [0],
+  "dpt_main": 5,
+  "dpt_sub": 1,
+  "dpt_name": "percent",
+  "value": 0,
+  "unit": "%"
+ },
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": [255],
+  "dpt_main": 5,
+  "dpt_sub": 1,
+  "dpt_name": "percent",
+  "value": 100,
+  "unit": "%"
+ },
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": [7, 158],
+  "dpt_main": 9,
+  "dpt_sub": 1,
+  "dpt_name": "temperature",
+  "value": 19.5,
+  "unit": "°C"
+ },
+ {
+  "telegramtype": "GroupValueRead",
+  "payload": null,
+  "dpt_main": null,
+  "dpt_sub": null,
+  "dpt_name": null,
+  "value": null,
+  "unit": null
+ },
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": 1,
+  "dpt_main": 1,
+  "dpt_sub": 1,
+  "dpt_name": "switch",
+  "value": "on",
+  "unit": null
+ },
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": [0, 100],
+  "dpt_main": 9,
+  "dpt_sub": 4,
+  "dpt_name": "illuminance",
+  "value": 1.0,
+  "unit": "lx"
+ },
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": [77, 53, 32, 83, 48, 32, 65, 51, 51, 53, 32, 69, 48, 48],
+  "dpt_main": 16,
+  "dpt_sub": 0,
+  "dpt_name": "string",
+  "value": "M5 S0 A335 E00",
+  "unit": null
+ },
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": [4, 176],
+  "dpt_main": 9,
+  "dpt_sub": 1,
+  "dpt_name": "temperature",
+  "value": 12.0,
+  "unit": "°C"
+ },
+ {
+  "telegramtype": "GroupValueWrite",
+  "payload": [12, 131],
+  "dpt_main": 9,
+  "dpt_sub": 1,
+  "dpt_name": "temperature",
+  "value": 23.1,
+  "unit": "°C"
+ },
+ {
+  "telegramtype": "GroupValueResponse",
+  "payload": [12, 79],
+  "dpt_main": 9,
+  "dpt_sub": 1,
+  "dpt_name": "temperature",
+  "value": 22.06,
+  "unit": "°C"
+ }
+]

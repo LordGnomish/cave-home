@@ -13,6 +13,8 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use serde_json::json;
 
 const TIMESTAMP: &str = "timestamp";
+/// When the device was started.
+const UPTIME: &str = "uptime";
 const DATE: &str = "date";
 
 const MEASUREMENT: i32 = 1;
@@ -36,7 +38,7 @@ pub fn sensor(
         set(attributes, "state_class", json!(class));
     }
     let value = finite(state.filter(|is| !is.missing_state)?.state)?;
-    if listed.device_class == TIMESTAMP {
+    if [TIMESTAMP, UPTIME].contains(&&*listed.device_class) {
         // The seconds since 1970, far below the largest there are.
         return DateTime::from_timestamp(value as i64, 0).map(moment);
     }
