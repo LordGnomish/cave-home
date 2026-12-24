@@ -372,6 +372,8 @@ mod tests {
     use bytes::Bytes;
     use futures_util::FutureExt;
     use std::mem::size_of;
+    use std::time::Duration;
+    use tokio::time::advance;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -747,6 +749,94 @@ mod tests {
         assert!(outbox.closing().now_or_never().is_none());
         assert_eq!(held_by_the_hub.send(PacketV5::PingResp), Err(Full));
         assert!(outbox.closing().now_or_never().is_some());
+    }
+
+    // ---- messages that are worth something for a while (5.0 §3.3.2.3.3) ---------
+
+    /// A message that is worth something for `lifetime` seconds.
+    fn message_for(lifetime: u32, qos: QoS, payload: &'static str) -> PublishV5 {
+        PublishV5 {
+            qos,
+            packet_id: (qos != QoS::AtMostOnce).then_some(1),
+            properties: vec![Property::MessageExpiryInterval(lifetime)],
+            ..publish("door", payload.as_bytes())
+        }
+    }
+
+    /// The payloads of the messages the writer is handed now, and how many seconds
+    /// are left of each. It writes all of them.
+    fn messages(inbox: &mut Inbox) -> Vec<(String, Option<u32>)> {
+        let handed = handed(inbox).into_iter();
+        let messages = handed.filter_map(|handed| match handed {
+            Handed::Packet(PacketV5::Publish(message)) => Some(message),
+            _ => None,
+        });
+        let left = |message: &PublishV5| match message.properties[..] {
+            [Property::MessageExpiryInterval(left)] => Some(left),
+            _ => None,
+        };
+        messages
+            .map(|message| {
+                let payload = String::from_utf8_lossy(&message.payload).into_owned();
+                (payload, left(&message))
+            })
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_whose_time_is_over_while_it_waits_is_left_out() {
+        let (outbox, mut inbox) = outbox(100 * BARE);
+        let order = |lifetime, payload| message_for(lifetime, QoS::AtMostOnce, payload);
+        // Something has to stand in front of them.
+        assert_eq!(outbox.send(PacketV5::PingResp), Ok(()));
+        assert!(outbox.offer(order(2, "wet paint")));
+        for message in [
+            order(2, "unlock"),
+            order(5, "warm"),
+            publish("door", b"lock"),
+        ] {
+            assert_eq!(outbox.send(PacketV5::Publish(message)), Ok(()));
+        }
+        advance(Duration::from_millis(2500)).await;
+        let expected = [("warm".to_owned(), Some(3)), ("lock".to_owned(), None)];
+        assert_eq!(messages(&mut inbox), expected);
+        // Nothing of it takes any room.
+        let account = outbox.shared.account();
+        assert_eq!((account.bytes, account.offered), (0, 0));
+    }
+
+    /// It is sent at once. That it is worth nothing a moment later is no reason to
+    /// leave it out now.
+    #[tokio::test(start_paused = true)]
+    async fn a_message_that_nothing_stands_in_front_of_is_handed_over() {
+        let (outbox, mut inbox) = outbox(100 * BARE);
+        for lifetime in [0, 1] {
+            let now = message_for(lifetime, QoS::AtMostOnce, "now");
+            assert_eq!(outbox.send(PacketV5::Publish(now)), Ok(()));
+            advance(Duration::from_secs(1)).await;
+            let expected = [("now".to_owned(), Some(lifetime))];
+            assert_eq!(messages(&mut inbox), expected);
+        }
+    }
+
+    /// At `QoS` 1 and 2 it has its packet identifier and is under way for the
+    /// session, which waits for the acknowledgement.
+    #[tokio::test(start_paused = true)]
+    async fn a_message_that_is_under_way_says_how_much_is_left_of_it() {
+        let (outbox, mut inbox) = outbox(100 * BARE);
+        for qos in [QoS::AtLeastOnce, QoS::ExactlyOnce] {
+            assert_eq!(outbox.send(PacketV5::PingResp), Ok(()));
+            for (lifetime, payload) in [(2, "unlock"), (3600, "warm")] {
+                let message = message_for(lifetime, qos, payload);
+                assert_eq!(outbox.send(PacketV5::Publish(message)), Ok(()));
+            }
+            advance(Duration::from_secs(5)).await;
+            let expected = [
+                ("unlock".to_owned(), Some(0)),
+                ("warm".to_owned(), Some(3595)),
+            ];
+            assert_eq!(messages(&mut inbox), expected);
+        }
     }
 
     #[tokio::test]

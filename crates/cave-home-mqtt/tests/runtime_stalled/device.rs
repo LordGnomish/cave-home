@@ -136,9 +136,9 @@ impl Version {
         )
     }
 
-    /// The topic and the payload of a PUBLISH at `QoS` 0 (§3.3) without
-    /// properties.
-    fn message(self, packet: &[u8]) -> Result<(String, String), TestError> {
+    /// The topic and the payload of a PUBLISH at `QoS` 0 (§3.3), and how many
+    /// seconds are left of it: the one property it can have (5.0 §3.3.2.3.3).
+    fn message(self, packet: &[u8]) -> Result<(String, String, Option<u32>), TestError> {
         let Some(0x30) = packet.first() else {
             return Err(format!("no PUBLISH: {:02x?}", &packet[..packet.len().min(8)]).into());
         };
@@ -147,12 +147,29 @@ impl Version {
         let (length, rest) = body.split_first_chunk::<2>().ok_or("no topic")?;
         let length = usize::from(u16::from_be_bytes(*length));
         let (topic, rest) = rest.split_at_checked(length).ok_or("half a topic")?;
-        let payload = rest.strip_prefix(self.no_properties());
+        let (left, payload) = match (self, rest) {
+            (Self::V5, [0x05, 0x02, a, b, c, d, payload @ ..]) => {
+                (Some(u32::from_be_bytes([*a, *b, *c, *d])), payload)
+            }
+            (Self::V5, [0x00, payload @ ..]) | (Self::V311, payload) => (None, payload),
+            (Self::V5, _) => return Err("it has other properties".into()),
+        };
         Ok((
             String::from_utf8(topic.to_vec())?,
-            String::from_utf8(payload.ok_or("it has properties")?.to_vec())?,
+            String::from_utf8(payload.to_vec())?,
+            left,
         ))
     }
+}
+
+/// A PUBLISH of a 5.0 client at `QoS` 0 that is worth something for `lifetime`
+/// seconds: the property 0x02, Message Expiry Interval.
+fn publish_for(lifetime: u32, topic: &str, payload: &str) -> Vec<u8> {
+    let mut body = field(topic.as_bytes());
+    body.extend_from_slice(&[0x05, 0x02]);
+    body.extend_from_slice(&lifetime.to_be_bytes());
+    body.extend_from_slice(payload.as_bytes());
+    packet(0x30, &body)
 }
 
 // ---- connections ------------------------------------------------------------------
@@ -213,7 +230,7 @@ async fn read_packet(stream: &mut Box<dyn Stream>) -> io::Result<Vec<u8>> {
 pub struct Device {
     pub name: String,
     pub stall: Stall,
-    version: Version,
+    pub version: Version,
     link: Link,
     /// Its socket, for the filter.
     socket: Socket,
@@ -238,7 +255,9 @@ impl Device {
     }
 
     /// The payloads it hears until its connection has ended, without the
-    /// pictures. If the connection goes on, "served" is the last one.
+    /// pictures. If the connection goes on, "served" is the last one. A payload has
+    /// "for a while" behind it when the device is told that some of its time is
+    /// left, and not all of an hour.
     pub async fn hears_to_the_end(&mut self) -> Result<Vec<String>, TestError> {
         // A system that is done with a connection says so to whoever sends
         // something. One that has heard that already sends nothing.
@@ -249,12 +268,20 @@ impl Device {
                 heard.push("served".to_owned());
                 break;
             }
-            let (topic, payload) = self.version.message(&packet)?;
-            if !topic.ends_with("/picture") {
-                heard.push(payload);
+            let (topic, payload, left) = self.version.message(&packet)?;
+            match left {
+                _ if topic.ends_with("/picture") => {}
+                None => heard.push(payload),
+                Some(1..3600) => heard.push(format!("{payload} for a while")),
+                Some(left) => heard.push(format!("{payload} for {left}")),
             }
         }
         Ok(heard)
+    }
+
+    /// Publish something that is worth something for `lifetime` seconds.
+    pub async fn says_for(&mut self, lifetime: u32, topic: &str, payload: &str) -> TestResult {
+        self.link.send(&publish_for(lifetime, topic, payload)).await
     }
 
     /// PINGREQ is answered next.
