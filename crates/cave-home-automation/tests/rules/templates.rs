@@ -2,9 +2,11 @@
 //! Templates give the answers they give in Home Assistant. Each answer here is
 //! the one of release 2026.5.2, which was asked with the same states.
 
+use std::time::Instant;
+
 use cave_home_automation::Template;
 use cave_home_automation::automation::{Condition, Trigger};
-use serde_json::json;
+use serde_json::{Value, json};
 use time::macros::datetime;
 
 use crate::support::{Home, NOTHING, TestResult, call, rule};
@@ -443,5 +445,55 @@ fn no_text_is_too_strange_for_a_template() -> TestResult {
         }
     }
     assert_eq!(broken, NOTHING);
+    Ok(())
+}
+
+/// A template that would go on for hours ends with an error, and one with much
+/// to do has its answer.
+#[test]
+fn a_template_has_an_end() -> TestResult {
+    let home = Home::with(&[])?;
+    for number in 0..2_000 {
+        home.set(&format!("sensor.s{number}"), &number.to_string())?;
+    }
+    let ask = |text: &str| Template::new(text, home.states.clone()).render(&Value::Null);
+    let endless = [
+        "{% for a in range(100000) %}{% for b in range(100000) %}{% endfor %}{% endfor %}",
+        "{% for a in range(100000) %}{% set b = range(100000) | sum %}{% endfor %}",
+        "{% for a in range(100000) %}{% set b = range(100000) | list %}{% endfor %}",
+        "{% set all = range(100000) | list %}{% for a in all %}{% set b = all | map('int') | list \
+         %}{% endfor %}",
+        "{% set all = range(100000) | list %}{% for a in all %}{% set b = all | sort | first \
+         %}{% endfor %}",
+        "{% for a in range(100000) %}{% set b = states.sensor | list %}{% endfor %}",
+        "{% for a in range(100000) %}{% set b = states.sensor | map(attribute='state') | max \
+         %}{% endfor %}",
+        "{% for a in range(100000) %}{% set b = 5 in range(1, 100000) | groupby('x') %}{% endfor %}",
+    ];
+    for text in endless {
+        let began = Instant::now();
+        assert!(ask(text).is_err(), "{text}");
+        assert!(began.elapsed().as_secs() < 30, "{text}");
+    }
+    for (text, answer) in [
+        (
+            "{% set n = namespace(sum=0) %}{% for a in range(50000) %}{% set n.sum = n.sum + a \
+          %}{% endfor %}{{ n.sum }}",
+            "1249975000",
+        ),
+        (
+            "{% set n = namespace(sum=0) %}{% for s in states.sensor %}{% if s.state | int > 1000 and \
+          is_state(s.entity_id, s.state) %}{% set n.sum = n.sum + 1 %}{% endif %}{% endfor %}{{ \
+          n.sum }}",
+            "999",
+        ),
+        (
+            "{% set n = namespace(sum=0) %}{% for a in range(100) %}{% set n.sum = n.sum + \
+          (states.sensor | map(attribute='state') | map('int') | sum) %}{% endfor %}{{ n.sum }}",
+            "199900000",
+        ),
+    ] {
+        assert_eq!(ask(text)?, answer);
+    }
     Ok(())
 }
