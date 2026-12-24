@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! What a device is: the one place that leads from a service, a description
 //! or a USB id to a kind of device, its name, its model and its ids.
 //!
@@ -7,7 +8,8 @@
 //! `homeassistant/generated/{zeroconf,ssdp,usb}.py` and the `config_flow.py` of `hue`, `wled`, `esphome`, `shelly`, `sonos`, `cast`,
 //! `apple_tv`, `homekit_controller`, `unifi` and `zha`. For free@home it is
 //! the integration of Adam Kingsley (MIT). The keys of Matter are in its core
-//! specification, 4.3.
+//! specification, 4.3. What a robot vacuum says is in `NetworkAdvertisementManager`
+//! of Valetudo (Apache-2.0).
 
 mod usb;
 
@@ -36,11 +38,13 @@ enum Reader {
 struct Row(&'static str, &'static [&'static str], Reader);
 
 /// The services. The order has no meaning.
-const SERVICES: [Row; 15] = [
+const SERVICES: [Row; 17] = [
     Row("_hue._tcp", &[], Reader::Some(hue)),
     Row("_wled._tcp", &[], Reader::All(wled)),
     Row("_esphomelib._tcp", &[], Reader::All(esphome)),
     Row("_shelly._tcp", &[], Reader::All(shelly)),
+    Row("_solaredge-modbus._tcp", &[], Reader::All(solaredge)),
+    Row("_valetudo._tcp", &[], Reader::Some(valetudo)),
     // Pages of all kinds are announced here, only some are of interest.
     Row(
         "_http._tcp",
@@ -151,6 +155,33 @@ fn shelly(announced: &Announced) -> Sighting {
         .model(announced.txt.text("app"))
         .mac(mac.as_deref())
         .detail("generation", announced.txt.text("gen"))
+}
+
+/// It does not say which one it is. That it is no wallbox shows when it is asked.
+fn solaredge(announced: &Announced) -> Sighting {
+    let unit = announced.txt.text("MODBUS_ID");
+    let unit = unit.and_then(|unit| unit.parse().ok());
+    // 1 is the usual one.
+    let unit = unit.filter(|unit: &u8| (2..=247).contains(unit));
+    sighting(
+        announced,
+        Kind::SolarInverter,
+        announced.name.to_lowercase(),
+    )
+    .id("host", &announced.host)
+    .detail("unit", unit.map(|unit| unit.to_string()))
+}
+
+fn valetudo(announced: &Announced) -> Option<Sighting> {
+    let txt = &announced.txt;
+    let id = txt.text("id")?.to_lowercase();
+    let one = sighting(announced, Kind::RobotVacuum, id.clone())
+        .id("valetudo", &id)
+        .id("host", &announced.host)
+        .name(txt.text("name").or_else(|| clean(&announced.name)))
+        .model(txt.text("model"))
+        .detail("version", txt.text("version"));
+    Some(one)
 }
 
 fn page(announced: &Announced) -> Option<Sighting> {

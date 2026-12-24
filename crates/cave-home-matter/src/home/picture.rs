@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a device has said about itself, all of it.
 
-use crate::im::{Attribute, AttributeReport};
+use super::things::{LOCKS, SWITCHES};
+use crate::im::{Attribute, AttributePath, AttributeReport};
 use crate::tlv::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,21 +25,42 @@ const BRIDGED_NODE: u32 = 0x13;
 const MOST_ATTRIBUTES: usize = 50_000;
 const LONGEST_LIST: usize = 5_000;
 
+/// How much is kept of what a device could not say.
+const MOST_OPEN: usize = 1000;
+/// For how much a device can be asked at once: every one understands nine (2.11).
+const IN_ONE_QUESTION: usize = 9;
+
 /// What a device answers when it does not have something, or does not show it to
 /// us: the access, the endpoint, the attribute or the cluster (8.10).
 const IS_NOT_THERE: [u8; 4] = [0x7E, 0x7F, 0x86, 0xC3];
 
+/// Whether `at` says what the device is made of: its parts and their kinds, who
+/// has made it, and what its locks and buttons can do.
+fn is_about_parts(at: Attribute) -> bool {
+    match at.cluster {
+        DESCRIPTOR => [0, 3].contains(&at.attribute),
+        BASIC | BRIDGED => [2, 3].contains(&at.attribute),
+        SWITCHES | LOCKS => at.attribute == FEATURES,
+        _ => false,
+    }
+}
+
 /// Whether `reports` leaves open what the device is made of. Whoever took it for
-/// an answer would remove everything the device has.
+/// an answer would remove what the device has.
 pub fn is_incomplete(reports: &[AttributeReport]) -> bool {
-    let is_about_parts = |at: Attribute| at.cluster == DESCRIPTOR && [0, 3].contains(&at.attribute);
+    let is_open = |report: &AttributeReport| {
+        let status = report.value.as_ref().err();
+        status.is_some_and(|status| !IS_NOT_THERE.contains(status))
+    };
     let mut reports = reports.iter();
-    reports.any(|report| is_about_parts(report.at) && report.value.is_err())
+    reports.any(|report| is_about_parts(report.at) && is_open(report))
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Picture {
     all: BTreeMap<Attribute, Value>,
+    /// What it has and could not say.
+    open: BTreeSet<Attribute>,
 }
 
 /// What has changed in a picture.
@@ -66,6 +88,15 @@ impl Picture {
     pub fn take(&mut self, reports: Vec<AttributeReport>) -> Changes {
         let mut changes = Changes::Of(BTreeSet::new());
         for report in reports {
+            let is_open = report
+                .value
+                .as_ref()
+                .is_err_and(|status| !IS_NOT_THERE.contains(status));
+            if !is_open {
+                self.open.remove(&report.at);
+            } else if self.open.len() < MOST_OPEN {
+                self.open.insert(report.at);
+            }
             let value = match report.value {
                 Ok(value) => value,
                 // It does not have it. What it has told before stays.
@@ -95,6 +126,13 @@ impl Picture {
             }
         }
         changes
+    }
+
+    /// What the device has and could not say, as much of it as fits into one
+    /// question.
+    pub fn open(&self) -> Vec<AttributePath> {
+        let first = self.open.iter().take(IN_ONE_QUESTION);
+        first.map(|at| AttributePath::from(*at)).collect()
     }
 
     /// Whether the device has said nothing yet.
@@ -221,6 +259,62 @@ mod tests {
         assert_eq!(picture.take(vec![more()]), Changes::Of([].into()));
         let items = picture.get(1, 2, 3).and_then(Value::items);
         assert_eq!(items.map(<[Value]>::len), Some(LONGEST_LIST));
+    }
+
+    /// Without an answer the home would remove what it knows of the device. What
+    /// the device does not have is an answer.
+    #[test]
+    fn what_a_device_is_made_of_has_to_be_said() {
+        let is_open = |cluster, attribute, status| {
+            is_incomplete(&[AttributeReport {
+                at: Attribute {
+                    endpoint: 1,
+                    cluster,
+                    attribute,
+                },
+                value: Err(status),
+                is_added: false,
+            }])
+        };
+        let of_parts = [
+            (DESCRIPTOR, 0),
+            (DESCRIPTOR, 3),
+            (BASIC, 2),
+            (BRIDGED, 3),
+            (LOCKS, FEATURES),
+            (SWITCHES, FEATURES),
+        ];
+        for (cluster, attribute) in of_parts {
+            assert!(is_open(cluster, attribute, 0x9C), "{cluster}");
+            for status in IS_NOT_THERE {
+                assert!(!is_open(cluster, attribute, status), "{cluster} {status}");
+            }
+        }
+        for (cluster, attribute) in [(6, 0), (LOCKS, 0), (DESCRIPTOR, 1)] {
+            assert!(!is_open(cluster, attribute, 0x9C), "{cluster}");
+        }
+    }
+
+    /// It is asked for until it is said, or until it turns out not to be there.
+    #[test]
+    fn what_a_device_could_not_say_is_open() {
+        let at = |attribute| Attribute {
+            endpoint: 1,
+            cluster: 6,
+            attribute,
+        };
+        let report = |attribute, value| AttributeReport {
+            at: at(attribute),
+            value,
+            is_added: false,
+        };
+        let mut picture = Picture::default();
+        picture.take((0..20).map(|one| report(one, Err(0x9C))).collect());
+        picture.take(vec![report(0, Ok(Value::Bool(true))), report(1, Err(0x86))]);
+        let expected: Vec<AttributePath> = (2..11).map(|one| at(one).into()).collect();
+        assert_eq!(picture.open(), expected);
+        picture.take((2..20).map(|one| report(one, Err(0x7F))).collect());
+        assert_eq!(picture.open().len(), 0);
     }
 
     #[test]

@@ -86,8 +86,8 @@ slats.
 - A connection that is lost is made again after 1, 2, 4 … 60 seconds, and
   everything is asked for again.
 - `FreeAtHome::status()` says how things are, and `message(language)` what to
-  do about it, in English, German and Turkish. `FreeAtHome::metrics()` has the
-  numbers for `observability/`.
+  do about it, in English, German and Turkish. `FreeAtHome::metrics()` has
+  numbers in the text format of Prometheus; the program does not show them yet.
 
 ## What it does not do
 

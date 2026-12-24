@@ -114,9 +114,9 @@ link to the copies themselves is passed over.
 The new card may have a home on it already, because it has started once. The
 command then says so and changes nothing. Add `--replace` to put the copy in its
 place; the other one is kept next to it, in a folder like
-`/var/lib/cave-home.before-2027-01-31`. It has all the passwords of that home,
-and nothing deletes it, not even `apt purge`: do that yourself when everything
-works.
+`/var/lib/cave-home.before-2027-01-31`. It has all the passwords of that home.
+Delete it yourself when everything works: apart from you, only `apt purge` does
+that, which deletes everything of the home on this computer.
 
 All of the home comes back, or nothing: if the power fails in the middle, say the
 same command again.

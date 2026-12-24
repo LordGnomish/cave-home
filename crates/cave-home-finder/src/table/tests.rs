@@ -758,3 +758,97 @@ fn a_unifi_device_that_does_not_say_who_it_is_is_left_out() {
     let nobody = crate::unifi::Reply::default();
     assert_eq!(by_unifi(&nobody, at("192.0.2.9"), Instant::now()), None);
 }
+
+#[test]
+fn a_stick_the_hub_cannot_talk_to_says_with_what_radio_it_works() {
+    for (vendor, product, name, radio) in [
+        (
+            0x10c4,
+            0xea60,
+            "Sonoff Zigbee 3.0 USB Dongle Plus",
+            Some("znp"),
+        ),
+        (0x303a, 0x4001, "SONOFF Dongle Max CC2674P10", Some("znp")),
+        (0x10c4, 0xea60, "CC2652 stick", Some("znp")),
+        (0x1a86, 0x7523, "TubesZB CC2652", Some("znp")),
+        (0x1a86, 0x7523, "ZigStar stick", Some("znp")),
+        (0x1cf1, 0x0030, "ConBee II", Some("deconz")),
+        (0x0403, 0x6015, "ConBee", Some("deconz")),
+        (0x0403, 0x6015, "ZiGate", Some("zigate")),
+        (0x1a86, 0x55d4, "SONOFF Zigbee 3.0 USB Dongle Plus V2", None),
+        // The same one, built with the chip of the older one.
+        (0x10c4, 0xea60, "Sonoff Zigbee 3.0 USB Dongle Plus V2", None),
+        (0x10c4, 0xea60, "SONOFF Dongle Plus MG24", None),
+        (0x10c4, 0xea60, "SONOFF Dongle Max MG24", None),
+        (0x10c4, 0xea60, "SkyConnect v1.0", None),
+        (0x303a, 0x831a, "ZBT-2", None),
+        // Both sorts have this name.
+        (0x1a86, 0x7523, "TubesZB", None),
+        // No Zigbee stick at all.
+        (0x2341, 0x0043, "Board 2652", None),
+    ] {
+        let seen = by_usb(&Usb {
+            vendor,
+            product,
+            maker: None,
+            name: clean(name),
+            serial: None,
+            interface: None,
+            interface_name: None,
+            path: "/dev/ttyUSB0".into(),
+        });
+        assert_eq!(detail(Some(&seen), "radio"), radio, "{name}");
+    }
+}
+
+#[test]
+fn a_solar_inverter_says_where_and_with_which_number_it_is_asked() {
+    let seen = |txt: &[&str]| {
+        let seen = announced("_solaredge-modbus._tcp", "Roof 7", "Roof.local", 1502, txt);
+        by_service(&seen)
+    };
+    let one = seen(&["MODBUS_ID=3"]);
+    let expected = (Kind::SolarInverter, "Roof 7", "", "roof 7");
+    assert_eq!(short(one.as_ref()), Some(expected));
+    assert_eq!(detail(one.as_ref(), "unit"), Some("3"));
+    assert!(has(one.as_ref(), "host:roof.local"));
+    // The usual one, or none that there is.
+    for txt in [
+        &[][..],
+        &["MODBUS_ID=1"],
+        &["MODBUS_ID=0"],
+        &["MODBUS_ID=248"],
+        &["MODBUS_ID=x"],
+    ] {
+        assert_eq!(detail(seen(txt).as_ref(), "unit"), None, "{txt:?}");
+    }
+}
+
+#[test]
+fn a_robot_vacuum_has_the_name_of_its_people_or_its_own() {
+    let seen = |more: &[&str]| {
+        let txt = [
+            &["id=PlainBlueFox", "model=X1", "manufacturer=Example"],
+            more,
+        ]
+        .concat();
+        let name = "Valetudo PlainBlueFox";
+        let seen = announced(
+            "_valetudo._tcp",
+            name,
+            "valetudo-plainbluefox.local",
+            80,
+            &txt,
+        );
+        by_service(&seen)
+    };
+    let one = seen(&["name=Robbie"]);
+    let expected = (Kind::RobotVacuum, "Robbie", "X1", "plainbluefox");
+    assert_eq!(short(one.as_ref()), Some(expected));
+    assert!(has(one.as_ref(), "valetudo:plainbluefox"));
+    let one = seen(&[]);
+    assert_eq!(
+        short(one.as_ref()).map(|one| one.1),
+        Some("Valetudo PlainBlueFox")
+    );
+}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Sticks, by what they say at the USB.
 
 use crate::kind::Kind;
@@ -90,6 +91,29 @@ const NAMES: [(&str, Kind); 3] = [
     ("openthread", Kind::ThreadStick),
 ];
 
+/// The radios that need another language than the one the hub speaks with a
+/// stick (EZSP), by a part of the name. They are called as in `zha`.
+const OTHER_RADIOS: [(&str, &str); 5] = [
+    ("2652", "znp"),
+    ("cc2674", "znp"),
+    ("zigstar", "znp"),
+    ("conbee", "deconz"),
+    ("zigate", "zigate"),
+];
+
+/// The radio of a Zigbee stick with the name `text`, if the hub cannot talk to it.
+fn other_radio(vendor: u16, text: &str) -> Option<&'static str> {
+    // The one with a radio that the hub knows is called `V2`, and a newer one has the
+    // radio in its name. The chip for the USB tells nothing: some with `V2` have that
+    // of the older sort.
+    let is_known = ["v2", "mg2"].iter().any(|part| text.contains(part));
+    if vendor == SILICON_LABS && is_in(text, &["sonoff", "plus"]) && !is_known {
+        return Some("znp");
+    }
+    let radio = OTHER_RADIOS.iter().find(|(part, _)| text.contains(part));
+    radio.map(|(_, radio)| *radio)
+}
+
 /// What this port is.
 pub fn by_usb(usb: &Usb) -> Sighting {
     let texts = [&usb.name, &usb.interface_name];
@@ -106,6 +130,8 @@ pub fn by_usb(usb: &Usb) -> Sighting {
             named.map(|(_, kind)| *kind)
         })
         .unwrap_or(Kind::SerialStick);
+    let is_for_zigbee = matches!(kind, Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick);
+    let radio = is_for_zigbee.then(|| other_radio(usb.vendor, &text));
     let mut id = format!("{:04x}:{:04x}", usb.vendor, usb.product);
     // Without a number of its own, a stick is known by the port it is in.
     let own = usb.serial.clone();
@@ -118,7 +144,8 @@ pub fn by_usb(usb: &Usb) -> Sighting {
         .id("usb", &id)
         .name(usb.name.clone())
         .model(usb.name.clone())
-        .detail("maker", usb.maker.clone());
+        .detail("maker", usb.maker.clone())
+        .detail("radio", radio.flatten().map(str::to_owned));
     one.path = Some(usb.path.clone());
     one
 }

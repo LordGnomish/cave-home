@@ -12,6 +12,7 @@ use crate::link::{Exchange, Session};
 use crate::message::Payload;
 use crate::tlv::Value;
 use std::time::Duration;
+use tokio::time::timeout;
 
 /// How long a device has for an answer. The slowest ones compute with
 /// certificates in the meantime.
@@ -48,6 +49,14 @@ fn body(message: Payload, expected: u8) -> Result<Vec<u8>> {
     Err(MatterError::Transport("another answer".into()))
 }
 
+/// Say something in `exchange`. A device that sleeps asks for long pauses, up to
+/// an hour, and nobody waits for that.
+async fn send(exchange: &Exchange, opcode: u8, body: Vec<u8>) -> Result<()> {
+    let sending = exchange.send(INTERACTION, opcode, body);
+    let sent = timeout(PATIENCE, sending).await;
+    sent.unwrap_or(Err(MatterError::Timeout))
+}
+
 /// Take in the reports that come one behind the other, up to the last one.
 ///
 /// # Errors
@@ -75,9 +84,7 @@ pub async fn receive_report(exchange: &mut Exchange) -> Result<Report> {
 /// The other side does not hear it.
 pub async fn answer(exchange: &Exchange, status: u8) -> Result<()> {
     let body = status_response(status);
-    exchange
-        .send(INTERACTION, opcode::STATUS_RESPONSE, body)
-        .await
+    send(exchange, opcode::STATUS_RESPONSE, body).await
 }
 
 /// Say that nobody here knows the subscription somebody reports for. The device
@@ -97,9 +104,7 @@ impl Session {
     pub async fn read(&self, paths: &[AttributePath]) -> Result<Report> {
         let mut exchange = self.exchange()?;
         let request = read_request(paths);
-        exchange
-            .send(INTERACTION, opcode::READ_REQUEST, request)
-            .await?;
+        send(&exchange, opcode::READ_REQUEST, request).await?;
         let report = receive_report(&mut exchange).await?;
         if report.wants_answer {
             answer(&exchange, SUCCESS).await?;
@@ -129,9 +134,7 @@ impl Session {
     /// Say that something follows that only counts if it comes at once.
     async fn announce(&self, exchange: &mut Exchange) -> Result<()> {
         let request = timed_request(AT_ONCE);
-        exchange
-            .send(INTERACTION, opcode::TIMED_REQUEST, request)
-            .await?;
+        send(exchange, opcode::TIMED_REQUEST, request).await?;
         let message = exchange.receive(PATIENCE).await?;
         match status_of(&body(message, opcode::STATUS_RESPONSE)?)? {
             SUCCESS => Ok(()),
@@ -146,9 +149,7 @@ impl Session {
     pub async fn write(&self, at: Attribute, value: Value) -> Result<()> {
         let mut exchange = self.exchange()?;
         let request = write_request(at, value, false);
-        exchange
-            .send(INTERACTION, opcode::WRITE_REQUEST, request)
-            .await?;
+        send(&exchange, opcode::WRITE_REQUEST, request).await?;
         let message = exchange.receive(PATIENCE).await?;
         write_response(&body(message, opcode::WRITE_RESPONSE)?)
     }
@@ -177,9 +178,7 @@ impl Session {
             self.announce(&mut exchange).await?;
         }
         let request = invoke_request(command, fields, is_timed);
-        exchange
-            .send(INTERACTION, opcode::INVOKE_REQUEST, request)
-            .await?;
+        send(&exchange, opcode::INVOKE_REQUEST, request).await?;
         let message = exchange.receive(PATIENCE).await?;
         command_response(&body(message, opcode::INVOKE_RESPONSE)?)
     }
@@ -192,9 +191,7 @@ impl Session {
     pub async fn subscribe(&self, request: &SubscribeRequest) -> Result<(Subscription, Report)> {
         let mut exchange = self.exchange()?;
         let request = subscribe_request(request);
-        exchange
-            .send(INTERACTION, opcode::SUBSCRIBE_REQUEST, request)
-            .await?;
+        send(&exchange, opcode::SUBSCRIBE_REQUEST, request).await?;
         let report = receive_report(&mut exchange).await?;
         answer(&exchange, SUCCESS).await?;
         let message = exchange.receive(PATIENCE).await?;

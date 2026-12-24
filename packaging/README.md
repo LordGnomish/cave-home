@@ -1,7 +1,14 @@
-# The package for Debian and Raspberry Pi OS
+# The package for Debian
 
 For the household there is [`docs/install.md`](../docs/install.md). This page
 is for whoever builds the package.
+
+Supported is Linux 7.1 or newer on Debian 14 or newer, from the class of a
+Raspberry Pi 5 on. Below that the package may work, without a promise: no line
+is written for an older system
+([ADR-043](../docs/adr/ADR-043-package-systems-and-updates.md)). The trial still
+runs in containers of Debian 12 and 13, with the Linux of the computer it is
+started on; it has to move to the systems that are supported.
 
 ```sh
 packaging/build.sh --arch arm64     # target/packages/cave-home_<version>_arm64.deb
@@ -17,7 +24,9 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
 | `build.sh` | builds the program and packs it, for both processors from either |
 | `build-tools.txt` | the tools it installs for that, with their checksums |
 | `version.sh` | the version of the package, and whether a tag fits it |
-| `notices.py` | the licences of everything that is in the program |
+| `notices.py` | the licences of everything that is in the program, printed into the package |
+| `sources.py` | holds the list of what is from others against our files, and the licences of all crates against those that are allowed; CI runs it |
+| `third-party/` | that list, `sources.toml`, and the licences and notices it names |
 | `licences/` | the texts of the crates that come without one: that of bech32 is at the head of its `src/lib.rs`, that of cookie-factory in [its repository](https://github.com/rust-bakery/cookie-factory/blob/d36b805dbd7dd65f2df947235c5bcc573afe2c76/LICENSES/MIT.txt) |
 | `deb/` | the systemd unit, the user, the settings and the scripts of the package |
 | `trial/run.sh` | tries the package in a clean Debian 12 and 13 (needs docker), with a phone and two imitated devices with Tasmota |
