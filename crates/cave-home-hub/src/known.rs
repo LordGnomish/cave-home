@@ -78,9 +78,12 @@ impl Known {
         };
         let is_free = |before: &&RemovedEntity| self.entities.get(before.entity_id()).is_none();
         let its_own = before.as_ref().filter(is_free);
+        // A person may have looked after the file, and left nothing of it.
         let object_id = its_own
             .and_then(RemovedEntity::object_id)
-            .map_or_else(|| object_id(&name, &platform, &unique_id), str::to_owned);
+            .map(slugify)
+            .filter(|object_id| !object_id.is_empty())
+            .unwrap_or_else(|| object_id(&name, &platform, &unique_id));
         let entry = self.entities.get_or_create(
             &domain,
             &platform,
@@ -116,6 +119,12 @@ impl Known {
         };
         // It is there: it has just been added.
         let _ = self.entities.update(entity_id, changes);
+    }
+
+    /// Whether this entity has been [set aside](Self::set_aside), and
+    /// [`add`](Self::add) knows it.
+    pub fn remembers(&self, platform: &str, domain: &str, unique_id: &str) -> bool {
+        self.removed.has_entity(domain, platform, unique_id)
     }
 
     /// The id of the device `info` for the platform `platform`.
