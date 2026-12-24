@@ -119,6 +119,9 @@ file says how you can choose a password yourself), the names of your devices
 (`certificates`).
 [Save a copy of it](docs/install.md#save-your-home) now and then.
 
+Names and rooms are changed on the page. The hub reads the file with them only when
+it starts, so stop it first if you want to change something in there.
+
 ### Write the first rule
 
 What your home does by itself stands in `automations.yaml` in the data folder,

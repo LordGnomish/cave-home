@@ -211,7 +211,10 @@ impl AbilitiesFile {
             entities: able,
         };
         let content = serde_json::to_vec(&kept).map_err(io::Error::from);
-        let written = content.and_then(|content| write_whole(&self.folder, FILE_NAME, content));
+        let written = content.and_then(|mut content| {
+            content.push(b'\n');
+            write_whole(&self.folder, FILE_NAME, &content)
+        });
         match written {
             Ok(()) => {
                 self.says = Some(kept.entities);
