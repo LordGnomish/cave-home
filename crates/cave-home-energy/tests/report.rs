@@ -33,8 +33,8 @@ impl Drop for Folder {
     }
 }
 
-fn sensor(name: &str) -> Option<String> {
-    Some(format!("sensor.{name}"))
+fn sensor(name: &str) -> String {
+    format!("sensor.{name}")
 }
 
 fn grid() -> Grid {
@@ -43,15 +43,15 @@ fn grid() -> Grid {
             entity: "sensor.grid".to_owned(),
             inverted: false,
         },
-        taken: sensor("grid_in"),
-        given: sensor("grid_out"),
+        taken: Some(sensor("grid_in")),
+        given: Some(sensor("grid_out")),
     }
 }
 
 fn roof(name: &str) -> Roof {
     Roof {
         power: format!("sensor.{name}_power"),
-        energy: sensor(name),
+        energy: Some(sensor(name)),
     }
 }
 
@@ -61,8 +61,8 @@ fn battery() -> Battery {
             entity: "sensor.battery".to_owned(),
             inverted: false,
         },
-        given: sensor("battery_out"),
-        taken: sensor("battery_in"),
+        given: Some(sensor("battery_out")),
+        taken: Some(sensor("battery_in")),
         behind: None,
     }
 }
@@ -332,12 +332,51 @@ fn a_battery_behind_the_inverter_is_counted_once() {
     assert!(report.own().is_some_and(|own| is_near(own, 1.0)));
 }
 
+/// Without the counters of the battery nobody knows what the panels have made
+/// either.
+#[test]
+fn a_roof_with_an_unknown_battery_behind_it_is_not_shown() {
+    let mut config = house();
+    config.batteries[0].behind = Some(0);
+    let all = [
+        ("grid_in", &[0.0][..]),
+        ("grid_out", &[0.0]),
+        ("roof_south", &[2.0]),
+        ("roof_north", &[0.0]),
+    ];
+    let report = Report::of(&config, &hours(&all));
+    assert_eq!(report.missing, [Part::Battery]);
+    assert!(!report.has(Part::Roof));
+    assert!(is_near(report.flows.sun, 0.0));
+}
+
+/// More has gone to the grid than there was.
+#[test]
+fn a_house_that_would_take_less_than_nothing_is_not_known() {
+    let mut all = [
+        ("grid_in", &[0.0][..]),
+        ("grid_out", &[1.0]),
+        ("roof_south", &[0.5]),
+        ("roof_north", &[0.0]),
+        ("battery_out", &[0.0]),
+        ("battery_in", &[0.0]),
+    ];
+    let report = Report::of(&house(), &hours(&all));
+    assert_eq!((report.used, report.own()), (None, None));
+    assert_eq!(report.missing, [Part::Grid]);
+    assert!(report.slots.is_empty() && !report.has(Part::Grid));
+    // The meters are not read in the same second.
+    all[2].1 = &[0.95];
+    let report = Report::of(&house(), &hours(&all));
+    assert_eq!((report.used.is_some(), report.missing), (true, vec![]));
+}
+
 #[test]
 fn a_car_is_a_part_of_what_the_house_takes() {
     let mut config = house();
     config.cars = vec![Car {
         power: "sensor.wallbox_power".to_owned(),
-        energy: sensor("wallbox"),
+        energy: Some(sensor("wallbox")),
     }];
     let mut all = hours(&[
         ("grid_in", &[5.0]),
