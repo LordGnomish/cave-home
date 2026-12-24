@@ -158,13 +158,26 @@ impl History {
         Ok(())
     }
 
-    fn write(&self, about: About, entities: impl Iterator<Item = Entity>) -> Result<Arc<Segment>> {
+    /// Write a file with `entities`, which come from `sources`. It is there only
+    /// if all of those could be read, because they go then.
+    fn write(
+        &self,
+        about: About,
+        sources: &[Arc<Segment>],
+        entities: impl Iterator<Item = Entity>,
+    ) -> Result<Arc<Segment>> {
+        for source in sources {
+            source.begin_reading();
+        }
         let unfinished = format!("{UNFINISHED}{}", about.number);
         let name = about.name();
         let write = || {
             let mut writer = SegmentWriter::create(&*self.disk, about)?;
             for entity in entities {
                 writer.add(&entity)?;
+            }
+            for source in sources {
+                source.all_read()?;
             }
             writer.finish()
         };
@@ -218,7 +231,7 @@ impl History {
                     // Only now is all of it in segments.
                     about.replaces.clone_from(&unfinished.logs);
                 }
-                new.push(self.write(about, entities_of(&frozen, *day))?);
+                new.push(self.write(about, &[], entities_of(&frozen, *day))?);
             }
             Ok(())
         };
@@ -421,7 +434,7 @@ impl History {
                 let parts = parts.into_iter().map(|listed| whole(&old, listed));
                 together(id, parts)
             });
-            let new = self.write(about, entities)?;
+            let new = self.write(about, std::slice::from_ref(&old), entities)?;
             self.replace(unfinished, vec![new], std::slice::from_ref(&old))?;
         }
         if unfinished.is_in_logs {
@@ -539,7 +552,7 @@ impl History {
             }
             Some(entity)
         });
-        self.write(about, entities)
+        self.write(about, sources, entities)
     }
 
     /// What was known about the entity at the time `at`.
@@ -569,13 +582,14 @@ impl History {
         &self,
         unfinished: &Unfinished,
         mut about: About,
-        old: &Segment,
+        old: &Arc<Segment>,
     ) -> Result<Arc<Segment>> {
         self.room_for(old.size, 4)?;
         about.replaces.push(old.about.number);
         about.replaces.extend(unfinished.left.keys());
         let entities = old.entities().iter();
-        self.write(about, entities.map(|listed| whole(old, listed)))
+        let entities = entities.map(|listed| whole(old, listed));
+        self.write(about, std::slice::from_ref(old), entities)
     }
 
     /// Put the files of a day together that is not over, when there are many.
@@ -728,7 +742,7 @@ impl History {
             about.replaces.extend(unfinished.left.keys());
             let entities = detail.entities().iter();
             let entities = entities.filter_map(|listed| self.averages(detail, listed, kind));
-            let new = self.write(about, entities)?;
+            let new = self.write(about, std::slice::from_ref(detail), entities)?;
             self.replace(unfinished, vec![new], &old)?;
         }
         Ok(())
