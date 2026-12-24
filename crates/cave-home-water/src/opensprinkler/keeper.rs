@@ -403,8 +403,25 @@ impl Keeper {
         taken(said, NotDone::NoAnswer)
     }
 
+    /// Close `station`. A controller refuses that for one that neither runs nor
+    /// waits (documented from firmware 2.2.1(6) on), and then it is closed, which
+    /// is all that anybody wants.
     async fn close(&self, station: usize) -> Answer {
-        self.again("/cm", &format!("sid={station}&en=0")).await
+        let done = self.again("/cm", &format!("sid={station}&en=0")).await;
+        if !matches!(done, Err(NotDone::NotTaken | NotDone::NotPermitted)) {
+            return done;
+        }
+        let is_closed = self
+            .now(station)
+            .await
+            .is_some_and(|now| !now.is_open(station) && now.run(station).is_none());
+        if is_closed { Ok(()) } else { done }
+    }
+
+    /// How it is with `station` at this moment.
+    async fn now(&self, station: usize) -> Option<Now> {
+        let said = self.ask("/jc", "").await.ok()?;
+        Now::of(&said, station + 1)
     }
 
     /// Open `station`. The controller closes it after so many seconds.
@@ -420,8 +437,7 @@ impl Keeper {
         }
         // It says that also of one that runs, or that has its turn soon. Whoever
         // wants it open has what they want then.
-        let said = self.ask("/jc", "").await.ok();
-        let now = said.and_then(|said| Now::of(&said, station + 1));
+        let now = self.now(station).await;
         let is_on_its_way = now.is_some_and(|now| now.run(station).is_some());
         if is_on_its_way { Ok(()) } else { done }
     }
