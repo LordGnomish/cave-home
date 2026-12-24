@@ -147,7 +147,7 @@ fn the_question_names_the_door_and_its_room() -> TestResult {
         (
             Lang::Tr,
             unlocks,
-            "Tor (Zimmer-A) kilidi açılsın mı?",
+            "Tor (Zimmer-A): kilit açılsın mı?",
             "Evet, kilidi aç",
         ),
     ] {
@@ -182,6 +182,36 @@ fn the_question_names_the_door_and_its_room() -> TestResult {
     let tile = html::fragment(&pages(&theme, Lang::En).tile(&alone, Some(&lock)))?;
     let question = tile.only("details")?;
     assert_eq!(question.only("p")?.words(), "Unlock Tor?");
+    Ok(())
+}
+
+/// Some actuators are made for blinds, and say of a garage as well that it has
+/// slats. To turn them would open it, a little with each press and without a
+/// question.
+#[test]
+fn a_door_has_no_slats() -> TestResult {
+    let slats = ["open_slats", "stop_slats", "close_slats", "slats"];
+    for (class, has_them) in [
+        ("door", false),
+        ("garage", false),
+        ("gate", false),
+        ("blind", true),
+    ] {
+        let state = cover("closed", class)
+            .with_number("supported_features", 255.0)
+            .with_number("position", 0.0)
+            .with_number("tilt_position", 0.0);
+        let panel = panel(Domain::Cover, &state, Lang::En)?;
+        let forms = panel.all("form").into_iter();
+        let words: Vec<_> = forms
+            .filter_map(|form| sent(form).remove("action"))
+            .collect();
+        for word in slats {
+            assert_eq!(words.contains(&word), has_them, "{class} {word}");
+            let wish = Wish::read(Domain::Cover, &state, word, "50");
+            assert_eq!(wish.is_some(), has_them, "{class} {word}");
+        }
+    }
     Ok(())
 }
 
@@ -288,8 +318,14 @@ fn the_button_of_a_door_stays_where_it_is() -> TestResult {
     }
     let locked = EntityState::on_off("locked");
     assert!(marked(&tile(Domain::Lock, &locked, Lang::En)?));
-    let rule = "\n.tile[data-door] form,\n.tile .ask {\n  flex: 1 0 100%;\n}";
-    assert!(style_sheet()?.contains(rule));
+    // In a line of its own, and at the top of that tile: the one next to it may be
+    // taller, and the button is not to move when the question opens.
+    for rule in [
+        "\n.tile[data-door] form,\n.tile .ask {\n  flex: 1 0 100%;\n}",
+        "\n.tile[data-door] {\n  align-content: flex-start;\n}",
+    ] {
+        assert!(style_sheet()?.contains(rule), "{rule}");
+    }
     Ok(())
 }
 
