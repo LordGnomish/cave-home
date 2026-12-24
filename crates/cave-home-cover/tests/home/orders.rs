@@ -428,6 +428,29 @@ async fn nobody_waits_for_slats_until_the_blind_has_arrived() -> TestResult {
     house.stop().await
 }
 
+/// Whoever still waits hears that the slats could not turn.
+#[tokio::test]
+async fn slats_that_cannot_turn_after_the_blind_are_an_error() -> TestResult {
+    let id = "cover.study";
+    let house = House::with(vec![venetian(&[])]).await?;
+    house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
+    house.call("cover.close_cover", id, Value::Null).await?;
+    let home = house.home.clone();
+    let turn = tokio::spawn(async move {
+        let to = json!({ "tilt_position": 70 });
+        call(&home, "cover.set_cover_tilt_position", id, to).await
+    });
+    house.until_heard().await?;
+    house
+        .tahoma
+        .behave(|manners| manners.obeys = Obeys::Refuses("X"));
+    house.tahoma.arrives();
+    let turned = within(turn).await??;
+    let said = turned.err().ok_or("it was taken")?.to_string();
+    assert!(said.contains("did not move"), "{said}");
+    house.stop().await
+}
+
 /// Whoever wanted something else of the slats before does not wait for the blind.
 #[tokio::test]
 async fn slats_that_somebody_wants_otherwise_wait_no_longer() -> TestResult {
