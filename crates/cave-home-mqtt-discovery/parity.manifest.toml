@@ -275,6 +275,10 @@ designed_for = "The restart of the hub with everything kept, in any order; messa
 ours         = "tests/discovery/restart.rs, tests/discovery/lost.rs"
 
 [[spec_test]]
+designed_for = "Two devices with one `unique_id`: after a restart the thing, a lock too, is that of the topic it was announced at before; how it moves"
+ours         = "tests/discovery/origin.rs, src/origins.rs"
+
+[[spec_test]]
 designed_for = "Commands by the services of the home; a device nobody reaches"
 ours         = "tests/discovery/commands.rs"
 
@@ -283,7 +287,7 @@ designed_for = "An automation from the text of an automations.yaml that switches
 ours         = "tests/discovery/rules.rs"
 
 [[spec_test]]
-designed_for = "Ten thousand announcements of one device; a home that is full; how often it is told; what is in the log"
+designed_for = "Ten thousand announcements of one device; a home that is full; how often it is told; how long a message takes; how many bytes there is room for; what is in the log"
 ours         = "tests/discovery/limits.rs, tests/discovery/log.rs"
 
 [[spec_test]]

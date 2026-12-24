@@ -14,7 +14,7 @@ const LONGEST: usize = 200;
 
 /// `topic` as it stands in a line. Whoever announces something can write what
 /// they like there, a line break too.
-fn on_one_line(topic: &str) -> String {
+pub fn on_one_line(topic: &str) -> String {
     let plain = |c: char| if c.is_control() { ' ' } else { c };
     topic.chars().map(plain).take(LONGEST).collect()
 }
@@ -29,11 +29,16 @@ pub struct Notes {
 impl Notes {
     /// Say once that `what` is not shown because of `why`.
     pub fn say(&mut self, what: &str, why: &impl Display) {
-        let (what, why) = (on_one_line(what), why.to_string());
-        if self.said.get(&what) == Some(&why) {
+        self.say_for(what, what, why);
+    }
+
+    /// The same once for all that belongs to `whole`.
+    pub fn say_for(&mut self, whole: &str, what: &str, why: &impl Display) {
+        let (whole, what, why) = (on_one_line(whole), on_one_line(what), why.to_string());
+        if self.said.get(&whole) == Some(&why) {
             return;
         }
-        if self.said.len() >= MOST && !self.said.contains_key(&what) {
+        if self.said.len() >= MOST && !self.said.contains_key(&whole) {
             if !self.is_full {
                 self.is_full = true;
                 tracing::warn!(
@@ -47,7 +52,7 @@ impl Notes {
             target: "cave_home_mqtt_discovery",
             "the device at `{what}` cannot be shown in your home as it introduces itself: {why}"
         );
-        self.said.insert(what, why);
+        self.said.insert(whole, why);
     }
 
     /// `what` is not so any more, and is said again if it begins once more.
