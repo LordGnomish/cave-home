@@ -6,10 +6,10 @@
 //! looked at more slowly, one after the other:
 //!
 //! - The tries of one address wait for each other. After five wrong ones there
-//!   is a pause before each, up to ten seconds ([`TRIES_OF_ONE_ADDRESS`]).
+//!   is a pause before each, up to ten seconds ([`Rule::of_one_address`]).
 //! - The tries of all addresses wait for each other as well, in the order in
 //!   which they come. After twenty wrong ones two are looked at in a second
-//!   ([`TRIES_OF_ALL`]).
+//!   ([`Rule::of_all`]).
 //!
 //! An address has one try among those of all. So whoever wants to get in waits
 //! half a second for every other address that is trying at the same moment, and
@@ -17,22 +17,87 @@
 //! password is right at the end of it.
 //!
 //! Who waits has a connection, and there are not many of them. So only
-//! [`WAITING_TRIES_OF_ONE_ADDRESS`] wait for one address, and
-//! [`WAITING_TRIES`] altogether. One more is not looked at and does not count:
+//! [so many](Rule::waiting_of_one_address) wait for one address, and
+//! [so many](Rule::waiting) altogether. One more is not looked at and does not count:
 //! its browser is told at once to try again in a moment.
 
-use crate::limits::{
-    Pace, REMEMBERED_ADDRESSES, TRIES_OF_ALL, TRIES_OF_ONE_ADDRESS, WAITING_TRIES,
-    WAITING_TRIES_OF_ONE_ADDRESS, WRONG_TRIES_COUNT_FOR,
-};
-use crate::settings::Log;
-use crate::words;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{Instant, sleep_until};
+
+/// How often a wrong password is looked at.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    /// So many wrong tries make nobody wait.
+    pub free: u32,
+    /// The pause after the next one. Each further one is twice as long.
+    pub first_pause: Duration,
+    /// The longest pause.
+    pub longest_pause: Duration,
+}
+
+/// How fast passwords can be tried at one door of the home.
+#[derive(Debug, Clone, Copy)]
+pub struct Rule {
+    /// The tries that come from one address. They add up for those who share an
+    /// address, because its tries are looked at one after the other.
+    pub of_one_address: Pace,
+    /// The tries of all addresses together.
+    pub of_all: Pace,
+    /// The tries of one address that wait to be looked at. One more is told at
+    /// once to try again in a moment.
+    pub waiting_of_one_address: usize,
+    /// The tries that wait altogether. While half of these places are taken an
+    /// address has no second one, so that it takes many addresses, and not only
+    /// some, before somebody new has to try again later.
+    pub waiting: usize,
+}
+
+impl Rule {
+    /// The page of the home.
+    ///
+    /// Five tries are for a person who has to look twice. The pauses after that
+    /// are shorter than typing it once more, up to ten seconds.
+    ///
+    /// All addresses together have two tries a second, however many computers
+    /// take part. That is what makes the password of the family long enough. It
+    /// is not slower because everybody who signs in then waits for the others,
+    /// half a second for each address that is trying too.
+    ///
+    /// A right password waits for forty seconds at most behind the wrong ones of
+    /// somebody who shares the address. A browser waits longer than that, and the
+    /// other connections of the address are free for those who are signed in.
+    pub const PEOPLE: Self = Self {
+        of_one_address: Pace {
+            free: 5,
+            first_pause: Duration::from_secs(1),
+            longest_pause: Duration::from_secs(10),
+        },
+        of_all: Pace {
+            free: 20,
+            first_pause: Duration::from_millis(500),
+            longest_pause: Duration::from_millis(500),
+        },
+        waiting_of_one_address: 4,
+        waiting: 32,
+    };
+}
+
+const _: () = {
+    let people = Rule::PEOPLE;
+    assert!(people.of_one_address.free < people.of_all.free);
+    assert!(people.waiting_of_one_address < people.waiting / 2);
+};
+
+/// After this long without a wrong try the ones before are forgotten.
+const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// The addresses whose wrong tries are remembered. For one more the one is
+/// forgotten that tried longest ago; the pace of all together stays.
+const REMEMBERED_ADDRESSES: usize = 256;
 
 /// How long the log says nothing more about one address.
 const BETWEEN_LINES_ABOUT_ONE: Duration = Duration::from_secs(10 * 60);
@@ -134,9 +199,13 @@ impl Drop for Place<'_> {
     }
 }
 
-/// The passwords that are tried in one home.
+/// Who is told that an address was wrong, and how often since it was told last.
+type Say = dyn Fn(IpAddr, u32) + Send + Sync;
+
+/// The passwords that are tried at one door of the home.
 pub struct Tries {
-    log: Log,
+    rule: Rule,
+    say: Box<Say>,
     lines: Mutex<Lines>,
     of_all: Turns,
     /// When the log was told of any address.
@@ -144,9 +213,13 @@ pub struct Tries {
 }
 
 impl Tries {
-    pub fn new(log: Log) -> Self {
+    /// `say` is for the log. It hears of an address every ten minutes at most, and
+    /// of any address once a minute at most.
+    #[must_use]
+    pub fn new(rule: Rule, say: impl Fn(IpAddr, u32) + Send + Sync + 'static) -> Self {
         Self {
-            log,
+            rule,
+            say: Box::new(say),
             lines: Mutex::default(),
             of_all: Turns::default(),
             said: Mutex::default(),
@@ -162,9 +235,9 @@ impl Tries {
             return Tried::NotNow;
         };
         let mut of_one = place.turns.lock().await;
-        of_one.turn(&TRIES_OF_ONE_ADDRESS).await;
+        of_one.turn(&self.rule.of_one_address).await;
         let mut of_all = self.of_all.lock().await;
-        of_all.turn(&TRIES_OF_ALL).await;
+        of_all.turn(&self.rule.of_all).await;
         let is_right = is_right();
         let now = Instant::now();
         if !is_right {
@@ -177,7 +250,7 @@ impl Tries {
         }
         of_one.was_wrong(now);
         self.say(address, &mut of_one, now);
-        let has_to_wait = of_one.next(&TRIES_OF_ONE_ADDRESS).is_some();
+        let has_to_wait = of_one.next(&self.rule.of_one_address).is_some();
         drop(of_one);
         if has_to_wait {
             Tried::WrongAgain
@@ -194,8 +267,8 @@ impl Tries {
         let mut lines = self.lines.lock();
         let of_this = lines.of_one.get(&address).map(|line| line.waiting);
         let most = match of_this {
-            None | Some(0) => WAITING_TRIES,
-            Some(1..WAITING_TRIES_OF_ONE_ADDRESS) => WAITING_TRIES / 2,
+            None | Some(0) => self.rule.waiting,
+            Some(waiting) if waiting < self.rule.waiting_of_one_address => self.rule.waiting / 2,
             Some(_) => return None,
         };
         if lines.waiting >= most {
@@ -239,7 +312,7 @@ impl Tries {
         drop(said);
         past.said = Some(now);
         let times = std::mem::take(&mut past.unsaid);
-        self.log.line(&words::could_not_sign_in(address, times));
+        (self.say)(address, times);
     }
 }
 
@@ -249,12 +322,10 @@ mod tests {
     //! then moves to the end of the next wait, so that what it shows is what
     //! was waited for.
 
-    use super::{BETWEEN_LINES, BETWEEN_LINES_ABOUT_ONE, Tried, Tries};
-    use crate::limits::{
-        REMEMBERED_ADDRESSES, WAITING_TRIES, WAITING_TRIES_OF_ONE_ADDRESS, WRONG_TRIES_COUNT_FOR,
+    use super::{
+        BETWEEN_LINES, BETWEEN_LINES_ABOUT_ONE, REMEMBERED_ADDRESSES, Rule, Tried, Tries,
+        WRONG_TRIES_COUNT_FOR,
     };
-    use crate::settings::Log;
-    use crate::testing::{Lines, TestResult};
     use parking_lot::Mutex;
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
@@ -263,13 +334,16 @@ mod tests {
     use tokio::task::JoinSet;
     use tokio::time::{Instant, advance, sleep, timeout};
 
+    const WAITING_TRIES: usize = Rule::PEOPLE.waiting;
+    const WAITING_TRIES_OF_ONE_ADDRESS: usize = Rule::PEOPLE.waiting_of_one_address;
+
     const fn computer(number: u16) -> IpAddr {
         let [high, low] = number.to_be_bytes();
         IpAddr::V4(Ipv4Addr::new(192, 0, high, low))
     }
 
     fn quiet() -> Tries {
-        Tries::new(Log::new(|_| {}))
+        Tries::new(Rule::PEOPLE, |_, _| {})
     }
 
     /// Have `address` try once and return how long it waited, in milliseconds.
@@ -561,32 +635,23 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_log_has_a_line_now_and_then() -> TestResult {
-        let said = Lines::default();
-        let tries = Tries::new(said.log());
+    async fn it_is_said_now_and_then() {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let lines = said.clone();
+        let tries = Tries::new(Rule::PEOPLE, move |address, times| {
+            lines.lock().push((address, times));
+        });
         let wrong = async |number: u16| {
             tries.look_at(computer(number), || false).await;
-            said.take()
+            std::mem::take(&mut *said.lock())
         };
-        let line = wrong(7).await.pop().ok_or("nothing was said")?;
-        assert_eq!(
-            line,
-            "somebody at 192.0.0.7 could not sign in to your home: the password was wrong"
-        );
-        assert_eq!(wrong(7).await, [""; 0]);
-        assert_eq!(wrong(8).await, [""; 0], "another one a moment later");
+        assert_eq!(wrong(7).await, [(computer(7), 1)]);
+        assert_eq!(wrong(7).await, []);
+        assert_eq!(wrong(8).await, [], "another one a moment later");
         advance(BETWEEN_LINES).await;
-        assert_eq!(wrong(7).await, [""; 0], "it has been said of this one");
-        let line = wrong(8).await.pop().ok_or("nothing was said")?;
-        assert!(line.contains("192.0.0.8"), "{line}");
-        assert!(line.ends_with("wrong (2 times)"), "{line}");
+        assert_eq!(wrong(7).await, [], "it has been said of this one");
+        assert_eq!(wrong(8).await, [(computer(8), 2)]);
         advance(BETWEEN_LINES_ABOUT_ONE).await;
-        let line = wrong(7).await.pop().ok_or("nothing was said")?;
-        assert!(line.ends_with("wrong (3 times)"), "{line}");
-
-        for word in ["token", "session", "client", "credential", "login"] {
-            assert!(!line.contains(word), "{line}");
-        }
-        Ok(())
+        assert_eq!(wrong(7).await, [(computer(7), 3)]);
     }
 }

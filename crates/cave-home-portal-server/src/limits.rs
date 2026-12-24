@@ -8,6 +8,7 @@
 //! the page away from the others. So whatever a browser can take has an end.
 //! A household is far away from each of these numbers.
 
+use cave_home_sign_in::tries::Rule;
 use std::time::Duration;
 
 /// Connections at once. A browser has six to one address at most, so there is
@@ -114,57 +115,6 @@ pub const LONGEST_ABSENCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// when a session ends.
 pub const LONGEST_COOKIE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 
-/// How often a wrong password is looked at.
-pub struct Pace {
-    /// So many wrong tries make nobody wait.
-    pub free: u32,
-    /// The pause after the next one. Each further one is twice as long.
-    pub first_pause: Duration,
-    /// The longest pause.
-    pub longest_pause: Duration,
-}
-
-/// The tries that come from one address. Five are for a person who has to
-/// look twice. The pauses after that are shorter than typing it once more, up
-/// to ten seconds. They add up for people who share an address, because its
-/// tries are looked at one after the other.
-pub const TRIES_OF_ONE_ADDRESS: Pace = Pace {
-    free: 5,
-    first_pause: Duration::from_secs(1),
-    longest_pause: Duration::from_secs(10),
-};
-
-/// The tries of all addresses together: two a second, however many computers
-/// take part. That is what makes the password long enough
-/// ([`crate::sign_in::People`]). It is not slower because everybody who signs
-/// in then waits for the others, half a second for each address that is trying
-/// too.
-pub const TRIES_OF_ALL: Pace = Pace {
-    free: 20,
-    first_pause: Duration::from_millis(500),
-    longest_pause: Duration::from_millis(500),
-};
-
-/// The tries of one address that wait to be looked at. One more is told at once
-/// to try again in a moment.
-///
-/// So a right password waits for forty seconds at most behind the wrong ones of
-/// somebody who shares the address. A browser waits longer than that, and the
-/// other connections of the address are free for those who are signed in.
-pub const WAITING_TRIES_OF_ONE_ADDRESS: usize = 4;
-
-/// The tries that wait altogether: a quarter of the connections. While half of
-/// these places are taken an address has no second one, so that it takes many
-/// addresses, and not only some, before somebody new has to try again later.
-pub const WAITING_TRIES: usize = 32;
-
-/// After this long without a wrong try the ones before are forgotten.
-pub const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
-
-/// The addresses whose wrong tries are remembered. For one more the one is
-/// forgotten that tried longest ago; the pace of all together stays.
-pub const REMEMBERED_ADDRESSES: usize = 256;
-
 /// What is said above about one number and another.
 const _: () = {
     /// The connections a browser opens to one address.
@@ -174,9 +124,8 @@ const _: () = {
     // So whoever has a page open does not have to make room for a sign-in.
     assert!(STREAMS < SESSIONS);
     assert!(LONGEST_ABSENCE.as_secs() < LONGEST_COOKIE.as_secs());
-    assert!(TRIES_OF_ONE_ADDRESS.free < TRIES_OF_ALL.free);
-    assert!(WAITING_TRIES_OF_ONE_ADDRESS < WAITING_TRIES / 2);
-    assert!(WAITING_TRIES == CONNECTIONS / 4);
+    // Whoever waits with a password has a connection, and there are not many.
+    assert!(Rule::PEOPLE.waiting == CONNECTIONS / 4);
 };
 
 #[cfg(test)]

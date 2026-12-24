@@ -245,4 +245,18 @@ mod tests {
         assert!(documentation.contains(People::REMARK));
         Ok(())
     }
+
+    #[test]
+    fn who_could_not_sign_in_is_said_in_plain_words() {
+        let once = could_not_sign_in("192.0.0.7", 1);
+        assert_eq!(
+            once,
+            "somebody at 192.0.0.7 could not sign in to your home: the password was wrong"
+        );
+        let thrice = could_not_sign_in("192.0.0.7", 3);
+        assert_eq!(thrice, format!("{once} (3 times)"));
+        for word in ["token", "session", "client", "credential", "login"] {
+            assert!(!thrice.contains(word), "{thrice}");
+        }
+    }
 }
