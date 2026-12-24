@@ -11,7 +11,7 @@ use crate::kinds::{
     service,
 };
 use crate::problem::{Findings, cut};
-use crate::reach::Shown;
+use crate::reach::{self, Shown};
 use crate::reader::{Block, has_tag};
 use crate::value;
 use crate::when::{Now, iso};
@@ -244,6 +244,16 @@ impl Helper for Scene {
         if let Some(id) = &self.settings.id {
             attributes.insert("id".to_owned(), json!(id));
         }
+        // Not in Home Assistant. A page asks before it lets people in.
+        let opens = |(id, wanted): &(&String, &Shown)| {
+            id.split_once('.')
+                .is_some_and(|(domain, _)| reach::opens(domain, wanted))
+        };
+        let opened = self.settings.wanted.iter().filter(opens);
+        let opened: Vec<&String> = opened.map(|(id, _)| id).collect();
+        if !opened.is_empty() {
+            attributes.insert("opens".to_owned(), json!(opened));
+        }
         Saved {
             state: self.turned_on.clone().unwrap_or_else(|| UNKNOWN.to_owned()),
             attributes,
@@ -273,5 +283,56 @@ impl Helper for Scene {
             }),
             ..Done::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page asks before it lets people in, and whoever locks up is not asked.
+    #[test]
+    fn a_scene_says_what_it_opens() -> Result<(), Box<dyn std::error::Error>> {
+        let opens = |entities: Value| -> Result<Option<Value>, Box<dyn std::error::Error>> {
+            let entities = json!({ "entities": entities });
+            let (wanted, _) = applied(&entities)?;
+            let scene = Scene::new(Settings { id: None, wanted });
+            Ok(scene.shown().attributes.get("opens").cloned())
+        };
+        for (entities, expected) in [
+            (json!({ "cover.a": "open" }), Some(json!(["cover.a"]))),
+            (json!({ "cover.a": "opening" }), Some(json!(["cover.a"]))),
+            (
+                json!({ "cover.a": { "state": "closed", "current_position": 30 } }),
+                Some(json!(["cover.a"])),
+            ),
+            (
+                json!({ "cover.a": { "state": "closed", "current_position": "30" } }),
+                Some(json!(["cover.a"])),
+            ),
+            (
+                json!({ "cover.a": { "state": "closed", "current_tilt_position": 30 } }),
+                Some(json!(["cover.a"])),
+            ),
+            (
+                json!({ "lock.b": "unlocked", "lock.a": "open", "light.a": "on" }),
+                Some(json!(["lock.a", "lock.b"])),
+            ),
+            (json!({ "lock.a": "unlocking" }), Some(json!(["lock.a"]))),
+            (json!({ "lock.a": "opening" }), Some(json!(["lock.a"]))),
+            // Home Assistant has no such attribute, so it is there only if it
+            // has something to say.
+            (json!({ "cover.a": "closed", "lock.a": "locked" }), None),
+            (
+                json!({ "cover.a": { "state": "closed", "current_position": 0 } }),
+                None,
+            ),
+            (json!({ "light.a": "open", "switch.a": "on" }), None),
+            (json!({}), None),
+        ] {
+            let what = entities.to_string();
+            assert_eq!(opens(entities)?, expected, "{what}");
+        }
+        Ok(())
     }
 }

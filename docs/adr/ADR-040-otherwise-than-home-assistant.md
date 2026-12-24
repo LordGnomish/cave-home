@@ -92,6 +92,7 @@ own and is not compared here.
 | `script.turn_on` for a script that runs already and cannot run once more | returns when that run ends | returns at once: nothing has begun that it could wait for | `helpers/src/acting.rs` |
 | Scripts that start each other a hundred times in five seconds | go on for ever | end, with a line in the log | `helpers/src/script.rs` |
 | A scene of `scene.create` when the files are read again | is gone | is still there | `helpers/src/scene.rs` |
+| A scene that opens a garage, a gate, a door or a lock | says only what is in it | says in `opens` which covers and locks it opens, so that a page can ask before somebody is let in | `helpers/src/scene.rs` |
 | The values of helpers | saved every 15 minutes and at the stop | a second after a change, and every minute while changes go on: a power failure must not take back what somebody has set | `helpers/src/memory.rs` |
 
 ### Groups
@@ -162,6 +163,7 @@ own and is not compared here.
 | KNX: a status, a medium or a service of an interface that nobody knows yet | breaks the frame | the rest of the frame is read | `knx/src/knxip.rs` |
 | KNX: a letter beyond ASCII in a type for ASCII | the sign for what cannot be read | the letter (`ü`) | `knx/src/dpt.rs` |
 | KNX: the file | a thing may have no name at all, two may have one address | the first is told as a mistake; of two at one address the first one is in the home, and the log says why the other is not if they have a `unique_id`, otherwise that is a mistake as well | `knx/src/installation/` |
+| Rain, the wet soil of a garden, stale air | only the class `moisture` or `gas`, as a leak and gas that burns have | the same class, and `danger: false`: the page says on top of everything when there is a leak or gas, and what to do | `matter/src/home/states.rs`, `water/src/opensprinkler/view.rs`, `freeathome/src/home/things.rs` |
 | free@home (there `local-abbfreeathome-hass` 1.21.0; Home Assistant has none) | | twelve differences, `[[deviation]]` in the manifest: among them a lost connection is `unavailable` at the first attempt that fails, and a stop is written as the maker documents it | manifest of `freeathome` |
 | A garage door with OpenGarage | the button of the device is pressed, which turns a door that is closing round again | `open` or `close` is asked for, and nothing if the door is there already | `cover/src/garage/` |
 | Somfy: a motor of which the box does not know what it moves; a device that can stop | a cover without a class; some cannot be stopped | a `gate` until the household says what it is, because a gate asks before it opens; it can be stopped, whatever it is | `cover/src/somfy/kinds.rs` |

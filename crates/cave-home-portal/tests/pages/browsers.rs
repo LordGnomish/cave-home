@@ -413,3 +413,108 @@ fn a_row_does_without_gap() -> TestResult {
     assert_eq!(without, rows);
     Ok(())
 }
+
+/// A device that was asked and does nothing has its button as before. The page
+/// says so when the time for it is over, and not when the device has said
+/// anything. What cannot tell is not blamed.
+#[test]
+fn a_device_that_does_not_do_it_is_spoken_of() -> TestResult {
+    let script = script()?;
+    let (_, expect) = script
+        .split_once("const expect = ")
+        .ok_or("nobody waits for the device")?;
+    let (expect, _) = expect.split_once("\n  };").ok_or("no end")?;
+    assert!(expect.contains("body.dataset.unheard"), "{expect}");
+    // A motor has its time.
+    let time = "form.dataset.moves ? onTheWay : inTime)";
+    assert!(expect.contains(time), "{expect}");
+    assert!(
+        expect.contains("dataset.connection !== \"open\""),
+        "{expect}"
+    );
+    // A phone that has slept has heard nothing.
+    assert!(expect.contains("check();"), "{expect}");
+    // A speed that a fan has already changes nothing, and what does not say how loud
+    // it is does not say it then either.
+    let (_, told) = script.split_once("const untold = ").ok_or("all is told")?;
+    let (told, _) = told.split_once("const expect = ").ok_or("no end")?;
+    for one in [
+        "\"run\"",
+        "\"stop\"",
+        "\"louder\"",
+        "\"quieter\"",
+        "[aria-pressed=true]",
+        "[data-guess]",
+    ] {
+        assert!(told.contains(one), "{one}: {told}");
+    }
+    // What stands on a page that was loaded since is one as well.
+    let (_, take) = script.split_once("const take = ").ok_or("no page")?;
+    let (take, _) = take.split_once("\n  };").ok_or("no end")?;
+    assert!(take.contains("unheard.clear()"), "{take}");
+    // Whatever the home says of a device is an answer.
+    let (_, change) = script.split_once("const change = ").ok_or("no change")?;
+    let (first, _) = change.split_once("if (loading)").ok_or("no loading")?;
+    assert!(first.contains("unheard.delete(entity)"), "{first}");
+    // A slider does not go back before that is said.
+    let (_, hold) = script.split_once("const hold = ").ok_or("no hold")?;
+    let (hold, _) = hold.split_once("held.delete(control)").ok_or("no end")?;
+    assert!(hold.contains("unheard.has(entity)"), "{hold}");
+    Ok(())
+}
+
+/// An alarm above the page moves every button. Whoever was about to press one
+/// presses nothing then, and not the one that is there now.
+#[test]
+fn a_press_does_not_count_while_an_alarm_moves_the_page() -> TestResult {
+    let script = script()?;
+    let (_, put) = script.split_once("const put = ").ok_or("no tile")?;
+    let (put, _) = put.split_once("\n  };").ok_or("no end")?;
+    let moves = "if (place.id === \"alarm\") moved = performance.now();";
+    assert!(put.contains(moves), "{put}");
+    let (_, click) = script
+        .split_once("\"click\", (event) => {")
+        .ok_or("no press")?;
+    let (first, _) = click.split_once("return;").ok_or("no end")?;
+    assert!(first.contains("performance.now() - moved < "), "{first}");
+    assert!(first.contains("event.preventDefault()"), "{first}");
+    Ok(())
+}
+
+/// A browser that reads a name twice in one block runs nothing of the script, and
+/// the page is the one without it. Nothing else here would notice.
+#[test]
+fn no_block_of_the_script_has_a_name_twice() -> TestResult {
+    let twice = |script: &str| -> Result<Vec<String>, String> {
+        let code = code(script)?;
+        let mut blocks = vec![BTreeSet::new()];
+        let mut twice = Vec::new();
+        let mut words = code
+            .split_inclusive(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+            .peekable();
+        while let Some(part) = words.next() {
+            let word = part.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            if ["const", "let"].contains(&word) {
+                let name = words.peek().copied().unwrap_or_default();
+                let name = name.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+                let block = blocks.last_mut().ok_or("a block too many has ended")?;
+                if !name.is_empty() && !block.insert(name.to_owned()) {
+                    twice.push(name.to_owned());
+                }
+            }
+            for sign in part.chars() {
+                match sign {
+                    // What a loop goes through is a name of the loop alone.
+                    '{' | '(' => blocks.push(BTreeSet::new()),
+                    '}' | ')' => drop(blocks.pop()),
+                    _ => {}
+                }
+            }
+        }
+        Ok(twice)
+    };
+    let example = "const a = 1; if (a) { const a = 2; let b; } for (const c of a) for (const c of a) f(c); const f = () => { let b; let b; };";
+    assert_eq!(twice(example)?, ["b"]);
+    assert_eq!(twice(&script()?)?, [""; 0]);
+    Ok(())
+}

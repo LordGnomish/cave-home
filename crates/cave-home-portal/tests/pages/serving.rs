@@ -8,10 +8,11 @@ use crate::{
     States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, page_of_a_room,
     page_with_a_question, pages,
 };
+use cave_home_portal::alarm::{Alarm, Danger};
 use cave_home_portal::area::{Domain, Entity, Home};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
-use cave_home_portal::page::{Entry, Problem};
+use cave_home_portal::page::{self, Entry, Problem};
 use cave_home_portal::serving::{self, File, Header};
 use cave_home_portal::theme::{Breakpoint, Mode, Theme};
 use cave_home_portal::viewmodel::{ActionKind, EntityState};
@@ -50,6 +51,20 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let energy = pages_about_energy(Lang::En)?.into_iter();
     pages.extend(energy.map(|page| ("energy", page)));
     Ok(pages)
+}
+
+/// The part of a page about a danger.
+fn alarm() -> Result<Element, String> {
+    let theme = Theme::cave_home_default();
+    let pages = pages(&theme, Lang::En);
+    let alarms = [Alarm {
+        danger: Danger::Smoke,
+        id: "binary_sensor.a".to_owned(),
+        name: "Ding-1".to_owned(),
+        room: None,
+    }];
+    let alarms = &alarms;
+    html::fragment(&page::Pages { alarms, ..pages }.alarm())
 }
 
 /// The files a page asks for: where, and as what.
@@ -338,7 +353,8 @@ fn names_after<'a>(text: &'a str, before: &str) -> BTreeSet<&'a str> {
 fn the_style_sheet_knows_every_class_and_no_other() -> TestResult {
     let sheet = style_sheet()?;
     let in_the_sheet = names_after(&sheet, ".");
-    let pages = every_page()?;
+    let mut pages = every_page()?;
+    pages.push(("alarm", alarm()?));
     let on_a_page: BTreeSet<&str> = pages
         .iter()
         .flat_map(|(_, page)| page.everything())

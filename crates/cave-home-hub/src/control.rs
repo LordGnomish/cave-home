@@ -46,4 +46,11 @@ pub enum ControlError {
     /// wait for that.
     #[error("the device has not done it: {0}")]
     NotDone(String),
+    /// It has looked at the code itself, and that is not the one, or there is
+    /// none.
+    #[error("the code does not suit the device: {0}")]
+    WrongCode(String),
+    /// It has had too many codes that were wrong, and takes none until later.
+    #[error("the device takes no code for a while: {0}")]
+    NoCodeNow(String),
 }
