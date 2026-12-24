@@ -301,10 +301,46 @@ mod tests {
     }
 
     #[test]
+    fn a_stick_with_another_radio_cannot_be_taken_in_yet() {
+        for kind in [Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick] {
+            let mut stick = Found {
+                place: Place::Stick("/dev/ttyUSB0".into()),
+                ..found(kind, &[])
+            };
+            let step = |stick: &Found| Notice::of(stick, Language::English, "").step;
+            assert_eq!(step(&stick), Step::Page(ZIGBEE.to_owned()));
+            stick.details = BTreeMap::from([("radio".to_owned(), "znp".to_owned())]);
+            assert_eq!(step(&stick), Step::NotYet);
+        }
+    }
+
+    #[test]
+    fn a_solar_inverter_has_a_section_with_its_port_and_its_number() {
+        let mut inverter = Found {
+            unique_id: "roof 7".to_owned(),
+            ..found(Kind::SolarInverter, &["192.0.2.10:1502"])
+        };
+        let step = |device: &Found| Notice::of(device, Language::English, "").step;
+        let expected = "sunspec roof_7: {host: 192.0.2.10, port: 1502}";
+        assert_eq!(step(&inverter), Step::Line(expected.to_owned()));
+        inverter.details = BTreeMap::from([("unit".to_owned(), "3".to_owned())]);
+        let expected = "sunspec roof_7: {host: 192.0.2.10, port: 1502, units: 3}";
+        assert_eq!(step(&inverter), Step::Line(expected.to_owned()));
+        // The one that the section has without a word, and none.
+        inverter.details.clear();
+        for (address, port) in [("192.0.2.10:502", ""), ("192.0.2.10:0", ", port: 1502")] {
+            inverter.place = found(Kind::SolarInverter, &[address]).place;
+            let expected = format!("sunspec roof_7: {{host: 192.0.2.10{port}}}");
+            assert_eq!(step(&inverter), Step::Line(expected));
+        }
+    }
+
+    #[test]
     fn the_pages_are_there() {
         assert!(todo(Kind::FreeAtHome, "").ends_with("docs/devices/free-at-home.md"));
         assert!(todo(Kind::ZigbeeStick, "").ends_with("docs/devices/zigbee.md"));
-        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE] {
+        assert!(todo(Kind::RobotVacuum, "").ends_with("docs/devices/robot-vacuums.md"));
+        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE, ROBOT_VACUUMS] {
             let path = page.split_once("/blob/main/").map_or("", |(_, path)| path);
             let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             assert!(repository.join(path).is_file(), "{page}");

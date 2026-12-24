@@ -162,6 +162,27 @@ mod tests {
     }
 
     #[test]
+    fn the_finder_hears_which_robots_have_an_address() -> TestResult {
+        let text = "valetudo:\n  robots:\n    - host: 192.0.2.30\n    - host: 192.0.2.31:8080\n    \
+                    - host: robot.example.org:8080\n    - host: \"[2001:db8::1]:81\"\n";
+        let known = Robots::known(&read(text)?.0, Path::new("/"));
+        let kind = Some(Kind::RobotVacuum);
+        let at = |address: &str| Known {
+            kind,
+            addresses: address.parse().into_iter().collect(),
+            ..Known::default()
+        };
+        let named = Known {
+            kind,
+            id: Some("robot.example.org".to_owned()),
+            ..Known::default()
+        };
+        let expected = [at("192.0.2.30"), at("192.0.2.31"), named, at("2001:db8::1")];
+        assert_eq!(known, expected);
+        Ok(())
+    }
+
+    #[test]
     fn robots_with_an_address() -> TestResult {
         let text = "\
 valetudo:

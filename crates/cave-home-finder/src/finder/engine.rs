@@ -652,6 +652,7 @@ mod tests {
     use crate::net::Net;
     use crate::testing::{Answer, Folder, LINK, TestResult, at};
     use std::io;
+    use std::net::SocketAddr;
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -752,6 +753,23 @@ mod tests {
         assert!(says_more("Hall", 10));
         let ends = engine.answers.values().map(|answer| answer.ends).next();
         assert_eq!(ends, Some(now + SECOND * 10 + ANSWER));
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_is_counted_for_the_device_that_has_sent_it() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let (one, other) = (at("192.0.2.9"), at("192.0.2.10"));
+        let both = vec![SocketAddr::new(one, 443), SocketAddr::new(other, 443)];
+        let mut answers = |from: IpAddr, id: u32| {
+            let sighting = Sighting::new(Kind::UnifiConsole, id.to_string(), Instant::now());
+            engine.answered(LINK, from, sighting.at(both.clone()))
+        };
+        let room = (0..20).filter(|id| answers(one, *id)).count();
+        assert_eq!(room, 10);
+        let room = (20..40).filter(|id| answers(other, *id)).count();
+        assert_eq!(room, 10);
         Ok(())
     }
 

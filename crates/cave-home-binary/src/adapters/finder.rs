@@ -392,6 +392,18 @@ mod tests {
             };
             home.add_entity(entity, None)?;
         }
+        // A robot that has signed in at the home has no address there.
+        let robot = NewEntity {
+            platform: "valetudo".to_owned(),
+            unique_id: "robot".to_owned(),
+            domain: "vacuum".to_owned(),
+            name: "Robbie".to_owned(),
+            device: Some(DeviceInfo {
+                identifiers: vec![("mqtt".to_owned(), "PlainBlueFox".to_owned())],
+                ..DeviceInfo::default()
+            }),
+        };
+        home.add_entity(robot, None)?;
         let known = look.known();
         home.stop().await?;
         std::fs::remove_dir_all(&folder)?;
@@ -400,12 +412,13 @@ mod tests {
             id: Some(id.to_owned()),
             ..Known::default()
         };
-        assert_eq!(known.len(), 4, "{known:?}");
+        assert_eq!(known.len(), 5, "{known:?}");
         for expected in [
             knx(),
             with(None, "02:00:5e"),
             with(None, "02:00:5e:aa:00:07"),
             with(Some(Kind::Tasmota), "aa0007"),
+            with(Some(Kind::RobotVacuum), "PlainBlueFox"),
         ] {
             assert!(known.contains(&expected), "{known:?}");
         }

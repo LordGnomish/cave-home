@@ -156,6 +156,35 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn the_finder_hears_which_inverters_are_there() -> TestResult {
+        let section =
+            "[{host: 192.0.2.10, port: 1502}, {host: Roof.local}, {host: \"[2001:db8::1]\"}]";
+        let (settings, _) = read(section)?;
+        let known = Inverters::known(&settings.ok_or("no inverter")?, Path::new("/"));
+        let kind = Some(Kind::SolarInverter);
+        let at = |address: &str| address.parse().into_iter().collect();
+        let expected = [
+            Known {
+                kind,
+                addresses: at("192.0.2.10"),
+                ..Known::default()
+            },
+            Known {
+                kind,
+                id: Some("roof.local".to_owned()),
+                ..Known::default()
+            },
+            Known {
+                kind,
+                addresses: at("2001:db8::1"),
+                ..Known::default()
+            },
+        ];
+        assert_eq!(known, expected);
+        Ok(())
+    }
+
     /// Nobody reads a password in the log that stood in an address.
     #[test]
     fn what_is_wrong_is_told_with_its_line() -> TestResult {

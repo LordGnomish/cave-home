@@ -172,6 +172,18 @@ pub mod tests {
     }
 
     #[test]
+    fn a_console_has_a_limit_for_its_addresses() {
+        let own: Vec<Vec<u8>> = (1..=200_u8)
+            .map(|last| [&MAC[..], &[192, 0, 2, last]].concat())
+            .collect();
+        let fields: Vec<(u8, &[u8])> = own.iter().map(|one| (0x02, one.as_slice())).collect();
+        let reply = read(&answer([2, 9], &fields)).unwrap_or_default();
+        assert_eq!(reply.mac.as_deref(), Some("02005eaa0040"));
+        assert_eq!(reply.addresses.len(), 16);
+        assert_eq!(reply.addresses[0], Ipv4Addr::new(192, 0, 2, 1));
+    }
+
+    #[test]
     fn a_question_is_no_answer() {
         for question in SEARCH {
             assert_eq!(read(&question), None);
