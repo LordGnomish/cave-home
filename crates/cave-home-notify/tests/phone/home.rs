@@ -724,8 +724,8 @@ async fn a_room_gets_a_message() -> TestResult {
     Ok(())
 }
 
-/// Everybody but one, or but a room. Other than there, the family stands for its
-/// people also here: whoever is left out of it is not told by it.
+/// Everybody but one, or but a room. Other than in Home Assistant, the family
+/// stands for its people: whoever is left out is not told by it either.
 #[tokio::test]
 async fn somebody_can_be_left_out() -> TestResult {
     log();
