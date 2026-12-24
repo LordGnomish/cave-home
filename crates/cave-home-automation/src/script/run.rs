@@ -25,7 +25,7 @@ use tokio::sync::oneshot;
 use super::ScriptContext;
 use super::scope::Scope;
 use crate::automation::checks::{Moment, duration, is_enabled, is_true};
-use crate::automation::circles::Behind;
+use crate::automation::circles::{Behind, CALM};
 use crate::automation::plan::{
     Check, Length, Named, PlannedTrigger, Rounds, Step, StepKind, Watched,
 };
@@ -79,6 +79,8 @@ pub struct Run {
     pub is_ahead: Arc<AtomicBool>,
     /// What has led to it, its own rule included.
     pub behind: Behind,
+    /// It has [waited](CALM) for something.
+    is_calm: AtomicBool,
 }
 
 impl Run {
@@ -90,6 +92,7 @@ impl Run {
             is_over: Arc::default(),
             is_ahead: Arc::default(),
             behind: Behind::default(),
+            is_calm: AtomicBool::new(false),
         }
     }
 
@@ -112,7 +115,18 @@ impl Run {
                 if self.is_over.load(Ordering::SeqCst) {
                     return std::future::pending().await;
                 }
-                match self.step(step, &scope).await {
+                let began = self.home.sm.clock().running();
+                let done = self.step(step, &scope).await;
+                let is_wait = matches!(
+                    step.kind,
+                    StepKind::Delay(_)
+                        | StepKind::WaitTemplate { .. }
+                        | StepKind::WaitForTrigger { .. }
+                );
+                if is_wait && self.home.sm.clock().running().saturating_sub(began) >= CALM {
+                    self.is_calm.store(true, Ordering::SeqCst);
+                }
+                match done {
                     Err(Halt::NotMet) => break,
                     Err(halt) if step.goes_on && halt.is_passing() => {
                         if let Halt::Failed(error) = halt {
@@ -131,6 +145,11 @@ impl Run {
             Ok(())
         }
         .boxed()
+    }
+
+    /// What has led to what it does now.
+    fn behind_now(&self) -> Behind {
+        self.behind.after(self.is_calm.load(Ordering::SeqCst))
     }
 
     /// Waits for the turn of the task, if it has not come yet.
@@ -265,7 +284,8 @@ impl Run {
         bus.in_turn(&mut || {
             let (data, context) = (data.clone(), self.context.clone());
             let sm = &self.home.sm;
-            sm.switched().note_event(sm, event_type, &self.behind);
+            sm.switched()
+                .note_event(sm, &self.context, &self.behind_now());
             bus.fire_parts(event_type, data, EventOrigin::Local, context);
         });
     }
@@ -359,7 +379,8 @@ impl Run {
             .ok_or_else(|| HassError::Other(format!("`{action}` is not the name of an action")))?;
         self.turn().await;
         let (sm, call) = (&self.home.sm, (domain, &fields));
-        sm.switched().note(sm, call, &self.context, &self.behind);
+        sm.switched()
+            .note(sm, call, &self.context, &self.behind_now());
         let (data, context) = (Some(Json::Object(fields)), Some(self.context.clone()));
         let call = self
             .home
