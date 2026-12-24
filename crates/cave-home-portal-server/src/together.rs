@@ -147,4 +147,23 @@ mod tests {
         assert_eq!(answer, Err(refusal));
         Ok(())
     }
+
+    /// The log says the same every time, whoever is the first to refuse.
+    #[tokio::test(start_paused = true)]
+    async fn the_reasons_are_in_the_order_of_the_devices() -> TestResult {
+        let hub = Hub::new()?;
+        let slow = hub.add_silent("cover", "Attic", "open")?;
+        let fast = hub.add_mute("cover", "Bath", "open")?;
+        for id in [slow, fast] {
+            let says = json!({ "device_class": "blind" });
+            hub.home
+                .report(&id, "open", serde_json::from_value(says)?)?;
+        }
+        let answer = carry_out(&hub.home, None, Together::BlindsDown, &[]).await;
+        let reasons = "cover.attic: no answer within 40 seconds; \
+                       cover.bath: the device cannot do that";
+        let reason = answer.err().and_then(|refusal| refusal.reason);
+        assert_eq!(reason.as_deref(), Some(reasons));
+        Ok(())
+    }
 }

@@ -460,6 +460,31 @@ mod tests {
         Ok(())
     }
 
+    /// Whatever is the reason for writing the file: somebody signs in or out, or
+    /// the hub stops.
+    #[tokio::test(start_paused = true)]
+    async fn an_open_page_is_used_until_the_file_is_written() -> TestResult {
+        let hub = Hub::new()?;
+        let (_, _page) = open_page(&hub)?;
+        let (other, closed) = open_page(&hub)?;
+        drop(closed);
+        let register = &hub.show.site.register;
+        let day = |number: u32| UNIX_EPOCH + number * DAY;
+        let days = || {
+            let dates = dates_in(&hub.folder)?.into_iter();
+            let mut days: Vec<u64> = dates.map(|date| date / DAY.as_secs()).collect();
+            days.sort_unstable();
+            Ok::<_, TestError>(days)
+        };
+        sleep(2 * DAY).await;
+        register.save(day(20_002)).await;
+        assert_eq!(days()?, [20_000, 20_002]);
+        sleep(2 * DAY).await;
+        assert!(register.sign_out(Some(other), day(20_004)).await);
+        assert_eq!(days()?, [20_004]);
+        Ok(())
+    }
+
     /// The list is just being written then, and the disk is slow.
     #[tokio::test]
     async fn whoever_signs_in_at_the_last_moment_is_in_the_file() -> TestResult {
