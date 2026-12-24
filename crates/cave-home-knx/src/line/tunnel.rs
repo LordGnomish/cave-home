@@ -221,9 +221,19 @@ impl Tunnel {
                 Status::NoMoreConnections | Status::NoMoreUniqueConnections => Trouble::Full,
                 other => Trouble::Refused(*other),
             }),
+            Frame::DisconnectRequest { channel, .. } => self.does_not_know(*channel),
             Frame::Secured => self.end(Trouble::Secured),
             _ => {}
         }
+    }
+
+    /// The interface ends a tunnel that is not that of the hub, one from before it was
+    /// started again perhaps. Then it can have it free.
+    fn does_not_know(&mut self, channel: u8) {
+        self.say(Frame::DisconnectResponse {
+            channel,
+            status: Status::NoSuchConnection,
+        });
     }
 
     fn hear_open(&mut self, own: u8, frame: Frame, now: Instant) {
@@ -258,6 +268,7 @@ impl Tunnel {
                 });
                 self.end(Trouble::Ended);
             }
+            Frame::DisconnectRequest { channel, .. } => self.does_not_know(channel),
             _ => {}
         }
     }

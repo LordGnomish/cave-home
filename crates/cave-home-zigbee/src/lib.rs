@@ -3,8 +3,8 @@
 //!
 //! A radio stick of Silicon Labs in the hub, or one on the home network that
 //! passes on its serial port, becomes the centre of a Zigbee network
-//! ([`mesh`]), and the devices in it become lamps, switches, buttons and
-//! sensors of the home (the module `home`, with the feature of that name, which
+//! ([`mesh`]), and the devices in it become lamps, switches, blinds, radiators,
+//! locks, buttons and sensors of the home (the module `home`, with the feature of that name, which
 //! is on by default).
 //!
 //! ```no_run

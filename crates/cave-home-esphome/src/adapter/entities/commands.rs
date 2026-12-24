@@ -3,6 +3,8 @@
 //! media players are told: the modules of these names in `components/esphome`.
 
 use super::Message;
+use super::degrees::from_celsius;
+use super::numbers::meant;
 use super::shown::HEATS;
 use crate::messages::{
     AlarmControlPanelCommandRequest, DateCommandRequest, DateTimeCommandRequest,
@@ -144,7 +146,12 @@ pub fn water_heater(
                 .unwrap_or_default();
             WaterHeaterCommandRequest {
                 has_fields: command.has_fields | TEMPERATURE,
-                target_temperature: *to as f32,
+                target_temperature: from_celsius(
+                    listed.temperature_unit,
+                    *to,
+                    meant(listed.min_temperature),
+                    meant(listed.max_temperature),
+                ) as f32,
                 ..command
             }
         }
@@ -170,6 +177,7 @@ pub fn alarm(
             Alarm::ArmHome => 2,
             Alarm::ArmNight => 3,
             Alarm::ArmVacation => 4,
+            Alarm::ArmCustom => 5,
             Alarm::Trigger => 6,
         },
         code: code.map_or_else(String::new, |code| code.as_str().to_owned()),

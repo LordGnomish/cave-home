@@ -2,8 +2,8 @@
 //! What a robot can be asked for besides what the home knows of every robot
 //! vacuum.
 //!
-//! `vacuum.clean_area` is that of Home Assistant, release 2026.5.2
-//! (`components/vacuum/__init__.py`): the rooms of the home are named, and
+//! `vacuum.clean_area` is that of Home Assistant
+//! (`components/vacuum/services.py`): the rooms of the home are named, and
 //! somebody has to know which rooms of the robot they are. There a person says
 //! so in a dialogue; here they are those with the same name, or those in the
 //! settings.

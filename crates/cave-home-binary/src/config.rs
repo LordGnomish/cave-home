@@ -175,7 +175,7 @@ impl ConfigLayer {
             components: None,
             data_dir: Some("/var/lib/cave-home".to_string()),
             // The home's own port is for programs on this computer:
-            // `cavehomectl` looks for the home here.
+            // the README has `kubectl` ask here.
             bind_addr: Some("127.0.0.1".to_string()),
             bind_port: Some(6443),
             // Devices are other machines, so they connect to any address of
@@ -599,8 +599,7 @@ mod tests {
     #[test]
     fn the_home_itself_is_only_open_to_programs_on_this_computer_by_default() -> TestResult {
         let cfg = Config::from_layers(&[ConfigLayer::defaults()])?;
-        // `cavehomectl get` looks for the home at this address and this port
-        // (`DEFAULT_SERVER` in crates/cave-home-cli/src/commands/get.rs).
+        // tests/programs.rs compares them with what the README says.
         let home: std::net::SocketAddr = format!("{}:{}", cfg.bind_addr, cfg.bind_port).parse()?;
         assert_eq!(home, "127.0.0.1:6443".parse()?);
         assert!(home.ip().is_loopback());

@@ -14,7 +14,7 @@
 
 use crate::json::Value;
 use crate::status::Status;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Object = BTreeMap<String, Value>;
 
@@ -163,19 +163,22 @@ fn merged_object(target: &Object, patch: &Object, is: Is) -> Result<Object, Stat
     let mut merged = target.clone();
     if let Some(retained) = patch.get(RETAIN) {
         let retained = list_of(RETAIN, retained)?;
-        let is_retained = |key: &str| retained.iter().any(|it| it.as_str() == Some(key));
+        let retained: BTreeSet<_> = retained.iter().filter_map(Value::as_str).collect();
         let is_new = |(key, value): (&String, &Value)| !key.starts_with('$') && !value.is_null();
-        if patch.iter().any(|it| is_new(it) && !is_retained(it.0)) {
+        if patch
+            .iter()
+            .any(|it| is_new(it) && !retained.contains(it.0.as_str()))
+        {
             let why = format!("a key of this patch is not among its `{RETAIN}`");
             return Err(Status::bad_request(why));
         }
-        merged.retain(|key, _| is_retained(key));
+        merged.retain(|key, _| retained.contains(key.as_str()));
     }
     for (key, value) in patch {
         if let Some(name) = key.strip_prefix(DELETE_FROM) {
-            let gone = list_of(key, value)?;
+            let gone = places(list_of(key, value)?, Merge::Values);
             if let Some(Value::Array(there)) = merged.get_mut(name) {
-                there.retain(|it| !gone.contains(it));
+                there.retain(|it| !gone.contains_key(&known_by(it, Merge::Values)));
             }
         }
     }
@@ -233,13 +236,10 @@ fn merged_list(
     let by = match merge {
         Merge::No => return Ok(patch.to_vec()),
         Merge::Values => {
-            let mut merged: Vec<Value> = Vec::new();
-            for value in target.iter().chain(patch) {
-                if !merged.contains(value) {
-                    merged.push(value.clone());
-                }
-            }
-            return Ok(in_order(merged, patch, target, merge));
+            let mut known = BTreeSet::new();
+            let both = target.iter().chain(patch);
+            let merged = both.filter(|it| known.insert(known_by(it, merge)));
+            return Ok(in_order(merged.cloned().collect(), patch, target, merge));
         }
         Merge::By(by) => by,
     };
@@ -251,26 +251,33 @@ fn merged_list(
         let rest = patch.iter().filter(|item| directive(item).is_none());
         return Ok(rest.cloned().collect());
     }
-    let mut merged = target.to_vec();
+    // First goes what is to go, and then the rest comes, as in Kubernetes.
+    let mut goes = BTreeSet::new();
+    let mut comes = Vec::new();
     for item in patch {
-        let which = item.get(by).filter(|which| !which.is_null());
-        let (Some(which), Some(patch)) = (which, item.as_object()) else {
+        let is_named = item.get(by).is_some_and(|which| !which.is_null());
+        let (true, Some(patch)) = (is_named, item.as_object()) else {
             let why = format!("something in a list of this patch does not say its `{by}`");
             return Err(Status::bad_request(why));
         };
         match directive(item).as_deref() {
-            None => {}
+            None => comes.push((known_by(item, merge), patch)),
             Some("delete") => {
-                merged.retain(|it| it.get(by) != Some(which));
-                continue;
+                goes.insert(known_by(item, merge));
             }
             Some(other) => return Err(unknown(&format!("{PATCH}: {other}"))),
         }
-        let nothing = Object::new();
-        if let Some(there) = merged.iter_mut().find(|it| it.get(by) == Some(which)) {
+    }
+    let stays = |it: &&Value| !goes.contains(&known_by(it, merge));
+    let mut merged: Vec<_> = target.iter().filter(stays).cloned().collect();
+    let mut places = places(&merged, merge);
+    let nothing = Object::new();
+    for (name, patch) in comes {
+        if let Some(there) = places.get(&name).and_then(|it| merged.get_mut(*it)) {
             let changed = merged_object(there.as_object().unwrap_or(&nothing), patch, is)?;
             *there = Value::Object(changed);
         } else {
+            places.insert(name, merged.len());
             merged.push(Value::Object(merged_object(&nothing, patch, is)?));
         }
     }
@@ -281,24 +288,18 @@ fn merged_list(
 /// `merged` in the order that the patch has said. What the patch does not name
 /// stays before what came after it `before`.
 fn in_order(merged: Vec<Value>, order: &[Value], before: &[Value], merge: Merge) -> Vec<Value> {
-    let which = |item: &Value| match merge {
-        Merge::By(by) => item.get(by).cloned().unwrap_or_default(),
-        _ => item.clone(),
-    };
-    let place = |list: &[Value], item: &Value| {
-        let own = which(item);
-        list.iter().position(|it| which(it) == own)
-    };
+    let (order, before) = (places(order, merge), places(before, merge));
+    let place = |places: &Places, item: &Value| places.get(&known_by(item, merge)).copied();
     let (mut named, others): (Vec<_>, Vec<_>) = merged
         .into_iter()
-        .partition(|item| place(order, item).is_some());
-    named.sort_by_key(|item| place(order, item));
+        .partition(|item| place(&order, item).is_some());
+    named.sort_by_cached_key(|item| place(&order, item));
     let mut others = others.into_iter().peekable();
     let mut sorted = Vec::new();
     for item in named {
-        let own = place(before, &item);
+        let own = place(&before, &item);
         // All the others were there before. One that is new comes before them.
-        let comes_first = |other: &Value| place(before, other) < own;
+        let comes_first = |other: &Value| place(&before, other) < own;
         while let Some(other) = others.next_if(comes_first) {
             sorted.push(other);
         }
@@ -306,6 +307,26 @@ fn in_order(merged: Vec<Value>, order: &[Value], before: &[Value], merge: Merge)
     }
     sorted.extend(others);
     sorted
+}
+
+/// The first place of everything in a list, by what it is [`known_by`]. So a list
+/// with many thousands is looked through once, and not once for each of them.
+type Places = BTreeMap<String, usize>;
+
+fn places(list: &[Value], merge: Merge) -> Places {
+    let mut places = Places::new();
+    for (place, item) in list.iter().enumerate() {
+        places.entry(known_by(item, merge)).or_insert(place);
+    }
+    places
+}
+
+/// What `item` is the same by as another one in its list.
+fn known_by(item: &Value, merge: Merge) -> String {
+    match merge {
+        Merge::By(by) => item.get(by).unwrap_or(&Value::Null).to_json_string(),
+        _ => item.to_json_string(),
+    }
 }
 
 fn list_of<'a>(key: &str, value: &'a Value) -> Result<&'a [Value], Status> {
@@ -321,6 +342,7 @@ fn unknown(directive: &str) -> Status {
 mod tests {
     use super::apply_strategic_patch;
     use crate::json::Value;
+    use std::time::{Duration, Instant};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -355,6 +377,46 @@ mod tests {
             let patched = apply_strategic_patch("pods", &there, &Value::parse(patch)?);
             assert_eq!(patched.map_err(|s| s.code), Err(400), "{patch}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn what_goes_and_comes_in_one_patch_is_new() -> TestResult {
+        let there = Value::parse(r#"{"spec":{"containers":[{"name":"a","image":"x"}]}}"#)?;
+        for list in [
+            r#"[{"name":"a","tty":true},{"name":"a","$patch":"delete"}]"#,
+            r#"[{"name":"a","$patch":"delete"},{"name":"a","tty":true}]"#,
+        ] {
+            let patch = Value::parse(&format!(r#"{{"spec":{{"containers":{list}}}}}"#))?;
+            let patched = apply_strategic_patch("pods", &there, &patch)?;
+            let expected = r#"{"spec":{"containers":[{"name":"a","tty":true}]}}"#;
+            assert_eq!(patched, Value::parse(expected)?, "{list}");
+        }
+        Ok(())
+    }
+
+    /// All objects of the home wait for a patch. If each of these were looked for
+    /// in the whole list, that would be minutes.
+    #[test]
+    fn a_long_list_is_merged_at_once() -> TestResult {
+        let pod = |value: &str, first: u32| {
+            let one = |n| format!(r#"{{"name":"E{n}","value":"{value}"}}"#);
+            let env: Vec<_> = (first..first + 20_000).map(one).collect();
+            let env = env.join(",");
+            Value::parse(&format!(
+                r#"{{"spec":{{"containers":[{{"name":"a","env":[{env}]}}]}}}}"#
+            ))
+        };
+        let (there, patch) = (pod("old", 0)?, pod("new", 10_000)?);
+        let begun = Instant::now();
+        let patched = apply_strategic_patch("pods", &there, &patch)?;
+        assert!(begun.elapsed() < Duration::from_secs(20), "{begun:?}");
+        let containers = patched.pointer("spec.containers").and_then(Value::as_array);
+        let env = containers.and_then(|it| it.first()?.get("env")?.as_array());
+        let env = env.ok_or("no list")?;
+        assert_eq!(env.len(), 30_000);
+        let is_new = |it: &&Value| it.get("value").and_then(Value::as_str) == Some("new");
+        assert_eq!(env.iter().filter(is_new).count(), 20_000);
         Ok(())
     }
 }

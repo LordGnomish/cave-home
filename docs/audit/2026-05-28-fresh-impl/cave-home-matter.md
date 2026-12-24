@@ -80,7 +80,7 @@
 | InetLayer non-Linux porting (src/inet/) | permanent | cave-home is Linux 7.1+ only per ADR-003; tokio + socket2 replace the CHIP InetLayer. |
 | Platform RTOS bindings (Zephyr, FreeRTOS, ESP-IDF, etc.) | permanent | Embedded RTOS porting layers; cave-home runs on Linux hosts. |
 | Apple/Android SDK bindings (darwin/Framework + java/) | permanent | Mobile client bindings; the cave-home mobile app talks to cave-home-portal, not the chip stack. |
-| C++ reference apps (chip-tool, all-clusters-app, lighting-app, etc.) | permanent | C++ reference apps; cave-home ships its own commissioner via cavehomectl. |
+| C++ reference apps (chip-tool, all-clusters-app, lighting-app, etc.) | permanent | C++ reference apps; cave-home is to have a commissioner of its own; there is none yet. |
 
 ## Drift notes
 None — every claimed symbol (54/54) exists in source.

@@ -29,7 +29,7 @@
 //!   `PvOnly` pause and `MinPlusPv` grid-floor rules.
 //! - [`phase`] — one-phase vs three-phase switching with a hysteresis margin.
 //! - [`antiflap`] — the dwell timer that stops cloud-flapping.
-//! - [`plan`] — the deadline planner: will the sun make it, or is a grid
+//! - [`mod@plan`] — the deadline planner: will the sun make it, or is a grid
 //!   top-up needed?
 //! - [`label`] — the EN / DE / TR grandma-friendly status surface (Charter
 //!   §6.3, ADR-007).
@@ -107,7 +107,7 @@ pub struct ChargeDecision {
 ///
 /// This is the convenience surface; callers that want phase switching,
 /// anti-flap dwell or deadline planning compose [`decide_phases`],
-/// [`AntiFlapTimer`] and [`plan`] around it.
+/// [`AntiFlapTimer`] and [`plan()`] around it.
 ///
 /// # Errors
 /// Propagates validation errors from [`decide_current`] (bad voltage / phase
