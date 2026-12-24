@@ -45,12 +45,12 @@ impl Callers {
         self.listening.lock().clear();
     }
 
-    /// The call of `domain.service` with `context` as a person reads it:
-    /// `light.turn_on in the rule \`Evening\``.
+    /// The call of `domain.service` with `context` as a person reads it: with the
+    /// kind and the name of the run, if it is of one.
     pub fn call(&self, domain: &str, service: &str, context: &Context) -> String {
-        let runs = self.runs.lock();
-        let run = runs.iter().rev().find(|(id, _)| *id == context.id);
-        run.map_or_else(
+        let is_it = |(id, _): &&(String, String)| *id == context.id;
+        let name = self.runs.lock().iter().rev().find(is_it).cloned();
+        name.map_or_else(
             || format!("{domain}.{service}"),
             |(_, name)| format!("{domain}.{service} in {name}"),
         )
@@ -61,9 +61,11 @@ fn note(runs: &Runs, kind: &str, event: &Event) {
     let Some(name) = event.data.get("name").and_then(|name| name.as_str()) else {
         return;
     };
+    let run = (event.context.id.clone(), format!("{kind} `{name}`"));
     let mut runs = runs.lock();
     if runs.len() >= REMEMBERED {
         runs.pop_front();
     }
-    runs.push_back((event.context.id.clone(), format!("{kind} `{name}`")));
+    runs.push_back(run);
+    drop(runs);
 }
