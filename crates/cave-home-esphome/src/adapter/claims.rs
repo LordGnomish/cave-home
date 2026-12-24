@@ -104,7 +104,7 @@ impl Claims {
             };
             tracing::warn!(
                 target: TARGET,
-                "what your home remembers of your ESPHome devices {why}, so each device that \
+                "what your home remembers of your ESPHome devices {why} — each device that \
                  answers first is the right one"
             );
             None
@@ -199,7 +199,7 @@ impl Claims {
         if let Some(error) = written.as_ref().err().filter(|_| !*is_said) {
             tracing::warn!(
                 target: TARGET,
-                "your home cannot write down which ESPHome devices it has reached ({error}); check \
+                "your home cannot write down which ESPHome devices it has reached ({error}) — check \
                  that there is room on its disk, and that it may write into its own folder"
             );
         }

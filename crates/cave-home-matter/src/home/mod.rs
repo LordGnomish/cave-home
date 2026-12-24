@@ -432,7 +432,7 @@ impl Matter {
         let ways = std::mem::take(&mut *self.inner.ways.lock());
         for (_, way) in ways {
             if let Err(error) = way.running.await {
-                tracing::error!(target: LOG, "a Matter device ended: {error}");
+                tracing::error!(target: LOG, "a Matter device ended: {error} — start your home again");
             }
         }
         // What is being written is on the disk before the end.

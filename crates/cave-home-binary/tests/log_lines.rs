@@ -29,11 +29,13 @@ const PASSED_ON: [&str; 7] = [
 
 /// Lines that are the sentence of an error and nothing else, by file, and the file
 /// with the sentences: those have the next step themselves.
-const SENTENCES: [(&str, &str); 5] = [
+const SENTENCES: [(&str, &str); 7] = [
     ("backup/src/backup.rs", "backup/src/error.rs"),
     ("backup/src/nightly.rs", "backup/src/error.rs"),
     ("hue/src/home/bridges.rs", "hue/src/home/pairing.rs"),
     ("hue/src/home/devices.rs", "hue/src/home/pairing.rs"),
+    ("matter/src/home/keeper.rs", "matter/src/store.rs"),
+    ("matter/src/home/mod.rs", "matter/src/store.rs"),
     ("zigbee/src/mesh/run.rs", "zigbee/src/mesh/mod.rs"),
 ];
 
