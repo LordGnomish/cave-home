@@ -2,9 +2,10 @@
 //! `cave-home` as a process, and what a person learns from what it prints.
 
 use crate::address::own_address;
+use crate::ports::free_port;
 use crate::support::{TestError, within};
 use std::io::{BufRead, BufReader};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -31,11 +32,9 @@ impl Drop for Program {
 /// The ports of the home itself, of its devices and of its page, none of which
 /// is in use on `address`.
 fn free_ports(address: Ipv4Addr) -> std::io::Result<[u16; 3]> {
-    // All of them are open at the same time, so they differ.
-    let open = [(); 3].map(|()| TcpListener::bind((address, 0)));
     let mut ports = [0; 3];
-    for (port, listener) in ports.iter_mut().zip(open) {
-        *port = listener?.local_addr()?.port();
+    for port in &mut ports {
+        *port = free_port(address.into())?;
     }
     Ok(ports)
 }

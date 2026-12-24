@@ -137,16 +137,33 @@ fn reports() -> Vec<Row> {
         (
             "media_player",
             "playing",
-            nothing(),
+            json!({ "supported_features": 384 }),
             Some("On"),
             Some("turn_off"),
         ),
         (
             "media_player",
             "paused",
-            nothing(),
+            json!({ "supported_features": 256 }),
             Some("On"),
             Some("turn_off"),
+        ),
+        // It has not said that it can be switched on, or the gate that it can
+        // be closed.
+        (
+            "media_player",
+            "off",
+            json!({ "supported_features": 256 }),
+            Some("Off"),
+            None,
+        ),
+        ("media_player", "playing", nothing(), Some("On"), None),
+        (
+            "cover",
+            "open",
+            json!({ "supported_features": 1 }),
+            Some("Open"),
+            None,
         ),
         (
             "scene",
@@ -200,8 +217,15 @@ fn measured() -> Vec<Row> {
         ("binary_sensor", "on", nothing(), Some("On"), None),
         ("binary_sensor", "off", nothing(), Some("Off"), None),
         ("camera", "streaming", nothing(), Some("On"), None),
-        // What has reported nothing it could show, and what does not answer.
-        ("light", "unknown", nothing(), Some("Not responding"), None),
+        // What has not said how it is, what does not answer, and what has
+        // reported nothing it could show.
+        (
+            "light",
+            "unknown",
+            nothing(),
+            Some("Unknown"),
+            Some("turn_on"),
+        ),
         (
             "light",
             "unavailable",
@@ -209,7 +233,15 @@ fn measured() -> Vec<Row> {
             Some("Not responding"),
             None,
         ),
-        ("climate", "heat", nothing(), Some("Not responding"), None),
+        (
+            "climate",
+            "unknown",
+            nothing(),
+            Some("Not responding"),
+            None,
+        ),
+        // One without a thermometer.
+        ("climate", "heat", nothing(), Some("On"), None),
     ]
 }
 
@@ -234,11 +266,13 @@ fn sensors() -> Vec<Row> {
         row("007", unit(""), "007"),
         row("Rain", nothing(), "Rain"),
         // A number to a computer, and none to a person. A thermometer that has
-        // lost its probe has a unit all the same.
+        // lost its probe says this, and has measured nothing.
+        row("nan", unit("°C"), "Not responding"),
+        row("-inf", measured(), "Not responding"),
+        row("Infinity", unit("kW"), "Not responding"),
+        // Without a unit it is a word like every other.
         row("nan", nothing(), "nan"),
-        row("nan", unit("°C"), "nan"),
         row("Infinity", nothing(), "Infinity"),
-        row("-inf", measured(), "-inf"),
     ]
 }
 
@@ -264,7 +298,7 @@ async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
         assert_eq!(status(tile), *says, "{what}");
         assert_eq!(action(tile), *offers, "{what}");
     }
-    assert_eq!(status(tile(&page, &silent)?), Some("Not responding"));
+    assert_eq!(status(tile(&page, &silent)?), Some("Unknown"));
     hub.stop().await
 }
 

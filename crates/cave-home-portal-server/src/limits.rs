@@ -59,9 +59,9 @@ pub const TIME_TO_HEAR: Duration = Duration::from_secs(2);
 pub const TIME_TO_FINISH: Duration = Duration::from_secs(5);
 
 /// The bytes of a form. That of a button has 350 with the longest id a device
-/// can have; the rest is for whatever a person pastes into the field for the
-/// name.
-pub const LARGEST_FORM: usize = 4 * 1024;
+/// can have. The answer to the question about doors has some 60 for each of
+/// them, and so there is room for 250.
+pub const LARGEST_FORM: usize = 16 * 1024;
 
 /// How long a form may take after its head. It is in the same packet, or in
 /// the next one.

@@ -5,7 +5,7 @@
 use crate::client::{Answer, Browser, Client};
 use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
-use cave_home_hub::command::{Color, Cover, Percent, TurnOn};
+use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Percent, Temperature, TurnOn};
 use cave_home_hub::{Command, ControlError, DeviceInfo, NewEntity};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
@@ -14,6 +14,7 @@ use cave_home_portal::serving::PAGE_HEADERS;
 use cave_home_portal::words::{self, Words};
 use serde_json::{Value, json};
 use std::num::NonZeroU8;
+use time::OffsetDateTime;
 use tokio::sync::mpsc::error::TryRecvError;
 
 pub static OUT_OF_REACH: ControlError = ControlError::Unreachable(String::new());
@@ -26,7 +27,8 @@ async fn set(
     value: &str,
 ) -> Result<Answer, TestError> {
     let page = format!("/device/{id}");
-    let token = browser.get("/").await?.token()?;
+    // The one page that has a form whatever is in the home.
+    let token = browser.get("/sign-out").await?.token()?;
     let fields = [
         ("entity", id),
         ("action", word),
@@ -54,7 +56,8 @@ async fn a_device_has_a_page_that_says_how_it_is_and_since_when() -> TestResult 
         // One way to say a colour is enough.
         "hs_color": [120, 100],
     });
-    let id = hub.add("light", "Lamp <1>", Some(("on", lamp)))?;
+    let id = hub.add("light", "Lamp <1>", Some(("off", lamp.clone())))?;
+    hub.report(&id, "on", lamp)?;
     let state = hub.home.states().get(&id).ok_or("no state")?;
     let since = hub.home.clock().show(state.last_changed);
     let since = format!("{}:{:02}", since.hour(), since.minute());
@@ -80,6 +83,61 @@ async fn a_device_has_a_page_that_says_how_it_is_and_since_when() -> TestResult 
         // Its forms are for this reader.
         let token = browser.get("/").await?.token()?;
         assert_eq!(page.token()?, token);
+    }
+    hub.stop().await
+}
+
+/// What a page or a part of one says about the last change.
+fn last_change(html: &str) -> Option<String> {
+    let (_, line) = html.split_once("Last change: ")?;
+    line.split_once('<').map(|(time, _)| time.to_owned())
+}
+
+/// After a start every device says how it is, and one that has power again does
+/// so as well. Nobody has changed anything then, and the page does not say that
+/// somebody has.
+#[tokio::test]
+async fn a_page_says_since_when_only_after_a_change() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let id = hub.add("light", "Lamp", None)?;
+    let page = format!("/device/{id}");
+    let mut browser = hub.signed_in("en").await?;
+    let report = |state: &str| -> TestResult {
+        let is_there = state != "unavailable";
+        hub.home.set_available(&id, is_there)?;
+        if is_there {
+            hub.report(&id, state, json!({}))?;
+        }
+        Ok(())
+    };
+    for state in ["on", "unavailable", "on", "unknown", "on"] {
+        report(state)?;
+        let page = browser.get(&page).await?.body;
+        assert_eq!(last_change(&page), None, "{state}");
+    }
+    let mut stream = listen(&hub, &browser, &id).await?;
+    let times = |times: [OffsetDateTime; 2]| {
+        times.map(|time| format!("{}:{:02}", time.hour(), time.minute()))
+    };
+    let before = hub.home.clock().now();
+    report("off")?;
+    let now = times([before, hub.home.clock().now()]);
+    let since = last_change(&browser.get(&page).await?.body);
+    assert!(
+        since.as_ref().is_some_and(|since| now.contains(since)),
+        "{since:?}"
+    );
+    // A page that is open hears it as well.
+    assert_eq!(last_change(&next_change(&mut stream).await?.1), since);
+    // It keeps its time while it does not answer, and after that.
+    for state in ["unavailable", "off"] {
+        report(state)?;
+        assert_eq!(
+            last_change(&browser.get(&page).await?.body),
+            since,
+            "{state}"
+        );
     }
     hub.stop().await
 }
@@ -175,12 +233,53 @@ async fn what_is_set_on_the_page_of_a_blind_arrives_there() -> TestResult {
 }
 
 #[tokio::test]
+async fn what_is_set_on_the_page_of_a_thermostat_arrives_there() -> TestResult {
+    let one = json!({
+        "supported_features": 25,
+        "current_temperature": 20.5,
+        "temperature": 21,
+        "hvac_modes": ["heat", "off"],
+        "preset_modes": ["eco", "none"],
+        "fan_modes": ["low", "Ding"],
+    });
+    let two = json!({
+        "supported_features": 2,
+        "target_temp_low": 19,
+        "target_temp_high": 24.5,
+    });
+    let warm = |to| Climate::Temperature { to, mode: None };
+    let cases = [
+        (&one, "temperature", "21.5", warm(Temperature::To(21.5))),
+        (&one, "mode", "off", Climate::Mode(HvacMode::Off)),
+        (&one, "programme", "eco", Climate::Preset("eco".to_owned())),
+        (
+            &one,
+            "fan_speed",
+            "Ding",
+            Climate::FanMode("Ding".to_owned()),
+        ),
+        // The other one stays where it is.
+        (&two, "low", "20", warm(Temperature::Between(20.0, 24.5))),
+        (&two, "high", "24", warm(Temperature::Between(19.0, 24.0))),
+    ];
+    let cases = cases.each_ref().map(|(says, word, value, climate)| {
+        let command = Command::Climate(climate.clone());
+        (*says, *word, *value, Some(command))
+    });
+    arrives("climate", "heat", cases).await
+}
+
+#[tokio::test]
 async fn what_the_page_does_not_offer_is_not_done() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let (lamp, mut lamp_asked) = hub.add_switched("light", "Lamp", "on", Does::AsAsked)?;
     let (door, mut door_asked) = hub.add_switched("cover", "Door", "closed", Does::AsAsked)?;
     let (gone, _) = hub.add_switched("light", "Gone", "on", Does::Nothing(&OUT_OF_REACH))?;
+    let (heater, mut heater_asked) =
+        hub.add_switched("climate", "Heater", "heat", Does::AsAsked)?;
+    let warm = json!({ "supported_features": 1, "temperature": 21, "min_temp": 16 });
+    hub.report(&heater, "heat", warm)?;
     let dims = json!({ "supported_color_modes": ["brightness"], "brightness": 102 });
     for id in [&lamp, &gone] {
         hub.report(id, "on", dims.clone())?;
@@ -200,6 +299,16 @@ async fn what_the_page_does_not_offer_is_not_done() -> TestResult {
         (&door, "stop", ""),
         (&door, "position", "50"),
         (&door, "turn_on", ""),
+        (&heater, "temperature", "15.5"),
+        (&heater, "temperature", "35.5"),
+        (&heater, "temperature", "21,5"),
+        (&heater, "temperature", "2e1"),
+        (&heater, "temperature", "nan"),
+        (&heater, "temperature", ""),
+        (&heater, "low", "20"),
+        (&heater, "mode", "off"),
+        (&heater, "programme", "eco"),
+        (&heater, "turn_off", ""),
     ] {
         let answer = set(&mut browser, id, word, value).await?;
         is_about(&answer, Problem::OldPage, words::OLD_PAGE);
@@ -226,7 +335,7 @@ async fn what_the_page_does_not_offer_is_not_done() -> TestResult {
     // A slider is not on the page of the home.
     let answer = browser.post("/action", &fields).await?;
     is_about(&answer, Problem::OldPage, words::OLD_PAGE);
-    for asked in [&mut lamp_asked, &mut door_asked] {
+    for asked in [&mut lamp_asked, &mut door_asked, &mut heater_asked] {
         assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
     }
     hub.home.set_available(&lamp, false)?;

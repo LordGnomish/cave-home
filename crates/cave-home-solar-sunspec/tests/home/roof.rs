@@ -127,6 +127,7 @@ pub fn place(device: &Device, units: &[u8]) -> Result<Place, TestError> {
     Ok(Place {
         address: Address::read(&device.address.to_string(), 502)?,
         units: units.to_vec(),
+        pace: quick(),
     })
 }
 
@@ -136,17 +137,19 @@ pub fn berlin() -> Result<Option<Site>, TestError> {
 
 /// The adapter for these places.
 pub fn look_after(home: &TestHome, places: Vec<Place>) -> Result<SunSpec, TestError> {
-    at_pace(home, places, quick())
-}
-
-pub fn at_pace(home: &TestHome, places: Vec<Place>, pace: Pace) -> Result<SunSpec, TestError> {
     let config = SunSpecConfig {
         places,
         site: berlin()?,
-        pace,
         ..SunSpecConfig::default()
     };
     Ok(SunSpec::start(config, &home.home)?)
+}
+
+pub fn at_pace(home: &TestHome, mut places: Vec<Place>, pace: Pace) -> Result<SunSpec, TestError> {
+    for place in &mut places {
+        place.pace = pace;
+    }
+    look_after(home, places)
 }
 
 pub fn home() -> Result<TestHome, TestError> {

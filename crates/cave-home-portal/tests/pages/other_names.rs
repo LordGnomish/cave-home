@@ -2,6 +2,7 @@
 //! Giving a device or a room another name, and a device another room.
 
 use crate::html::{self, Element};
+use crate::serving::{fits, script};
 use crate::{FORM_TOKEN, States, TestResult, furnished, page_of_a_room, pages};
 use cave_home_portal::area::{Area, Domain, Entity};
 use cave_home_portal::label::Lang;
@@ -188,6 +189,38 @@ fn a_room_can_get_another_name() -> TestResult {
         assert!(name.get("required").is_some());
         assert_eq!(label(form, name)?, words::NAME.text(lang));
         assert_eq!(form.only("button")?.words(), words::SAVE.text(lang));
+    }
+    Ok(())
+}
+
+/// While somebody fills in the form another device comes into the home, and the
+/// page takes over what is new. What they have written stays, and what they have
+/// chosen, and a box that they have cleared stays empty.
+#[test]
+fn what_somebody_has_filled_in_stays() -> TestResult {
+    let script = script()?;
+    let (_, carried) = script
+        .split_once("of old.querySelectorAll(\"")
+        .ok_or("nothing stays")?;
+    let (selector, carried) = carried.split_once('"').ok_or("no end")?;
+    let other = Entity::new("light.b", "Ding", Domain::Light, None::<String>);
+    let page = page(None, &[other], Lang::En)?;
+    let (form, _) = form(&page)?;
+    let fields = form.everything().into_iter();
+    let fields: Vec<&Element> = fields
+        .filter(|one| ["input", "select"].contains(&&*one.name))
+        .filter(|one| one.get("type") != Some("hidden"))
+        .collect();
+    assert_eq!(fields.len(), 4, "a name, a room, a new one and a box");
+    for field in fields {
+        assert!(fits(field, selector), "{field:?} is not {selector:?}");
+        assert!(field.get("id").is_some(), "{field:?}");
+    }
+    let (carried, _) = carried.split_once("\n      }").ok_or("no end")?;
+    // A box has the same value with its tick and without.
+    for what in ["value", "checked"] {
+        let stays = format!("other.{what} = field.{what};");
+        assert!(carried.contains(&stays), "no {what}");
     }
     Ok(())
 }

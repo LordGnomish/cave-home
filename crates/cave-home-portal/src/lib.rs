@@ -131,6 +131,7 @@ pub mod together;
 pub mod unifi;
 pub mod view_mode;
 pub mod viewmodel;
+pub mod warmth;
 pub mod words;
 
 pub use area::{Area, Domain, Entity, Home};

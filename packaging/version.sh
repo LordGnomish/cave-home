@@ -10,7 +10,8 @@
 #   version.sh --by-hand     1.2.0+<now>.local, for a program built by hand
 #
 # apt takes a file for an update only if its version is a higher one. The time,
-# in UTC and to the second, makes it one, and the next release is higher still.
+# in UTC and to the second, makes it one, and a release with a higher number is
+# higher still. The release with the same number is not: see README.md.
 # trial/versions.sh proves the order.
 set -euo pipefail
 

@@ -27,13 +27,15 @@
 
 use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::json::{Value, obj};
-use cave_home_apiserver_rs::registry::{ListOptions, Registry};
+use cave_home_apiserver_rs::registry::Registry;
 use cave_home_kubelet_rs::cri::types::{
     ContainerConfig, ContainerMetadata, ImageSpec, PodSandboxConfig, PodSandboxMetadata,
 };
 use cave_home_kubelet_rs::cri::{CriClient, MockCriClient};
 
 use crate::server::SharedRegistry;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The `pods` GVR (core group, v1).
 fn pods_gvr() -> GroupVersionResource {
@@ -61,10 +63,7 @@ fn phase_of(pod: &Value) -> &str {
 /// pod's generation, exactly as a real Bind subresource write would).
 pub fn bind_pending_pods(reg: &mut Registry, node_name: &str) -> usize {
     let pending: Vec<(String, String)> = reg
-        .list(&pods_gvr(), &ListOptions::default())
-        .map(|l| l.items)
-        .unwrap_or_default()
-        .iter()
+        .objects(&pods_gvr())
         .filter(|p| node_name_of(p).is_empty())
         .filter_map(|p| Some((namespace_of(p), name_of(p)?)))
         .collect();
@@ -73,7 +72,7 @@ pub fn bind_pending_pods(reg: &mut Registry, node_name: &str) -> usize {
     for (namespace, name) in pending {
         let patch = obj([("spec", obj([("nodeName", Value::from(node_name))]))]);
         if reg
-            .patch_merge(&pods_gvr(), &namespace, &name, &patch)
+            .patch_by_home(&pods_gvr(), &namespace, &name, &patch)
             .is_ok()
         {
             bound += 1;
@@ -113,23 +112,29 @@ struct PodPlan {
     containers: Vec<ContainerPlan>,
 }
 
+/// A pod's `metadata.uid`, or `""` if unset.
+fn uid_of(pod: &Value) -> &str {
+    pod.pointer("metadata.uid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// The pods bound to `node_name`.
+fn pods_of<'a>(reg: &'a Registry, node_name: &'a str) -> impl Iterator<Item = &'a Value> {
+    let pods = reg.objects(&pods_gvr());
+    pods.filter(move |p| node_name_of(p) == node_name)
+}
+
 /// Collect the pods bound to `node_name` that are not yet `Running` — the
 /// kubelet's work-list for one sync pass.
 fn runnable_pods(reg: &Registry, node_name: &str) -> Vec<PodPlan> {
-    reg.list(&pods_gvr(), &ListOptions::default())
-        .map(|l| l.items)
-        .unwrap_or_default()
-        .iter()
-        .filter(|p| node_name_of(p) == node_name && phase_of(p) != "Running")
+    pods_of(reg, node_name)
+        .filter(|p| phase_of(p) != "Running")
         .filter_map(|p| {
             Some(PodPlan {
                 namespace: namespace_of(p),
                 name: name_of(p)?,
-                uid: p
-                    .pointer("metadata.uid")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
+                uid: uid_of(p).to_string(),
                 containers: read_containers(p),
             })
         })
@@ -160,6 +165,8 @@ fn read_containers(pod: &Value) -> Vec<ContainerPlan> {
 /// The node-local kubelet runtime: owns the CRI client and converges bound pods.
 pub struct PodRuntime {
     cri: MockCriClient,
+    /// The sandbox of every pod that was started, by the uid of the pod.
+    started: Mutex<HashMap<String, String>>,
 }
 
 impl Default for PodRuntime {
@@ -174,34 +181,69 @@ impl PodRuntime {
     pub fn new() -> Self {
         Self {
             cri: MockCriClient::new(),
+            started: Mutex::default(),
         }
+    }
+
+    fn started(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.started.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// One kubelet sync pass: run every not-yet-`Running` pod bound to
     /// `node_name` through the CRI, then write its `Running` status back to the
-    /// apiserver. Returns the number of pods newly brought up.
+    /// apiserver. Returns the number of pods newly brought up. A pod is started
+    /// once, whatever becomes of its status, and what is left of one that is gone
+    /// is removed.
     ///
     /// The registry lock is never held across an `await`: pods are snapshotted
     /// under the lock, the CRI is driven without it, and the status writeback
     /// re-takes the lock per pod.
     pub async fn reconcile(&self, reg: &SharedRegistry, node_name: &str) -> usize {
-        let plans = {
-            let r = reg.lock().await;
-            runnable_pods(&r, node_name)
-        };
+        let objects = reg.lock().await;
+        let gone = self.gone(&pods_of(&objects, node_name).map(uid_of).collect());
+        let plans = runnable_pods(&objects, node_name);
+        drop(objects);
+        self.clean_up(gone).await;
         let mut ran = 0;
         for plan in plans {
-            if self.run_pod(&plan).await.is_ok() {
-                let mut r = reg.lock().await;
-                mark_running(&mut r, &plan);
+            let runs = self.started().contains_key(&plan.uid);
+            if !runs {
+                let Ok(sandbox) = self.run_pod(&plan).await else {
+                    continue;
+                };
+                self.started().insert(plan.uid.clone(), sandbox);
                 ran += 1;
             }
+            mark_running(&mut *reg.lock().await, &plan);
         }
         ran
     }
 
-    /// Drive one pod through the CRI sandbox + container lifecycle.
-    async fn run_pod(&self, plan: &PodPlan) -> cave_home_kubelet_rs::cri::CriResult<()> {
+    /// The pods that were started and are not `there` any more, with their
+    /// sandboxes.
+    fn gone(&self, there: &HashSet<&str>) -> Vec<(String, String)> {
+        self.started()
+            .iter()
+            .filter(|(uid, _)| !there.contains(uid.as_str()))
+            .map(|(uid, sandbox)| (uid.clone(), sandbox.clone()))
+            .collect()
+    }
+
+    /// Remove the sandboxes of the pods that are `gone`.
+    async fn clean_up(&self, gone: Vec<(String, String)>) {
+        for (uid, sandbox) in gone {
+            // It is tried again the next time if one of them fails.
+            if self.cri.stop_pod_sandbox(&sandbox).await.is_ok()
+                && self.cri.remove_pod_sandbox(&sandbox).await.is_ok()
+            {
+                self.started().remove(&uid);
+            }
+        }
+    }
+
+    /// Drive one pod through the CRI sandbox + container lifecycle, and return
+    /// its sandbox.
+    async fn run_pod(&self, plan: &PodPlan) -> cave_home_kubelet_rs::cri::CriResult<String> {
         let sandbox_cfg = PodSandboxConfig {
             metadata: PodSandboxMetadata {
                 name: plan.name.clone(),
@@ -234,7 +276,7 @@ impl PodRuntime {
                 .await?;
             self.cri.start_container(&cid).await?;
         }
-        Ok(())
+        Ok(sandbox_id)
     }
 }
 
@@ -280,12 +322,14 @@ fn mark_running(reg: &mut Registry, plan: &PodPlan) {
             ("containerStatuses", Value::Array(container_statuses)),
         ]),
     )]);
-    let _ = reg.patch_merge(&pods_gvr(), &plan.namespace, &plan.name, &patch);
+    // An error says that the pod is gone by now.
+    let _ = reg.patch_by_home(&pods_gvr(), &plan.namespace, &plan.name, &patch);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cave_home_apiserver_rs::registry::Limits;
     use std::sync::Arc;
     use tokio::sync::Mutex;
 
@@ -393,6 +437,74 @@ mod tests {
         assert_eq!(runtime.reconcile(&shared, "hub-01").await, 1);
         let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
         assert_eq!(phase_of(&got), "Running");
+        Ok(())
+    }
+
+    /// So many sandboxes the runtime has.
+    async fn sandboxes(runtime: &PodRuntime) -> Result<usize, Box<dyn std::error::Error>> {
+        Ok(runtime.cri.list_pod_sandbox(None).await?.len())
+    }
+
+    #[tokio::test]
+    async fn a_full_home_starts_a_pod_once_and_says_so() -> TestResult {
+        let weight = Registry::new()
+            .create(&pods_gvr(), pod("nginx", ""))?
+            .weight();
+        let mut reg = Registry::with_limits(Limits {
+            objects: weight,
+            ..Limits::default()
+        });
+        seed(&mut reg, pod("nginx", ""))?;
+        assert!(reg.create(&pods_gvr(), pod("more", "")).is_err());
+        assert_eq!(bind_pending_pods(&mut reg, "hub-01"), 1);
+        let shared: SharedRegistry = Arc::new(Mutex::new(reg));
+        let runtime = PodRuntime::new();
+        for started in [1, 0, 0] {
+            assert_eq!(runtime.reconcile(&shared, "hub-01").await, started);
+            assert_eq!(sandboxes(&runtime).await?, 1);
+            let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
+            assert_eq!(phase_of(&got), "Running");
+        }
+        Ok(())
+    }
+
+    /// Somebody can take its status away. It runs all the same.
+    #[tokio::test]
+    async fn a_pod_that_runs_is_not_started_again() -> TestResult {
+        let mut reg = Registry::new();
+        seed(&mut reg, pod("nginx", "hub-01"))?;
+        let shared: SharedRegistry = Arc::new(Mutex::new(reg));
+        let runtime = PodRuntime::new();
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 1);
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
+        let gone = obj([("status", Value::Null)]);
+        let mut reg = shared.lock().await;
+        reg.patch_merge(&pods_gvr(), "default", "nginx", &gone)?;
+        drop(reg);
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
+        assert_eq!(sandboxes(&runtime).await?, 1);
+        let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
+        assert_eq!(phase_of(&got), "Running");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_pod_that_is_gone_leaves_nothing_behind() -> TestResult {
+        let shared: SharedRegistry = Arc::new(Mutex::new(Registry::new()));
+        let runtime = PodRuntime::new();
+        // The second one has the same name and is another one.
+        for _ in 0..2 {
+            seed(&mut *shared.lock().await, pod("nginx", "hub-01"))?;
+            assert_eq!(runtime.reconcile(&shared, "hub-01").await, 1);
+            assert_eq!(sandboxes(&runtime).await?, 1);
+            shared
+                .lock()
+                .await
+                .delete(&pods_gvr(), "default", "nginx")?;
+        }
+        assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
+        assert_eq!(sandboxes(&runtime).await?, 0);
+        assert!(runtime.started().is_empty());
         Ok(())
     }
 }

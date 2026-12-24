@@ -516,3 +516,17 @@ async fn it_comes_back_with_a_new_name_and_its_state() -> TestResult {
     hub.until_it_is("switch.kettle", "off").await?;
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_valve_without_settings_is_no_reason_to_stop() -> TestResult {
+    let boiler = Modern::plug_in(boiler()).await?;
+    boiler.with(|model| {
+        model.config["blutrv:200"] = json!("x");
+        model.status["blutrv:200"] = json!({"id": 200, "pos": 5});
+    });
+    let hub = Hub::with(vec![boiler.told()?])?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    boiler.changes("switch:0", json!({"output": true}));
+    hub.until_it_is("switch.boiler", "on").await?;
+    hub.stop().await
+}

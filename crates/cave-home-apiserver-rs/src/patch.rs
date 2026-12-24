@@ -14,7 +14,9 @@ use crate::json::Value;
 use crate::status::Status;
 
 /// Decode an RFC 6902 JSON Patch document (a JSON array of operation objects)
-/// into a [`PatchOp`] list. Each element must carry a string `op` and `path`;
+/// into a [`PatchOp`] list.
+///
+/// Each element must carry a string `op` and `path`;
 /// `add`/`replace`/`test` additionally require a `value`.
 ///
 /// # Errors

@@ -115,7 +115,7 @@ pub struct Settings {
     pub(super) ways: Vec<Way>,
     pub(super) upstream: Option<String>,
     /// For how many seconds the home does not say the same again: the same words
-    /// with the same `data`.
+    /// with the same `data`, unless something else with this tag came after it.
     pub(super) no_repeats_within: u64,
     pub(super) access: Access,
 }
@@ -814,7 +814,8 @@ impl Reader {
 /// the file.
 fn shown(text: &str) -> String {
     const ENDS: [char; 4] = ['/', '\\', '?', '#'];
-    if text.contains('@') {
+    // Without any of these it may be a word that is no address at all.
+    if text.contains('@') || !text.contains(ENDS) && !text.contains('.') {
         return "…".to_owned();
     }
     let scheme = text.find("://").filter(|at| !text[..*at].contains(ENDS));
@@ -1032,6 +1033,9 @@ no_repeats_within: 1m
             ("webhook", r"ftp://example.com\a\b", "`ftp://example.com/…`"),
             ("webhook", "ftp://example.com/a/b", "`ftp://example.com/…`"),
             ("webhook", "example.com", "`example.com`"),
+            // Not every word is a server.
+            ("webhook", "abc", "`…`"),
+            ("webhook", "abc:1", "`…`"),
             ("webhook", "/a/b", "`/…`"),
             ("webhook", "a:b/c@example.com/d", "`…`"),
             ("ntfy", "https://example.com/a/b", "`https://example.com/…`"),
@@ -1044,7 +1048,7 @@ no_repeats_within: 1m
             let problems = Settings::from_text(&file).err().unwrap_or_default();
             let said = text(&problems);
             assert!(said.contains(expected), "{address}: {said}");
-            for behind in ["a/b", "a=b", r"a\b", "to="] {
+            for behind in ["a/b", "a=b", r"a\b", "to=", "abc"] {
                 assert!(!said.contains(behind), "{said}");
             }
         }

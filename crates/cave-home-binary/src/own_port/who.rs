@@ -3,17 +3,28 @@
 //!
 //! The port asks nobody for a sign-in, and every page that is open in a
 //! browser on this computer reaches it as well as a program does. But a
-//! browser says so. This is looked at first, before anything is done and before
+//! browser says so, nearly always (below). This is looked at first, before anything is done and before
 //! the body of the request is there:
 //!
 //! | a request | because | or else |
 //! |---|---|---|
 //! | names this computer and the port in `Host` | the name of a page can lead to this computer, too; for the browser the port is then a part of that page | 403 |
-//! | does not come from a page: no `Origin` and no `Sec-Fetch-Site`, or those of the port itself | with them a browser says which page has sent it (Fetch, "`Origin` header"; Fetch Metadata Request Headers, section 2.4) | 403 |
+//! | does not come from a page: no `Origin` and no `Sec-Fetch-Site`, or those of the port itself | with them a browser says which page has sent it (Fetch, "`Origin` header"; Fetch Metadata Request Headers, section 2.3) | 403 |
 //! | has an object in it that says that it is one: JSON, YAML or a patch | a browser asks the port first before it sends one for a page (Fetch, "CORS-safelisted request-header"), and is not allowed to | 415 |
 //!
-//! Each of them would be enough for the pages of the browsers there are today.
 //! No answer has a header that lets a page read it.
+//!
+//! At 127.0.0.1 a page gets no answer at all. At an address that a person has
+//! opened to other computers there is one case in which a browser does not say
+//! that a page asks: a plain `GET` or `HEAD` over http. It has no `Origin` then
+//! (Fetch, "`Origin` header"), and `Sec-Fetch-Site` goes only to addresses that
+//! browsers trust, which are those over https and those of the computer they run
+//! on (Fetch Metadata Request Headers, section 3; Secure Contexts, section 3.1).
+//! So such a request is answered like that of a program. The page cannot read
+//! the answer, and nothing is changed: whatever changes something has a method
+//! or a kind of object for which a browser says who asks, or asks first. What
+//! such a page can have of the port is what one address can have
+//! ([`super::limits`]).
 
 use hyper::StatusCode;
 use hyper::header::{CONTENT_TYPE, HOST, HeaderMap, HeaderName, ORIGIN};

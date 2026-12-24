@@ -2,6 +2,7 @@
 //! What the tests share: a data folder, and a home with its Portal in it.
 
 use crate::client::{Browser, Client};
+use cave_home_hub::command::Lock;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
@@ -132,6 +133,9 @@ impl Control for Device {
                 Command::TurnOn(_) => "on",
                 Command::TurnOff(_) => "off",
                 Command::Cover(_) => "open",
+                Command::Lock(Lock::Lock, _) => "locked",
+                Command::Lock(..) => "unlocked",
+                Command::Climate(_) => "heat",
                 _ => return Err(ControlError::NotSupported),
             };
             let _ = self.asked.send(command);

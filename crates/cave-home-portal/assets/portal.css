@@ -158,6 +158,12 @@ nav svg {
   color: var(--quiet);
 }
 
+/* The rooms without a device have a heading. */
+nav h2 {
+  flex: 1 0 100%;
+  margin: 0.75rem 0 0;
+}
+
 /* ---- buttons ---- */
 
 button,
@@ -290,9 +296,14 @@ button[aria-disabled="true"] {
 
 /* ---- names and rooms ---- */
 
-.names {
+.names,
+.remove {
   max-width: 26rem;
   margin-top: 1.5rem;
+}
+
+.names + .remove {
+  margin-top: 0.625rem;
 }
 
 .names form {
@@ -742,6 +753,52 @@ input[type="range"]::-moz-range-thumb {
   gap: 0.625rem;
 }
 
+/* How warm it is next to how warm it is to be, to be read from across the room,
+   and below that a button for each hand. */
+.warmth {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.warmth .label,
+.degrees {
+  display: block;
+}
+
+.degrees {
+  color: var(--ink);
+  font-size: 2.25rem;
+  font-size: min(2.25rem, 11vw);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.warmth .step svg {
+  margin-right: 0.5rem;
+}
+
+.warmth .step button {
+  width: 100%;
+  min-height: 3.75rem;
+  padding: 0.375rem;
+  border-radius: 1.875rem;
+  font-size: 1.125rem;
+}
+
+.warmth .slide {
+  grid-column: 1 / -1;
+}
+
+/* The code of a lock looks like a password. It is none for the browser, which
+   would offer to keep it. Firefox before 111 does not hide it. */
+.code .label {
+  grid-column: 1 / -1;
+}
+
+.code input {
+  -webkit-text-security: disc;
+}
+
 select,
 input[type="color"] {
   width: 100%;
@@ -850,7 +907,7 @@ dd bdi {
 }
 
 .card input,
-.names [type="text"] {
+input[type="text"] {
   width: 100%;
   min-height: 3rem;
   padding: 0.375rem 0.875rem;
@@ -972,6 +1029,7 @@ html:has(.notice:not(:empty)) {
     grid-column: 1 / -1;
   }
 
+  .code,
   .moves,
   .colours,
   .other {

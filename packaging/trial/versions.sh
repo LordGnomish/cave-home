@@ -31,4 +31,7 @@ for version in \
     before=$version
 done
 dpkg --compare-versions 0.0.0+20261223133634.a8adfbd lt "$by_hand" || fail "$by_hand is no update"
+# The commit that sets the version 0.2.0 becomes a package of main as well: that
+# one is higher than the release (packaging/README.md, "A release").
+dpkg --compare-versions 0.2.0+20270101000000.abcdef0 gt 0.2.0 || fail "the steps for a release are not so"
 echo "Every version is an update of the one before it."

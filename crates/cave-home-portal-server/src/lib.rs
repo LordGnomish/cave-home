@@ -81,20 +81,23 @@
 //! # Behind a proxy
 //!
 //! It has to pass on `Host` as the browser has sent it, because the page that
-//! a form comes from is compared with it, and every event at once. Everybody
-//! who comes through it has one address here (`X-Forwarded-For` is not read),
-//! and shares what is counted for each address: the connections, and the
-//! pauses after a wrong password.
+//! a form comes from is compared with it, and every event at once. nginx does
+//! that by itself, because the stream asks it to (`X-Accel-Buffering`).
+//! Everybody who comes through a proxy has one address here (`X-Forwarded-For`
+//! is not read), and shares what is counted for each address: the connections,
+//! and the pauses after a wrong password.
 //!
 //! # The log
 //!
 //! [`Log`] gets a sentence for the person at the hub now and then, with
-//! nothing of the household's in it. docs/ui-language.md has all of them.
+//! nothing of the household's in it but the id of a device that could not do
+//! what somebody has asked it for. docs/ui-language.md has all of them.
 
 mod accept;
 mod action;
 mod answer;
 mod asked;
+mod changes;
 mod connection;
 mod cookies;
 mod device;
@@ -111,6 +114,8 @@ mod names;
 mod origin;
 mod patience;
 mod portal;
+mod refusal;
+mod register;
 mod sessions;
 mod settings;
 mod sign_in;

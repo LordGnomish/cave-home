@@ -354,6 +354,8 @@ async fn a_bin_that_was_emptied_is_seen_at_once() -> TestResult {
     let house = House::start(with_robot(&robot)?)?;
     let bin = "binary_sensor.robbie_dust_bin_full";
     house.until_it_is(bin, "on").await?;
+    let stream = "robot/state/attributes/sse";
+    let opened = robot.times(stream);
     robot.answers("events", json!([]));
     let out = json!({"__class": "AttachmentStateAttribute", "type": "dustbin", "attached": false});
     let out = with(&attributes(), out);
@@ -364,6 +366,8 @@ async fn a_bin_that_was_emptied_is_seen_at_once() -> TestResult {
     let bag = json!({"__class": "DockComponentStateAttribute", "type": "dustbag", "value": "full"});
     robot.becomes(with(&out, bag)).await?;
     house.until_it_is(bin, "on").await?;
+    // A new connection would have asked for everything as well.
+    assert_eq!(robot.times(stream), opened);
     house.stop().await
 }
 

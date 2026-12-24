@@ -2,6 +2,7 @@
 //! The page of a room, and the buttons for everything of one kind at once.
 
 use crate::html::Element;
+use crate::serving::script;
 use crate::{FORM_TOKEN, States, TestResult, furnished, page_of, page_of_a_room};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::label::Lang;
@@ -123,8 +124,101 @@ fn a_room_with_nothing_in_it_says_how_that_changes() -> TestResult {
         let says = words::EMPTY_ROOM.text(lang);
         assert!(page.only("main")?.words().contains(says), "{says:?}");
         // It can still get another name.
-        page.only("form")?;
+        let forms = page.all("form").into_iter();
+        let mut words = forms.map(|form| hidden(form, field::ACTION));
+        assert!(words.any(|word| word == Some(serving::RENAME)));
     }
+    Ok(())
+}
+
+/// A room that nobody needs any more. One with something in it has no button to
+/// remove it.
+#[test]
+fn an_empty_room_can_be_removed() -> TestResult {
+    let (home, states) = furnished();
+    for (lang, says) in [
+        (Lang::En, "Remove this room"),
+        (Lang::De, "Diesen Raum entfernen"),
+        (Lang::Tr, "Bu odayı kaldır"),
+    ] {
+        let removes = |room: &str| -> Result<Vec<Element>, String> {
+            let page = page_of_a_room(&home, &states, room, lang)?;
+            let forms = page.all("form").into_iter();
+            let removes = |form: &&Element| hidden(form, field::ACTION) == Some("remove_room");
+            Ok(forms.filter(removes).cloned().collect())
+        };
+        assert_eq!(removes("living")?, []);
+        let forms = removes("spare")?;
+        let [form] = forms.as_slice() else {
+            return Err(format!("{} forms", forms.len()).into());
+        };
+        assert_eq!(form.get("method"), Some("post"));
+        assert_eq!(form.get("action"), Some("/room/spare"));
+        assert_eq!(hidden(form, field::TOKEN), Some(FORM_TOKEN));
+        let button = form.only("button")?;
+        assert_eq!(button.get("type"), Some("submit"));
+        assert_eq!(button.words(), says);
+    }
+    Ok(())
+}
+
+/// The open page hears that the room is gone before the browser is at the next
+/// one. It must not take the browser back to a page that is not there.
+#[test]
+fn whoever_removes_a_room_is_on_the_way_home() -> TestResult {
+    let script = script()?;
+    let (_, gone) = script
+        .split_once("answer.status === 404")
+        .ok_or("nobody asks whether the page is still there")?;
+    let (when, _) = gone.split_once('{').ok_or("no end")?;
+    assert_eq!(when, " && performance.now() - left > inTime) ");
+    let (_, sent) = script
+        .split_once("addEventListener(\"submit\"")
+        .ok_or("no form is sent")?;
+    let (by_itself, _) = sent.split_once("return;").ok_or("no end")?;
+    assert!(by_itself.contains("if (!place) {"), "{by_itself}");
+    assert!(
+        by_itself.contains("left = performance.now();"),
+        "{by_itself}"
+    );
+    Ok(())
+}
+
+/// The home has a tile for everything, so a room without a device is not on its
+/// page. Its name is at the end, because nothing else leads to it.
+#[test]
+fn the_home_names_its_empty_rooms_at_the_end() -> TestResult {
+    let (mut home, states) = furnished();
+    home.add_area(Area::new("attic", " ", "door"));
+    for (lang, says, unnamed) in [
+        (Lang::En, "Empty rooms", "Room without a name"),
+        (Lang::De, "Leere Räume", "Raum ohne Namen"),
+        (Lang::Tr, "Boş odalar", "Adsız oda"),
+    ] {
+        let page = page_of(&home, &states, lang)?;
+        let last = page
+            .only("main")?
+            .elements()
+            .last()
+            .ok_or("an empty page")?;
+        assert_eq!(last.name, "nav");
+        let heading = last.only("h2")?;
+        assert_eq!(heading.words(), says);
+        assert_eq!(last.get("aria-labelledby"), heading.get("id"));
+        let links = last.all("a").into_iter();
+        let links: Vec<_> = links.map(|a| (a.words(), a.get("href"))).collect();
+        assert_eq!(
+            links,
+            [
+                ("Zimmer-C".to_owned(), Some("/room/spare")),
+                (unnamed.to_owned(), Some("/room/attic")),
+            ]
+        );
+    }
+    // A home without one, and one without any device.
+    let (home, states) = home_with(1, 0, 0);
+    let page = page_of(&home, &states, Lang::En)?;
+    assert!(!page.words().contains("Empty rooms"));
     Ok(())
 }
 
@@ -145,6 +239,7 @@ fn a_room_on_the_home_leads_to_its_page() -> TestResult {
         ("Zimmer-A", Some("/room/living")),
         ("Zimmer-B", Some("/room/bed")),
         ("Other", None),
+        ("Empty rooms", None),
     ];
     assert_eq!(rooms, expected.map(|(name, link)| (name.to_owned(), link)));
     Ok(())
@@ -297,6 +392,34 @@ fn asks_about(
     let answers = for_all(&page).iter().map(|(what, _)| *what).collect();
     let names = question.all("bdi").iter().map(|one| one.words()).collect();
     Ok((names, answers))
+}
+
+/// What comes into the home after somebody has read the question is not in it,
+/// and must not close with the rest. So the answer says what has been named.
+#[test]
+fn the_answer_says_what_the_question_has_named() -> TestResult {
+    let named = |form: &Element| -> Vec<String> {
+        let fields = form.all("input").into_iter();
+        let fields = fields.filter(|one| one.get("name") == Some("named"));
+        let ids = fields.filter_map(|one| Some(one.get("value")?.to_owned()));
+        ids.collect()
+    };
+    let (home, states) = home_with(2, 2, 2);
+    for page in [
+        page_of(&home, &states, Lang::En)?,
+        page_of_a_room(&home, &states, "a", Lang::En)?,
+    ] {
+        let place = page.by_id("together").ok_or("no buttons")?;
+        assert_eq!(place.all("bdi").len(), 2);
+        for (what, form) in for_all(&page) {
+            let expected: &[&str] = match what {
+                Together::EverythingClosed => &["cover.5", "cover.6"],
+                _ => &[],
+            };
+            assert_eq!(named(form), expected, "{what:?}");
+        }
+    }
+    Ok(())
 }
 
 /// Whoever has written down a garage door has perhaps not said that it is one.

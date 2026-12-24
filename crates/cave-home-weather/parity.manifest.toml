@@ -39,7 +39,7 @@ honest_ratio        = 1.00
 
 [[mapped]]
 upstream = "homeassistant/components/weather/__init__.py::WeatherEntity.state_attributes"
-ours     = "src/weather.rs, src/forecast.rs::about — the attributes, units and rounding of a home with metric units"
+ours     = "src/weather.rs, src/forecast.rs::about — the attributes, units and rounding of a home with metric units. `last_answer` is one more: Home Assistant is `unavailable` without internet, and here the last forecast goes on, so somebody has to see how old it is"
 
 [[mapped]]
 upstream = "homeassistant/components/weather/__init__.py::async_get_forecasts_service"

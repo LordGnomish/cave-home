@@ -7,7 +7,7 @@
 
 use super::target::COLDEST;
 use crate::thing::mac;
-use crate::value::{Fields, LONGEST_SLEEP, at, is_yes, text};
+use crate::value::{Fields, LONGEST_SLEEP, at, is_yes, size, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -17,6 +17,9 @@ use std::time::Duration;
 /// of them.
 const BLOCKS: usize = 64;
 const VALUES: usize = 512;
+
+/// How long a value may be. The longest ones are a few words.
+const LONGEST: usize = 256;
 
 /// The valve of a radiator, which keeps saying that its settings have changed
 /// (`coordinator.py`).
@@ -218,7 +221,8 @@ impl Known {
     }
 
     fn set(&mut self, id: u64, value: Value) {
-        if self.values.len() < VALUES || self.values.contains_key(&id) {
+        let has_room = self.values.len() < VALUES || self.values.contains_key(&id);
+        if has_room && size(&value) <= LONGEST {
             self.values.insert(id, value);
         }
     }
@@ -644,6 +648,14 @@ mod tests {
             blocks(&json!({"blk": parts, "sen": []})).map(|blocks| blocks.len())
         };
         assert_eq!((parts(BLOCKS), parts(BLOCKS + 1)), (Some(BLOCKS), None));
+        Ok(())
+    }
+
+    #[test]
+    fn a_value_is_no_book() -> Result<(), &'static str> {
+        let mut known = known().ok_or("nothing is known")?;
+        known.is_now(&json!({"G": [[0, 11, 1], [0, 12, "x".repeat(10_000)]]}));
+        assert_eq!(known.values.len(), 1);
         Ok(())
     }
 }

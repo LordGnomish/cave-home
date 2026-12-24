@@ -255,12 +255,6 @@ impl Sessions {
         self.changed.notify_one();
     }
 
-    /// End every session.
-    pub fn end_all(&self) {
-        self.open.lock().clear();
-        self.changed.notify_one();
-    }
-
     /// Whether the browser of the session `id` is to be given its cookie once
     /// more, which it is then.
     pub fn renew(&self, id: Id) -> bool {

@@ -15,7 +15,8 @@
 //! routing/serialization contract is unit-testable without a socket.
 
 use cave_home_apiserver_rs::gvk;
-use cave_home_apiserver_rs::json::{self, Value};
+use cave_home_apiserver_rs::handler::{check_new_name, check_place};
+use cave_home_apiserver_rs::json::{self, ParseError, Value};
 use cave_home_apiserver_rs::path;
 use cave_home_apiserver_rs::registry::{ListOptions, ListResult, Registry};
 use cave_home_apiserver_rs::status::{Status, StatusReason};
@@ -58,16 +59,41 @@ pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
         Err(s) => return status_response(&s),
     };
     let gvr = rp.gvr();
+    match (&*rp.resource, &*rp.subresource) {
+        (_, "") => {}
+        ("pods", "log") => {
+            return match method {
+                "GET" | "HEAD" => pod_log_response(reg, &rp, &gvr),
+                _ => not_allowed(req, TO_READ),
+            };
+        }
+        (resource, part) => {
+            let why = format!("your home has no \"{part}\" of {resource}");
+            return status_response(&Status::not_found(why));
+        }
+    }
 
     match (method, rp.is_named()) {
         ("GET" | "HEAD", _) => get_or_list(reg, &rp, &gvr, req.header("accept")),
         ("POST", false) => create(reg, &rp, &gvr, req),
-        ("PUT", true) => replace(reg, &gvr, req),
+        ("PUT", true) => replace(reg, &rp, &gvr, req),
         ("PATCH", true) => patch(reg, &rp, &gvr, req),
         ("DELETE", true) => remove(reg, &rp, &gvr),
         (_, true) => not_allowed(req, TO_AN_OBJECT),
         (_, false) => not_allowed(req, TO_A_COLLECTION),
     }
+}
+
+/// How much memory the objects take that are there and that `req` is about: one,
+/// or all of a kind.
+pub(crate) fn weight_of_objects(reg: &Registry, req: &HttpRequest) -> usize {
+    path::parse(&req.path).map_or(0, |rp| {
+        if rp.is_named() {
+            reg.weight_of(&rp.gvr(), &rp.namespace, &rp.name)
+        } else {
+            reg.weight_of_kind(&rp.gvr())
+        }
+    })
 }
 
 /// What is at `path` besides the objects: how the home is, its version, and
@@ -126,9 +152,6 @@ fn get_or_list(
     gvr: &gvk::GroupVersionResource,
     accept: Option<&str>,
 ) -> HttpResponse {
-    if rp.is_named() && rp.subresource == "log" {
-        return pod_log_response(reg, rp, gvr);
-    }
     let as_table = crate::table::wants_table(accept);
     if rp.is_named() {
         return match reg.get(gvr, &rp.namespace, &rp.name) {
@@ -178,13 +201,16 @@ fn create(
     gvr: &gvk::GroupVersionResource,
     req: &HttpRequest,
 ) -> HttpResponse {
-    let mut object = match parse_object_body(req) {
+    let mut object = match parse_object_body(reg, req) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
     // The path namespace is authoritative for namespaced resources.
     if !rp.namespace.is_empty() {
         inject_namespace(&mut object, &rp.namespace);
+    }
+    if let Err(s) = check_new_name(&object, gvr) {
+        return status_response(&s);
     }
     // Stamp a server-side creation time so the Age column is real (the registry,
     // being clock-free, preserves but never sets this).
@@ -195,12 +221,24 @@ fn create(
     }
 }
 
-/// PUT: replace an existing object with the request body.
-fn replace(reg: &mut Registry, gvr: &gvk::GroupVersionResource, req: &HttpRequest) -> HttpResponse {
-    let object = match parse_object_body(req) {
+/// PUT: replace an existing object with the request body, which has to be the
+/// object of the path.
+fn replace(
+    reg: &mut Registry,
+    rp: &path::ResourcePath,
+    gvr: &gvk::GroupVersionResource,
+    req: &HttpRequest,
+) -> HttpResponse {
+    let mut object = match parse_object_body(reg, req) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    if let Err(s) = check_place(&object, gvr, rp) {
+        return status_response(&s);
+    }
+    if !rp.namespace.is_empty() {
+        inject_namespace(&mut object, &rp.namespace);
+    }
     match reg.update(gvr, object) {
         Ok(obj) => HttpResponse::json(200, obj.to_json_string()),
         Err(s) => status_response(&s),
@@ -224,14 +262,34 @@ fn patch(
         // RFC 5789, section 2.2.
         return refusal(415, why).with("Accept-Patch", "application/merge-patch+json");
     }
-    let patch_doc = match parse_object_body(req) {
+    let patch_doc = match parse_object_body(reg, req) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
+    let is_the_same =
+        check_place(&patch_doc, gvr, rp).and_then(|()| keeps_its_name(&patch_doc, rp));
+    if let Err(s) = is_the_same {
+        return status_response(&s);
+    }
     match reg.patch_merge(gvr, &rp.namespace, &rp.name, &patch_doc) {
         Ok(obj) => HttpResponse::json(200, obj.to_json_string()),
         Err(s) => status_response(&s),
     }
+}
+
+/// Whether an object is still that of the path after `patch`, which takes away
+/// what it has a `null` for (RFC 7396).
+fn keeps_its_name(patch: &Value, rp: &path::ResourcePath) -> Result<(), Status> {
+    let Some(metadata) = patch.get("metadata") else {
+        return Ok(());
+    };
+    let keeps = |key: &str, own: &str| metadata.get(key).is_none_or(|it| it.as_str() == Some(own));
+    let is_kept = keeps("name", &rp.name) && keeps("namespace", &rp.namespace);
+    if metadata.as_object().is_some() && is_kept {
+        return Ok(());
+    }
+    let why = "an object keeps its metadata, its name and its namespace";
+    Err(Status::bad_request(why))
 }
 
 /// DELETE: remove a named object, returning the deleted object.
@@ -285,12 +343,19 @@ fn pod_log_response(
 
 /// Parse a request body into a JSON object `Value`, mapping failures onto the
 /// HTTP responses a client expects (`400` for bad bytes/JSON, `400` for a
-/// non-object top-level value).
-fn parse_object_body(req: &HttpRequest) -> Result<Value, HttpResponse> {
+/// non-object top-level value, `413` for one that takes more memory than an
+/// object can have).
+fn parse_object_body(reg: &Registry, req: &HttpRequest) -> Result<Value, HttpResponse> {
     let text = std::str::from_utf8(&req.body).map_err(|_| {
         HttpResponse::json(400, bad_request_body("request body is not valid UTF-8"))
     })?;
-    let value = Value::parse(text).map_err(|e| {
+    let most = reg.limits().object;
+    let value = Value::parse_within(text, most).map_err(|e| {
+        if e == ParseError::TooLarge {
+            let most = most / 1024;
+            let why = format!("this object is too large: one can have {most} KiB of memory");
+            return refusal(413, &why);
+        }
         HttpResponse::json(400, bad_request_body(&format!("malformed JSON body: {e}")))
     })?;
     if value.as_object().is_none() {
@@ -594,9 +659,7 @@ fn metrics_response(reg: &Registry) -> HttpResponse {
     out.push_str("# TYPE cave_home_apiserver_objects gauge\n");
     for resource in ["nodes", "pods", "namespaces"] {
         let gvr = GroupVersionResource::new("", "v1", resource);
-        let count = reg
-            .list(&gvr, &ListOptions::default())
-            .map_or(0, |l| l.items.len());
+        let count = reg.objects(&gvr).count();
         let _ = writeln!(
             out,
             "cave_home_apiserver_objects{{resource=\"{resource}\"}} {count}"
@@ -613,7 +676,7 @@ fn metrics_response(reg: &Registry) -> HttpResponse {
 }
 
 /// Render a `Status` failure object as its canonical JSON string.
-fn status_body(status: &Status) -> String {
+pub(crate) fn status_body(status: &Status) -> String {
     failure(status.code, status.reason.as_str(), &status.message)
 }
 
@@ -647,7 +710,7 @@ pub(crate) fn refusal(code: u16, why: &str) -> HttpResponse {
 }
 
 /// Render a `Status` failure object as its HTTP response.
-fn status_response(status: &Status) -> HttpResponse {
+pub(crate) fn status_response(status: &Status) -> HttpResponse {
     HttpResponse::json(status.code, status_body(status))
 }
 
@@ -657,7 +720,8 @@ mod tests {
     use crate::node::LocalNode;
     use cave_home_apiserver_rs::gvk::GroupVersionResource;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type TestError = Box<dyn std::error::Error>;
+    type TestResult = Result<(), TestError>;
 
     fn get(path: &str) -> Result<HttpRequest, Box<dyn std::error::Error>> {
         request("GET", path)
@@ -1038,6 +1102,177 @@ mod tests {
         let body = String::from_utf8(resp.body)?;
         assert!(body.contains("cave_home_apiserver_objects"), "{body}");
         assert!(body.contains("resource=\"nodes\""), "{body}");
+        Ok(())
+    }
+
+    // ---- a path means what it says ----------------------------------------------------
+
+    const PODS: &str = "/api/v1/namespaces/default/pods";
+
+    /// The pods `one` and `two`, and what `request` is answered with. If it is
+    /// refused, both are as they were.
+    fn asked_about_two_pods(request: &HttpRequest) -> Result<HttpResponse, TestError> {
+        let mut reg = Registry::new();
+        for name in ["one", "two"] {
+            let pod = POD_JSON.replacen("nginx", name, 1);
+            let made = req_body("POST", PODS, "application/json", &pod)?;
+            assert_eq!(handle(&mut reg, &made).status, 201);
+        }
+        let there = |reg: &mut Registry| Ok::<_, TestError>(handle(reg, &get(PODS)?).body);
+        let before = there(&mut reg)?;
+        let response = handle(&mut reg, request);
+        if response.status >= 400 {
+            assert_eq!(there(&mut reg)?, before, "{request:?}");
+        }
+        Ok(response)
+    }
+
+    #[test]
+    fn what_a_pod_does_not_have_is_not_the_pod() -> TestResult {
+        for method in ["GET", "HEAD", "PUT", "PATCH", "DELETE"] {
+            for part in ["status", "anything", "exec", "Log"] {
+                let request = req_body(
+                    method,
+                    &format!("{PODS}/one/{part}"),
+                    "application/merge-patch+json",
+                    r#"{"metadata":{"labels":{"a":"b"}}}"#,
+                )?;
+                let response = asked_about_two_pods(&request)?;
+                assert_eq!(response.status, 404, "{method} {part}");
+            }
+        }
+        // Only pods have a log.
+        let mut reg = Registry::new();
+        seed_node(&mut reg, "hub-01")?;
+        let log = handle(&mut reg, &get("/api/v1/nodes/hub-01/log")?);
+        assert_eq!(log.status, 404);
+        Ok(())
+    }
+
+    #[test]
+    fn the_log_of_a_pod_can_only_be_read() -> TestResult {
+        let path = format!("{PODS}/one/log");
+        for method in ["PUT", "PATCH", "DELETE", "POST"] {
+            let request = req_body(method, &path, "application/json", "{}")?;
+            let response = asked_about_two_pods(&request)?;
+            assert_eq!(response.status, 405, "{method}");
+            let allowed = ("Allow".to_owned(), "GET, HEAD".to_owned());
+            assert!(response.headers.contains(&allowed), "{method}");
+        }
+        for method in ["GET", "HEAD"] {
+            let response = asked_about_two_pods(&request(method, &path)?)?;
+            assert_eq!(response.status, 200, "{method}");
+        }
+        Ok(())
+    }
+
+    /// The object `name` as it can be sent back, with `from` changed to `to`.
+    fn changed(path: &str, from: &str, to: &str) -> Result<HttpRequest, TestError> {
+        // The first pod has the version 1, and the second one 2.
+        let pod = r#"{"apiVersion":"v1","kind":"Pod","metadata":{"name":"one","namespace":"default","resourceVersion":"1"},"spec":{"x":1}}"#;
+        assert!(pod.contains(from), "{from}");
+        req_body("PUT", path, "application/json", &pod.replacen(from, to, 1))
+    }
+
+    #[test]
+    fn an_object_is_put_where_it_belongs_or_nowhere() -> TestResult {
+        let one = format!("{PODS}/one");
+        let of_two = r#""name":"two","namespace":"default","resourceVersion":"2""#;
+        let of_one = r#""name":"one","namespace":"default","resourceVersion":"1""#;
+        for (path, from, to, status) in [
+            (&*one, "x", "x", 200),
+            // It is in the namespace of the path if it does not say so.
+            (&*one, r#""namespace":"default","#, "", 200),
+            (&*one, of_one, of_two, 400),
+            (
+                &*one,
+                r#""namespace":"default""#,
+                r#""namespace":"other""#,
+                400,
+            ),
+            (&*one, r#""kind":"Pod""#, r#""kind":"Service""#, 400),
+            (
+                &*one,
+                r#""apiVersion":"v1""#,
+                r#""apiVersion":"apps/v1""#,
+                400,
+            ),
+            // A path without a namespace does not lead to an object in one.
+            ("/api/v1/pods/one", "x", "x", 400),
+        ] {
+            let response = asked_about_two_pods(&changed(path, from, to)?)?;
+            let body = String::from_utf8_lossy(&response.body);
+            assert_eq!(response.status, status, "{path} {to}: {body}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_patch_does_not_make_another_object_of_one() -> TestResult {
+        for (patch, status) in [
+            (r#"{"metadata":{"name":"one","namespace":"default"}}"#, 200),
+            (r#"{"kind":"Pod","apiVersion":"v1","spec":{"x":2}}"#, 200),
+            (r#"{"metadata":{"name":"two"}}"#, 400),
+            (r#"{"metadata":{"name":null}}"#, 400),
+            (r#"{"metadata":{"name":""}}"#, 400),
+            (r#"{"metadata":{"namespace":"other"}}"#, 400),
+            (r#"{"metadata":{"namespace":null}}"#, 400),
+            (r#"{"metadata":null}"#, 400),
+            (r#"{"metadata":"one"}"#, 400),
+            (r#"{"kind":"Service"}"#, 400),
+        ] {
+            let kind = "application/merge-patch+json";
+            let request = req_body("PATCH", &format!("{PODS}/one"), kind, patch)?;
+            let response = asked_about_two_pods(&request)?;
+            assert_eq!(response.status, status, "{patch}");
+        }
+        Ok(())
+    }
+
+    /// A few bytes can stand for many.
+    #[test]
+    fn an_object_that_takes_too_much_memory_is_refused() -> TestResult {
+        let many = |count: usize| {
+            let items = vec![r#"{"a":0}"#; count].join(",");
+            POD_JSON.replacen("\"spec\":", &format!(r#""many":[{items}],"spec":"#), 1)
+        };
+        let most = Registry::new().limits().object;
+        for (count, status) in [(most / 1024, 201), (most / 512, 413)] {
+            let mut reg = Registry::new();
+            let request = req_body("POST", PODS, "application/json", &many(count))?;
+            let response = handle(&mut reg, &request);
+            assert_eq!(response.status, status, "{count}");
+        }
+        Ok(())
+    }
+
+    /// RFC 1123, as Kubernetes has it ("Object Names and IDs").
+    #[test]
+    fn a_new_object_has_a_name_that_can_be_read() -> TestResult {
+        let long = |count: usize| "a".repeat(count);
+        for (path, name, status) in [
+            (PODS, "web-1.example", 201),
+            (PODS, "0", 201),
+            (PODS, &long(253), 201),
+            (PODS, &long(254), 422),
+            (PODS, r"a\u001b[31mb", 422),
+            (PODS, r"a\nb", 422),
+            (PODS, "Web", 422),
+            (PODS, "w\u{fc}b", 422),
+            (PODS, "a/b", 422),
+            (PODS, "-a", 422),
+            (PODS, "a-", 422),
+            (PODS, "a..b", 422),
+            ("/api/v1/namespaces", &long(63), 201),
+            ("/api/v1/namespaces", &long(64), 422),
+            ("/api/v1/namespaces", "a.b", 422),
+            ("/api/v1/namespaces/Other/pods", "web", 422),
+        ] {
+            let body = format!(r#"{{"metadata":{{"name":"{name}"}}}}"#);
+            let request = req_body("POST", path, "application/json", &body)?;
+            let response = handle(&mut Registry::new(), &request);
+            assert_eq!(response.status, status, "{path} {name}");
+        }
         Ok(())
     }
 }

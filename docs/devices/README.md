@@ -27,6 +27,7 @@ its name leads there.
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | What has happened | `recorder:` |
+| New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 
 ## Passwords

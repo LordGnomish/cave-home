@@ -227,7 +227,8 @@ fn say(said: &mut Map<String, Value>, values: &[Said]) {
     }
 }
 
-fn moment(second: i64) -> Value {
+/// A moment as it is written in a forecast.
+pub fn moment(second: i64) -> Value {
     let moment = OffsetDateTime::from_unix_timestamp(second).ok();
     let text = moment.and_then(|moment| moment.format(&Rfc3339).ok());
     // As Python writes it.

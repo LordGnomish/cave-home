@@ -125,18 +125,22 @@ impl Hub {
         Ok(cookie)
     }
 
-    /// Add a lamp that is off and never does what it is asked for. Returns its
-    /// id.
+    /// Add a lamp that is off and has no answer. Returns its id.
     pub fn add_lamp(&self, name: &str) -> Result<String, TestError> {
-        let lamp = NewEntity {
+        self.add_silent("light", name, "off")
+    }
+
+    /// The same for any device of the kind `domain`, which is `state`.
+    pub fn add_silent(&self, domain: &str, name: &str, state: &str) -> Result<String, TestError> {
+        let device = NewEntity {
             platform: "test".to_owned(),
             unique_id: name.to_owned(),
-            domain: "light".to_owned(),
+            domain: domain.to_owned(),
             name: name.to_owned(),
             device: None,
         };
-        let id = self.home.add_entity(lamp, Some(Arc::new(Silent)))?;
-        self.home.report(&id, "off", Attributes::new())?;
+        let id = self.home.add_entity(device, Some(Arc::new(Silent)))?;
+        self.home.report(&id, state, Attributes::new())?;
         Ok(id)
     }
 

@@ -258,6 +258,17 @@ fn a_page_is_not_kept_and_tells_nobody_where_it_was() -> TestResult {
     Ok(())
 }
 
+/// Somebody may have nginx in front of the home. With its usual settings it
+/// keeps back what is less than a page of memory, and an open page would never
+/// hear anything. It lets the stream through at once when an answer asks for
+/// that (`ngx_http_proxy_module`, `proxy_buffering`).
+#[test]
+fn a_proxy_does_not_keep_the_events_back() -> TestResult {
+    let events = serving::EVENT_HEADERS;
+    assert_eq!(header(events, "X-Accel-Buffering")?, "no");
+    Ok(())
+}
+
 /// What the policy forbids is not on a page: a browser would only leave it
 /// out, and nobody would notice.
 #[test]
@@ -383,7 +394,7 @@ fn a_large_text_has_one_thing_in_a_row() -> TestResult {
     let (narrow, _) = narrow.split_once("\n}").ok_or("no end")?;
     for rule in [
         "\n  .slide {\n    grid-row: 1;\n    grid-column: 1 / -1;\n  }",
-        "\n  .moves,\n  .colours,\n  .other {\n    grid-template-columns: minmax(0, 1fr);\n  }",
+        "\n  .code,\n  .moves,\n  .colours,\n  .other {\n    grid-template-columns: minmax(0, 1fr);\n  }",
     ] {
         assert!(narrow.contains(rule), "no {rule}");
     }
@@ -398,7 +409,7 @@ fn a_control_is_large_enough_for_a_thumb() -> TestResult {
     for (control, height) in [
         ("\nnav a {", "min-height: "),
         ("\nbutton,\n.main,\nsummary {", "min-height: "),
-        ("\n.card input,\n.names [type=\"text\"] {", "min-height: "),
+        ("\n.card input,\ninput[type=\"text\"] {", "min-height: "),
         ("\ninput[type=\"range\"] {", " height: "),
         ("\nselect,\ninput[type=\"color\"] {", " height: "),
     ] {
@@ -479,7 +490,7 @@ fn the_script_finds_on_the_page_what_it_looks_for() -> TestResult {
 
 /// Whether one of the simple selectors the script uses fits: `h3`, `.next`,
 /// `[data-entity]`, `[type=range]`, `link[href], script[src]`, `*`.
-fn fits(element: &Element, selector: &str) -> bool {
+pub fn fits(element: &Element, selector: &str) -> bool {
     selector.split(", ").any(|one| {
         let (rest, attribute) = one
             .strip_suffix(']')

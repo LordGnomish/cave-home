@@ -12,4 +12,4 @@ mod maps;
 mod odd;
 mod robot;
 mod rules;
-mod support;
+pub mod support;

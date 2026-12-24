@@ -407,7 +407,7 @@ async fn a_device_that_does_not_do_it_says_so() -> TestResult {
 
 #[tokio::test]
 async fn a_device_that_has_moved_is_found_by_its_message() -> TestResult {
-    let mut old = Classic::plug_in_at("127.0.0.1:0", washer()).await?;
+    let mut old = Classic::plug_in(washer()).await?;
     let port = old.address.port();
     let hub = Hub::set_up(ShellyConfig {
         pace: impatient(),

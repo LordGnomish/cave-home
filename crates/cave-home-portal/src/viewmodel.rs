@@ -10,6 +10,7 @@
 //! EN / DE / TR.
 
 use crate::area::{Domain, Entity};
+use crate::control;
 use crate::label::{Lang, Phrase};
 use crate::palette::Colour;
 use crate::words::{self, Words};
@@ -108,20 +109,23 @@ impl EntityState {
         Colour::from_hex(self.text("colour")?)
     }
 
-    /// Whether there is something to show for a device of `domain`.
+    /// Whether a device of `domain` answers, as far as a person can tell.
     ///
-    /// A device that is reachable but has not reported is not "off", and a
-    /// lock not "unlocked": nobody knows. Where the tile shows a number, the
-    /// number is enough. A scene has nothing to report, so it can be run
-    /// without.
-    pub(crate) fn is_known(&self, domain: Domain) -> bool {
+    /// What can be told something does as soon as the home reaches it, also
+    /// before it has said how it is. What only says something has to have said
+    /// it: where the tile shows a number, the number is enough.
+    pub(crate) fn answers(&self, domain: Domain) -> bool {
         self.can_be_reached()
             && match domain {
-                Domain::Scene => true,
-                Domain::Climate => self.number("current_temperature").is_some(),
+                Domain::Light
+                | Domain::Switch
+                | Domain::Lock
+                | Domain::Cover
+                | Domain::MediaPlayer
+                | Domain::Scene => true,
+                Domain::Climate => self.has_state() || self.number("current_temperature").is_some(),
                 Domain::Sensor => self.has_state() || self.number("value").is_some(),
-                Domain::Cover => self.has_state() || self.number("position").is_some(),
-                _ => self.has_state(),
+                Domain::BinarySensor | Domain::Camera => self.has_state(),
             }
     }
 
@@ -253,7 +257,7 @@ pub struct Tile {
 /// shown like one that does not answer, without an action.
 #[must_use]
 pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
-    if !state.is_known(entity.domain) {
+    if !state.answers(entity.domain) {
         return Tile {
             name: entity.name.clone(),
             status: Phrase::Unavailable.text(lang).to_string(),
@@ -263,57 +267,102 @@ pub fn tile(entity: &Entity, state: &EntityState, lang: Lang) -> Tile {
         };
     }
 
-    let (status, active, actions) = render_domain(entity.domain, state, lang);
+    let (status, active) = render_domain(entity.domain, state, lang);
+    let mut kinds = next_actions(entity.domain, state);
+    kinds.retain(|kind| can(entity.domain, state, *kind));
     Tile {
         name: entity.name.clone(),
         status,
         icon: icon_for(entity.domain),
         active,
-        actions,
+        actions: kinds.into_iter().map(|kind| Action { kind }).collect(),
     }
 }
 
-/// Compute the `(status, active, actions)` triple for a reachable device of a
-/// given domain. Split out of [`tile`] to keep each piece readable.
-fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool, Vec<Action>) {
+/// What a device of `domain` in this `state` could be asked for next.
+///
+/// That is whatever it is not already, and both ways as long as it has not said
+/// how it is. This goes by the state alone. [`tile`] has only those the device
+/// can do.
+#[must_use]
+pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
+    if !state.answers(domain) {
+        return Vec::new();
+    }
+    match domain {
+        Domain::Light | Domain::Switch if !state.has_state() => {
+            vec![ActionKind::TurnOn, ActionKind::TurnOff]
+        }
+        Domain::Light | Domain::Switch | Domain::MediaPlayer if is_on(domain, state) => {
+            vec![ActionKind::TurnOff]
+        }
+        Domain::Light | Domain::Switch | Domain::MediaPlayer => vec![ActionKind::TurnOn],
+        Domain::Lock => lock(&state.token(), Lang::En).1.to_vec(),
+        Domain::Cover => cover(state, Lang::En).2.to_vec(),
+        Domain::Scene => vec![ActionKind::Run],
+        Domain::Climate | Domain::Sensor | Domain::BinarySensor | Domain::Camera => Vec::new(),
+    }
+}
+
+/// `MediaPlayerEntityFeature.TURN_ON` and `TURN_OFF`
+/// (`homeassistant/components/media_player/const.py`, release 2026.5.2).
+const PLAYER_GOES_ON: u32 = 128;
+const PLAYER_GOES_OFF: u32 = 256;
+
+/// Whether the button for `kind` on the tile of a device of `domain` would do
+/// something, as the device says itself. For a light, a switch and a scene there
+/// is nothing to say. A lock that wants a code gets it on its page: a tile has no
+/// room for a field.
+fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
+    let has = |feature| control::features(state).is_some_and(|has| has & feature != 0);
+    let moves = || control::moves_of_a_cover(state);
+    match (domain, kind) {
+        (Domain::MediaPlayer, ActionKind::TurnOn) => has(PLAYER_GOES_ON),
+        (Domain::MediaPlayer, ActionKind::TurnOff) => has(PLAYER_GOES_OFF),
+        (Domain::Lock, _) => state.text("code_format").is_none(),
+        (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
+        (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
+        _ => true,
+    }
+}
+
+/// Whether a light, a switch, a player or a thermostat is on.
+fn is_on(domain: Domain, state: &EntityState) -> bool {
+    match domain {
+        // One that is paused is on (Home Assistant, state_active.ts).
+        Domain::MediaPlayer => state.has_state() && !["off", "standby"].contains(&&*state.token()),
+        Domain::Climate => state.has_state() && state.token() != "off",
+        _ => state.is_truthy(),
+    }
+}
+
+/// What a reachable device of `domain` says about itself, and whether it is
+/// active. Split out of [`tile`] to keep each piece readable.
+fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool) {
     match domain {
         Domain::Light | Domain::Switch | Domain::MediaPlayer => {
-            let on = if domain == Domain::MediaPlayer {
-                // One that is paused is on (Home Assistant, state_active.ts).
-                !["off", "standby"].contains(&&*state.token())
-            } else {
-                state.is_truthy()
-            };
-            let status = if on {
-                Phrase::On.text(lang).to_string()
-            } else {
-                Phrase::Off.text(lang).to_string()
-            };
-            let action = if on {
-                ActionKind::TurnOff
-            } else {
-                ActionKind::TurnOn
-            };
-            (status, on, vec![Action { kind: action }])
+            let on = is_on(domain, state);
+            let phrase = if on { Phrase::On } else { Phrase::Off };
+            let known = state.has_state().then(|| phrase.text(lang));
+            let status = known.unwrap_or_else(|| words::UNKNOWN.text(lang));
+            (status.to_string(), on)
         }
         Domain::Lock => {
-            let (status, offers) = lock(&state.token(), lang);
-            let actions = offers.iter().map(|&kind| Action { kind }).collect();
+            let (status, _) = lock(&state.token(), lang);
             // A lock counts as "active" (drawing attention) when it is *open*.
-            (status.to_string(), state.token() != "locked", actions)
+            let open = state.has_state() && state.token() != "locked";
+            (status.to_string(), open)
         }
         Domain::Cover => {
-            let (status, open, action) = cover(state, lang);
-            (status.to_string(), open, vec![Action { kind: action }])
+            let (status, open, _) = cover(state, lang);
+            (status.to_string(), open)
         }
         Domain::Climate => {
             // Show the current room temperature, not the mode token.
-            let status = state.number("current_temperature").map_or_else(
-                || Phrase::Unavailable.text(lang).to_string(),
-                format_temperature,
-            );
-            let heating = state.has_state() && !state.state.eq_ignore_ascii_case("off");
-            (status, heating, Vec::new())
+            let warm = state.number("current_temperature");
+            let warm = warm.map(format_temperature);
+            let status = warm.unwrap_or_else(|| does(state, lang).to_owned());
+            (status, is_on(domain, state))
         }
         Domain::Sensor => {
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
@@ -329,25 +378,19 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
                 None if !state.state.is_empty() => state.state.clone(),
                 None => Phrase::Unavailable.text(lang).to_string(),
             };
-            (status, false, Vec::new())
+            (status, false)
         }
         Domain::BinarySensor => {
             let detected = state.is_truthy();
             let [on, off] = on_and_off(state.text("device_class"), lang);
             let status = if detected { on } else { off };
-            (status.to_string(), detected, Vec::new())
+            (status.to_string(), detected)
         }
         Domain::Camera => {
             // Cameras render a live thumbnail; the status line is just "On".
-            (Phrase::On.text(lang).to_string(), true, Vec::new())
+            (Phrase::On.text(lang).to_string(), true)
         }
-        Domain::Scene => (
-            String::new(),
-            false,
-            vec![Action {
-                kind: ActionKind::Run,
-            }],
-        ),
+        Domain::Scene => (String::new(), false),
     }
 }
 
@@ -364,8 +407,23 @@ fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
         "opening" => (words::OPENING.text(lang), &[]),
         "open" => (Phrase::Open.text(lang), &[Lock, Unlock]),
         "jammed" => (words::JAMMED.text(lang), &[Lock, Unlock]),
+        "" | "unknown" => (words::UNKNOWN.text(lang), &[Lock, Unlock]),
         // A state without a word is never "Locked".
         _ => (Phrase::Unlocked.text(lang), &[Lock]),
+    }
+}
+
+/// What a thermostat does at this moment, if it says so, and otherwise whether it
+/// is on (`HVACAction`, `homeassistant/components/climate/const.py`, release
+/// 2026.5.2).
+pub(crate) fn does(state: &EntityState, lang: Lang) -> &'static str {
+    let on = is_on(Domain::Climate, state);
+    match state.text("hvac_action").filter(|_| on) {
+        Some("heating" | "preheating") => words::HEATS.text(lang),
+        Some("cooling") => words::COOLS.text(lang),
+        Some("drying") => words::DRIES.text(lang),
+        _ if on => Phrase::On.text(lang),
+        _ => Phrase::Off.text(lang),
     }
 }
 
@@ -375,16 +433,19 @@ fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
 /// The state says whether it moves, and the position (0 closed .. 100 open) how
 /// far it is open. Only `closed` is closed, as in Home Assistant (frontend,
 /// `state_active.ts`), and what moves can be sent back.
-fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, ActionKind) {
+fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, &'static [ActionKind]) {
+    use ActionKind::{Close, Open};
     let token = state.token();
-    let open = state
-        .number("position")
-        .map_or(token != "closed", |position| position > 0.0);
+    let position = state.number("position");
+    if position.is_none() && !state.has_state() {
+        return (words::UNKNOWN.text(lang), false, &[Open, Close]);
+    }
+    let open = position.map_or(token != "closed", |position| position > 0.0);
     match (&*token, open) {
-        ("opening", _) => (words::OPENING.text(lang), true, ActionKind::Close),
-        ("closing", _) => (words::CLOSING.text(lang), true, ActionKind::Open),
-        (_, true) => (Phrase::Open.text(lang), true, ActionKind::Close),
-        (_, false) => (Phrase::Closed.text(lang), false, ActionKind::Open),
+        ("opening", _) => (words::OPENING.text(lang), true, &[Close]),
+        ("closing", _) => (words::CLOSING.text(lang), true, &[Open]),
+        (_, true) => (Phrase::Open.text(lang), true, &[Close]),
+        (_, false) => (Phrase::Closed.text(lang), false, &[Open]),
     }
 }
 
@@ -452,7 +513,7 @@ fn decimals(v: f64, unit: Option<&str>) -> usize {
 ///
 /// It is rounded first and shortened then: 61.97 is 62 and not 62.0, and what
 /// is just below zero is 0 and not -0.
-fn rounded(v: f64, decimals: usize) -> String {
+pub(crate) fn rounded(v: f64, decimals: usize) -> String {
     let number = format!("{v:.decimals$}");
     let short = if number.contains('.') {
         number.trim_end_matches('0').trim_end_matches('.')
@@ -636,6 +697,9 @@ mod tests {
         }
     }
 
+    /// `MediaPlayerEntityFeature` of Home Assistant: `TURN_ON` and `TURN_OFF`.
+    const ON_AND_OFF: f64 = 128.0 + 256.0;
+
     /// Home Assistant, frontend 20260429.4, `state_active.ts`: a player that is
     /// paused is on.
     #[test]
@@ -649,7 +713,8 @@ mod tests {
             ("off", false),
             ("standby", false),
         ] {
-            let (status, active, offers) = says(Domain::MediaPlayer, &EntityState::on_off(state));
+            let player = EntityState::on_off(state).with_number("supported_features", ON_AND_OFF);
+            let (status, active, offers) = says(Domain::MediaPlayer, &player);
             let (word, action) = if on {
                 ("On", ActionKind::TurnOff)
             } else {
@@ -660,6 +725,63 @@ mod tests {
                 (word, on, vec![action]),
                 "{state}"
             );
+        }
+    }
+
+    /// Many a loudspeaker is always on. A button that does nothing would be there
+    /// for nobody.
+    #[test]
+    fn a_player_has_a_button_for_what_it_has_said_it_can_do() {
+        use ActionKind::{TurnOff, TurnOn};
+        for (features, when_on, when_off) in [
+            (None, None, None),
+            (Some(0.0), None, None),
+            // It can play and be made louder.
+            (Some(16384.0 + 4.0), None, None),
+            (Some(128.0), None, Some(TurnOn)),
+            (Some(256.0), Some(TurnOff), None),
+            (Some(ON_AND_OFF), Some(TurnOff), Some(TurnOn)),
+        ] {
+            for (state, expected) in [("playing", when_on), ("off", when_off)] {
+                let mut player = EntityState::on_off(state);
+                if let Some(features) = features {
+                    player = player.with_number("supported_features", features);
+                }
+                let (_, _, offers) = says(Domain::MediaPlayer, &player);
+                let expected: Vec<ActionKind> = expected.into_iter().collect();
+                assert_eq!(offers, expected, "{features:?} {state}");
+                // What is next goes by the state alone.
+                let next = if state == "off" { TurnOn } else { TurnOff };
+                assert_eq!(next_actions(Domain::MediaPlayer, &player), [next]);
+            }
+        }
+    }
+
+    /// `CoverEntityFeature` of Home Assistant: `OPEN` is 1, `CLOSE` 2 and
+    /// `SET_POSITION` 4. A cover that does not say can do both.
+    #[test]
+    fn a_cover_has_a_button_for_what_it_has_said_it_can_do() {
+        use ActionKind::{Close, Open};
+        for (features, when_open, when_closed) in [
+            (None, Some(Close), Some(Open)),
+            (Some(3.0), Some(Close), Some(Open)),
+            // The gate that has one button for "open".
+            (Some(1.0), None, Some(Open)),
+            (Some(2.0), Some(Close), None),
+            // Its page has a slider for it.
+            (Some(4.0), None, None),
+            (Some(0.0), None, None),
+        ] {
+            for (state, expected) in [("open", when_open), ("closed", when_closed)] {
+                let mut cover = EntityState::on_off(state);
+                if let Some(features) = features {
+                    cover = cover.with_number("supported_features", features);
+                }
+                let (status, _, offers) = says(Domain::Cover, &cover);
+                let expected: Vec<ActionKind> = expected.into_iter().collect();
+                assert_eq!(offers, expected, "{features:?} {state}");
+                assert_eq!(status.to_lowercase(), state);
+            }
         }
     }
 
@@ -763,18 +885,59 @@ mod tests {
 
     #[test]
     fn a_device_that_has_not_reported_is_not_shown_in_a_state() {
-        let silent = [
-            EntityState::on_off(""),
-            EntityState::on_off("unknown"),
-            EntityState::on_off("unavailable"),
-            EntityState::on_off("Unavailable"),
+        let says_something = [
+            Domain::Climate,
+            Domain::Sensor,
+            Domain::BinarySensor,
+            Domain::Camera,
         ];
-        for domain in Domain::ALL.into_iter().filter(|d| *d != Domain::Scene) {
-            for state in &silent {
-                let t = tile(&ent(domain), state, Lang::En);
-                assert_eq!(t.status, "Not responding", "{domain:?}, {state:?}");
-                assert!(!t.active, "{domain:?}, {state:?}");
-                assert_eq!(t.actions, [] as [Action; 0], "{domain:?}, {state:?}");
+        let cases = Domain::ALL.into_iter().flat_map(|domain| {
+            // What can be told something has its buttons all the same.
+            let is_silent = says_something.contains(&domain);
+            let states = is_silent.then_some(["", "unknown"]);
+            let states = states.into_iter().flatten();
+            let states = states.chain(["unavailable", "Unavailable"]);
+            states.map(move |state| (domain, EntityState::on_off(state)))
+        });
+        for (domain, state) in cases {
+            let t = tile(&ent(domain), &state, Lang::En);
+            assert_eq!(t.status, "Not responding", "{domain:?}, {state:?}");
+            assert!(!t.active, "{domain:?}, {state:?}");
+            assert_eq!(t.actions, [] as [Action; 0], "{domain:?}, {state:?}");
+        }
+    }
+
+    /// A lamp or a gate on KNX that has no address for its state says nothing
+    /// before somebody has used it. Home Assistant has the buttons for both ways
+    /// then (frontend, `ha-entity-toggle.ts`, `cover.ts`, `lock.ts`), and for a
+    /// player the one that turns it on (`media-player.ts`).
+    #[test]
+    fn what_can_be_told_something_has_its_buttons_before_it_says_how_it_is() {
+        use ActionKind::{Close, Lock, Open, TurnOff, TurnOn, Unlock};
+        for (domain, features, kinds) in [
+            (Domain::Light, None, &[TurnOn, TurnOff][..]),
+            (Domain::Switch, None, &[TurnOn, TurnOff]),
+            (Domain::Lock, None, &[Lock, Unlock]),
+            (Domain::Cover, None, &[Open, Close]),
+            // This gate only opens.
+            (Domain::Cover, Some(1.0), &[Open]),
+            (Domain::MediaPlayer, Some(384.0), &[TurnOn]),
+            (Domain::MediaPlayer, None, &[]),
+        ] {
+            for (state, lang, says) in [
+                ("", Lang::En, "Unknown"),
+                ("unknown", Lang::De, "Unbekannt"),
+                ("Unknown", Lang::Tr, "Bilinmiyor"),
+            ] {
+                let mut state = EntityState::on_off(state);
+                if let Some(features) = features {
+                    state = state.with_number("supported_features", features);
+                }
+                let t = tile(&ent(domain), &state, lang);
+                assert_eq!(t.status, says, "{domain:?}");
+                assert!(!t.active, "{domain:?}");
+                let offered: Vec<ActionKind> = t.actions.iter().map(|one| one.kind).collect();
+                assert_eq!(offered, kinds, "{domain:?}, {features:?}");
             }
         }
     }

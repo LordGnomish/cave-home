@@ -15,6 +15,10 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::DefaultGuard;
+use tracing::{Level, Metadata, Subscriber};
 
 pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), TestError>;
@@ -301,4 +305,49 @@ impl Changes {
             .map(|(_, state)| state)
             .collect()
     }
+}
+
+/// What the thread of a test writes to the log.
+#[derive(Clone, Default)]
+pub struct Log(Arc<parking_lot::Mutex<Vec<String>>>);
+
+impl Log {
+    /// Everything from now on, for as long as the second one lives.
+    pub fn listen() -> (Self, DefaultGuard) {
+        let log = Self::default();
+        let listening = tracing::subscriber::set_default(log.clone());
+        (log, listening)
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        self.0.lock().clone()
+    }
+}
+
+struct Line(String);
+
+impl Visit for Line {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
+}
+
+impl Subscriber for Log {
+    fn enabled(&self, about: &Metadata<'_>) -> bool {
+        about.target() == "cave_home_vacuum" && *about.level() <= Level::WARN
+    }
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut line = Line(String::new());
+        event.record(&mut line);
+        self.0.lock().push(line.0);
+    }
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
 }

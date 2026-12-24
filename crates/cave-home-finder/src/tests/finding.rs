@@ -97,7 +97,7 @@ async fn a_strip_that_the_home_has_and_that_gets_another_address() -> TestResult
     config.known = vec![Known {
         id: Some("02:00:5E:AA:00:01".to_owned()),
         addresses: vec!["127.0.0.9".parse()?],
-        path: None,
+        ..Known::default()
     }];
     let finder = Finder::start(config)?;
     let (_, mut changes) = finder.watch();

@@ -309,3 +309,37 @@ async fn what_was_kept_and_is_of_no_use() -> TestResult {
     rig.stop().await?;
     Ok(())
 }
+
+/// Whoever looks at the weather sees how old it is: when the service has answered
+/// for the last time, also that nothing has changed. A no is no answer.
+#[tokio::test]
+async fn how_old_a_forecast_is() -> TestResult {
+    let server = Server::new(|_| good("fog")).await?;
+    let rig = Rig::new(&server).await?;
+    rig.until("fog").await?;
+    let shown = |rig: &Rig| {
+        let shown = rig.attribute(HOME, "last_answer");
+        shown.as_str().unwrap_or("none")[..13].to_owned()
+    };
+    assert_eq!(shown(&rig), "2027-01-05T06");
+    server.answer(|_| reply("304 Not Modified", &holds(MORNING, 30), ""));
+    rig.hands.pass(minutes(70));
+    until(|| shown(&rig) == "2027-01-05T07").await?;
+    // Eight hours in which nobody gets through, and then a no.
+    server.answer(|_| reply("500 Internal Server Error", "", ""));
+    rig.hands.pass(minutes(70));
+    server.until_asked(3).await?;
+    server.answer(|_| reply("403 Forbidden", "", ""));
+    moment().await;
+    rig.hands.pass(minutes(7 * 60));
+    server.until_asked(4).await?;
+    until(|| rig.attribute(HOME, "temperature") == 9.0).await?;
+    assert_eq!(shown(&rig), "2027-01-05T07");
+    let file = rig.scratch.path().join("weather-kept.json");
+    until(|| kept(&file, "next") > kept(&file, "asked") + 80_000).await?;
+    let scratch = rig.stop().await?;
+    let rig = again(scratch, &server, 10 * 60).await?;
+    assert_eq!(shown(&rig), "2027-01-05T07", "also after a restart");
+    rig.stop().await?;
+    Ok(())
+}

@@ -13,6 +13,8 @@ upstream    = "none (first-party); how a device is known: home-assistant/core 20
 port-method = "first-party"
 
 [dependencies]
+# Whose the files in the data folder are.
+cave-home-files = { path = "../cave-home-files" }
 # The pauses between questions are a little random, so that two hubs that
 # start together do not ask together.
 fastrand       = "2"

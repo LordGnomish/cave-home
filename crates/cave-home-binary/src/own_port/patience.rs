@@ -9,10 +9,11 @@
 //! is not. The page of the home has the same (cave-home-portal-server,
 //! `src/patience.rs`).
 
+use super::crowd::Caller;
 use super::limits::{TIME_FOR_AN_ANSWER, TIME_TO_HEAR};
 use std::io::{self, ErrorKind, IoSlice};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::task::{Context, Poll, ready};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch as flag;
@@ -28,10 +29,10 @@ const PIECES_AT_ONCE: usize = 16;
 /// every event.
 pub struct Patient<'a, T> {
     stream: T,
-    /// Whether the answer is a watch. Then nothing that comes from the other
-    /// side counts any more but that it is gone, and the connection fails with
-    /// [`ErrorKind::BrokenPipe`].
-    is_watched: &'a AtomicBool,
+    /// Who is at the other end. If the answer is a watch, nothing that comes
+    /// from there counts any more but that they are gone, and the connection
+    /// fails with [`ErrorKind::BrokenPipe`].
+    caller: &'a Caller,
     /// Nobody who has had an answer is waited for when the port closes.
     closing: flag::Receiver<bool>,
     /// By when what is being written has to be gone, `None` if there is
@@ -44,10 +45,10 @@ pub struct Patient<'a, T> {
 }
 
 impl<'a, T> Patient<'a, T> {
-    pub const fn new(stream: T, is_watched: &'a AtomicBool, closing: flag::Receiver<bool>) -> Self {
+    pub const fn new(stream: T, caller: &'a Caller, closing: flag::Receiver<bool>) -> Self {
         Self {
             stream,
-            is_watched,
+            caller,
             closing,
             due: None,
             hears_until: None,
@@ -143,7 +144,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<'_, T> {
         self.due = None;
         // hyper flushes whenever something happens on the connection, and does
         // not read any more once it has begun with the answer.
-        if self.is_watched.load(Ordering::Relaxed) && self.poll_done(context).is_ready() {
+        if self.caller.is_watched.load(Ordering::Relaxed) && self.poll_done(context).is_ready() {
             return Poll::Ready(Err(ErrorKind::BrokenPipe.into()));
         }
         Poll::Ready(Ok(()))
@@ -159,6 +160,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<'_, T> {
         } else {
             let shut = Pin::new(&mut self.stream).poll_shutdown(context);
             ready!(self.in_time(shut, context))?;
+            self.caller.is_answered.store(true, Ordering::Relaxed);
             *self.hears_until.insert(Instant::now() + TIME_TO_HEAR)
         };
         let is_over = self.poll_done(context).is_ready() || super::has_flipped(&self.closing);

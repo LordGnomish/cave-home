@@ -7,11 +7,14 @@ mod sign_out;
 
 use crate::answer::{self, Answer};
 use crate::asked::{self, Done};
+use crate::changes::Changes;
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
 use crate::message::Message;
 use crate::origin::Origins;
+use crate::refusal::Refusals;
+use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn};
 use crate::settings::HubAddress;
 use crate::sign_in::{self, People, SignIn};
@@ -44,10 +47,13 @@ pub struct Site {
     pub device_name: String,
     pub password_file: String,
     pub home: Home,
-    pub sessions: Sessions,
+    pub changes: Arc<Changes>,
+    pub sessions: Arc<Sessions>,
     pub streams: Arc<Streams>,
+    pub register: Arc<Register>,
     pub tries: Tries,
     pub origins: Origins,
+    pub refusals: Refusals,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -192,7 +198,8 @@ impl Site {
             return answer::see_other(serving::SIGN_IN);
         }
         let token = signed_in.cookie.form_token();
-        let events = Events::new(stream, self.home.clone(), reader.lang, token);
+        let (home, changes) = (self.home.clone(), self.changes.clone());
+        let events = Events::new(stream, home, changes, reader.lang, token);
         answer::events(Some(events.of_page(page)))
     }
 
@@ -217,12 +224,16 @@ impl Site {
         };
         match asked::carry_out(&self.home, &page, &form).await {
             Ok(done) => {
-                if done == Done::Named {
+                if done != Done::Asked {
                     self.streams.home_has_changed();
                 }
-                answer::see_other(&path)
+                let is_gone = done == Done::Removed;
+                answer::see_other(if is_gone { serving::HOME } else { &path })
             }
-            Err(problem) => reader.refused(problem, &path),
+            Err(refusal) => {
+                self.refusals.tell(&refusal);
+                reader.refused(refusal.problem, &path)
+            }
         }
     }
 

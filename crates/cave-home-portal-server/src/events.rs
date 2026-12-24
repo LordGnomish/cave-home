@@ -5,6 +5,7 @@
 //! browser, which is not much (`crate::socket`). The tile is made only then, so
 //! what a page hears is never older than those few that are on their way.
 
+use crate::changes::Changes;
 use crate::device::news;
 use crate::streams::{Next, Stream};
 use crate::view::{self, Places};
@@ -16,6 +17,7 @@ use cave_home_portal::serving::Address;
 use cave_home_portal::theme::Theme;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 use tokio::time::{Instant, Sleep, sleep};
@@ -32,6 +34,7 @@ pub struct Events {
     is_new: bool,
     stream: Stream,
     home: Home,
+    changes: Arc<Changes>,
     lang: Lang,
     form_token: String,
     /// Which page it is. It hears of what it shows.
@@ -46,12 +49,19 @@ pub struct Events {
 impl Events {
     /// The events on `stream` for a reader of `lang` whose forms have
     /// `form_token`, and who has the page of the home open.
-    pub fn new(stream: Stream, home: Home, lang: Lang, form_token: String) -> Self {
+    pub fn new(
+        stream: Stream,
+        home: Home,
+        changes: Arc<Changes>,
+        lang: Lang,
+        form_token: String,
+    ) -> Self {
         Self {
             is_new: true,
             places: view::places(&home),
             stream,
             home,
+            changes,
             lang,
             form_token,
             page: Address::Home,
@@ -112,7 +122,7 @@ impl Events {
                 let is_here = self.home.entities().area_of(id)?.id == *room;
                 is_here.then(|| self.tile_changed(&pages, id))?
             }
-            Address::Device(shown) => news(&self.home, &pages, shown, id),
+            Address::Device(shown) => news(&self.home, &self.changes, &pages, shown, id),
         }
     }
 
@@ -149,7 +159,8 @@ mod tests {
         let id = signed_in.ok_or_else(|| io::Error::other("nobody is signed in"))?;
         let stream = site.streams.open(id.id);
         let (home, token) = (hub.home.clone(), id.cookie.form_token());
-        Ok(Events::new(stream, home, Lang::En, token))
+        let changes = site.changes.clone();
+        Ok(Events::new(stream, home, changes, Lang::En, token))
     }
 
     /// The next event and how long it took to come.

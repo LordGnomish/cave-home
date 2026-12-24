@@ -177,6 +177,36 @@ async fn what_belongs_to_a_device_comes_along_if_somebody_wants_it() -> TestResu
     hub.stop().await
 }
 
+/// Many a lamp has a part besides it that no page shows, for a new version of its
+/// program. The page does not ask about that one. It goes where the lamp goes,
+/// and does not keep it anywhere.
+#[tokio::test]
+async fn a_part_that_no_page_shows_comes_along() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let add = |domain, name| hub.home.add_entity(part_of("one", domain, name), None);
+    let (lamp, update) = (add("light", "Lamp")?, add("update", "Program")?);
+    for room in ["Hall", "Attic"] {
+        hub.home.areas().create(room)?;
+    }
+    let device = hub.home.entities().get(&lamp);
+    let device = device.and_then(|lamp| lamp.device_id).ok_or("no device")?;
+    hub.home.devices().set_area(&device, Some("hall"))?;
+    let mut browser = hub.signed_in("en").await?;
+    let page = format!("/device/{lamp}");
+    assert!(!browser.get(&page).await?.body.contains("name=\"others\""));
+    for room in ["", "attic", "", "hall"] {
+        let fields = [("name", "Lamp"), ("room", room), ("new-room", "")];
+        let answer = save(&mut browser, &page, &fields).await?;
+        assert_eq!(answer.status, 303, "{answer:?}");
+        for id in [&lamp, &update] {
+            let is_in = hub.home.entities().area_of(id).map(|room| room.id);
+            assert_eq!(is_in.unwrap_or_default(), room, "{id}");
+        }
+    }
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn a_name_that_cannot_be_used_changes_nothing() -> TestResult {
     let folder = Scratch::new()?;

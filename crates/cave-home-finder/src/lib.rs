@@ -37,7 +37,8 @@
 //! - `ssdp`, `knx`, `unifi`, `sticks`: the other ways to find something.
 //! - `table`: what a device is, by what it says about itself.
 //! - `book`: from all that is seen to a list of devices, and what has changed.
-//! - `store`: the file for the next start.
+//! - `store`: the files for the next start. [`saved`] reads them beside a finder.
+//! - `notice`: a device in the words for a family, and what to do with it.
 //! - `net`: the networks and the sockets. `finder`: all of it together.
 
 mod book;
@@ -48,8 +49,10 @@ mod kind;
 mod knx;
 mod mdns;
 mod net;
+mod notice;
 mod pace;
 mod ports;
+pub mod saved;
 mod sighting;
 mod ssdp;
 mod sticks;
@@ -63,6 +66,7 @@ pub use finder::{Changes, Config, Finder};
 pub use found::{Change, Found, Known, Place, Standing};
 pub use kind::{Kind, Language};
 pub use net::Interfaces;
+pub use notice::{Notice, Step};
 pub use ports::Ports;
 pub use sticks::StickPlaces;
 pub use words::{FinderError, Trouble};

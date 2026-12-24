@@ -103,9 +103,10 @@ These were **not** faked; each is a real next increment:
    layer, which the apiserver JSON parser above unblocks).
 7. **`etcd` role** currently maps to `PrimaryHub`; a datastore-only topology is
    a follow-up.
-8. **Portal HTTP serving.** `cluster::operator_dashboard()` composes the pages
-   at the view-model layer; the Portal is not yet served over a socket by this
-   binary.
+8. **The pages of the cluster.** This binary serves the page of the home since
+   milestone M1 (`cave-home-portal-server`). `cluster::operator_dashboard()`
+   composes the pages of the cluster at the view-model layer, and nothing serves
+   those yet.
 
 ## Where to continue
 

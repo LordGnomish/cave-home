@@ -4,13 +4,14 @@
 
 use super::{Command, Config, Shared};
 use crate::book::Book;
+use crate::found::Change;
 use crate::kind::Kind;
 use crate::mdns::Listener;
 use crate::net::{Heard, Link, Sockets, Way, links};
 use crate::pace::Pace;
 use crate::sighting::Sighting;
 use crate::ssdp::{Description, Job, Neighbours, fetch};
-use crate::store::{Kept, Store};
+use crate::store::{Kept, Read, Store};
 use crate::words::{FinderError, Trouble};
 use crate::{knx, table, unifi};
 use fastrand::Rng;
@@ -35,6 +36,12 @@ const MOST_ANSWERS: (usize, usize) = (300, 10);
 const UPDATE: Duration = Duration::from_millis(100);
 /// The file is written this often at most, unless somebody waits for it.
 const SAVE: Duration = Duration::from_secs(30);
+/// But a device that comes or goes is there soon: somebody may look for it in
+/// the list.
+const SAVE_SOON: Duration = Duration::from_secs(1);
+/// So long after the start, and after it was there, a network may be missing
+/// without a line in the log: a hub is often faster than its router.
+const GRACE: Duration = Duration::from_secs(30);
 /// So many messages wait for being read.
 const WAITING: usize = 2048;
 /// So many are read before something else has its turn.
@@ -60,12 +67,19 @@ pub(super) struct Engine {
     book: Book,
     store: Store,
     saved: Option<Kept>,
+    /// The file with what is ignored, as it was when it was read or written last.
+    ignored_file: Option<Vec<u8>>,
+    /// Since when there is no network.
+    lonely_since: Option<Instant>,
 
     look_at: Instant,
     update_at: Option<Instant>,
     save_at: Option<Instant>,
     network_troubles: Vec<Trouble>,
     save_trouble: Option<Trouble>,
+    /// The troubles that are in the log.
+    logged: Vec<Trouble>,
+    writes: Writes,
 }
 
 /// What has answered to a search.
@@ -73,6 +87,54 @@ struct Answer {
     sighting: Sighting,
     link: u32,
     ends: Instant,
+}
+
+/// Says when the file is to be written. The hub may have it on a memory card,
+/// which does not last for ever, and some devices come and go all day.
+struct Writes {
+    last: Option<Instant>,
+    /// How many can be written at once because of something new, and since when
+    /// that is counted.
+    quick: u32,
+    since: Instant,
+}
+
+/// So many times something new is in the file at once; one more every five
+/// minutes.
+const QUICK: u32 = 10;
+const ONE_MORE: Duration = Duration::from_secs(300);
+
+impl Writes {
+    const fn new(now: Instant) -> Self {
+        Self {
+            last: None,
+            quick: QUICK,
+            since: now,
+        }
+    }
+
+    const fn is_done(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
+    /// When to write what has changed `now`: after a quiet while soon, and
+    /// otherwise 30 seconds after the last time. News is for somebody who may be
+    /// looking at the list.
+    fn after(&mut self, is_news: bool, now: Instant) -> Instant {
+        while self.quick < QUICK && self.since + ONE_MORE <= now {
+            self.quick += 1;
+            self.since += ONE_MORE;
+        }
+        if self.quick == QUICK {
+            self.since = now;
+        }
+        let soon = now + SAVE_SOON;
+        if is_news && self.quick > 0 {
+            self.quick -= 1;
+            return soon;
+        }
+        self.last.map_or(soon, |last| soon.max(last + SAVE))
+    }
 }
 
 struct Network {
@@ -102,14 +164,19 @@ impl Engine {
             fetches: JoinSet::new(),
             answers: BTreeMap::new(),
             sticks: Vec::new(),
-            saved: Some(book.to_keep()),
+            saved: None,
             book,
+            ignored_file: store.ignored_content().unwrap_or_default(),
+            lonely_since: None,
             store,
             look_at: now,
             update_at: Some(now),
-            save_at: None,
+            // That nothing was found is something to know as well.
+            save_at: Some(now + SAVE_SOON),
             network_troubles: Vec::new(),
             save_trouble: None,
+            logged: Vec::new(),
+            writes: Writes::new(now),
         }
     }
 
@@ -161,6 +228,7 @@ impl Engine {
             self.look_at = now + LOOK;
             self.look_at_networks(now);
             self.look_at_sticks();
+            self.look_at_ignored(now);
         }
         let listener_wakes = self.listener.wake().is_some_and(|at| at <= now);
         for (link, bytes) in self.listener.due(now) {
@@ -256,7 +324,10 @@ impl Engine {
             }
         }
         if self.networks.is_empty() {
+            self.lonely_since.get_or_insert(now);
             troubles.push(Trouble::NoNetwork);
+        } else {
+            self.lonely_since = None;
         }
         if self.listener.is_full() {
             troubles.push(Trouble::TooMany);
@@ -300,6 +371,24 @@ impl Engine {
             self.sticks = sticks;
             self.has_news();
         }
+    }
+
+    /// Somebody beside the finder can have changed what is ignored.
+    fn look_at_ignored(&mut self, now: Instant) {
+        let Ok(content) = self.store.ignored_content() else {
+            return;
+        };
+        if content == self.ignored_file {
+            return;
+        }
+        self.ignored_file = content;
+        match self.store.ignored() {
+            Ok(Read::Content(ignored)) => self.book.set_ignored(ignored),
+            Ok(Read::None) => self.book.set_ignored(Vec::new()),
+            // What nobody can understand changes nothing.
+            Ok(Read::Damaged) | Err(_) => return,
+        }
+        self.update_at = Some(now);
     }
 
     // --- hearing -------------------------------------------------------------
@@ -373,10 +462,18 @@ impl Engine {
         sightings.extend(seen.iter().filter_map(table::by_description));
         sightings.extend(self.answers.values().map(|answer| answer.sighting.clone()));
         sightings.extend(self.sticks.iter().cloned());
-        let changes = self.book.update(sightings, now);
+        let mut changes = self.book.update(sightings, now);
+        changes.extend(self.book.take_news().into_iter().map(Change::New));
         if changes.is_empty() {
             return;
         }
+        let comes_or_goes = |change: &Change| !matches!(change, Change::Changed(_));
+        let save_at = if changes.iter().any(comes_or_goes) {
+            let is_news = changes.iter().any(|one| matches!(one, Change::New(_)));
+            self.writes.after(is_news, now)
+        } else {
+            now + SAVE
+        };
         {
             let mut shared = self.shared.lock();
             shared.list = self.book.list();
@@ -387,20 +484,31 @@ impl Engine {
                 }
             }
         }
-        self.save_at.get_or_insert(now + SAVE);
+        self.save_at = Some(self.save_at.map_or(save_at, |at| at.min(save_at)));
     }
 
-    fn tell_troubles(&self) {
+    fn tell_troubles(&mut self) {
         let troubles: Vec<Trouble> = self
             .network_troubles
             .iter()
             .chain(&self.save_trouble)
             .cloned()
             .collect();
-        let before = std::mem::replace(&mut self.shared.lock().troubles, troubles.clone());
-        for trouble in troubles.iter().filter(|trouble| !before.contains(trouble)) {
-            tracing::warn!("{trouble}");
+        self.shared.lock().troubles.clone_from(&troubles);
+        let is_too_early = self
+            .lonely_since
+            .is_some_and(|since| since.elapsed() < GRACE);
+        let mut logged = Vec::new();
+        for trouble in troubles {
+            if trouble == Trouble::NoNetwork && is_too_early {
+                continue;
+            }
+            if !self.logged.contains(&trouble) {
+                tracing::warn!("{trouble}");
+            }
+            logged.push(trouble);
         }
+        self.logged = logged;
     }
 
     // --- orders and the file -------------------------------------------------
@@ -411,6 +519,9 @@ impl Engine {
             Command::SetKnown(known) => {
                 self.book.set_known(known);
                 self.update(now);
+                // Whoever has taken a device in looks at the list again.
+                let soon = now + SAVE_SOON;
+                self.save_at = self.save_at.map(|at| at.min(soon));
             }
             Command::LookAgain => {
                 self.listener.look_again(now);
@@ -419,6 +530,8 @@ impl Engine {
                 }
             }
             Command::Ignore(id, ignore, answer) => {
+                // What somebody else has written a moment ago counts as well.
+                self.look_at_ignored(now);
                 let is_done = if ignore {
                     self.book.ignore(&id)
                 } else {
@@ -426,14 +539,7 @@ impl Engine {
                 };
                 let result = if is_done {
                     self.update(now);
-                    self.save().await;
-                    match &self.save_trouble {
-                        Some(Trouble::CannotSave { path, reason }) => Err(FinderError::NotSaved {
-                            path: path.clone(),
-                            reason: reason.clone(),
-                        }),
-                        _ => Ok(()),
-                    }
+                    self.save_ignored().await
                 } else {
                     Err(FinderError::NotThere)
                 };
@@ -443,21 +549,56 @@ impl Engine {
         }
     }
 
+    async fn save_ignored(&mut self) -> Result<(), FinderError> {
+        let ignored = self.book.ignored().to_vec();
+        let store = self.store.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            store.write_ignored(ignored)?;
+            store.ignored_content()
+        });
+        let written = written.await;
+        let path = self.store.ignored_path();
+        match written.unwrap_or_else(|error| Err(std::io::Error::other(error))) {
+            Ok(content) => {
+                self.ignored_file = content;
+                self.save_trouble = None;
+                self.tell_troubles();
+                Ok(())
+            }
+            Err(error) => {
+                let reason = error.to_string();
+                self.save_trouble = Some(Trouble::CannotSave {
+                    path: path.clone(),
+                    reason: reason.clone(),
+                });
+                self.tell_troubles();
+                Err(FinderError::NotSaved { path, reason })
+            }
+        }
+    }
+
     /// Have in the file what is to be there after a restart.
     async fn save(&mut self) {
         self.save_at = None;
-        let kept = self.book.to_keep();
+        // What is ignored has a file of its own.
+        let kept = Kept {
+            ignored: Vec::new(),
+            ..self.book.to_keep()
+        };
         if self.saved.as_ref() == Some(&kept) {
             return;
         }
         let store = self.store.clone();
         let content = kept.clone();
         // An SD card can take its time.
-        let written = tokio::task::spawn_blocking(move || store.write(content)).await;
+        let written =
+            tokio::task::spawn_blocking(move || store.write_found(content.found, content.told))
+                .await;
         let result = written.unwrap_or_else(|error| Err(std::io::Error::other(error)));
         match result {
             Ok(()) => {
                 self.saved = Some(kept);
+                self.writes.is_done(Instant::now());
                 self.save_trouble = None;
             }
             Err(error) => {
@@ -478,6 +619,45 @@ mod tests {
     use super::*;
     use crate::testing::{Folder, TestResult};
     use std::io;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_device_that_comes_and_goes_all_day_is_written_twice_a_minute_at_most() {
+        let begin = Instant::now();
+        let mut writes = Writes::new(begin);
+        let mut count = 0;
+        let mut next: Option<Instant> = None;
+        for second in 0..600 {
+            let now = begin + Duration::from_secs(second);
+            if next.is_some_and(|at| at <= now) {
+                writes.is_done(now);
+                next = None;
+                count += 1;
+            }
+            if second % 6 == 0 {
+                let at = writes.after(false, now);
+                next = Some(next.map_or(at, |before| before.min(at)));
+            }
+        }
+        assert!((15..=20).contains(&count), "{count}");
+    }
+
+    #[test]
+    fn what_is_new_is_written_at_once_unless_there_is_something_new_all_the_time() {
+        let begin = Instant::now();
+        let mut writes = Writes::new(begin);
+        let quick = |writes: &mut Writes, now: Instant| {
+            let is_quick = writes.after(true, now) <= now + SAVE_SOON;
+            writes.is_done(now);
+            is_quick
+        };
+        let count = (0..60).filter(|second| quick(&mut writes, begin + SECOND * *second));
+        assert_eq!(count.count(), 10);
+        let later = begin + Duration::from_secs(3600);
+        assert!(quick(&mut writes, later));
+        assert!(quick(&mut writes, later + SECOND));
+    }
 
     /// The system does not say which networks there are, as in a service that
     /// may not ask. Nobody would know why nothing is found.

@@ -78,7 +78,9 @@ impl Address {
     /// # Errors
     /// It is something else.
     pub fn parse(text: &str) -> Result<Self, NoAddress> {
-        let wrong = || NoAddress(text.chars().take(80).collect());
+        // Somebody may have put a password in front of it.
+        let shown = text.rsplit('@').next().unwrap_or_default();
+        let wrong = || NoAddress(shown.chars().take(80).collect());
         let host = text.trim();
         let host = host.strip_prefix("http://").unwrap_or(host);
         let url = Url::parse(&format!("http://{host}")).map_err(|_| wrong())?;
@@ -98,6 +100,12 @@ impl Address {
     pub(super) fn of(address: IpAddr, port: u16) -> Option<Self> {
         let host = std::net::SocketAddr::new(address, port);
         Self::parse(&host.to_string()).ok()
+    }
+
+    /// Its address in the network, unless it is written as a name.
+    pub(super) fn ip(&self) -> Option<IpAddr> {
+        let host = self.0.host_str()?;
+        host.trim_matches(['[', ']']).parse().ok()
     }
 
     fn url(&self, path: &str) -> Option<Url> {
@@ -481,6 +489,9 @@ mod tests {
         ] {
             assert!(Address::parse(text).is_err(), "{text}");
         }
+        let error = Address::parse("robbie:opensesame@192.0.2.30/x");
+        let error = error.map_err(|error| error.to_string());
+        assert!(error.is_err_and(|error| !error.contains("sesame")));
     }
 
     #[test]

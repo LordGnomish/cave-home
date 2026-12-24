@@ -10,9 +10,10 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -30,6 +31,10 @@ use tracing::{Metadata, Subscriber};
 /// For a server that takes a message and closes the connection without an
 /// answer.
 pub const HANGS_UP: &str = "nothing";
+/// For one that hangs up as well, but not before the test says so with [`HOLD`].
+/// Only one test can use it.
+pub const HOLDS: &str = "holds";
+pub static HOLD: Notify = Notify::const_new();
 /// For one that takes it and says nothing.
 pub const SILENCE: &str = "silence";
 
@@ -46,6 +51,9 @@ pub const NO_SIGN_IN: &str = "250 no sign-in";
 pub struct Request {
     pub head: String,
     pub body: String,
+    /// When all of it was there, and nothing had been answered. A test may hear of
+    /// it later.
+    pub at: Instant,
 }
 
 impl Request {
@@ -171,6 +179,7 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     let mut request = Request {
         head,
         body: String::new(),
+        at: Instant::now(),
     };
     let length = request
         .header("Content-Length")
@@ -178,9 +187,14 @@ async fn answer<S: AsyncRead + AsyncWrite + Unpin>(
     let mut body = vec![0; length.unwrap_or(0)];
     stream.read_exact(&mut body).await?;
     request.body = String::from_utf8_lossy(&body).into_owned();
+    request.at = Instant::now();
     let status = status(&request);
     let _ = requests.send(request);
     if status == HANGS_UP {
+        return Ok(());
+    }
+    if status == HOLDS {
+        HOLD.notified().await;
         return Ok(());
     }
     if status == SILENCE {
@@ -260,6 +274,8 @@ pub struct Letter {
 pub struct Mail {
     pub address: SocketAddr,
     pub letters: UnboundedReceiver<Letter>,
+    /// When each letter was there, also one that was not taken.
+    pub times: UnboundedReceiver<Instant>,
     _tasks: JoinSet<()>,
 }
 
@@ -284,7 +300,9 @@ impl Mail {
     ) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
         let mut answers: VecDeque<String> = answers.iter().map(|&it| it.to_owned()).collect();
-        let (sender, letters) = unbounded_channel();
+        let (letters_sender, letters) = unbounded_channel();
+        let (times_sender, times) = unbounded_channel();
+        let sender = (letters_sender, times_sender);
         let mut tasks = JoinSet::new();
         tasks.spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
@@ -301,6 +319,7 @@ impl Mail {
         Ok(Self {
             address,
             letters,
+            times,
             _tasks: tasks,
         })
     }
@@ -309,7 +328,9 @@ impl Mail {
     pub async fn without_tls() -> Result<Self, TestError> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
-        let (sender, letters) = unbounded_channel();
+        let (letters_sender, letters) = unbounded_channel();
+        let (times_sender, times) = unbounded_channel();
+        let sender = (letters_sender, times_sender);
         let mut tasks = JoinSet::new();
         tasks.spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -319,6 +340,7 @@ impl Mail {
         Ok(Self {
             address,
             letters,
+            times,
             _tasks: tasks,
         })
     }
@@ -355,7 +377,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
     greets: bool,
     answer: Option<&str>,
-    letters: &UnboundedSender<Letter>,
+    (letters, times): &(UnboundedSender<Letter>, UnboundedSender<Instant>),
 ) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     if greets {
@@ -400,6 +422,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(
                     return Ok(());
                 }
             }
+            let _ = times.send(Instant::now());
             if answer.is_none_or(|answer| answer.starts_with('2') || answer == WORKS) {
                 let _ = letters.send(std::mem::replace(
                     &mut letter,

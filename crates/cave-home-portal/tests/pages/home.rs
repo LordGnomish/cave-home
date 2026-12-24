@@ -259,7 +259,7 @@ fn a_tile_says_no_more_than_the_device() -> TestResult {
         (
             Domain::Light,
             nothing().with_number("brightness", 200.0),
-            "Not responding",
+            "Unknown",
             false,
         ),
         (
@@ -312,13 +312,9 @@ fn a_tile_says_no_more_than_the_device() -> TestResult {
             "19° · On",
             true,
         ),
-        // and one that has not said how warm it is.
-        (
-            Domain::Climate,
-            EntityState::on_off("heat"),
-            "Not responding",
-            false,
-        ),
+        // and one without a thermometer, or that has not said how warm it is.
+        (Domain::Climate, EntityState::on_off("heat"), "On", true),
+        (Domain::Climate, unknown(), "Not responding", false),
     ];
     let theme = Theme::cave_home_default();
     for (domain, state, words, on) in cases {
@@ -403,7 +399,10 @@ fn a_home_with_many_rooms_has_links_to_them() -> TestResult {
         }
     }
     let page = page_of(&home, &States::new(), Lang::Tr)?;
-    assert_eq!(page.all("nav").len(), 0, "three rooms are seen at a glance");
+    // Three rooms are seen at a glance. The fourth has nothing in it.
+    let links = page.only("nav")?.all("a").into_iter();
+    let links: Vec<String> = links.map(Element::words).collect();
+    assert_eq!(links, ["Zimmer-4"]);
     home.add_entity(Entity::new("r4", "Ding-4", Domain::Light, Some("r4")));
     let page = page_of(&home, &States::new(), Lang::Tr)?;
     let nav = page.only("nav")?;

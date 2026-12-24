@@ -28,6 +28,7 @@ fn no_text_is_a_copy_of_another_language() {
     let the_same_in_english_and_german = [
         "April",
         "August",
+        "Code",
         "Name",
         "November",
         "Orange",

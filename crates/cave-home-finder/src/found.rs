@@ -20,8 +20,10 @@ pub enum Place {
 }
 
 /// What the home thinks of a device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Standing {
+    #[default]
     New,
     /// The home has it already.
     AtHome,
@@ -74,10 +76,13 @@ impl Found {
     }
 }
 
-/// Something the home has already. One of the three is enough; the id is the
-/// best, because it stays.
+/// Something the home has already.
+///
+/// An id is the best, because it stays; without one, an address or a path. A kind alone stands for all devices of that kind,
+/// and together with something else both have to fit.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Known {
+    pub kind: Option<Kind>,
     /// A unique id, a hardware address or a serial number, in any notation.
     pub id: Option<String>,
     /// Where its adapter reaches it now.
@@ -89,6 +94,10 @@ pub struct Known {
 /// What has happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
+    /// Somebody at home should hear of this device: it is a new one that the home
+    /// can take in. This is said once for each device, however often it goes and
+    /// comes and the hub is started again. It follows `Came` or `Changed`.
+    New(Found),
     /// A device is there. Whether it is a new one says its `standing`.
     Came(Found),
     /// It says something else about itself, or its standing is another.

@@ -8,6 +8,7 @@ use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{self, SignOut, field};
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
+use std::time::SystemTime;
 
 impl Site {
     /// The page for signing out.
@@ -22,7 +23,8 @@ impl Site {
 
     /// Somebody has pressed one of the buttons on it. With a session its pages
     /// end as well, and those that are still open somewhere lead to the page
-    /// for signing in.
+    /// for signing in. The answer waits until that is written down
+    /// ([`crate::register`]).
     pub(super) async fn sign_out(
         &self,
         reader: &Reader,
@@ -38,16 +40,13 @@ impl Site {
         let id = signed_in.id;
         let form = form(request, &[signed_in.cookie]).await;
         let word = form.as_ref().and_then(|form| form.field(field::ACTION));
-        match word.and_then(SignOut::from_word) {
-            Some(SignOut::Here) => {
-                self.sessions.end(id);
-                self.streams.end_of(id);
-            }
-            Some(SignOut::Everywhere) => {
-                self.sessions.end_all();
-                self.streams.end_all();
-            }
+        let one = match word.and_then(SignOut::from_word) {
+            Some(SignOut::Here) => Some(id),
+            Some(SignOut::Everywhere) => None,
             None => return reader.refused(Problem::OldPage, serving::SIGN_OUT),
+        };
+        if !self.register.sign_out(one, SystemTime::now()).await {
+            return reader.refused(Problem::Hub, serving::SIGN_OUT);
         }
         answer::with_cookie(answer::see_other(serving::SIGN_IN), &Cookie::for_nobody())
     }

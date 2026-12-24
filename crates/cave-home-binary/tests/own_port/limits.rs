@@ -230,3 +230,177 @@ async fn a_slow_program_holds_up_nobody_and_no_stop() -> TestResult {
     assert!(came < length, "{came} of {length}");
     Ok(())
 }
+
+// ---- when there is no room ------------------------------------------------------------
+
+/// Somebody who asks for something is not to wait for those who do not: the
+/// home waits for them for as long as nobody else does.
+#[tokio::test]
+async fn silent_programs_make_way_for_others() -> TestResult {
+    let home = Home::start().await?;
+    let half = home.create("half");
+    let half = &half[..half.len() - 1];
+    // Several times as many as there is room for, each time.
+    for beginning in ["", "GET /healthz HTTP/1.1\r\n", half] {
+        let mut silent = silent(&home, 4 * AT_ONCE).await?;
+        for client in &mut silent {
+            client.send(beginning).await?;
+        }
+        let begun = Instant::now();
+        home.is_well().await?;
+        // Each of them has ten seconds, and a body thirty, when there is room.
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(9), "{beginning:?}: {took:?}");
+        drop(silent);
+    }
+    assert!(!home.has_pod("half").await?);
+    home.stop().await
+}
+
+/// A watch is no silence.
+#[tokio::test]
+async fn whoever_watches_does_not_make_way() -> TestResult {
+    let home = Home::start().await?;
+    let (mut watch, status) = home.watching().await?;
+    assert_eq!(status, 200);
+    let silent = silent(&home, 2 * AT_ONCE).await?;
+    assert_eq!(home.ask(home.create("web")).await?.status, 201);
+    let event = watch.part().await?.ok_or("the watch is over")?;
+    assert!(event.contains(r#""type":"ADDED""#), "{event}");
+    drop(silent);
+    home.stop().await
+}
+
+/// Nobody hears of what is done then, and a person may have done something else
+/// since.
+#[tokio::test]
+async fn what_somebody_has_given_up_while_waiting_is_not_done() -> TestResult {
+    let home = Home::start().await?;
+    let silent = silent(&home, AT_ONCE).await?;
+    let mut gone = Client::connect(home.address).await?;
+    gone.send(home.create("gone")).await?;
+    drop(gone);
+    // It may still listen: so it hears that nothing was done.
+    let mut listens = Client::connect(home.address).await?;
+    listens.send(home.create("listens")).await?;
+    listens.is_done().await?;
+    let mut waits = Client::connect(home.address).await?;
+    waits.send(home.create("waits")).await?;
+    drop(silent);
+
+    let answer = listens.answer().await?;
+    assert_eq!(answer.status, 429, "{answer:?}");
+    assert_eq!(answer.header("retry-after"), Some("1"));
+    assert_eq!(waits.answer().await?.status, 201);
+    for (name, is_there) in [("gone", false), ("listens", false), ("waits", true)] {
+        assert_eq!(home.has_pod(name).await?, is_there, "{name}");
+    }
+    home.stop().await
+}
+
+/// So many bytes of objects can be on their way to the home at once.
+const BODIES: usize = 8 * LARGEST_BODY;
+
+#[tokio::test]
+async fn large_objects_on_their_way_have_so_much_room_and_not_more() -> TestResult {
+    let home = Home::start().await?;
+    let head = |length: &str| {
+        let headers = format!("Content-Type: application/json\r\n{length}\r\n");
+        home.head(&format!("POST {PODS}"), &headers)
+    };
+    let largest = head(&format!("Content-Length: {LARGEST_BODY}"));
+    let mut on_their_way = Vec::new();
+    for _ in 0..BODIES / LARGEST_BODY {
+        let mut client = Client::connect(home.address).await?;
+        client.send(largest.clone() + "{").await?;
+        on_their_way.push(client);
+    }
+    // They have arrived when somebody who came later has an answer.
+    home.is_well().await?;
+    // Nobody knows how large this one will be.
+    let chunks = large_pod("chunks", 100_000);
+    let length = chunks.len();
+    let chunks = format!("{length:x}\r\n{chunks}\r\n0\r\n\r\n");
+    let chunks = head("Transfer-Encoding: chunked") + &chunks;
+    let large = home.with_body(&format!("POST {PODS}"), "", &large_pod("large", 100_000));
+    for request in [&chunks, &large] {
+        let answer = home.ask(request).await?;
+        assert_eq!(answer.status, 429, "{answer:?}");
+        assert_eq!(answer.header("retry-after"), Some("1"));
+    }
+    // A usual one finds its way.
+    assert_eq!(home.ask(home.create("web")).await?.status, 201);
+
+    drop(on_their_way.pop());
+    for request in [&chunks, &large] {
+        within("room for another one", async {
+            while home.ask(request).await?.status != 201 {}
+            Ok::<_, TestError>(())
+        })
+        .await??;
+    }
+    home.stop().await
+}
+
+/// So many bytes of answers can wait to be read.
+const ANSWERS: usize = 64 * 1024 * 1024;
+
+#[tokio::test]
+async fn large_answers_have_so_much_room_and_not_more() -> TestResult {
+    let home = Home::start().await?;
+    for number in 0..7 {
+        let object = large_pod(&format!("large-{number}"), LARGEST_BODY - 1000);
+        let request = home.with_body(&format!("POST {PODS}"), "", &object);
+        assert_eq!(home.ask(request).await?.status, 201);
+    }
+    let list = home.head(&format!("GET {PODS}"), "");
+    let mut do_not_read = Vec::new();
+    for _ in 0..ANSWERS / (7 * LARGEST_BODY) {
+        let mut client = Client::connect_with_little_room(home.address).await?;
+        client.send(&list).await?;
+        assert_eq!(client.head().await?.status, 200);
+        do_not_read.push(client);
+    }
+    let answer = home.ask(&list).await?;
+    assert_eq!(answer.status, 429, "{}", answer.body.len());
+    assert_eq!(answer.header("retry-after"), Some("1"));
+    // Whatever is small goes on.
+    home.is_well().await?;
+    assert_eq!(home.ask(home.create("web")).await?.status, 201);
+
+    drop(do_not_read.pop());
+    within("room for another one", async {
+        while home.ask(&list).await?.status != 200 {}
+        Ok::<_, TestError>(())
+    })
+    .await??;
+    drop(do_not_read);
+    home.stop().await
+}
+
+/// `kubectl` lists the objects again then.
+#[tokio::test]
+async fn a_watch_from_before_the_history_is_told_so() -> TestResult {
+    // Nothing in the home changes these, as it does with pods.
+    const TEXTS: &str = "/api/v1/namespaces/default/configmaps";
+    let home = Home::start().await?;
+    for name in ["first", "second", "third", "fourth"] {
+        let object = large_pod(name, LARGEST_BODY - 1000).replacen("Pod", "ConfigMap", 1);
+        let request = home.with_body(&format!("POST {TEXTS}"), "", &object);
+        assert_eq!(home.ask(request).await?.status, 201);
+    }
+    let watch = |after: &str| home.head(&format!("GET {TEXTS}?watch=true{after}"), "");
+    let answer = home.ask(watch("&resourceVersion=1")).await?;
+    assert_eq!(answer.status, 410, "{answer:?}");
+    assert!(answer.body.contains(r#""reason":"Expired""#), "{answer:?}");
+    // Whoever does not say from when hears what is there.
+    let mut from_the_beginning = Client::connect(home.address).await?;
+    from_the_beginning.send(watch("")).await?;
+    assert_eq!(from_the_beginning.head().await?.status, 200);
+    for name in ["first", "second", "third", "fourth"] {
+        let event = from_the_beginning.part().await?.ok_or("it is over")?;
+        assert!(event.contains(&format!(r#""name":"{name}""#)), "{name}");
+        assert!(event.ends_with("\"type\":\"ADDED\"}\n"), "{name}");
+    }
+    home.stop().await
+}

@@ -266,6 +266,7 @@ impl ApiServer {
             }
             "create" => {
                 let body = decode_body(req, gvr, rp)?;
+                check_new_name(&body, gvr)?;
                 let admitted =
                     self.admit(Operation::Create, gvr, &rp.namespace, Some(body), None)?;
                 let object = admitted
@@ -406,9 +407,22 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
         return Err(Status::bad_request("request body must be a JSON object"));
     }
 
+    check_place(&body, gvr, rp)?;
+    inject_namespace(&mut body, &rp.namespace);
+    Ok(body)
+}
+
+/// Whether `object` can be what a request to `rp` is about: points 2 to 4 of
+/// [`decode_body`]. A path to an object without a namespace is for one that has
+/// none.
+///
+/// # Errors
+/// `BadRequest` if the kind, the version, the name or the namespace says
+/// something else.
+pub fn check_place(object: &Value, gvr: &GroupVersionResource, rp: &ResourcePath) -> Result<()> {
     // GVK consistency: an explicit apiVersion/kind must name this endpoint's GVK.
     let expected = gvk::kind_for(gvr);
-    if let Some(kind) = body.get("kind").and_then(Value::as_str) {
+    if let Some(kind) = object.get("kind").and_then(Value::as_str) {
         if !kind.is_empty() {
             match &expected {
                 Some(gvk) if gvk.kind == kind => {}
@@ -422,7 +436,7 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
             }
         }
     }
-    if let Some(api_version) = body.get("apiVersion").and_then(Value::as_str) {
+    if let Some(api_version) = object.get("apiVersion").and_then(Value::as_str) {
         if !api_version.is_empty() && api_version != gvr.group_version() {
             return Err(Status::bad_request(format!(
                 "the apiVersion of the provided object ({api_version}) does not match the apiVersion of the resource ({})",
@@ -432,7 +446,7 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
     }
 
     // metadata.name consistency (named requests only).
-    let body_meta = meta::read_meta(&body);
+    let body_meta = meta::read_meta(object);
     if rp.is_named() && !body_meta.name.is_empty() && body_meta.name != rp.name {
         return Err(Status::bad_request(format!(
             "the name of the object ({}) does not match the name on the URL ({})",
@@ -442,7 +456,7 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
 
     // metadata.namespace consistency: a non-empty body namespace must equal the
     // URL namespace; an empty one inherits it.
-    if !rp.namespace.is_empty()
+    if (rp.is_named() || !rp.namespace.is_empty())
         && !body_meta.namespace.is_empty()
         && body_meta.namespace != rp.namespace
     {
@@ -451,9 +465,45 @@ fn decode_body(req: &Request, gvr: &GroupVersionResource, rp: &ResourcePath) -> 
             body_meta.namespace, rp.namespace
         )));
     }
+    Ok(())
+}
 
-    inject_namespace(&mut body, &rp.namespace);
-    Ok(body)
+/// Whether a new `object` has a name that is one.
+///
+/// That is small letters, numbers, `-` and `.` (RFC 1123, and Kubernetes, "Object
+/// Names and IDs"). A namespace is a name without dots. If there is no name the
+/// registry says so.
+///
+/// # Errors
+/// `Invalid` with what a name can be.
+pub fn check_new_name(object: &Value, gvr: &GroupVersionResource) -> Result<()> {
+    let metadata = meta::read_meta(object);
+    let is_namespace = gvr.group.is_empty() && gvr.resource == "namespaces";
+    let is_name = metadata.name.is_empty()
+        || if is_namespace {
+            is_label(&metadata.name)
+        } else {
+            metadata.name.len() <= 253 && metadata.name.split('.').all(is_part)
+        };
+    if is_name && (metadata.namespace.is_empty() || is_label(&metadata.namespace)) {
+        return Ok(());
+    }
+    Err(Status::invalid(
+        "a name has small letters from a to z, numbers, `-` and `.`, and begins and ends with a \
+         letter or a number; it has 253 of them at most, and a namespace 63 and no `.`",
+    ))
+}
+
+fn is_label(name: &str) -> bool {
+    name.len() <= 63 && is_part(name)
+}
+
+/// Whether `part` can stand between two dots of a name.
+fn is_part(part: &str) -> bool {
+    let is_plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    part.bytes().all(|byte| is_plain(byte) || byte == b'-')
+        && part.bytes().next().is_some_and(is_plain)
+        && part.bytes().next_back().is_some_and(is_plain)
 }
 
 /// The URL namespace is authoritative: stamp it onto the object's metadata when
@@ -1258,6 +1308,25 @@ mod tests {
     }
 
     #[test]
+    fn update_without_a_namespace_does_not_reach_an_object_in_one() -> TestResult {
+        let mut s = ApiServer::new();
+        let created = s.handle(&req(
+            "POST",
+            "/api/v1/namespaces/default/pods",
+            "application/json",
+            &pod_json("default", "nginx"),
+        )?);
+        let resp = s.handle(&req(
+            "PUT",
+            "/api/v1/pods/nginx",
+            "application/json",
+            &body_str(&created)?,
+        )?);
+        assert_eq!(resp.status, 400);
+        Ok(())
+    }
+
+    #[test]
     fn update_rejects_kind_mismatch_400() -> TestResult {
         let mut s = ApiServer::new();
         s.handle(&req(
@@ -1982,6 +2051,20 @@ mod tests {
                 (String::new(), "get".to_string(), 200),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn create_rejects_a_name_that_is_none_422() -> TestResult {
+        for name in ["a\\u001bb", "Web"] {
+            let resp = ApiServer::new().handle(&req(
+                "POST",
+                "/api/v1/namespaces/default/pods",
+                "application/json",
+                &pod_json("default", name),
+            )?);
+            assert_eq!(resp.status, 422, "{name}");
+        }
         Ok(())
     }
 }

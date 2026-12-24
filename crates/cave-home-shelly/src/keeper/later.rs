@@ -124,8 +124,12 @@ impl Keeper {
                 }
                 () = self.orders.news() => {}
                 Some(news) = self.seat.news.recv() => {
-                    if let (News::Called(line, said), true) = (news, sleeps) {
-                        return Err(End::Called(line, said));
+                    match news {
+                        News::Called(line, said) if sleeps => {
+                            return Err(End::Called(line, said));
+                        }
+                        News::Leave => return Err(End::Leave),
+                        _ => {}
                     }
                 }
                 () = until(wake) => {}
@@ -162,7 +166,15 @@ impl Keeper {
         if mac_in(&info.id).is_some_and(|mac| mac != info.mac) {
             return Err(End::Trouble(Trouble::Strange));
         }
-        self.meets(&info.mac)?;
+        // At its address it is always there, unless it sleeps. Whoever has only
+        // called is not sure to be this device.
+        let is_rival = match self.meets(&info.mac) {
+            Err(End::Visits) if !talk.is_call => true,
+            other => {
+                other?;
+                false
+            }
+        };
         if !info.is_new_enough() {
             return Err(End::Trouble(Trouble::TooOld));
         }
@@ -171,9 +183,19 @@ impl Keeper {
         if talk.digest.is_none() && !talk.is_call {
             talk.digest = match (&info.realm, &self.password) {
                 (Some(realm), Some(password)) => Some(Digest::new(realm, password)),
+                // It is in the home without one, by its own calls.
+                (Some(_), None) if is_rival => return Err(End::Visits),
                 (Some(_), None) => return Err(End::Trouble(Trouble::NoPassword)),
                 (None, _) => None,
             };
+        }
+        if is_rival {
+            let status = self.need(talk, "Shelly.GetStatus", None).await?;
+            let sleeps = at(&status, &["sys", "wakeup_period"]).and_then(Value::as_u64);
+            if sleeps.is_some_and(|period| period > 0) {
+                return Err(End::Visits);
+            }
+            self.claims(&info.mac).await?;
         }
         let config = self.need(talk, "Shelly.GetConfig", None).await?;
         let status = match status {
@@ -272,7 +294,7 @@ impl Keeper {
                 .ok()
                 .and_then(|said| at(&said, &["config", "trv:0", "enable"]).cloned());
             if let (Some(enable), Some(coming)) = (enable, &mut talk.coming) {
-                coming.config[&key]["enable"] = enable;
+                coming.follows(&key, enable);
             }
         }
         Ok(())

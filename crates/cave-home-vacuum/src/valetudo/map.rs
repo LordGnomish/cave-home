@@ -20,6 +20,10 @@ const WIDEST: u32 = 8192;
 /// How many rows are read. A house of 500 m² with walls everywhere has fewer.
 const MOST_ROWS: usize = 400_000;
 
+/// How many points of the way are read. A robot that cleans for hours leaves
+/// some ten thousand.
+const MOST_POINTS: usize = 200_000;
+
 /// A row of pixels: where it begins, and how many there are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row {
@@ -166,15 +170,19 @@ impl Map {
                     };
                     row.count > 0 && is_within(row.x, row.count) && is_within(row.y, 1)
                 });
-            map.layers.push(Layer {
-                kind,
-                rows: rows.collect(),
-            });
+            let rows: Vec<Row> = rows.collect();
+            if !rows.is_empty() {
+                map.layers.push(Layer { kind, rows });
+            }
+        }
+        let ways = wire.entities.iter().filter(|entity| entity.kind == "path");
+        if ways.map(|way| way.points.len() / 2).sum::<usize>() > MOST_POINTS {
+            return Err("the map is too large".to_owned());
         }
         for entity in wire.entities {
             let mut points = groups(&entity.points).map(|[x, y]| Point { x, y });
             match entity.kind.as_str() {
-                "path" => map.ways.push(points.collect()),
+                "path" if entity.points.len() > 1 => map.ways.push(points.collect()),
                 "robot_position" => map.robot = points.next(),
                 "charger_location" => map.dock = points.next(),
                 _ => {}
@@ -273,5 +281,20 @@ mod tests {
         let layer = json!({"type": "wall", "compressedPixels": rows});
         let many = json!({"pixelSize": 5, "layers": [layer, layer]});
         assert_eq!(read(&many), Err("the map is too large".to_owned()));
+    }
+
+    #[test]
+    fn a_way_has_an_end_and_what_is_empty_is_not_there() {
+        let half: Vec<u8> = vec![7; MOST_POINTS];
+        let way = json!({"type": "path", "points": half});
+        let nothing = json!({"type": "path", "points": [1]});
+        let empty = json!({"type": "wall", "compressedPixels": []});
+        let map = |entities: serde_json::Value| json!({"pixelSize": 5, "layers": [empty, empty], "entities": entities});
+        let good = read(&map(json!([way, nothing, way, nothing])));
+        let good = good.map(|map| (map.ways.len(), map.layers.len()));
+        assert_eq!(good, Ok((2, 0)));
+        let one_more = json!({"type": "path", "points": [1, 2]});
+        let long = read(&map(json!([way, one_more, way])));
+        assert_eq!(long, Err("the map is too large".to_owned()));
     }
 }

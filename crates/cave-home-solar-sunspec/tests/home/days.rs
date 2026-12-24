@@ -135,7 +135,6 @@ async fn an_inverter_that_has_said_good_night_is_not_missed() -> TestResult {
     let home = home()?;
     let config = SunSpecConfig {
         places: vec![place(&device, &[1])?],
-        pace: quick(),
         ..SunSpecConfig::default()
     };
     let adapter = SunSpec::start(config, &home.home)?;
@@ -198,7 +197,6 @@ async fn what_counts_as_good_night() -> TestResult {
         let home = home()?;
         let config = SunSpecConfig {
             places: vec![place(&device, &[1])?],
-            pace: quick(),
             ..SunSpecConfig::default()
         };
         let adapter = SunSpec::start(config, &home.home)?;

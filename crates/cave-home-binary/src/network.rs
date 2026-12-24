@@ -101,6 +101,16 @@ impl Place {
             port: address.port(),
         }
     }
+
+    /// The same, and whether that is surely in the network of the home
+    /// ([`Addresses::is_sure`]).
+    pub fn now(address: SocketAddr) -> (Self, bool) {
+        let addresses = Addresses::of_this_computer();
+        let place = Self::of(address);
+        let in_the_home = addresses.in_the_home.map(|own| Host::Address(own.into()));
+        let is_sure = addresses.is_sure && in_the_home.as_ref() == Some(&place.host);
+        (place, is_sure)
+    }
 }
 
 impl fmt::Display for Place {
@@ -117,26 +127,36 @@ impl fmt::Display for Place {
 /// The computer can be there before its network: after a power cut the router
 /// often takes longer. And the router can give it another address.
 #[derive(Debug)]
-pub struct Known(Place);
+pub struct Known {
+    place: Place,
+    /// Whether that is surely in the network of the home
+    /// ([`Addresses::is_sure`]).
+    is_sure: bool,
+}
 
 impl Known {
-    pub const fn new(place: Place) -> Self {
-        Self(place)
+    pub const fn new(place: Place, is_sure: bool) -> Self {
+        Self { place, is_sure }
     }
 
     pub const fn place(&self) -> &Place {
-        &self.0
+        &self.place
     }
 
-    /// Take in that it is at `now`, and return whether that is news for
-    /// somebody. A computer that has lost its address is no news: it is likely
-    /// to get the same one again.
-    pub fn is_now(&mut self, now: Place) -> bool {
-        let is_news = matches!(now.host, Host::Address(_)) && now != self.0;
-        if is_news {
-            self.0 = now;
+    /// Take in that it is at `now`. If that is news for somebody, return where
+    /// it was before.
+    ///
+    /// A computer that has lost its address is no news: it is likely to get the
+    /// same one again. An address for which `is_sure` is false may be that of a
+    /// tunnel that is left when the cable is out. It counts as long as no sure
+    /// one was there.
+    pub fn is_now(&mut self, now: Place, is_sure: bool) -> Option<Place> {
+        let is_address = matches!(now.host, Host::Address(_));
+        if !is_address || (self.is_sure && !is_sure) {
+            return None;
         }
-        is_news
+        self.is_sure = is_sure;
+        (now != self.place).then(|| std::mem::replace(&mut self.place, now))
     }
 }
 
@@ -145,6 +165,9 @@ impl Known {
 pub struct Addresses {
     /// The one in the network of the home, as far as that can be told.
     pub in_the_home: Option<Ipv4Addr>,
+    /// Whether a real card has that one. Otherwise it is that of a tunnel, or of
+    /// something else that a program has made up.
+    pub is_sure: bool,
     /// Those in other networks of real cards, and the one of a tunnel through
     /// which the computer goes out.
     pub others: Vec<Ipv4Addr>,
@@ -191,6 +214,7 @@ impl Addresses {
         let real: Vec<Ipv4Addr> = real.map(|network| network.address).collect();
         let is_in_the_home = way_out.filter(|address| real.contains(address));
         let in_the_home = is_in_the_home.or_else(|| real.first().copied());
+        let is_sure = in_the_home.is_some();
         let in_the_home = in_the_home.or(way_out);
         let mut others = Vec::new();
         for address in real.into_iter().chain(way_out) {
@@ -200,6 +224,7 @@ impl Addresses {
         }
         Self {
             in_the_home,
+            is_sure,
             others,
         }
     }
@@ -421,6 +446,21 @@ mod tests {
     }
 
     #[test]
+    fn an_address_is_sure_if_a_real_card_has_it() {
+        let (real, made_up) = (true, false);
+        for (way_out, networks, is_sure) in [
+            (Some(HOME), networks(&[(HOME, real)]), true),
+            (Some(TUNNEL), networks(&[(HOME, real)]), true),
+            // The cable is out.
+            (Some(TUNNEL), networks(&[(TUNNEL, made_up)]), false),
+            (Some(TUNNEL), vec![], false),
+            (None, vec![], false),
+        ] {
+            assert_eq!(Addresses::of(way_out, &networks).is_sure, is_sure);
+        }
+    }
+
+    #[test]
     fn a_card_is_real_if_it_or_one_below_it_is_a_device() -> TestResult {
         let name = format!("cave-home-cards-{}", std::process::id());
         let cards = std::env::temp_dir().join(name);
@@ -480,24 +520,59 @@ mod tests {
         };
         let (nowhere, first, second) =
             (place(&[])?, place(&["192.0.2.7"])?, place(&["192.0.2.20"])?);
-        let mut known = Known::new(nowhere.clone());
-        for (now, is_news) in [
-            (&nowhere, false),
-            (&first, true),
-            (&first, false),
-            // The cable is out. Where it was is where it will be again.
-            (&nowhere, false),
-            (&first, false),
-            (&nowhere, false),
-            (&second, true),
-            (&first, true),
+        let mut known = Known::new(nowhere.clone(), false);
+        let tunnel = place(&["198.51.100.2"])?;
+        for (now, is_sure, is_news) in [
+            (&nowhere, false, false),
+            // Better than none.
+            (&tunnel, false, true),
+            (&first, true, true),
+            (&first, true, false),
+            // The cable is out. Where it was is where it will be again, and at
+            // the end of the tunnel is no lamp.
+            (&nowhere, false, false),
+            (&tunnel, false, false),
+            (&first, true, false),
+            (&nowhere, false, false),
+            (&second, true, true),
+            (&first, true, true),
         ] {
-            assert_eq!(known.is_now(now.clone()), is_news, "{now}");
+            let before = known.place().clone();
+            let moved_from = known.is_now(now.clone(), is_sure);
+            assert_eq!(moved_from, is_news.then_some(before), "{now}");
             if is_news {
                 assert_eq!(known.place(), now);
             }
         }
         assert_eq!(known.place(), &first);
+        Ok(())
+    }
+
+    /// A computer in a container has no real card, and one with IPv6 alone
+    /// none that is known. Every address counts there, but not after a sure one.
+    #[test]
+    fn without_a_sure_address_every_other_one_is_news() -> TestResult {
+        let place = |own: &str| -> Result<Place, Box<dyn std::error::Error>> {
+            let host = host("0.0.0.0", &[own])?;
+            Ok(Place { host, port: 8123 })
+        };
+        let (first, second, third) = (
+            place("192.0.2.7")?,
+            place("192.0.2.20")?,
+            place("192.0.2.30")?,
+        );
+        let mut known = Known::new(first.clone(), false);
+        assert_eq!(known.is_now(second.clone(), false), Some(first.clone()));
+        assert_eq!(known.is_now(first.clone(), false), Some(second.clone()));
+        assert_eq!(known.is_now(second, true), Some(first.clone()));
+        assert_eq!(known.is_now(third.clone(), false), None);
+        // The same address, and a real card has it now.
+        let mut known = Known::new(first.clone(), false);
+        assert_eq!(known.is_now(first.clone(), true), None);
+        assert_eq!(known.is_now(third.clone(), false), None);
+        // It was sure at the start.
+        let mut known = Known::new(first, true);
+        assert_eq!(known.is_now(third, false), None);
         Ok(())
     }
 

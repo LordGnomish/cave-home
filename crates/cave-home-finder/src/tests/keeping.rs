@@ -80,7 +80,7 @@ async fn what_is_ignored_is_in_the_file_before_the_answer() -> TestResult {
     let finder = Finder::start(config(&folder, ports))?;
     let found = list(&finder, |list| list.len() == 1).await?;
     finder.ignore(&found[0].id).await?;
-    let content = std::fs::read_to_string(folder.path().join("found-devices.json"))?;
+    let content = std::fs::read_to_string(folder.path().join("ignored-devices.json"))?;
     let content: serde_json::Value = serde_json::from_str(&content)?;
     assert_eq!(content["ignored"][0]["id"], found[0].id.as_str());
     // A power failure: there is no stop.
@@ -95,7 +95,7 @@ async fn a_file_that_cannot_be_written_is_told_and_the_rest_goes_on() -> TestRes
     let finder = Finder::start(config(&folder, ports))?;
     let found = list(&finder, |list| list.len() == 1).await?;
     // Something else is where the new file has to go.
-    let place = folder.path().join(".found-devices.json.unfinished/x");
+    let place = folder.path().join(".ignored-devices.json.unfinished/x");
     std::fs::create_dir_all(place)?;
     let result = finder.ignore(&found[0].id).await;
     assert!(

@@ -8,6 +8,7 @@ mod finding;
 mod keeping;
 mod namespaces;
 mod neighbours;
+mod saved;
 
 use crate::testing::Folder;
 use crate::{Change, Changes, Config, Finder, Found, Interfaces, Ports};
@@ -48,14 +49,15 @@ fn config(folder: &Folder, ports: Ports) -> Config {
     }
 }
 
-/// The next change for which `is_it` says yes.
+/// The next change for which `is_it` says yes. That a device is news comes
+/// besides, and has tests of its own (`saved`).
 async fn change(
     changes: &mut Changes,
     is_it: impl Fn(&Change) -> bool + Send + Sync,
 ) -> io::Result<Change> {
     let next = async {
         while let Some(change) = changes.next().await {
-            if is_it(&change) {
+            if !matches!(change, Change::New(_)) && is_it(&change) {
                 return Ok(change);
             }
         }

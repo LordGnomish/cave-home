@@ -35,6 +35,12 @@ impl Form {
         values.next().is_none().then_some(value)
     }
 
+    /// All values of the field `name`, for one that can be there several times.
+    pub fn values(&self, name: &str) -> Vec<&str> {
+        let fields = self.0.iter().filter(|(field, _)| field == name);
+        fields.map(|(_, value)| &**value).collect()
+    }
+
     /// WHATWG URL, "application/x-www-form-urlencoded".
     fn from_text(text: &[u8]) -> Option<Self> {
         let pairs = text
@@ -131,5 +137,7 @@ mod tests {
         assert_eq!(form.field("a"), None);
         assert_eq!(form.field("b"), Some("2"));
         assert_eq!(form.field("c"), None);
+        assert_eq!(form.values("a"), ["1", "1"]);
+        assert_eq!(form.values("c"), [""; 0]);
     }
 }

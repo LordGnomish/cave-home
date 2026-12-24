@@ -30,6 +30,9 @@ cave-home-orchestration = { path = "../cave-home-orchestration" }
 cave-home-unifi = { path = "../cave-home-unifi" }
 cave-home-voice = { path = "../cave-home-voice" }
 tokio = { version = "1", features = ["rt-multi-thread"] }
+# `get` reads the answer of the home with it. Several of the crates above bring it
+# along anyway.
+serde_json = "1"
 
 [dev-dependencies]
 assert_cmd = "2.0"

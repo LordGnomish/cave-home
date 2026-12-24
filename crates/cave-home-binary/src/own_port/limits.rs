@@ -32,6 +32,9 @@ pub const CONNECTIONS_OF_ONE_ADDRESS: usize = CONNECTIONS / 2;
 /// A watch stays open for as long as its reader likes, so there has to be room
 /// for the rest. A program that keeps an eye on all of the home has one watch
 /// for each kind of object, and there can be two of them.
+///
+/// When other computers can reach the port, one address has half of them at
+/// most, as with the connections.
 pub const WATCHES: usize = 32;
 
 /// `kubectl` and the clients of Kubernetes try ten times
@@ -51,6 +54,20 @@ pub const LARGEST_HEAD: usize = 16 * 1024;
 /// have as long to agree on that before.
 pub const TIME_FOR_A_HEAD: Duration = Duration::from_secs(10);
 
+/// How long the home waits for somebody while all places are taken and there may
+/// be others who wait for one: for a request, or for the end after the answer.
+/// Then the connection is closed, the longest first, and those whose object is
+/// on its way last (`crowd`).
+///
+/// On this computer a request is there in a thousandth of that, and over a slow
+/// Wi-Fi in a tenth.
+pub const TIME_WHEN_OTHERS_WAIT: Duration = Duration::from_secs(2);
+
+/// The same when that was not enough the last time: so a program that goes on
+/// connecting without a word does not make everybody else wait again and again.
+/// What has waited in the queue of the system has its request there already.
+pub const TIME_IN_A_CROWD: Duration = Duration::from_millis(100);
+
 /// The bytes of an object. With more of them the answer is `413 Content Too
 /// Large`.
 ///
@@ -58,6 +75,24 @@ pub const TIME_FOR_A_HEAD: Duration = Duration::from_secs(10);
 /// `staging/src/k8s.io/apiserver/pkg/server/config.go`, release 1.36), so what
 /// can be sent there can be sent here.
 pub const LARGEST_BODY: usize = 3 * 1024 * 1024;
+
+/// The bytes of all objects that are on their way to the home at once. One more
+/// is told to come again in [`TIME_TO_COME_AGAIN`].
+///
+/// They are kept until they are there as a whole. When other computers can reach
+/// the port, one address has half of that at most.
+pub const BODIES: usize = 8 * LARGEST_BODY;
+
+/// The bytes of all answers and events that wait to be read, in the same way.
+///
+/// It is twice what all objects together can have
+/// ([`Limits`](cave_home_apiserver_rs::registry::Limits)), so that everybody can
+/// have a list of them, whatever it is about.
+pub const ANSWERS: usize = 64 * 1024 * 1024;
+
+/// What has no more bytes than this is not counted among them, so that a usual
+/// object always finds its way. All connections together have 8 MiB with it.
+pub const SMALL: usize = 64 * 1024;
 
 /// How long an object may take after its head. Then the answer is `408 Request
 /// Timeout`.
@@ -92,12 +127,23 @@ const _: () = {
     // Whoever watches as much as there can be watched can still ask for
     // something, also when other computers reach the port.
     assert!(WATCHES < CONNECTIONS_OF_ONE_ADDRESS);
+    // The largest object can come from any address.
+    assert!(LARGEST_BODY <= BODIES / 2);
+    assert!(TIME_IN_A_CROWD.as_millis() < TIME_WHEN_OTHERS_WAIT.as_millis());
+    assert!(TIME_WHEN_OTHERS_WAIT.as_millis() < TIME_FOR_A_HEAD.as_millis());
 };
 
 #[cfg(test)]
 mod tests {
-    use super::{LARGEST_BODY, TIME_FOR_A_BODY, WATCHES};
+    use super::{ANSWERS, LARGEST_BODY, TIME_FOR_A_BODY, WATCHES};
     use cave_home_apiserver_rs::gvk::registered_resources;
+    use cave_home_apiserver_rs::registry::Limits;
+
+    #[test]
+    fn a_program_elsewhere_can_watch_and_list_everything_there_is() {
+        assert!(registered_resources().len() <= WATCHES / 2);
+        assert!(Limits::default().objects <= ANSWERS / 2);
+    }
 
     #[test]
     fn two_programs_can_watch_everything_there_is() {

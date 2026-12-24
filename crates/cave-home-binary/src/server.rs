@@ -276,6 +276,14 @@ pub(crate) async fn bind(address: &str, port: u16, option: &str) -> std::io::Res
     })
 }
 
+/// `port`, which is chosen with `option`, is one of those for other programs.
+pub(crate) fn not_for_a_home(port: u16, option: &str) -> String {
+    format!(
+        "network port {port} is not for your home — choose one from 1024 to 65535 with \
+         `{option}`"
+    )
+}
+
 /// Why `port` on `address` is not open, and what to do about it with `option`.
 fn cannot_open(address: &str, port: u16, option: &str, error: &std::io::Error) -> String {
     match error.kind() {
@@ -285,10 +293,7 @@ fn cannot_open(address: &str, port: u16, option: &str, error: &std::io::Error) -
         ),
         // Those are for programs with more rights than a home has or needs
         // (ip(7), `ip_unprivileged_port_start`).
-        std::io::ErrorKind::PermissionDenied if port < 1024 => format!(
-            "network port {port} is not for your home — choose one from 1024 to 65535 with \
-             `{option}`"
-        ),
+        std::io::ErrorKind::PermissionDenied if port < 1024 => not_for_a_home(port, option),
         _ => format!("network port {port} on {address} cannot be opened: {error}"),
     }
 }
@@ -687,7 +692,7 @@ enum Reconcile {
     /// The node kubelet: drives bound pods through the (mock) CRI to Running.
     Kubelet {
         node_name: String,
-        runtime: crate::lifecycle::PodRuntime,
+        runtime: Box<crate::lifecycle::PodRuntime>,
     },
     /// Validates the ingress routing table via the real traefik core.
     Traefik,
@@ -710,7 +715,7 @@ impl Reconcile {
             Component::Scheduler => Self::Scheduler(node.name),
             Component::Kubelet => Self::Kubelet {
                 node_name: node.name,
-                runtime: crate::lifecycle::PodRuntime::new(),
+                runtime: Box::default(),
             },
             Component::Traefik => Self::Traefik,
             Component::ServiceLb => Self::ServiceLb(node.internal_ip),
@@ -1288,9 +1293,9 @@ mod tests {
                 .map_err(|_| format!("component {id} did not stop within 1s"))?;
         }
 
-        let log = stop_log.lock().await;
+        let log = stop_log.lock().await.clone();
         assert_eq!(
-            *log,
+            log,
             vec!["c", "b", "a"],
             "components must stop in reverse bring-up order"
         );

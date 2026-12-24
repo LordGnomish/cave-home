@@ -17,6 +17,9 @@ esphome:
 key_of_the_garage: "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="
 ```
 
+`sudo cave-home found` shows the devices that are not in your home yet, each with
+the line to write.
+
 Your home looks into the file when it starts. `sudo cave-home check-config` says
 what to correct, and `sudo systemctl restart cave-home` starts it again.
 
@@ -57,7 +60,6 @@ If your home cannot reach a device, the log has one sentence that says why:
 
 ## What is not possible yet
 
-- Your home does not find these devices by itself.
 - Cameras, the microphone and the loudspeaker for talking to your home, and
   passing on Bluetooth.
 - Actions that a device wants your home to take, and states of your home that a

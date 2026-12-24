@@ -274,7 +274,6 @@ fn a_device_that_does_not_answer_offers_nothing_and_says_what_to_try() -> TestRe
         for (domain, state) in [
             (Domain::Light, silent.clone()),
             (Domain::Cover, EntityState::unavailable()),
-            (Domain::Cover, EntityState::on_off("unknown")),
         ] {
             let panel = panel(domain, &state, lang)?;
             assert_eq!(panel.all("form"), Vec::<&Element>::new());
@@ -283,6 +282,51 @@ fn a_device_that_does_not_answer_offers_nothing_and_says_what_to_try() -> TestRe
             assert!(says.contains(words::CHECK_POWER.text(lang)), "{says}");
             assert_eq!(Wish::read(domain, &state, "brightness", "40"), None);
             assert_eq!(Wish::read(domain, &state, "open", ""), None);
+        }
+    }
+    Ok(())
+}
+
+/// Nobody knows how these are, and nothing is wrong with them: the first press
+/// of a button says it.
+#[test]
+fn a_device_that_has_not_said_how_it_is_can_be_told_what_to_do() -> TestResult {
+    let unknown = |state: EntityState| EntityState {
+        state: "unknown".to_owned(),
+        ..state
+    };
+    let mut gate = blind();
+    gate.numbers.clear();
+    for lang in Lang::ALL {
+        for (domain, state, words, also) in [
+            (
+                Domain::Cover,
+                gate.clone(),
+                &["open", "stop", "close"][..],
+                "",
+            ),
+            (
+                Domain::Light,
+                lamp(),
+                &["turn_on", "turn_off"],
+                "brightness",
+            ),
+            (Domain::Switch, gate.clone(), &["turn_on", "turn_off"], ""),
+            (Domain::Lock, gate.clone(), &["lock", "unlock"], ""),
+        ] {
+            let state = unknown(state);
+            let panel = panel(domain, &state, lang)?;
+            for word in words {
+                let button = form(&panel, word)?.only("button")?;
+                for mark in ["disabled", "aria-disabled"] {
+                    assert_eq!(button.get(mark), None, "{domain:?} {word}");
+                }
+            }
+            assert_eq!(panel.by_id("brightness").is_some(), !also.is_empty());
+            let said = panel.words();
+            assert!(!said.contains(Phrase::Unavailable.text(lang)), "{said}");
+            assert!(!said.contains(words::CHECK_POWER.text(lang)), "{said}");
+            assert!(!said.contains(words::CHECK_BATTERY.text(lang)), "{said}");
         }
     }
     Ok(())
@@ -541,6 +585,30 @@ fn a_slider_says_that_nobody_knows_where_it_is() -> TestResult {
     let somewhere = EntityState::on_off("open").with_number("supported_features", 4.0);
     assert!(unknown(Domain::Cover, &somewhere, "position")?);
     assert!(!unknown(Domain::Cover, &blind(), "position")?);
+    Ok(())
+}
+
+/// Next to the slider of a light that is on nothing says "Off". How bright it
+/// is it has perhaps not said, and then nobody knows from where to go on.
+#[test]
+fn a_slider_says_off_for_a_light_that_is_off_alone() -> TestResult {
+    for (state, says) in [("off", Some("Off")), ("on", None), ("unknown", None)] {
+        let panel = panel(Domain::Light, &light(state, &["brightness"]), Lang::En)?;
+        let slider = field_of(&panel, "brightness")?;
+        assert_eq!(slider.get("aria-valuetext"), says, "{state}");
+        assert_eq!(slider.get("data-unknown").is_none(), says.is_some());
+        let level = panel.all_with_class("level");
+        let level = level.first().ok_or("no place for it")?.words();
+        assert_eq!(level, says.unwrap_or_default(), "{state}");
+        for (step, can) in panel
+            .all_with_class("step")
+            .iter()
+            .zip([false, says.is_some()])
+        {
+            let button = step.only("button")?;
+            assert_eq!(button.get("disabled").is_none(), can, "{state}");
+        }
+    }
     Ok(())
 }
 

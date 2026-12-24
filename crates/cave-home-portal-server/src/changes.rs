@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Since when each device is as it is.
+//!
+//! The home knows since when it has been told of a state. After a start it is
+//! told of all of them, and of one again when a device has power again. Nobody
+//! has changed anything then. So this remembers what every device has said, and
+//! a change is that it says something else.
+
+use cave_home_hub::{Event, State};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use time::OffsetDateTime;
+
+/// What every device has said last, by its id.
+#[derive(Default)]
+pub struct Changes(Mutex<HashMap<String, Said>>);
+
+struct Said {
+    state: String,
+    /// `None` as long as it is what the device said first.
+    since: Option<OffsetDateTime>,
+}
+
+/// What a device has not said itself, in the words of the home: nobody knows how
+/// it is, or it does not answer.
+const NOTHING: [&str; 3] = ["", "unknown", "unavailable"];
+
+impl Changes {
+    /// Begin with what the devices have said before anybody was listening.
+    pub fn begin(&self, states: &[State]) {
+        let mut said = self.0.lock();
+        for state in states {
+            if !NOTHING.contains(&&*state.state) {
+                let first = Said {
+                    state: state.state.clone(),
+                    since: None,
+                };
+                said.entry(state.entity_id.clone()).or_insert(first);
+            }
+        }
+    }
+
+    /// Take a `state_changed` event of the home. This is called on the thread of
+    /// whoever changes something.
+    pub fn hear(&self, event: &Event) {
+        let Some(id) = event.data["entity_id"].as_str() else {
+            return;
+        };
+        let mut said = self.0.lock();
+        let Some(state) = event.data["new_state"]["state"].as_str() else {
+            // The device has left the home.
+            said.remove(id);
+            return;
+        };
+        if NOTHING.contains(&state) {
+            return;
+        }
+        match said.get_mut(id) {
+            Some(before) if before.state == state => {}
+            Some(before) => {
+                state.clone_into(&mut before.state);
+                before.since = Some(event.time_fired);
+            }
+            None => {
+                let (id, state) = (id.to_owned(), state.to_owned());
+                said.insert(id, Said { state, since: None });
+            }
+        }
+    }
+
+    /// Since when the device `id` is as it is, `None` if it has been that since
+    /// before the home was started, or nobody knows.
+    pub fn since(&self, id: &str) -> Option<OffsetDateTime> {
+        self.0.lock().get(id)?.since
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Changes;
+    use crate::testing::TestResult;
+    use cave_home_hub::{Attributes, Context, Event, EventOrigin, State};
+    use serde_json::{Value, json};
+    use time::OffsetDateTime;
+
+    /// `id` says that it is `state`, or leaves the home. Returns when that was.
+    fn says(changes: &Changes, id: &str, state: Option<&str>) -> OffsetDateTime {
+        let state = state.map_or(Value::Null, |state| json!({ "state": state }));
+        let data = json!({ "entity_id": id, "new_state": state });
+        let name = "state_changed".to_owned();
+        let event = Event::new(name, data, EventOrigin::Local, Context::new());
+        changes.hear(&event);
+        event.time_fired
+    }
+
+    #[test]
+    fn a_device_has_changed_when_it_says_something_else() {
+        let changes = Changes::default();
+        assert_eq!(changes.since("light.a"), None);
+        for state in [
+            "unavailable",
+            "on",
+            "unavailable",
+            "on",
+            "unknown",
+            "",
+            "on",
+        ] {
+            says(&changes, "light.a", Some(state));
+            assert_eq!(changes.since("light.a"), None, "{state}");
+        }
+        let off = says(&changes, "light.a", Some("off"));
+        for state in ["off", "unavailable", "off", "unknown"] {
+            says(&changes, "light.a", Some(state));
+            assert_eq!(changes.since("light.a"), Some(off), "{state}");
+        }
+        // It was switched while nobody heard it.
+        let on = says(&changes, "light.a", Some("on"));
+        assert_eq!(changes.since("light.a"), Some(on));
+        assert_eq!(changes.since("light.b"), None);
+        // One that comes back is a new one.
+        says(&changes, "light.a", None);
+        assert_eq!(changes.since("light.a"), None);
+        says(&changes, "light.a", Some("off"));
+        assert_eq!(changes.since("light.a"), None);
+    }
+
+    /// The home may have begun before the Portal, and a device may say something
+    /// while that begins.
+    #[test]
+    fn what_was_said_before_is_no_change() -> TestResult {
+        let changes = Changes::default();
+        says(&changes, "light.a", Some("on"));
+        let off = says(&changes, "light.a", Some("off"));
+        let state = |id, state| State::new(id, state, Attributes::new(), None);
+        changes.begin(&[
+            state("light.a", "on")?,
+            state("light.b", "on")?,
+            state("light.c", "unavailable")?,
+        ]);
+        assert_eq!(changes.since("light.a"), Some(off));
+        assert_eq!(changes.since("light.b"), None);
+        let b = says(&changes, "light.b", Some("off"));
+        assert_eq!(changes.since("light.b"), Some(b));
+        says(&changes, "light.c", Some("on"));
+        assert_eq!(changes.since("light.c"), None);
+        Ok(())
+    }
+}
