@@ -6,6 +6,7 @@
 //! by line, the length or the chunks of a body, an answer without one to
 //! `HEAD`. Here it is about what they say.
 
+use cave_home_apiserver_rs::status::Status;
 use hyper::http::request::Parts;
 
 /// A request that has arrived as a whole.
@@ -61,6 +62,31 @@ impl HttpRequest {
             (name == key).then_some(value)
         })
     }
+
+    /// The first value of `key` in the query as a text.
+    ///
+    /// # Errors
+    /// `BadRequest` if it is none.
+    pub fn query_text(&self, key: &str) -> Result<Option<String>, Status> {
+        let value = self.query_value(key).map(plain_text);
+        let why = || Status::bad_request(format!("the value of `{key}` cannot be read"));
+        value.map(|text| text.ok_or_else(why)).transpose()
+    }
+}
+
+/// `text` as a form writes it: `+` is a blank, and percent signs stand for bytes
+/// (URL, "application/x-www-form-urlencoded parsing"). `None` if that is no text.
+fn plain_text(text: &str) -> Option<String> {
+    let mut read = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        read.push(match byte {
+            b'%' => (digit(bytes.next()?)? << 4) | digit(bytes.next()?)?,
+            b'+' => b' ',
+            byte => byte,
+        });
+    }
+    String::from_utf8(read).ok()
 }
 
 /// `path` with its percent signs read: `/he%61lthz` is `/healthz` (RFC 3986,

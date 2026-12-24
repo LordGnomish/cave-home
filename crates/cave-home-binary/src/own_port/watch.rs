@@ -17,7 +17,7 @@ use super::answer::counted;
 use super::guests::{Guest, Guests};
 use super::limits::SMALL;
 use super::{flips, has_flipped};
-use crate::apirest::status_body;
+use crate::apirest::{Selection, status_body};
 use crate::http::HttpRequest;
 use crate::server::SharedRegistry;
 use cave_home_apiserver_rs::json::Value;
@@ -76,10 +76,15 @@ impl Watch {
         if !of.subresource.is_empty() {
             return None;
         }
+        let after = after.filter(|after| !after.is_empty()).unwrap_or("0");
+        let after = after
+            .parse()
+            .map_err(|_| Status::bad_request("this `resourceVersion` is none of your home"));
         let changes = Changes {
             registry: registry.clone(),
             of,
-            after: after.and_then(|after| after.parse().ok()).unwrap_or(0),
+            begins: after.and_then(|after| Ok((after, Selection::of(request)?))),
+            selection: Selection::default(),
             position: None,
             reader: None,
             is_over: false,
@@ -95,7 +100,7 @@ impl Watch {
     ///
     /// # Errors
     /// Nobody knows any more what has happened since the version it is to begin
-    /// with.
+    /// with, or the request cannot be read.
     pub async fn begins(mut self, place: Guest, reader: Reader) -> Result<Self, Status> {
         if let GoesOn::With(changes) = &mut self.goes_on {
             changes.find_the_beginning().await?;
@@ -131,8 +136,9 @@ struct Changes {
     registry: SharedRegistry,
     /// What it is about: one object, those of a namespace, or all of a kind.
     of: ResourcePath,
-    /// The `resourceVersion` of the request.
-    after: u64,
+    /// The `resourceVersion` of the request, and which objects it selects.
+    begins: Result<(u64, Selection), Status>,
+    selection: Selection,
     /// What has been told, `None` before the beginning.
     position: Option<WatchPosition>,
     reader: Option<Reader>,
@@ -143,8 +149,10 @@ struct Changes {
 
 impl Changes {
     async fn find_the_beginning(&mut self) -> Result<WatchPosition, Status> {
+        let (after, selection) = self.begins.clone()?;
+        self.selection = selection;
         let registry = self.registry.lock().await;
-        let position = registry.watch_from(&self.of.gvr(), self.after)?;
+        let position = registry.watch_from(&self.of.gvr(), after)?;
         drop(registry);
         self.position = Some(position);
         Ok(position)
@@ -177,7 +185,9 @@ impl Changes {
         };
         let registry = self.registry.lock().await;
         let is_about = |object: &Value| self.is_about(object);
-        let next = registry.watch_next(&self.of.gvr(), &mut position, is_about)?;
+        let selects = |object: &Value| self.selection.selects(object);
+        let next =
+            registry.watch_next_matching(&self.of.gvr(), &mut position, is_about, selects)?;
         // Without room it is not written out, nor is it the next time.
         if let (Some((_, object)), Some(reader)) = (next, &self.reader) {
             let weight = object.weight();

@@ -40,7 +40,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot, watch};
@@ -184,7 +184,11 @@ impl RuntimeConfig {
 /// `kubectl apply` lands in a namespace that already exists.
 #[must_use]
 pub fn seeded_registry(node: &LocalNode) -> SharedRegistry {
-    let mut reg = Registry::new();
+    // Later than every version before this start: nobody changes a million
+    // objects in a second.
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = since.map_or(0, |since| since.as_micros());
+    let mut reg = Registry::starting_at(since.try_into().unwrap_or(0));
     let nodes = GroupVersionResource::new("", "v1", "nodes");
     // create() only fails on a duplicate; a fresh registry never has one.
     let mut node_obj = node.to_object();
@@ -838,7 +842,9 @@ impl cave_home_controller_manager_rs::reconcile::Reconciler for NodeHeartbeat {
     ) -> cave_home_controller_manager_rs::reconcile::Outcome {
         let nodes = GroupVersionResource::new("", "v1", "nodes");
         if reg.get(&nodes, "", &self.node.name).is_err() {
-            let _ = reg.create(&nodes, self.node.to_object());
+            let mut node = self.node.to_object();
+            stamp_creation(&mut node);
+            let _ = reg.create_by_home(&nodes, node);
         }
         cave_home_controller_manager_rs::reconcile::Outcome::Requeue
     }

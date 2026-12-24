@@ -456,7 +456,10 @@ pub fn check_place(object: &Value, gvr: &GroupVersionResource, rp: &ResourcePath
 
     // metadata.namespace consistency: a non-empty body namespace must equal the
     // URL namespace; an empty one inherits it.
-    if (rp.is_named() || !rp.namespace.is_empty())
+    // A kind that has no namespaces is told so by the registry.
+    let has_namespaces = gvk::is_namespaced(gvr) != Some(false);
+    if has_namespaces
+        && (rp.is_named() || !rp.namespace.is_empty())
         && !body_meta.namespace.is_empty()
         && body_meta.namespace != rp.namespace
     {

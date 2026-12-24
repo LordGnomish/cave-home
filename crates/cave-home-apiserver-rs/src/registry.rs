@@ -9,6 +9,7 @@
 //! transport are deferred (see `parity.manifest.toml`).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Bound;
 
 use crate::gvk::{self, GroupVersionResource};
 use crate::json::Value;
@@ -71,6 +72,15 @@ fn store_key(namespace: &str, name: &str) -> String {
     format!("{namespace}/{name}")
 }
 
+/// An object of a kind without namespaces has none, whatever it says: no path
+/// would lead to it.
+fn take_namespace_away(object: &mut Value) {
+    let metadata = object.as_object_mut().and_then(|it| it.get_mut("metadata"));
+    if let Some(metadata) = metadata.and_then(Value::as_object_mut) {
+        metadata.remove("namespace");
+    }
+}
+
 /// How much a registry holds. What is counted in bytes is counted as
 /// [`Value::weight`] does it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,7 +139,10 @@ impl History {
     fn add(&mut self, event: WatchEvent, limits: &Limits) {
         self.weight += event.object.weight();
         self.events.push_back(event);
-        while self.events.len() > limits.events || self.weight > limits.history {
+        // The newest one stays in any case.
+        while self.events.len() > 1
+            && (self.events.len() > limits.events || self.weight > limits.history)
+        {
             let Some(oldest) = self.events.pop_front() else {
                 return;
             };
@@ -172,6 +185,8 @@ pub struct Registry {
     /// Monotonic resourceVersion counter (shared across all resources, as in
     /// upstream where it derives from a single etcd revision).
     rv: u64,
+    /// The version it began with.
+    begin: u64,
     /// Per-gvr ordered event history for watch replay.
     history: BTreeMap<GroupVersionResource, History>,
     /// UID counter for server-assigned UIDs.
@@ -190,6 +205,18 @@ impl Registry {
     pub fn with_limits(limits: Limits) -> Self {
         Self {
             limits,
+            ..Self::default()
+        }
+    }
+
+    /// An empty registry whose versions begin after `version`. If that is later
+    /// than any version of a registry before it, nobody takes one of those for
+    /// one of these.
+    #[must_use]
+    pub fn starting_at(version: u64) -> Self {
+        Self {
+            rv: version,
+            begin: version,
             ..Self::default()
         }
     }
@@ -325,8 +352,29 @@ impl Registry {
     /// # Errors
     /// `NotFound` for unknown resource, `AlreadyExists` for a name collision,
     /// `RequestEntityTooLarge` and `InsufficientStorage` if there is no room.
-    pub fn create(&mut self, gvr: &GroupVersionResource, mut object: Value) -> Result<Value> {
+    pub fn create(&mut self, gvr: &GroupVersionResource, object: Value) -> Result<Value> {
+        self.create_if(gvr, object, Self::check_room)
+    }
+
+    /// [`Self::create`] for what the home says about itself, for which there is
+    /// always room as in [`Self::patch_by_home`].
+    ///
+    /// # Errors
+    /// `NotFound` for unknown resource, `AlreadyExists` for a name collision.
+    pub fn create_by_home(&mut self, gvr: &GroupVersionResource, object: Value) -> Result<Value> {
+        self.create_if(gvr, object, |_, _, _, _| Ok(()))
+    }
+
+    fn create_if(
+        &mut self,
+        gvr: &GroupVersionResource,
+        mut object: Value,
+        has_room: impl Fn(&Self, &GroupVersionResource, &str, &Value) -> Result<()>,
+    ) -> Result<Value> {
         let namespaced = Self::check_known(gvr)?;
+        if !namespaced {
+            take_namespace_away(&mut object);
+        }
         let mut m = meta::read_meta(&object);
         if m.name.is_empty() {
             return Err(Status::invalid("metadata.name is required"));
@@ -350,7 +398,7 @@ impl Registry {
         m.generation = 1;
         m.deletion_timestamp = None;
         meta::write_meta(&mut object, &m);
-        self.check_room(gvr, &key, &object)?;
+        has_room(self, gvr, &key, &object)?;
         self.uid_seq += 1;
         self.store(gvr, key, object.clone(), WatchEventKind::Added, rv);
         Ok(object)
@@ -375,7 +423,9 @@ impl Registry {
     /// `NotFound`, `Conflict`, `Invalid`, or that there is no room as in
     /// [`Self::create`].
     pub fn update(&mut self, gvr: &GroupVersionResource, mut object: Value) -> Result<Value> {
-        Self::check_known(gvr)?;
+        if !Self::check_known(gvr)? {
+            take_namespace_away(&mut object);
+        }
         let incoming = meta::read_meta(&object);
         if incoming.name.is_empty() {
             return Err(Status::invalid("metadata.name is required"));
@@ -675,6 +725,33 @@ impl Registry {
         there.map(|stored| &stored.object)
     }
 
+    /// [`Self::objects`] after the one called `after` in its namespace, as far as
+    /// there is one, in the order of the keys as in Kubernetes.
+    pub fn objects_after<'a>(
+        &'a self,
+        gvr: &GroupVersionResource,
+        after: Option<(&str, &str)>,
+    ) -> impl Iterator<Item = &'a Value> + use<'a> {
+        let after = after.map_or(Bound::Unbounded, |(namespace, name)| {
+            Bound::Excluded(store_key(namespace, name))
+        });
+        let there = self.stores.get(gvr).into_iter();
+        let there = there.flat_map(move |store| store.range((after.clone(), Bound::Unbounded)));
+        there.map(|(_, stored)| &stored.object)
+    }
+
+    /// One object without a copy of it.
+    #[must_use]
+    pub fn object(
+        &self,
+        gvr: &GroupVersionResource,
+        namespace: &str,
+        name: &str,
+    ) -> Option<&Value> {
+        let stored = self.stored(gvr, &store_key(namespace, name))?;
+        Some(&stored.object)
+    }
+
     /// WATCH replay: every event for `gvr` strictly newer than
     /// `after_resource_version`, in order.
     ///
@@ -713,9 +790,9 @@ impl Registry {
     /// Whether everything that has happened after `version` is known.
     fn check_version(&self, gvr: &GroupVersionResource, version: u64) -> Result<()> {
         let forgotten = self.history.get(gvr).map_or(0, |history| history.forgotten);
-        // The versions begin anew when the home starts, so a newer one is from
-        // before that.
-        if (forgotten..=self.rv).contains(&version) {
+        // One that is older than the registry, or newer than anything in it, is
+        // from another one.
+        if (forgotten.max(self.begin)..=self.rv).contains(&version) {
             return Ok(());
         }
         Err(Status::new(
@@ -760,13 +837,31 @@ impl Registry {
         position: &mut WatchPosition,
         about: impl Fn(&Value) -> bool,
     ) -> Result<Option<(WatchEventKind, &Value)>> {
+        self.watch_next_matching(gvr, position, about, |_| true)
+    }
+
+    /// [`Self::watch_next`] for a watch of those objects that it is `about` and
+    /// that a selector `matches`, which changes with them. One that begins to
+    /// match is `Added` for the watch, and one that does not match any more is
+    /// `Deleted`. So is one of which the history does not know any more whether
+    /// it did.
+    ///
+    /// # Errors
+    /// As [`Self::watch_next`].
+    pub fn watch_next_matching(
+        &self,
+        gvr: &GroupVersionResource,
+        position: &mut WatchPosition,
+        about: impl Fn(&Value) -> bool,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Result<Option<(WatchEventKind, &Value)>> {
         if let Some(until) = position.objects_until {
             let versions = self.by_version.get(gvr).into_iter();
             let next = versions
                 .flat_map(|versions| versions.range(position.after..=until))
                 .filter(|(version, _)| **version > position.after)
                 .filter_map(|(_, key)| self.stored(gvr, key))
-                .find(|stored| about(&stored.object));
+                .find(|stored| about(&stored.object) && matches(&stored.object));
             if let Some(next) = next {
                 position.after = next.version;
                 return Ok(Some((WatchEventKind::Added, &next.object)));
@@ -778,12 +873,43 @@ impl Registry {
         }
         self.check_version(gvr, position.after)?;
         let events = self.history.get(gvr).map(|it| it.after(position.after));
-        let next = events
-            .into_iter()
-            .flatten()
-            .find(|event| about(&event.object));
-        position.after = next.map_or(self.rv, |event| event.resource_version);
-        Ok(next.map(|event| (event.kind, &event.object)))
+        let mut events = events.into_iter().flatten();
+        let next = events.find_map(|event| {
+            let is_told = about(&event.object).then(|| self.told_as(gvr, event, &matches))?;
+            is_told.map(|kind| (kind, event))
+        });
+        position.after = next.map_or(self.rv, |(_, event)| event.resource_version);
+        Ok(next.map(|(kind, event)| (kind, &event.object)))
+    }
+
+    /// What `event` is for a watch of the objects that a selector `matches`,
+    /// `None` if it is nothing.
+    fn told_as(
+        &self,
+        gvr: &GroupVersionResource,
+        event: &WatchEvent,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Option<WatchEventKind> {
+        let does = matches(&event.object);
+        if event.kind != WatchEventKind::Modified {
+            return does.then_some(event.kind);
+        }
+        let uid = |object: &'_ Value| object.pointer("metadata.uid").cloned();
+        let own = uid(&event.object);
+        // Only an event of a selector needs to know what was before.
+        let before = || {
+            let history = self.history.get(gvr)?.events.iter().rev();
+            let mut before = history.skip_while(|it| it.resource_version >= event.resource_version);
+            before
+                .find(|it| uid(&it.object) == own)
+                .map(|it| matches(&it.object))
+        };
+        match (does, before()) {
+            (true, Some(false)) => Some(WatchEventKind::Added),
+            (true, _) => Some(WatchEventKind::Modified),
+            (false, Some(false)) => None,
+            (false, _) => Some(WatchEventKind::Deleted),
+        }
     }
 
     /// Convenience: read metadata of a stored object (None if absent).

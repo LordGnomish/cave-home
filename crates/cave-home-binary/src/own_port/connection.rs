@@ -137,7 +137,7 @@ impl Port {
         if size > SMALL && !is_room {
             return not_now(NO_ROOM);
         }
-        let response = apirest::handle(&mut registry, &request);
+        let response = apirest::handle_within(&mut registry, &request, self.answers.most());
         // Nobody else makes an answer in the meantime.
         let guest = match response.body.len() {
             0..=SMALL => None,

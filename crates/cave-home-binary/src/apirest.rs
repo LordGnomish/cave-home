@@ -18,7 +18,8 @@ use cave_home_apiserver_rs::gvk;
 use cave_home_apiserver_rs::handler::{check_new_name, check_place};
 use cave_home_apiserver_rs::json::{self, ParseError, Value};
 use cave_home_apiserver_rs::path;
-use cave_home_apiserver_rs::registry::{ListOptions, ListResult, Registry};
+use cave_home_apiserver_rs::registry::Registry;
+use cave_home_apiserver_rs::selector::{FieldSelector, LabelSelector};
 use cave_home_apiserver_rs::status::{Status, StatusReason};
 
 use crate::http::{HttpRequest, HttpResponse};
@@ -42,6 +43,11 @@ const TO_AN_OBJECT: &str = "GET, HEAD, PUT, PATCH, DELETE";
 /// (RFC 9110, section 9.3.2).
 #[must_use]
 pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
+    handle_within(reg, req, usize::MAX)
+}
+
+/// [`handle`] with an answer of `most` bytes at most, if it is a list.
+pub(crate) fn handle_within(reg: &mut Registry, req: &HttpRequest, most: usize) -> HttpResponse {
     let method = req.method.as_str();
     if !METHODS.contains(&method) {
         return refusal(501, "your home does not know this method");
@@ -73,12 +79,20 @@ pub fn handle(reg: &mut Registry, req: &HttpRequest) -> HttpResponse {
         }
     }
 
+    // Whoever only wants to try something would have it done otherwise.
+    match req.query_text("dryRun") {
+        Ok(None) => {}
+        Ok(Some(how)) if how.is_empty() => {}
+        Ok(Some(_)) => return status_response(&Status::bad_request(NO_TRIAL)),
+        Err(s) => return status_response(&s),
+    }
+
     match (method, rp.is_named()) {
-        ("GET" | "HEAD", _) => get_or_list(reg, &rp, &gvr, req.header("accept")),
+        ("GET" | "HEAD", _) => get_or_list(reg, &rp, &gvr, req, most),
         ("POST", false) => create(reg, &rp, &gvr, req),
         ("PUT", true) => replace(reg, &rp, &gvr, req),
         ("PATCH", true) => patch(reg, &rp, &gvr, req),
-        ("DELETE", true) => remove(reg, &rp, &gvr),
+        ("DELETE", true) => remove(reg, &rp, &gvr, req),
         (_, true) => not_allowed(req, TO_AN_OBJECT),
         (_, false) => not_allowed(req, TO_A_COLLECTION),
     }
@@ -95,6 +109,8 @@ pub(crate) fn weight_of_objects(reg: &Registry, req: &HttpRequest) -> usize {
         }
     })
 }
+
+const NO_TRIAL: &str = "your home cannot only try something (`dryRun`), and nothing was done";
 
 /// What is at `path` besides the objects: how the home is, its version, and
 /// what there is to ask for.
@@ -150,9 +166,10 @@ fn get_or_list(
     reg: &Registry,
     rp: &path::ResourcePath,
     gvr: &gvk::GroupVersionResource,
-    accept: Option<&str>,
+    req: &HttpRequest,
+    most: usize,
 ) -> HttpResponse {
-    let as_table = crate::table::wants_table(accept);
+    let as_table = crate::table::wants_table(req.header("accept"));
     if rp.is_named() {
         return match reg.get(gvr, &rp.namespace, &rp.name) {
             Ok(obj) if as_table => HttpResponse::json(
@@ -163,35 +180,161 @@ fn get_or_list(
             Err(s) => status_response(&s),
         };
     }
-    let opts = ListOptions {
-        namespace: (!rp.namespace.is_empty()).then(|| rp.namespace.clone()),
-        ..ListOptions::default()
-    };
-    match reg.list(gvr, &opts) {
-        Ok(list) if as_table => HttpResponse::json(
-            200,
-            crate::table::to_table(gvr, &list.items, crate::table::now_epoch()).to_json_string(),
-        ),
-        Ok(list) => HttpResponse::json(200, list_envelope(gvr, &list).to_json_string()),
-        Err(s) => status_response(&s),
+    list(reg, rp, gvr, req, most).unwrap_or_else(|s| status_response(&s))
+}
+
+/// Which objects a request selects, by their labels and by their fields
+/// (Kubernetes, "Labels and Selectors", "Field Selectors").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Selection {
+    labels: LabelSelector,
+    fields: FieldSelector,
+}
+
+impl Selection {
+    /// What `req` selects: everything if it does not say.
+    pub(crate) fn of(req: &HttpRequest) -> Result<Self, Status> {
+        let text = |key| Ok::<_, Status>(req.query_text(key)?.unwrap_or_default());
+        Ok(Self {
+            labels: LabelSelector::parse(&text("labelSelector")?)?,
+            fields: FieldSelector::parse(&text("fieldSelector")?)?,
+        })
+    }
+
+    pub(crate) fn selects(&self, object: &Value) -> bool {
+        if *self == Self::default() {
+            return true;
+        }
+        let labels = object.pointer("metadata.labels").and_then(Value::as_object);
+        let labels = labels.into_iter().flatten();
+        let labels = labels.filter_map(|(key, value)| Some((key.clone(), value.as_str()?.into())));
+        self.labels.matches(&labels.collect()) && self.fields.matches(object)
     }
 }
 
-/// Wrap a list result in its `{Kind}List` envelope.
-fn list_envelope(gvr: &gvk::GroupVersionResource, list: &ListResult) -> Value {
-    let kind = gvk::kind_for(gvr).map_or_else(|| "List".to_string(), |k| format!("{}List", k.kind));
-    json::obj([
-        ("apiVersion", Value::from(api_version_of(gvr).as_str())),
-        ("kind", Value::from(kind.as_str())),
-        (
-            "metadata",
-            json::obj([(
-                "resourceVersion",
-                Value::from(list.resource_version.to_string()),
-            )]),
-        ),
-        ("items", Value::Array(list.items.clone())),
-    ])
+/// Where a list goes on that is had in pieces.
+struct Piece {
+    /// The version of the first piece. A watch after the last one begins there,
+    /// so it misses nothing.
+    version: u64,
+    /// The namespace and the name of the last object before this piece.
+    after: Option<(String, String)>,
+}
+
+impl Piece {
+    /// What `continue` in the query says, or the beginning.
+    fn of(reg: &Registry, req: &HttpRequest) -> Result<Self, Status> {
+        let token = req.query_text("continue")?.unwrap_or_default();
+        if token.is_empty() {
+            return Ok(Self {
+                version: reg.resource_version(),
+                after: None,
+            });
+        }
+        let mut parts = token.split('~');
+        let version = parts.next().and_then(|version| version.parse().ok());
+        match (version, parts.next(), parts.next(), parts.next()) {
+            (Some(version), Some(namespace), Some(name), None) => Ok(Self {
+                version,
+                after: Some((namespace.to_owned(), name.to_owned())),
+            }),
+            _ => Err(Status::bad_request("this `continue` is none of your home")),
+        }
+    }
+
+    /// What `continue` says behind `object`. A `~` is in no name and needs no
+    /// percent sign (RFC 3986, section 2.3).
+    fn behind(&self, object: &Value) -> String {
+        let text = |path| object.pointer(path).and_then(Value::as_str);
+        let namespace = text("metadata.namespace").unwrap_or_default();
+        let name = text("metadata.name").unwrap_or_default();
+        format!("{}~{namespace}~{name}", self.version)
+    }
+}
+
+/// The objects of a kind, or of a namespace, as a list or as a table: those that
+/// are selected, at most `limit` of them, and at most `most` bytes. Each is
+/// written on its own, so that there is no copy of all of them.
+fn list(
+    reg: &Registry,
+    rp: &path::ResourcePath,
+    gvr: &gvk::GroupVersionResource,
+    req: &HttpRequest,
+    most: usize,
+) -> Result<HttpResponse, Status> {
+    let selection = Selection::of(req)?;
+    let piece = Piece::of(reg, req)?;
+    let limit = req.query_text("limit")?.unwrap_or_default();
+    let limit: usize = match &*limit {
+        "" => 0,
+        limit => limit
+            .parse()
+            .map_err(|_| Status::bad_request("`limit` is a number"))?,
+    };
+    let now = crate::table::wants_table(req.header("accept")).then(crate::table::now_epoch);
+    let mut body = now.map_or_else(
+        || {
+            let version = Value::from(api_version_of(gvr)).to_json_string();
+            format!(r#"{{"apiVersion":{version},"items":["#)
+        },
+        |now| {
+            let columns = crate::table::to_table(gvr, &[], now);
+            let columns = columns.get("columnDefinitions").map(Value::to_json_string);
+            let columns = columns.unwrap_or_else(|| "[]".to_owned());
+            format!(
+                r#"{{"apiVersion":"meta.k8s.io/v1","columnDefinitions":{columns},"kind":"Table","rows":["#
+            )
+        },
+    );
+    let end = |goes_on: Option<String>| {
+        let mut metadata = json::obj([("resourceVersion", piece.version.to_string().into())]);
+        if let Some(goes_on) = goes_on {
+            metadata.insert("continue", goes_on.into());
+        }
+        let metadata = metadata.to_json_string();
+        if now.is_some() {
+            return format!(r#"],"metadata":{metadata}}}"#);
+        }
+        let kind =
+            gvk::kind_for(gvr).map_or_else(|| "List".into(), |it| format!("{}List", it.kind));
+        format!(r#"],"kind":"{kind}","metadata":{metadata}}}"#)
+    };
+    let after = piece.after.as_ref();
+    let there = reg.objects_after(gvr, after.map(|(namespace, name)| (&**namespace, &**name)));
+    let is_here = |object: &&Value| {
+        let namespace = object.pointer("metadata.namespace").and_then(Value::as_str);
+        (rp.namespace.is_empty() || namespace == Some(&rp.namespace)) && selection.selects(object)
+    };
+    let mut last: Option<&Value> = None;
+    let mut goes_on = None;
+    for (count, object) in there.filter(is_here).enumerate() {
+        if limit > 0 && count == limit {
+            goes_on = last.map(|last| piece.behind(last));
+            break;
+        }
+        let item = now.map_or_else(
+            || object.to_json_string(),
+            |now| crate::table::row_of(gvr, object, now).to_json_string(),
+        );
+        let ends = end((limit > 0).then(|| piece.behind(object))).len();
+        if body.len() + usize::from(count > 0) + item.len() + ends > most {
+            if limit > 0 && count > 0 {
+                goes_on = last.map(|last| piece.behind(last));
+                break;
+            }
+            return Err(Status::new(
+                StatusReason::InsufficientStorage,
+                "this is too large for one answer: ask for it in pieces with `limit`",
+            ));
+        }
+        if count > 0 {
+            body.push(',');
+        }
+        body.push_str(&item);
+        last = Some(object);
+    }
+    body.push_str(&end(goes_on));
+    Ok(HttpResponse::json(200, body))
 }
 
 /// POST: create an object from the request body on a collection path.
@@ -211,6 +354,13 @@ fn create(
     }
     if let Err(s) = check_new_name(&object, gvr) {
         return status_response(&s);
+    }
+    // The home says how an object is, and a copy of another one brings along how
+    // that was. Only a node says it itself when it joins.
+    if gvr.resource != "nodes" {
+        if let Some(object) = object.as_object_mut() {
+            object.remove("status");
+        }
     }
     // Stamp a server-side creation time so the Age column is real (the registry,
     // being clock-free, preserves but never sets this).
@@ -292,12 +442,41 @@ fn keeps_its_name(patch: &Value, rp: &path::ResourcePath) -> Result<(), Status> 
     Err(Status::bad_request(why))
 }
 
+/// Whether the object that is `there` is the one that the `DeleteOptions` of a
+/// request are about.
+fn can_be_deleted(there: Option<&Value>, options: &Value) -> Result<(), Status> {
+    let tries = options.get("dryRun").and_then(Value::as_array);
+    if tries.is_some_and(|tries| !tries.is_empty()) {
+        return Err(Status::bad_request(NO_TRIAL));
+    }
+    for key in ["uid", "resourceVersion"] {
+        let expected = options.pointer(&format!("preconditions.{key}"));
+        let is = there.and_then(|there| there.pointer(&format!("metadata.{key}")));
+        if there.is_some() && expected.is_some_and(|it| !it.is_null() && Some(it) != is) {
+            let why = format!("this object has another `{key}` now, and nothing was done");
+            return Err(Status::conflict(why));
+        }
+    }
+    Ok(())
+}
+
 /// DELETE: remove a named object, returning the deleted object.
 fn remove(
     reg: &mut Registry,
     rp: &path::ResourcePath,
     gvr: &gvk::GroupVersionResource,
+    req: &HttpRequest,
 ) -> HttpResponse {
+    if !req.body.is_empty() {
+        let options = match parse_object_body(reg, req) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
+        let there = reg.object(gvr, &rp.namespace, &rp.name);
+        if let Err(s) = can_be_deleted(there, &options) {
+            return status_response(&s);
+        }
+    }
     match reg.delete(gvr, &rp.namespace, &rp.name) {
         Ok((obj, _removed)) => HttpResponse::json(200, obj.to_json_string()),
         Err(s) => status_response(&s),
@@ -1510,7 +1689,10 @@ mod tests {
         let again = there.replacen(r#""name""#, r#""namespace":"default","name""#, 1);
         let request = req_body("PUT", path, "application/json", &again)?;
         assert_eq!(handle(&mut reg, &request).status, 200);
-        assert_eq!(handle(&mut reg, &request("DELETE", path)?).status, 200);
+        assert_eq!(
+            handle(&mut reg, &req_body("DELETE", path, "", "")?).status,
+            200
+        );
         Ok(())
     }
 
