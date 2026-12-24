@@ -325,7 +325,7 @@ priority = "phase-1b"
 note     = "The registry of cave-home-core gives new ones and has no way to put an entry back (ADR-035). A device is known by its identifiers."
 
 [[unmapped]]
-area     = "Entries of the registries beyond names and rooms: disabled, hidden, diagnostic entities, icons, aliases, floors, pictures"
+area     = "Entries of the registries beyond names and rooms: disabled, hidden, diagnostic entities, icons, other names of entities, floors, pictures"
 priority = "phase-2"
 note     = "Nothing sets them, so they are not in the file. A field that is added to it needs a new version number. What is hidden is not to be found through a room or a device (helpers/target.py). A setting (`Home::add_setting`) is not found so either; its adapter says at each start that it is one."
 

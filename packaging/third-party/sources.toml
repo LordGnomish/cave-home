@@ -150,6 +150,7 @@ read_for  = [
     "cave-home-unifi",
     "cave-home-unifi-network",
     "cave-home-vacuum",
+    "cave-home-voice",
     "cave-home-water",
     "cave-home-weather",
     "cave-home-zigbee",

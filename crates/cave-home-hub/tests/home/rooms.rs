@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Names and rooms, as a person gives them.
 
-use crate::support::{Scratch, TestResult, attributes, device, entity};
-use cave_home_hub::{DeviceInfo, Refused};
-use serde_json::json;
+use crate::support::{Scratch, TestError, TestResult, attributes, device, entity};
+use cave_home_hub::{DeviceInfo, FILE_NAME, Refused};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 #[test]
 fn the_name_a_person_gives_wins_over_the_one_of_the_device() -> TestResult {
@@ -60,6 +61,48 @@ fn a_room_is_found_by_its_name() -> TestResult {
     home.areas().rename(&living_room.id, "Library")?;
     assert_eq!(id_of("Living room"), None);
     assert_eq!(id_of("library"), Some(living_room.id));
+    Ok(())
+}
+
+/// What a family says as well. They are for whoever is asked for a room in
+/// words, and survive a restart; by its name a room is found as before.
+#[tokio::test]
+async fn a_room_has_other_names_after_a_restart_as_well() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let file = || std::fs::read_to_string(scratch.path().join(FILE_NAME));
+    let version = || -> Result<Value, TestError> {
+        Ok(serde_json::from_str::<Value>(&file()?)?["version"].clone())
+    };
+    let living_room = home.areas().create("Living room")?;
+    let named = home
+        .areas()
+        .set_other_names(&living_room.id, [" Lounge ", "", "Den", "Lounge", "  "])?;
+    let expected = ["Den", "Lounge"].map(str::to_owned);
+    assert_eq!(named.aliases, BTreeSet::from(expected.clone()));
+    assert_eq!(home.areas().by_name("Lounge"), None);
+    home.stop().await?;
+    // A program from before would lose them, so it is not to write this file.
+    assert_eq!(version()?, json!(3));
+
+    let home = scratch.home()?;
+    let read = home.areas().get(&living_room.id).ok_or("no room")?;
+    assert_eq!(read.aliases, BTreeSet::from(expected));
+    home.areas().rename(&living_room.id, "Salon")?;
+    let read = home.areas().get(&living_room.id).ok_or("no room")?;
+    assert_eq!(
+        read.aliases.len(),
+        2,
+        "another name for the room leaves them"
+    );
+    home.areas().set_other_names(&living_room.id, [])?;
+    home.stop().await?;
+    assert_eq!(version()?, json!(1));
+
+    let home = scratch.home()?;
+    let refused = home.areas().set_other_names("ghost", ["Den"]);
+    assert_eq!(refused, Err(Refused::NoRoom("ghost".to_owned())));
+    home.stop().await?;
     Ok(())
 }
 

@@ -1111,7 +1111,7 @@ fn entities_that_cannot_be_are_damage() -> TestResult {
 #[test]
 fn a_file_of_a_newer_version_stops_the_start_and_is_left_alone() -> TestResult {
     // Whatever such a file looks like.
-    let newer = r#"{ "things": { "a": [1, null] }, "version": 3 }"#;
+    let newer = r#"{ "things": { "a": [1, null] }, "version": 4 }"#;
     for content in [
         newer.to_owned(),
         with("\"version\": 1", "\"version\": 4000000000000")?,

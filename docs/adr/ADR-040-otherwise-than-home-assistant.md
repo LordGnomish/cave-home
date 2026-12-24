@@ -77,6 +77,20 @@ own and is not compared here.
 | A code that does not suit a lock | the error says the `code_format` | the error leaves it out: it goes to the log, and what a lock takes is between the lock and whoever types | `hub/src/services/lock.rs` |
 | What the log calls missing | also a thing that is there and of another kind | only what is not there; for a room that is called by its name it says the id | `hub/src/services/target.rs` |
 
+### Wishes in words
+
+"There" is Home Assistant 2026.12.3 in these rows. Its sentences are the work of
+others and ours are our own, so what is only understood here, or only there, is
+no difference that is meant. `voice/tests/compared` has 160 sentences that both
+have been told.
+
+| What | There | Here, and why | Where |
+|---|---|---|---|
+| "Unlock the front door", "open the garage", and switching on whatever has a garage, a gate or a door in its name or that of its room | does it | needs a yes first: a sentence is misheard more easily than a button is missed, and a drive can be set up as a plain switch. So the lamp in the garage asks as well | `voice/src/home/can.rs` |
+| A lamp that cannot be dimmed "to 40 percent", a radiator "to 45 degrees", a blind without positions "to 30 percent" | calls the service; the lamp goes on, the others end in an error | says that it cannot, and calls nothing | `voice/src/home/can.rs` |
+| A sentence that no pattern fits, "don't turn on the lamp" | English gets a second reading that goes by the words it knows, and turns the lamp on | is not understood, and nothing happens | `voice/src/home/hear.rs` |
+| "Close all blinds" | those of the class `blind` | also shutters, shades and curtains, which is what the button of the page closes. A cover that has not said what it is closes after a question, and only if there is no other | `voice/src/home/kinds.rs` |
+
 ### Rules, helpers and scripts
 
 | What | There | Here, and why | Where |

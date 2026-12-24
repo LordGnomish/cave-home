@@ -1,0 +1,30 @@
+{
+ "rooms": [
+  {"id": "kitchen", "en": ["Kitchen"], "de": ["Küche"], "tr": ["Mutfak"]},
+  {"id": "bath", "en": ["Bath", "Bathroom"], "de": ["Bad", "Badezimmer"], "tr": ["Banyo"]},
+  {"id": "living_room", "en": ["Living room", "Lounge"], "de": ["Wohnzimmer", "Stube"], "tr": ["Salon", "Oturma odası"]},
+  {"id": "bedroom", "en": ["Bedroom"], "de": ["Schlafzimmer"], "tr": ["Yatak odası"]},
+  {"id": "hall", "en": ["Hall"], "de": ["Flur"], "tr": ["Koridor"]},
+  {"id": "terrace", "en": ["Terrace"], "de": ["Terrasse"], "tr": ["Teras"]}
+ ],
+ "things": [
+  {"id": "light.ceiling", "room": "kitchen", "state": "on", "attributes": {"supported_color_modes": ["brightness"], "color_mode": "brightness", "brightness": 128}, "en": "Ceiling lamp", "de": "Deckenlampe", "tr": "Tavan lambası"},
+  {"id": "light.counter", "room": "kitchen", "state": "off", "attributes": {"supported_color_modes": ["onoff"]}, "en": "Counter", "de": "Arbeitsplatte", "tr": "Tezgah"},
+  {"id": "light.reading", "room": "living_room", "state": "on", "attributes": {"supported_color_modes": ["brightness"], "color_mode": "brightness", "brightness": 128}, "en": "Reading lamp", "de": "Leselampe", "tr": "Okuma lambası"},
+  {"id": "light.bedside", "room": "bedroom", "state": "off", "attributes": {"supported_color_modes": ["brightness"]}, "en": "Bedside lamp", "de": "Nachttischlampe", "tr": "Başucu lambası"},
+  {"id": "switch.kettle", "room": "kitchen", "state": "off", "attributes": {}, "en": "Kettle", "de": "Wasserkocher", "tr": "Su ısıtıcısı"},
+  {"id": "fan.bedroom", "room": "bedroom", "state": "off", "attributes": {"supported_features": 49, "percentage": 0}, "en": "Ceiling fan", "de": "Deckenventilator", "tr": "Tavan vantilatörü"},
+  {"id": "climate.bath", "room": "bath", "state": "heat", "attributes": {"temperature": 21, "current_temperature": 19.5, "supported_features": 385, "min_temp": 7, "max_temp": 30, "target_temp_step": 0.5, "hvac_modes": ["off", "heat"]}, "en": "Towel radiator", "de": "Handtuchheizkörper", "tr": "Havluluk"},
+  {"id": "climate.living_room", "room": "living_room", "state": "heat", "attributes": {"temperature": 20, "current_temperature": 20.5, "supported_features": 385, "min_temp": 7, "max_temp": 30, "target_temp_step": 0.5, "hvac_modes": ["off", "heat"]}, "en": "Fireplace", "de": "Kamin", "tr": "Şömine"},
+  {"id": "sensor.kitchen", "room": "kitchen", "state": "22.5", "attributes": {"device_class": "temperature", "unit_of_measurement": "°C", "state_class": "measurement"}, "en": "Kitchen thermometer", "de": "Küchenthermometer", "tr": "Mutfak termometresi"},
+  {"id": "lock.front_door", "room": "hall", "state": "locked", "attributes": {"supported_features": 0}, "en": "Front door", "de": "Haustür", "tr": "Ön kapı"},
+  {"id": "lock.back_door", "room": "kitchen", "state": "unlocked", "attributes": {"supported_features": 0}, "en": "Back door", "de": "Hintertür", "tr": "Arka kapı"},
+  {"id": "cover.awning", "room": "terrace", "state": "open", "attributes": {"device_class": "awning", "supported_features": 15, "current_position": 100}, "en": "Awning", "de": "Markise", "tr": "Tente"},
+  {"id": "cover.left", "room": "living_room", "state": "open", "attributes": {"device_class": "shutter", "supported_features": 15, "current_position": 100}, "en": "Left blind", "de": "Rollladen links", "tr": "Sol panjur"},
+  {"id": "cover.right", "room": "living_room", "state": "open", "attributes": {"device_class": "shutter", "supported_features": 11}, "en": "Right blind", "de": "Rollladen rechts", "tr": "Sağ panjur"},
+  {"id": "cover.bedroom", "room": "bedroom", "state": "open", "attributes": {"supported_features": 11}, "en": "Bedroom drive", "de": "Antrieb Schlafzimmer", "tr": "Yatak odası motoru"},
+  {"id": "cover.garage", "room": "hall", "state": "closed", "attributes": {"device_class": "garage", "supported_features": 3}, "en": "Garage door", "de": "Garagentor", "tr": "Garaj kapısı"},
+  {"id": "binary_sensor.kitchen_window", "room": "kitchen", "state": "on", "attributes": {"device_class": "window"}, "en": "Kitchen window", "de": "Küchenfenster", "tr": "Mutfak penceresi"},
+  {"id": "binary_sensor.bedroom_window", "room": "bedroom", "state": "off", "attributes": {"device_class": "window"}, "en": "Bedroom window", "de": "Schlafzimmerfenster", "tr": "Yatak odası penceresi"}
+ ]
+}
