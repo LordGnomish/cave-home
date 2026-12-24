@@ -26,6 +26,9 @@ struct House {
     folder: Scratch,
 }
 
+/// The cookies that a button for signing out takes away over HTTPS.
+const BOTH: [&str; 2] = ["__Host-cave-home-session=", "cave-home-session="];
+
 impl House {
     async fn start(plain: Plain) -> Result<Self, TestError> {
         Self::start_with(Entrance {
@@ -39,18 +42,19 @@ impl House {
         let folder = Scratch::new()?;
         let names = vec!["127.0.0.1".parse()?];
         let certificates =
-            Certificates::prepare(folder.path(), None, &names, SystemTime::now(), |_| {})?;
+            Certificates::prepare(folder.path(), None, &names, &[], SystemTime::now(), |_| {})?;
         let authority = certificates.authority();
-        let trust = Trust {
+        let trust = Trust::Kept {
             certificate: authority.der().to_vec(),
             title: authority.title(),
             fingerprint: authority.fingerprint(),
+            thumbprint: authority.thumbprint(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let known = entrance.known.clone();
         let entrance = Entrance {
             encryption: Some(certificates.acceptor()),
-            trust: Some(Arc::new(trust)),
+            trust: entrance.trust.or_else(|| Some(Arc::new(trust))),
             ..entrance
         };
         Ok(Self {
@@ -65,6 +69,20 @@ impl House {
     async fn connect(&self) -> Result<TlsStream<TcpStream>, TestError> {
         let versions = rustls::DEFAULT_VERSIONS;
         connect(&self.certificates, self.hub.address, versions).await
+    }
+
+    /// The answer to the button for signing out this browser, which has `cookie`.
+    async fn sign_out(&self, cookie: &str) -> Result<String, TestError> {
+        let page = self.head("GET /sign-out") + &format!("Cookie: {cookie}\r\n\r\n");
+        let page = self.ask(&page).await?;
+        let origin = format!("https://{}", self.hub.address);
+        let form = self.form(&page, &origin, cookie)?;
+        let form = form.replacen("POST /sign-in", "POST /sign-out", 1);
+        let length = |form: &str| form.split("\r\n\r\n").nth(1).map_or(0, str::len);
+        let before = format!("Content-Length: {}", length(&form));
+        let form = form + "&action=here";
+        let form = form.replace(&before, &format!("Content-Length: {}", length(&form)));
+        self.ask(&form).await
     }
 
     /// The answer to `request` over HTTPS, as text. The connection ends with it.
@@ -199,24 +217,28 @@ async fn a_family_signs_in_and_hears_what_happens_over_https() -> TestResult {
 async fn somebody_signs_out_over_https() -> TestResult {
     let house = House::start(Plain::Answered).await?;
     let cookie = house.sign_in().await?;
-    let page = house.head("GET /sign-out") + &format!("Cookie: {cookie}\r\n\r\n");
-    let page = house.ask(&page).await?;
-    let origin = format!("https://{}", house.hub.address);
-    let form = house.form(&page, &origin, &cookie)?;
-    let form = form.replacen("POST /sign-in", "POST /sign-out", 1);
-    let length = |form: &str| form.split("\r\n\r\n").nth(1).map_or(0, str::len);
-    let before = format!("Content-Length: {}", length(&form));
-    let form = form + "&action=here";
-    let form = form.replace(&before, &format!("Content-Length: {}", length(&form)));
-    let answer = house.ask(&form).await?;
-    assert_eq!(
-        cookies_in(&answer),
-        ["__Host-cave-home-session="],
-        "{answer}"
-    );
+    let answer = house.sign_out(&cookie).await?;
+    assert_eq!(cookies_in(&answer), BOTH, "{answer}");
     let home = house.head("GET /") + &format!("Cookie: {cookie}\r\n\r\n");
     let home = house.ask(&home).await?;
     assert!(home.contains("location: /sign-in"), "{home}");
+    house.hub.stop().await
+}
+
+/// Both ways are there at first, so a phone may be signed in on both. Whoever gives it
+/// away signs out once.
+#[tokio::test]
+async fn whoever_signs_out_over_https_is_out_on_the_plain_page_too() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let mut phone = house.hub.signed_in("en").await?;
+    let mut other = house.hub.signed_in("en").await?;
+    let plain = phone.cookies.get("cave-home-session").ok_or("no cookie")?;
+    let cookie = format!("{}; cave-home-session={plain}", house.sign_in().await?);
+    let answer = house.sign_out(&cookie).await?;
+    assert_eq!(cookies_in(&answer), BOTH, "{answer}");
+    // The session has ended, and not only its cookie is gone.
+    assert_eq!(phone.get("/").await?.leads_to(), Some("/sign-in"));
+    assert_eq!(other.get("/").await?.status, 200);
     house.hub.stop().await
 }
 
@@ -358,7 +380,11 @@ async fn anybody_can_load_the_file_that_a_phone_needs() -> TestResult {
     let page = house.hub.browser("tr").get("/certificate").await?;
     assert_eq!(page.status, 200);
     let authority = house.certificates.authority();
-    for expected in [authority.title(), authority.fingerprint()] {
+    for expected in [
+        authority.title(),
+        authority.fingerprint(),
+        authority.thumbprint(),
+    ] {
         assert!(page.body.contains(&expected), "{expected}");
     }
     assert!(
@@ -367,26 +393,47 @@ async fn anybody_can_load_the_file_that_a_phone_needs() -> TestResult {
     );
     assert!(page.body.contains("Evinle bağlantını koru"));
 
-    // With a certificate that every phone knows nobody has to install anything.
+    // A certificate that every phone knows is for some names only.
     house.known.are_now(Known {
-        is_vouched_for: true,
+        vouched_for: vec!["home.example.org".parse()?],
         ..Known::default()
     });
-    assert_eq!(
-        house.hub.browser("tr").get("/certificate").await?.status,
-        404
-    );
+    let page = house.hub.browser("tr").get("/certificate").await?;
+    assert_eq!(page.status, 200);
+    house.hub.stop().await
+}
+
+/// The hub has made something for this run only, because its files cannot be used. Nobody
+/// is to install that on six phones.
+#[tokio::test]
+async fn a_file_that_is_gone_tomorrow_is_not_offered() -> TestResult {
+    let house = House::start_with(Entrance {
+        trust: Some(Arc::new(Trust::Missing)),
+        ..Entrance::default()
+    })
+    .await?;
+    for path in ["/certificate", "/certificate/cave-home.crt"] {
+        let answer = house.hub.browser("de").get(path).await?;
+        assert_eq!(answer.status, 503, "{path}");
+        assert!(answer.body.contains("Das Protokoll deines Hubs"));
+        assert!(
+            !answer
+                .body
+                .contains(&house.certificates.authority().title())
+        );
+    }
     house.hub.stop().await
 }
 
 #[tokio::test]
 async fn browsers_remember_https_only_when_a_household_asks_for_it() -> TestResult {
-    for (remembers, is_vouched_for, expected) in [
-        (None, true, None),
-        (Some(true), true, Some("max-age=2592000")),
-        (Some(false), true, Some("max-age=0")),
+    let ours = "127.0.0.1";
+    for (remembers, vouched_for, expected) in [
+        (None, ours, None),
+        (Some(true), ours, Some("max-age=2592000")),
+        (Some(false), ours, Some("max-age=0")),
         // They would not let anybody past the warning about it any more.
-        (Some(true), false, None),
+        (Some(true), "home.example.org", None),
     ] {
         let house = House::start_with(Entrance {
             remembers_https: remembers,
@@ -394,7 +441,7 @@ async fn browsers_remember_https_only_when_a_household_asks_for_it() -> TestResu
         })
         .await?;
         house.known.are_now(Known {
-            is_vouched_for,
+            vouched_for: vec![vouched_for.parse()?],
             ..Known::default()
         });
         let answer = house.ask(&(house.head("GET /sign-in") + "\r\n")).await?;
@@ -426,7 +473,7 @@ async fn a_certificate_changes_while_phones_are_connected() -> TestResult {
     house.names.push("192.168.1.20".parse()?);
     house
         .certificates
-        .look(&house.names, SystemTime::now(), |_| {});
+        .look(&house.names, &[], SystemTime::now(), |_| {});
     let mut newest = house.connect().await?;
     assert_ne!(shown(&newest), before);
     phones.push(house.connect().await?);

@@ -474,7 +474,7 @@ case("water heater that is only seen", "water_heater", {"name": "Tank", "curr_te
 # ---- alarm -------------------------------------------------------------------
 EA = "alarm_control_panel.house"
 A = {"name": "House", "stat_t": "a", "cmd_t": "a/set"}
-ARM = ["alarm_arm_home", "alarm_arm_away", "alarm_arm_night", "alarm_arm_vacation", "alarm_disarm", "alarm_trigger"]
+ARM = ["alarm_arm_home", "alarm_arm_away", "alarm_arm_night", "alarm_arm_vacation", "alarm_arm_custom_bypass", "alarm_disarm", "alarm_trigger"]
 case("alarm", "alarm_control_panel", A, *[say("a", word) for word in ["disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "pending", "arming", "disarming", "triggered", "x", "", "None"]], *[call(f"alarm_control_panel.{name}", EA) for name in ARM])
 case("alarm with a code", "alarm_control_panel", A | {"code": "1234"}, *[call(f"alarm_control_panel.{name}", EA, code="1234") for name in ARM], call("alarm_control_panel.alarm_disarm", EA, code="4321"), call("alarm_control_panel.alarm_disarm", EA))
 case("alarm with a word", "alarm_control_panel", A | {"code": "open sesame", "code_arm_required": False}, call("alarm_control_panel.alarm_arm_home", EA), call("alarm_control_panel.alarm_disarm", EA, code="open sesame"), call("alarm_control_panel.alarm_trigger", EA))
@@ -483,6 +483,7 @@ case("alarm with a word the device looks at", "alarm_control_panel", A | {"code"
 case("alarm with codes for some", "alarm_control_panel", A | {"code": "1", "code_disarm_required": False, "code_trigger_required": False}, call("alarm_control_panel.alarm_disarm", EA), call("alarm_control_panel.alarm_trigger", EA), call("alarm_control_panel.alarm_arm_away", EA))
 case("alarm with codes for the others", "alarm_control_panel", A | {"code": "1", "code_arm_required": False}, call("alarm_control_panel.alarm_arm_away", EA), call("alarm_control_panel.alarm_disarm", EA, code="1"), call("alarm_control_panel.alarm_trigger", EA, code="1"))
 case("alarm that can do little", "alarm_control_panel", A | {"sup_feat": ["arm_home", "trigger"], "pl_arm_home": "HOME", "pl_trig": "HELP", "pl_disarm": "OFF"}, call("alarm_control_panel.alarm_arm_home", EA), call("alarm_control_panel.alarm_arm_away", EA), call("alarm_control_panel.alarm_trigger", EA), call("alarm_control_panel.alarm_disarm", EA))
+case("alarm with a word for each way", "alarm_control_panel", A | {"sup_feat": ["arm_custom_bypass"], "pl_arm_custom_b": "SOME"}, call("alarm_control_panel.alarm_arm_custom_bypass", EA), call("alarm_control_panel.alarm_arm_home", EA))
 case("alarm with a function that is none", "alarm_control_panel", A | {"sup_feat": ["bark"]})
 case("alarm without a state", "alarm_control_panel", {"name": "House", "cmd_t": "a/set"})
 case("alarm with a template", "alarm_control_panel", A | {"val_tpl": "{{ value_json.s }}"}, say("a", {"s": "armed_away"}))
