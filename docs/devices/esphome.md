@@ -85,6 +85,7 @@ sudo journalctl -u cave-home -n 30 -o cat --no-pager
 | `name` | The name the device has given itself. With it your home leaves every other device at this address alone. |
 | `mac` | Its MAC address, `00:00:5E:00:53:21` say, for the same reason. Without it the device that answers first is the right one, and your home remembers it. |
 | `replaces` | The MAC address of a broken device that this one stands in for, together with `mac`. See [below](#if-you-replace-a-board). |
+| `locks` | `true` if the locks of the device are to be in your home and `false` if not, see below. |
 
 The key stands in the settings of the device itself, in the file that the
 software for it was made of: behind `api`, `encryption` and `key`. Copy it from
@@ -140,6 +141,18 @@ as both lines stand there. If the new one breaks one day as well, only the line 
 
 If it is another device that is to have names of its own, write only the line with
 `mac`. The names of the old one stay without a device then.
+
+## Locks
+
+A lock is not in your home until you ask for it, because locks with ESPHome have
+not been tried with a real one yet. The log says so when a device has one. If you
+want it, write `locks: true` as a line of its own below the `host` of the device,
+and try it at an open door before you rely on it. `sudo cave-home check-config`
+says so once more.
+
+A lock that was in your home before this line was needed stays there, so that your
+rules go on locking the door. The log says what to write each time your home
+starts. `locks: false` takes the lock out.
 
 ## What is not possible yet
 

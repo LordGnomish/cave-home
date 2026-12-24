@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of xknx (MIT): copyright Julius Mittenzwei, Matthias Alphart, Marvin Wichmann and the authors of xknx
 //! Where a blind is while it moves, from the time it takes.
 //!
 //! Most blinds tell their position only when they stand, and many do not know

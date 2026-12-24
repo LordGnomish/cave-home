@@ -1,0 +1,237 @@
+{
+ "boolean:200-boolean_start_charging": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Test name Charging"
+  }
+ },
+ "cloud-cloud": {
+  "state": "on",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "enum:200-enum_work_state": {
+  "state": "charger_pause",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Test name Charger state",
+   "options": [
+    "charger_free",
+    "charger_insert",
+    "charger_free_fault",
+    "charger_wait",
+    "charger_charging",
+    "charger_pause",
+    "charger_end",
+    "charger_fault"
+   ]
+  }
+ },
+ "number:200-number_current_limit": {
+  "state": "32",
+  "attributes": {
+   "device_class": "current",
+   "friendly_name": "Test name Current limit",
+   "max": 32,
+   "min": 6,
+   "mode": "slider",
+   "step": 1.0,
+   "unit_of_measurement": "A"
+  }
+ },
+ "number:201-number_energy_charge": {
+  "state": "0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Test name Session energy",
+   "state_class": "total",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "number:202-number_time_charge": {
+  "state": "0",
+  "attributes": {
+   "device_class": "duration",
+   "friendly_name": "Test name Session duration",
+   "unit_of_measurement": "min"
+  }
+ },
+ "object:200-object_energy_consumption": {
+  "state": "0.13",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Test name Energy",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "object:200-object_phase_a_current": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "current",
+   "friendly_name": "Test name Phase A current",
+   "state_class": "measurement",
+   "unit_of_measurement": "A"
+  }
+ },
+ "object:200-object_phase_a_power": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Phase A power",
+   "state_class": "measurement",
+   "unit_of_measurement": "kW"
+  }
+ },
+ "object:200-object_phase_a_voltage": {
+  "state": "237.9",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Test name Phase A voltage",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "object:200-object_phase_b_current": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "current",
+   "friendly_name": "Test name Phase B current",
+   "state_class": "measurement",
+   "unit_of_measurement": "A"
+  }
+ },
+ "object:200-object_phase_b_power": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Phase B power",
+   "state_class": "measurement",
+   "unit_of_measurement": "kW"
+  }
+ },
+ "object:200-object_phase_b_voltage": {
+  "state": "6.9",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Test name Phase B voltage",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "object:200-object_phase_c_current": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "current",
+   "friendly_name": "Test name Phase C current",
+   "state_class": "measurement",
+   "unit_of_measurement": "A"
+  }
+ },
+ "object:200-object_phase_c_power": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Phase C power",
+   "state_class": "measurement",
+   "unit_of_measurement": "kW"
+  }
+ },
+ "object:200-object_phase_c_voltage": {
+  "state": "5.0",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Test name Phase C voltage",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "object:200-object_total_act_energy": {
+  "state": "0.13",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Test name Energy",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "object:200-object_total_power": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Power",
+   "state_class": "measurement",
+   "unit_of_measurement": "kW"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "2.3.99+1-local",
+   "latest_version": "2.3.99+1-local",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "2.3.99+1-local",
+   "latest_version": "2.3.99+1-local",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-26T13:37:22+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-43",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}

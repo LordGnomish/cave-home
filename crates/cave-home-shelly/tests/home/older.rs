@@ -36,7 +36,7 @@ async fn an_older_plug_is_in_the_home() -> TestResult {
     let shown = hub.shown();
     let expected = [
         ("binary_sensor.washer_overload", "off"),
-        ("sensor.washer_energy", "1.5000"),
+        ("sensor.washer_energy", "1.5"),
         ("sensor.washer_power", "0.0"),
         ("switch.washer", "off"),
         ("update.washer_update", "off"),
@@ -724,8 +724,8 @@ async fn an_older_meter_has_three_phases() -> TestResult {
         // It gives one watt back.
         ("sensor.meter_phase_b_power", "-1.0"),
         ("sensor.garage_power", "999.0"),
-        ("sensor.meter_phase_a_energy", "1.5000"),
-        ("sensor.meter_phase_a_energy_returned", "0.0200"),
+        ("sensor.meter_phase_a_energy", "1.5"),
+        ("sensor.meter_phase_a_energy_returned", "0.02"),
         ("sensor.meter_phase_a_voltage", "230.1"),
         // It does not know this one.
         ("sensor.meter_phase_a_current", "unavailable"),

@@ -57,7 +57,7 @@ use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 type TestResult = Result<(), TestError>;
@@ -335,7 +335,7 @@ impl Link {
                     stream.write_all(bytes).await?;
                     stream.flush().await?;
                 }
-                Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec())).await?,
+                Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec().into())).await?,
             }
             Ok(())
         })
@@ -353,9 +353,9 @@ impl Link {
         within("sending", async {
             match self {
                 Self::Ws(ws) => match number % 3 {
-                    1 => ws.send(Message::Ping(Vec::new())).await?,
-                    2 => ws.send(Message::Binary(Vec::new())).await?,
-                    _ => ws.send(Message::Binary(piece.to_vec())).await?,
+                    1 => ws.send(Message::Ping(Bytes::new())).await?,
+                    2 => ws.send(Message::Binary(Bytes::new())).await?,
+                    _ => ws.send(Message::Binary(piece.to_vec().into())).await?,
                 },
                 Self::Tcp(stream) => stream.write_all(piece).await?,
                 Self::Tls(stream) => {
@@ -376,7 +376,7 @@ impl Link {
                 Self::Tcp(stream) => read_frame(stream).await,
                 Self::Tls(stream) => read_frame(stream).await,
                 Self::Ws(ws) => match ws.next().await {
-                    Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes)),
+                    Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes.to_vec())),
                     Some(Ok(Message::Close(_))) => Ok(None),
                     Some(Ok(other)) => Err(format!("unexpected message {other:?}").into()),
                     Some(Err(error)) => Err(error.into()),

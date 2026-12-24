@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant/core homeassistant/components/hue/v2/{entity,device,group,sensor,binary_sensor,hue_event}.py
 // Source: home-assistant/core homeassistant/components/hue/switch.py
@@ -132,6 +133,10 @@ struct Index<'a> {
     device_of: HashMap<&'a str, &'a str>,
     /// The room of a device, by the id of the device.
     room_of: HashMap<&'a str, (&'a str, &'a str)>,
+    /// The room or the zone of lamps together, by the id of these. A bridge can
+    /// say of the lamps of a room that they are those of a zone, and only what the
+    /// room and the zone say themselves is right (`get_zone` of aiohue 4.9.4).
+    whole_of: HashMap<&'a str, &'a str>,
     /// The lamps that say how they are, by their ids.
     lamps: BTreeMap<&'a str, Look>,
     /// The addresses in the radio network that several devices have: a module
@@ -234,6 +239,10 @@ impl<'a> Index<'a> {
         for (id, room) in known.of_type("room") {
             room_of.extend(ids(room, "children").map(|device| (device, (id, name(room)))));
         }
+        let mut whole_of = HashMap::new();
+        for (id, whole) in known.of_type("room").chain(known.of_type("zone")) {
+            whole_of.extend(ids(whole, "services").map(|service| (service, id)));
+        }
         let lamps = known.of_type("light");
         let mut addresses = BTreeSet::new();
         let radios = known.of_type("zigbee_connectivity");
@@ -243,6 +252,7 @@ impl<'a> Index<'a> {
             .collect();
         Self {
             known,
+            whole_of,
             language,
             device_of,
             room_of,
@@ -373,7 +383,8 @@ impl<'a> Index<'a> {
 
     /// The lamps of a room or a zone together.
     fn group(&self, id: &str, group: &Value) -> Option<Thing> {
-        let whole_id = group["owner"]["rid"].as_str()?;
+        let owner = || group["owner"]["rid"].as_str();
+        let whole_id = self.whole_of.get(id).copied().or_else(owner)?;
         let whole = self.known.get(whole_id)?;
         let kind = text(whole, "type");
         let part = self
@@ -399,6 +410,7 @@ impl<'a> Index<'a> {
         let scenes: BTreeSet<&str> = self
             .known
             .of_type("scene")
+            .chain(self.known.of_type("smart_scene"))
             .filter(|(_, scene)| text(&scene["group"], "rid") == whole_id)
             .map(|(_, scene)| name(scene))
             .collect();

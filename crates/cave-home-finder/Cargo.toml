@@ -23,7 +23,7 @@ http-body-util = "0.1"
 hyper          = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util     = { version = "0.1", default-features = false, features = ["tokio"] }
 # Which networks this computer is in; std cannot say it.
-if-addrs       = "0.15"
+if-addrs       = "0.16"
 parking_lot    = "0.12"
 # Reads the description of a device piece by piece. A reader that builds a
 # tree (roxmltree) ran out of stack with elements that are nested deeply.
