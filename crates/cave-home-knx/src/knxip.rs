@@ -580,14 +580,15 @@ impl Frame {
         Ok(Some(length))
     }
 
-    /// Read the bytes of exactly one frame.
+    /// Read the frame that `bytes` begin with. What stands behind it is passed
+    /// over.
     ///
     /// # Errors
     /// The frame is broken, or of a service that is not in [`Frame`].
-    pub fn decode(frame: &[u8]) -> Result<Self> {
-        if Self::length(frame)? != Some(frame.len()) {
-            return Err(broken("another length"));
-        }
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let length = Self::length(bytes)?;
+        let frame = length.and_then(|length| bytes.get(..length));
+        let frame = frame.ok_or_else(|| broken("a frame that is cut off"))?;
         let service = u16::from_be_bytes([frame[2], frame[3]]);
         let body = &frame[HEAD..];
         Self::decode_setup(service, body)?.map_or_else(|| Self::decode_telegram(service, body), Ok)

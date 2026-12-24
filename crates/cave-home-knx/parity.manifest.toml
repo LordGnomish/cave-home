@@ -118,7 +118,7 @@ upstream = "xknx/io/tunnel.py::TCPTunnel"
 ours     = "src/line/{tunnel,socket}.rs"
 
 [[mapped]]
-upstream = "xknx/io/tunnel.py::_Tunnel — heartbeat every 60 s with three repeats, disconnect from both sides, reconnecting"
+upstream = "xknx/io/tunnel.py::_Tunnel — heartbeat every 30 s with three repeats, disconnect from both sides, reconnecting"
 ours     = "src/line/{tunnel,mod}.rs. The pauses grow from 1 s to 60 s; xknx always waits 3 s"
 
 [[mapped]]
