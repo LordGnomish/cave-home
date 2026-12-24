@@ -311,15 +311,15 @@ const PLAYER_GOES_OFF: u32 = 256;
 
 /// Whether the button for `kind` on the tile of a device of `domain` would do
 /// something, as the device says itself. For a light, a switch and a scene there
-/// is nothing to say. A lock that wants a code gets it on its page: a tile has no
-/// room for a field.
+/// is nothing to say. What a lock wants a code for has its field on the page of
+/// the lock: a tile has no room for one.
 fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
     let has = |feature| control::features(state).is_some_and(|has| has & feature != 0);
     let moves = || control::moves_of_a_cover(state);
     match (domain, kind) {
         (Domain::MediaPlayer, ActionKind::TurnOn) => has(PLAYER_GOES_ON),
         (Domain::MediaPlayer, ActionKind::TurnOff) => has(PLAYER_GOES_OFF),
-        (Domain::Lock, _) => state.text("code_format").is_none(),
+        (Domain::Lock, _) => !control::needs_a_code(state, kind),
         (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
         (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
         _ => true,

@@ -29,7 +29,7 @@ const KNOWN: [&str; 3] = [
      createElement credentials data dataset Date document documentElement \
      DOMParser entries EventSource every fetch filter firstElementChild \
      floor focus forEach form FormData get getAttribute getAttributeNames \
-     getBoundingClientRect getDate getElementById has hasAttribute id \
+     getBoundingClientRect getElementById has hasAttribute id \
      includes indexOf innerHeight innerHTML join JSON key lang length location Map map Math max method min \
      nodeName nodeValue now Number ok once onerror onmessage onopen OPEN \
      open parse parseFromString pathname performance persisted \

@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 272   # 109 unit + 161 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 277   # 109 unit + 166 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -107,7 +107,7 @@ spec = "Sentences of the pages in EN/DE/TR (docs/ui-language.md, 'Words on the p
 ours = "src/words.rs"
 
 [[mapped]]
-spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for twelve problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
+spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for fourteen problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
 ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
 
 [[mapped]]
@@ -115,7 +115,7 @@ spec = "The way back from a form that a browser has sent by itself: the page it 
 ours = "src/page.rs::Pages::refused + src/page/{names,sign_out}.rs"
 
 [[mapped]]
-spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. A lock that wants a code (code_format): a field for it, which no browser keeps. A thermostat: how warm it is and is to be, one temperature or two, half a degree with one press, by its limits and steps, and lists for its mode, its programmes and its fan. Every part is a form and works without a script; a form can ask for exactly what the page offers"
+spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. A lock that wants a code (code_format): a field for it, which no browser keeps; one that can be locked without a code has the button for that. A thermostat: how warm it is and is to be, one temperature or two, half a degree with one press, by its limits and steps, and lists for its mode, its programmes and its fan. Every part is a form and works without a script; a form can ask for exactly what the page offers"
 ours = "src/page/{device,warmth}.rs + src/control.rs::{Control,Wish} + src/warmth.rs::{Warmth,Dial} + src/moment.rs::Moment"
 
 [[mapped]]
@@ -123,7 +123,7 @@ spec = "The page of a room: everything in it, with events of its own. One button
 ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
 
 [[mapped]]
-spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate, and every lock. One sentence with the name and the room, behind the button of the tile and of the page of the device, and no slider. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute"
+spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate, and every lock. One sentence with the name and the room, behind the button of the tile and of the page of the device, and no slider. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute. While a lock or a cover has not answered the page says that it is moving"
 ours = "src/viewmodel.rs::asks_first + src/page/question.rs + src/serving.rs::field::SURE + assets/portal.js"
 
 [[mapped]]

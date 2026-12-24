@@ -163,6 +163,16 @@ fn the_question_names_the_door_and_its_room() -> TestResult {
     Ok(())
 }
 
+/// A gate that has nothing but "open" has no empty line above the question.
+#[test]
+fn a_gate_that_only_opens_has_the_question_alone() -> TestResult {
+    let state = cover("closed", "gate").with_number("supported_features", 1.0);
+    let panel = panel(Domain::Cover, &state, Lang::En)?;
+    assert_eq!(asked(&panel), (vec![], vec!["open"]));
+    assert_eq!(panel.all_with_class("moves").len(), 0);
+    Ok(())
+}
+
 /// A finger that only wants to scroll would open it on the way, and so would the
 /// buttons next to the slider. The page says how far it is open, and has the
 /// other buttons.

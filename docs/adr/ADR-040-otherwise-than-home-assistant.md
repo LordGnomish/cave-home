@@ -73,6 +73,8 @@ own and is not compared here.
 | A temperature beyond the limits of a water heater | is passed on | an error: water that is too hot burns somebody | `hub/src/services/water_heater.rs` |
 | Louder and quieter for a player that has not said how loud it is | do nothing | an error; `group_members` may be one text with commas | `hub/src/services/media_player.rs` |
 | `true` or `false` where a number belongs | 1 and 0 | an error: it is a slip | `hub/src/service/fields.rs` |
+| The event of a call with a `code` (`call_service`) | says the code | says `***`: a rule, and whatever writes down what has happened, hears that somebody wants to open the door, and not with what | `automation/src/service.rs`, `hub/src/bus.rs` |
+| A code that does not suit a lock | the error says the `code_format` | the error leaves it out: it goes to the log, and what a lock takes is between the lock and whoever types | `hub/src/services/lock.rs` |
 | What the log calls missing | also a thing that is there and of another kind | only what is not there; for a room that is called by its name it says the id | `hub/src/services/target.rs` |
 
 ### Rules, helpers and scripts
