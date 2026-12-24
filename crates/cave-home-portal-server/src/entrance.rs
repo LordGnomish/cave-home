@@ -21,7 +21,8 @@ pub struct Entrance {
     /// Whether browsers are to remember that this home is there over HTTPS only
     /// (RFC 6797). `Some(false)` has them forget it, and `None` says nothing about it.
     ///
-    /// They are told only over HTTPS, and only when [`Known::is_vouched_for`].
+    /// They are told only over HTTPS, and only under the names in
+    /// [`Known::vouched_for`] or through a proxy.
     pub remembers_https: Option<bool>,
     /// What the home is called.
     pub known: KnownNames,
@@ -55,12 +56,21 @@ pub enum Plain {
 
 /// The authority of the home, as the page for the phones shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Trust {
-    /// Its certificate, in DER.
-    pub certificate: Vec<u8>,
-    /// What a phone calls it.
-    pub title: String,
-    pub fingerprint: String,
+pub enum Trust {
+    /// It is there to stay.
+    Kept {
+        /// Its certificate, in DER.
+        certificate: Vec<u8>,
+        /// What a phone calls it.
+        title: String,
+        /// By which a person can tell that it is the right one, and the same as Windows
+        /// has it.
+        fingerprint: String,
+        thumbprint: String,
+    },
+    /// The hub cannot use its files. What it has made in their place is gone after the
+    /// next start, so nobody is to install it.
+    Missing,
 }
 
 /// What the home is called, as far as it knows.
@@ -73,8 +83,9 @@ pub struct Known {
     pub are_all: bool,
     /// Its own address, with the port: `192.0.2.7:8123`.
     pub address: String,
-    /// Whether the certificate is one that browsers know by themselves.
-    pub is_vouched_for: bool,
+    /// The names under which the page has a certificate that browsers know by
+    /// themselves.
+    pub vouched_for: Vec<Name>,
 }
 
 /// [`Known`], which can change while the Portal runs. Every clone is about the same
