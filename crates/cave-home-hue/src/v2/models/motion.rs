@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/models/motion.py
+// Source: home-assistant-libs/aiohue aiohue/v2/models/motion.py
 //! v2 Motion sensor. Mirrors `aiohue.v2.models.motion`.
 //!
 //! Reference: <https://developers.meethue.com/develop/hue-api-v2/api-reference/#resource_motion>
@@ -24,7 +24,9 @@ pub struct Motion {
     pub id_v1: Option<String>,
     pub owner: ResourceIdentifier,
     pub enabled: bool,
-    pub motion: MotionSensingFeature,
+    /// Some bridges leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<MotionSensingFeature>,
     #[serde(default = "default_motion_type", rename = "type")]
     pub type_: ResourceTypes,
 }
@@ -35,10 +37,13 @@ const fn default_motion_type() -> ResourceTypes {
 
 impl Motion {
     /// Convenience: is the sensor reporting motion right now? `None` if no
-    /// report is available (sensor hasn't fired since boot).
+    /// report is available (sensor hasn't fired since boot), and if the bridge
+    /// says that the last one does not count any more
+    /// (`MotionSensingFeature.value`).
     #[must_use]
     pub fn is_motion(&self) -> Option<bool> {
-        self.motion.motion_report.as_ref().map(|r| r.motion)
+        let motion = self.motion.as_ref().filter(|motion| motion.motion_valid)?;
+        motion.motion_report.as_ref().map(|r| r.motion)
     }
 }
 
@@ -63,6 +68,23 @@ mod tests {
         }))?;
         assert!(m.enabled);
         assert_eq!(m.is_motion(), Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn a_report_that_does_not_count_or_is_left_out_says_nothing() -> TestResult {
+        let mut motion = json!({
+            "id": "motion-1", "owner": {"rid": "device-1", "rtype": "device"},
+            "enabled": true, "type": "motion", "motion": {
+                "motion_valid": false,
+                "motion_report": {"changed": "2026-05-17T20:00:00.000Z", "motion": true},
+            },
+        });
+        let m: Motion = serde_json::from_value(motion.clone())?;
+        assert_eq!(m.is_motion(), None);
+        motion["motion"].take();
+        let m: Motion = serde_json::from_value(motion.clone())?;
+        assert_eq!(m.is_motion(), None);
         Ok(())
     }
 

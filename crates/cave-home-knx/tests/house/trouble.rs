@@ -381,3 +381,67 @@ async fn both_halves_of_a_telegram() -> TestResult {
     assert_eq!(meant, [1, 2]);
     hub.stop().await
 }
+
+/// A rule sends steps faster than the bus takes them. Some of them are too many, and
+/// whoever wanted those is told. Everything else goes on.
+#[tokio::test]
+async fn too_many_steps() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Slats, move_long_address: 3/0/1, move_short_address: 3/1/1}\nswitch: \
+                {name: Pump, address: 1/2/1}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(20));
+    let steps = (0..200).map(|_| hub.call("cover.open_cover_tilt", "cover.slats", json!({})));
+    let steps = futures::future::join_all(steps);
+    let pump = async {
+        // The first of them is on the bus, and the others wait.
+        interface.command().await?;
+        hub.call("switch.turn_on", "switch.pump", json!({})).await
+    };
+    let (steps, pump) = tokio::join!(steps, pump);
+    pump?;
+    let refused: Vec<String> = steps
+        .into_iter()
+        .filter_map(|step| step.err().map(|error| error.to_string()))
+        .collect();
+    assert!(refused.len() > 100, "{} were too many", refused.len());
+    let why = "too many commands for it are waiting for the KNX cable already";
+    assert!(
+        refused.iter().all(|error| error.contains(why)),
+        "{refused:?}"
+    );
+    // There is room again.
+    hub.call("cover.open_cover_tilt", "cover.slats", json!({}))
+        .await?;
+    hub.stop().await
+}
+
+/// A finger on a slider for the brightness of a lamp that takes it together with its
+/// color. These are not steps: only the newest one is needed.
+#[tokio::test]
+async fn only_the_newest_brightness_of_a_color_waits() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "light: {name: Lamp, address: 1/0/1, xyy_address: 1/0/2}\nswitch: {name: Pump, \
+                address: 1/2/1}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("1/0/1", ON)?;
+    hub.until_it_is("light.lamp", "on").await?;
+    interface.behaves(|conduct| conduct.is_slow = Duration::from_millis(20));
+    let to = |brightness: u8| {
+        let data = json!({ "brightness": brightness });
+        hub.call("light.turn_on", "light.lamp", data)
+    };
+    for answer in futures::future::join_all((1..=90).map(to)).await {
+        answer?;
+    }
+    hub.call("switch.turn_on", "switch.pump", json!({})).await?;
+    let mut said = vec![interface.command().await?];
+    while said.last().is_none_or(|(address, _)| address != "1/2/1") {
+        said.push(interface.command().await?);
+    }
+    assert!(said.len() <= 8, "{} telegrams", said.len());
+    let last = said.iter().rev().nth(1);
+    let brightness = Payload::Bytes(vec![0, 0, 0, 0, 90, 1]);
+    assert_eq!(last, Some(&("1/0/2".to_owned(), brightness)));
+    hub.stop().await
+}

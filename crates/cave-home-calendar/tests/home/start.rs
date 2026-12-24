@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The start and the stop, and settings that make no sense.
 
-use crate::support::{Rig, Scratch, TestResult, bins, family, only, state, whole_day};
+use crate::support::{
+    Rig, Scratch, Server, TestResult, bins, family, only, reply, state, whole_day,
+};
 use cave_home_calendar::home::{CalendarConfig, Calendars, CalendarsConfig, Source};
 use cave_home_hub::TestClock;
 use std::collections::HashMap;
@@ -136,5 +138,33 @@ async fn calendars_that_are_dropped() -> TestResult {
     .await?;
     assert_eq!(state(&home, "calendar.family"), "off", "as it was shown");
     home.stop().await?;
+    Ok(())
+}
+
+/// Whoever has taken all calendars out of the home finds nothing of them there.
+#[tokio::test]
+async fn a_home_that_has_no_calendars_any_more() -> TestResult {
+    let scratch = Scratch::new()?;
+    std::fs::write(
+        scratch.path().join("family.ics"),
+        whole_day("20270106", "Paper"),
+    )?;
+    let server = Server::new(|_| reply("200 OK", "", &whole_day("20270106", "Glass"))).await?;
+    let config = CalendarsConfig {
+        calendars: vec![family(), bins(&server.address("/"))?],
+    };
+    let rig = Rig::new(scratch, (MORNING, "UTC"), config, "[]").await?;
+    let kept = rig.scratch.path().join("calendars-kept");
+    crate::support::until(|| kept.join("bins.json").exists()).await?;
+    let home = rig.home.clone();
+    rig.calendars.stop().await;
+    Calendars::forget(&home).await?;
+    assert!(home.states().all(Some("calendar")).is_empty());
+    assert_eq!(std::fs::read_dir(&kept)?.count(), 0);
+    let own = rig.scratch.path().join("family.ics");
+    assert!(own.exists(), "the file of the family is theirs");
+    // There is nothing to forget any more.
+    Calendars::forget(&home).await?;
+    rig.stop().await?;
     Ok(())
 }
