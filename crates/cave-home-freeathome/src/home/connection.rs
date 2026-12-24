@@ -445,13 +445,14 @@ impl Connection {
         if view.unplaced != std::mem::replace(&mut self.unplaced, view.unplaced)
             && view.unplaced > 0
         {
-            let (things, one) = match view.unplaced {
-                1 => ("one thing of free@home is".to_owned(), "it"),
-                many => (format!("{many} things of free@home are"), "them"),
+            let things = match view.unplaced {
+                1 => "one thing of free@home is".to_owned(),
+                many => format!("{many} things of free@home are"),
             };
             tracing::warn!(
                 target: LOG,
-                "{things} in no room and not shown — give {one} a room in the free@home app"
+                "{things} in no room and not shown — what you want in your home needs a room in the \
+                 free@home app"
             );
         }
         self.shown.show(&view)

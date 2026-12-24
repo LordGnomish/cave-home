@@ -189,14 +189,23 @@ impl Pages<'_> {
                         about.text_in("p", &[("class", "hint")], &said);
                     }
                 });
+                let asks = |kind| viewmodel::asks_first(device.domain, state, kind);
                 if let Some(Control::Move(part @ Part::Cover, moves)) = controls.first() {
-                    self.moves(div, &forms, *part, *moves);
+                    if asks(ActionKind::Open) {
+                        self.moves_of_a_door(div, &forms, device, *moves);
+                    } else {
+                        self.moves(div, &forms, *part, *moves);
+                    }
                 }
                 if device.domain == Domain::Cover {
                     // The button of its tile does not know what it can do.
                     return;
                 }
                 for one in tile.actions.iter().map(|action| action.kind) {
+                    if asks(one) {
+                        self.question(div, device, one, &forms.address, true);
+                        continue;
+                    }
                     forms.form(div, &[], one.word(), |form| {
                         let button = [("type", "submit")];
                         form.text_in("button", &button, one.caption(self.lang));
@@ -225,6 +234,13 @@ impl Pages<'_> {
                 Control::Colour(Some(now)) => {
                     spot = Some(*now);
                     facts.push(control::name(*now).text(self.lang).to_owned());
+                }
+                Control::Move(Part::Cover, _)
+                    if viewmodel::is_an_entrance(Domain::Cover, state) =>
+                {
+                    // It has no slider that says it.
+                    let now = state.number("position").map(control::nearest);
+                    facts.extend(now.filter(|now| (1..=99).contains(now)).map(percent));
                 }
                 _ => {}
             }
@@ -459,6 +475,9 @@ impl Pages<'_> {
             Phrase::ActionClose.text(self.lang),
         ];
         let can = [moves.open, moves.stop, moves.close];
+        if can == [None; 3] {
+            return;
+        }
         markup.element("div", &[("class", "moves")], |div| {
             for ((word, caption), can) in part.moves().into_iter().zip(captions).zip(can) {
                 let Some(can) = can else {
@@ -479,6 +498,26 @@ impl Pages<'_> {
                 });
             }
         });
+    }
+
+    /// The same for what people come in by. The question is below the others:
+    /// whoever wants to stop it finds that button where it was.
+    fn moves_of_a_door(&self, markup: &mut Markup, forms: &Forms<'_>, door: &Entity, moves: Moves) {
+        let others = Moves {
+            open: None,
+            ..moves
+        };
+        self.moves(markup, forms, Part::Cover, others);
+        if moves.open == Some(true) {
+            self.question(markup, door, ActionKind::Open, &forms.address, true);
+        } else {
+            let open = Moves {
+                stop: None,
+                close: None,
+                ..moves
+            };
+            self.moves(markup, forms, Part::Cover, open);
+        }
     }
 
     /// The colours, and a field for all others.

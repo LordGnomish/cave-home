@@ -17,9 +17,7 @@ async fn a_bridge_comes_back_with_other_states() -> TestResult {
     house.is("light.lamp_1", "unavailable").await?;
     house.is("light.kitchen", "unavailable").await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     house.light("turn_on", json!({"entity_id": "all"})).await?;
 
@@ -61,9 +59,7 @@ async fn a_home_that_starts_before_the_bridge_waits_for_it() -> TestResult {
     house.bridge.goes_away().await;
     house.devices = connect(&house.folder, &house.home, quick())?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     house.bridge.comes_back().await?;
     house.is("light.lamp_1", "off").await?;
@@ -119,7 +115,7 @@ async fn a_bridge_that_has_only_just_started_loses_no_lamp() -> TestResult {
     house.bridge.comes_back().await?;
     house
         .until("the bridge is back", || {
-            house.devices.status() == HueStatus::Connected
+            house.status() == HueStatus::Connected
         })
         .await?;
     assert!(house.home.states().is_state("light.lamp_1", "unavailable"));
@@ -207,9 +203,7 @@ async fn a_bridge_that_has_forgotten_the_home_has_to_be_paired_again() -> TestRe
     house.bridge.behave(|manners| manners.forgotten = true);
     house.bridge.comes_back().await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::PairAgain
-        })
+        .until("the home knows", || house.status() == HueStatus::PairAgain)
         .await?;
     house.is("light.lamp_1", "unavailable").await?;
 
@@ -218,7 +212,7 @@ async fn a_bridge_that_has_forgotten_the_home_has_to_be_paired_again() -> TestRe
     house.bridge.is_replaced().await?;
     house
         .until("the home knows", || {
-            house.devices.status() == HueStatus::OtherBridge
+            house.status() == HueStatus::OtherBridge
         })
         .await?;
     house.is("light.lamp_1", "unavailable").await?;
@@ -246,21 +240,17 @@ async fn the_log_says_what_happens_and_not_the_key() -> TestResult {
     house.bridge.behave(|manners| manners.forgotten = true);
     house.bridge.comes_back().await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::PairAgain
-        })
+        .until("the home knows", || house.status() == HueStatus::PairAgain)
         .await?;
     house.bridge.goes_away().await;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     house.bridge.behave(|manners| manners.forgotten = false);
     house.bridge.is_replaced().await?;
     house
         .until("the home knows", || {
-            house.devices.status() == HueStatus::OtherBridge
+            house.status() == HueStatus::OtherBridge
         })
         .await?;
     house.stop().await?;
@@ -298,7 +288,7 @@ async fn it_ends_when_it_is_stopped_and_when_the_home_is() -> TestResult {
     )?;
     house_2
         .until("it has ended", || {
-            house_2.devices.status() == HueStatus::Stopped
+            house_2.devices.bridges()[0].status == HueStatus::Stopped
         })
         .await?;
     within(house_2.devices.stop()).await?;

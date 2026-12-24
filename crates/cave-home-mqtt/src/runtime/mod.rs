@@ -89,6 +89,7 @@ use seats::{Seats, Surplus};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -1971,6 +1972,36 @@ impl Server {
         self.accept_each(listener, |hub, sock, limits, deadline| async move {
             let _ = sock.set_nodelay(true);
             serve_stream(hub, sock, limits, deadline).await;
+        })
+        .await
+    }
+
+    /// [`serve_tcp`](Self::serve_tcp) for a household whose devices have to come
+    /// encrypted, but for some: only those stay connected whose address `may_come`.
+    /// Any other connection is closed before anything is read from it, and the log
+    /// says so once for each address.
+    ///
+    /// # Errors
+    /// As [`serve_tcp`](Self::serve_tcp).
+    pub async fn serve_tcp_for(
+        &self,
+        listener: TcpListener,
+        may_come: impl Fn(IpAddr) -> bool + Send + Sync,
+    ) -> io::Result<()> {
+        self.accept_each(listener, |hub, sock, limits, deadline| {
+            let address = sock.peer_addr().map(|peer| peer.ip().to_canonical());
+            let may_come = address.as_ref().is_ok_and(|address| may_come(*address));
+            async move {
+                if may_come {
+                    let _ = sock.set_nodelay(true);
+                    serve_stream(hub, sock, limits, deadline).await;
+                } else if let Ok(address) = address {
+                    drop(sock);
+                    if hub.is_first_time_unencrypted(address) {
+                        log::has_to_be_encrypted(address);
+                    }
+                }
+            }
         })
         .await
     }

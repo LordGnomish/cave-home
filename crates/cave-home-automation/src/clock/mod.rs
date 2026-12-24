@@ -166,7 +166,7 @@ impl Clock {
     /// sets the clock.
     pub fn sleep(&self, time: Duration) -> impl Future<Output = ()> + Send + use<> {
         // From now on, not from the moment somebody begins to wait.
-        self.sleep_until(self.running() + time)
+        self.sleep_until(self.running().saturating_add(time))
     }
 
     /// Waits until the clock has been [running](Self::running) for `end`.
