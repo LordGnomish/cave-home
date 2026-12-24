@@ -45,7 +45,7 @@ impl Log {
 
 impl Subscriber for Log {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target() == "cave_home_mqtt_discovery" && *metadata.level() <= Level::INFO
+        metadata.target() == "cave_home_mqtt_discovery" && *metadata.level() <= Level::WARN
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {
@@ -311,24 +311,28 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
         .await?;
     hub.until_it_is("switch.garden_gate_gate", "unknown")
         .await?;
+    // A sensor of a lock is left out alone, and it is said once for the device.
+    let battery = json!({ "state_topic": "nuki/2B00F1C4/batteryChargeState", "unique_id": "b" });
+    device
+        .say("homeassistant/sensor/gate/config", says(battery))
+        .await?;
+    let lines = log.take(1).await?;
+    assert_eq!(
+        lines,
+        [
+            "the device at `homeassistant/sensor/gate/config` is not shown: such locks are left to `nuki`"
+        ]
+    );
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(hub.ids(), ["switch.garden_gate_gate"]);
+    // With the lock itself all of it goes.
     let lock =
         json!({ "~": "nuki/2B00F1C4", "command_topic": "~/lockAction", "unique_id": "lock" });
     device
         .say("homeassistant/lock/gate/config", says(lock.clone()))
         .await?;
-    let battery = json!({ "state_topic": "nuki/2B00F1C4/batteryChargeState", "unique_id": "b" });
-    device
-        .say("homeassistant/sensor/gate/config", says(battery))
-        .await?;
     hub.until_it_is_gone("switch.garden_gate_gate").await?;
-    // It says so once for the whole device.
-    let lines = log.take(1).await?;
-    assert_eq!(
-        lines,
-        [
-            "the device at `homeassistant/lock/gate/config` is left to `nuki`, the part of your home that has such locks"
-        ]
-    );
+    log.take(0).await?;
     // One that only sounds like it is none, and nor is one without a device.
     for (name, topic) in [("other", "nukis/1/set"), ("far", "home/nuki/1/set")] {
         let other = json!({ "name": name, "command_topic": topic, "unique_id": name });
