@@ -2,16 +2,15 @@
 #
 # Two Apache-2.0 upstreams are line-by-line-ported here:
 #
-#   - `home-assistant/core` v2026.5.2
+#   - `home-assistant/core`
 #     subpath `homeassistant/components/hue/` — the HA "hue" integration
 #     glue (bridge lifecycle, errors, migration).
 #
-#   - `home-assistant-libs/aiohue` v4.8.1
+#   - `home-assistant-libs/aiohue`
 #     — the underlying Hue API client (v1 REST + v2 CLIP + SSE).
 #
-# Upstreams are pinned by release tag only — the previously recorded commit
-# SHAs were unverified (one hash had been reused across unrelated upstreams)
-# and have been removed.
+# The releases stand below in `[[upstream]]` and nowhere else in this crate. A
+# new number needs `src/home/tests/home_assistant/ask.py` to be run again.
 #
 # Honest scoping: upstream HA hue + aiohue together total ~12 kLOC of
 # production Python (excluding tests + JSON strings). Phase 1 MVP ports
@@ -34,13 +33,13 @@ adr              = "ADR-010"
 
 [[upstream]]
 repo    = "home-assistant/core"
-release = "2026.5.2"
+release = "2026.12.3"
 subpath = "homeassistant/components/hue"
 license = "Apache-2.0"
 
 [[upstream]]
 repo    = "home-assistant-libs/aiohue"
-release = "4.8.1"
+release = "4.9.4"
 subpath = "aiohue"
 license = "Apache-2.0"
 
@@ -291,6 +290,14 @@ ours     = "src/home/view.rs::Index::enabling, src/home/link.rs::Enabling — se
 upstream = "home-assistant/core/homeassistant/components/hue/__init__.py::{async_setup_entry,async_unload_entry} (an entry for each bridge)"
 ours     = "src/home/bridges.rs, src/home/claims.rs, src/home/pairing.rs — `hue-bridge.json` for the bridge that was paired first and `hue-bridge-<id>.json` for each further one, looked at again while the home runs"
 
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/switch.py::{HueBehaviorInstanceEnabledEntity,HueMotionAreaConfigurationEnabledEntity,is_user_automation}"
+ours     = "src/home/view.rs::Index::{automation,area_switch}, src/home/view.rs::Switched"
+
+[[mapped]]
+upstream = "home-assistant/core/homeassistant/components/hue/v2/select.py + aiohue/v2/scene_activity.py"
+ours     = "src/home/view.rs::Index::choice, src/home/scenes.rs::ToChoose — which scene a room is in is read from what the bridge says now, and not kept from one event to the next. A room without a scene has nothing to choose from and no entity"
+
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 
 [[unmapped]]
@@ -314,11 +321,6 @@ priority = "phase-2"
 note     = "Home Assistant itself advises against it. `scene.turn_on` and `hue.activate_scene` go by the entity."
 
 [[unmapped]]
-area     = "The switch that turns an automation of the Hue app off (switch.py::HueBehaviorInstanceEnabledEntity)"
-priority = "phase-2"
-note     = "The automations go on in the bridge; the home does not show them."
-
-[[unmapped]]
 area     = "The radio connection of a device as a sensor (sensor.py::HueZigbeeConnectivitySensor)"
 priority = "phase-2"
 note     = "Home Assistant has it disabled at first. Without it a device is `unavailable`."
@@ -329,9 +331,19 @@ priority = "phase-2"
 note     = "The bridge has one brightness for a room, so its lamps come back in the last, dark moment. Home Assistant has the same gap. The other way round, one lamp of a room that went off slowly, is as bright as before here."
 
 [[unmapped]]
-area     = "The single points of a light strip with several colours (`gradient`)"
+area     = "The single points of a light strip with several colours (v2/light.py::{HueGradientSegmentLight,HueGradientWriter})"
 priority = "phase-2"
-note     = "Home Assistant has nothing for it either. A strip is one lamp with one colour; a scene of the Hue app gives it several."
+note     = "In Home Assistant each point is a lamp that is hidden, so that a call for a room asks the strip alone. The home has no hidden entities. Here a strip is one lamp with one colour; a scene of the Hue app gives it several."
+
+[[unmapped]]
+area     = "What aiohue 4.9 reads in addition: speakers, updates of devices, the search for new devices, the place of the bridge, the ways of a switch module, and more fields of what is there"
+priority = "phase-2"
+note     = "Home Assistant shows none of it. The home keeps every resource as the bridge says it (`src/v2/state.rs`); the models of `src/v2/models` do not know these fields."
+
+[[unmapped]]
+area     = "A button that belongs to no device (event.py::HueButtonEventEntity)"
+priority = "phase-2"
+note     = "Home Assistant puts it at the bridge. Here it is left out."
 
 [[unmapped]]
 area     = "Long presses of the friends-of-Hue switch (FOHSWITCH, _handle_longpress_workaround)"
@@ -359,9 +371,9 @@ priority = "phase-2"
 note     = "Niche legacy v1 API surfaces (sensors-on-rules, schedules-on-bridge). v2 supersedes via behavior_instance."
 
 [[unmapped]]
-area     = "Automations of the Hue app (v2 behavior_instance, behavior_script)"
+area     = "What the automations of the Hue app do, and making new ones (v2 behavior_instance, behavior_script)"
 priority = "phase-1b"
-note     = "They go on in the bridge; the home does not show them."
+note     = "They go on in the bridge; the home switches them on and off, or starts and stops them."
 
 [[unmapped]]
 area     = "HomeKit / Matter resources (homekit, matter, matter_fabric)"
@@ -418,5 +430,18 @@ ours     = "src/v2/{models,controllers}/*.rs::tests"
 # ---- tests of this project ---------------------------------------------------
 
 [[spec_test]]
+designed_for = "The same resources in Home Assistant and here: 74 lamps and what they are asked for, 31 rooms, motion sensors and motion areas in every state, switches, scenes to choose from. The answers of Home Assistant are in a file, with the program that has asked it. One difference is meant: a white that the bridge does not tell is unknown here and 5800 K there"
+ours         = "src/home/tests/home_assistant.rs, src/home/tests/home_assistant/{ask.py,cases.json,answers.json}"
+
+[[spec_test]]
 designed_for = "The home and a bridge over HTTPS on 127.0.0.1: pairing, 50 lamps in 8 rooms, changes from outside, commands and their errors, rates, sensors, buttons, rules from a file, a bridge that goes away, comes back, has another address, is slow, says nonsense or is another one; effects, scenes, motion areas; several bridges, one that is forgotten or paired once more; answers from the home network as a bridge writes them"
 ours         = "src/home/tests/*.rs"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[recording]]
+of       = "A Hue bridge (BSB002) with lamps, a room, a zone, switches, sensors and scenes"
+upstream = "home-assistant/core 2026.12.3, tests/components/hue/fixtures/v2_resources.json (Apache-2.0)"
+compared = "home-assistant/core 2026.12.3, tests/components/hue/test_{light_v2,sensor_v2,binary_sensor,scene}.py: what these tests expect of lamps, a room, a zone, sensors and scenes"
+ours     = "src/home/tests/recorded.rs, tests/recordings/home-assistant/README.md"
+note     = "Different on purpose: a sensor for light is called `Light level` and not `Illuminance`, and a scene says when it was chosen last if the bridge does. In Home Assistant and not here: the segments of a lamp with several colours, and the state of the radio."

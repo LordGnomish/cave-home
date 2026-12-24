@@ -90,3 +90,64 @@ async fn one_that_is_too_old_is_told_apart() -> TestResult {
     assert_eq!(hub.trouble(), None);
     hub.stop().await
 }
+
+/// A pause can be set and ended since 2.2.1(1). Before that there is only one that
+/// is switched, and nobody knows which way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_is_shown_before_it_can_be_set() -> TestResult {
+    let whole = "switch.garden_watering";
+    for (firmware, minor, can) in [(220, 9, false), (221, 0, false), (221, 1, true)] {
+        let garden = Controller::with(|garden| {
+            garden.options["fwv"] = json!(firmware);
+            garden.options["fwm"] = json!(minor);
+        })
+        .await?;
+        let hub = Hub::with(&garden)?;
+        hub.until_it_is("binary_sensor.garden_paused", "off")
+            .await?;
+        let pause = hub
+            .call("opensprinkler.pause", whole, json!({ "minutes": 5 }))
+            .await;
+        assert_eq!(pause.is_ok(), can, "{firmware} {minor}: {pause:?}");
+        assert_eq!(garden.asked("/pq").is_empty(), !can);
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// Numbers that no garden has end nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_strange_number_ends_nothing() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.queued(0, 1, i64::MAX, i64::MAX);
+        garden.settings["devt"] = json!(-5);
+        garden.settings["rd"] = json!(1);
+        garden.settings["rdst"] = json!(i64::MAX);
+    })
+    .await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_has("valve.lawn", "waiting", json!(true))
+        .await?;
+    garden.change(|garden| {
+        garden.rests(0);
+        garden.settings["rd"] = json!(0);
+    });
+    hub.until_it_has("valve.lawn", "waiting", json!(false))
+        .await?;
+    hub.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn there_are_as_many_programs_as_a_controller_has() -> TestResult {
+    let list = |count: usize| {
+        let programs = (1..=count).map(|n| json!([1, 0, 0, [0], [0], format!("P{n}")]));
+        programs.collect::<Vec<_>>()
+    };
+    let garden = Controller::with(|garden| garden.programs = list(40)).await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("switch.program_p40", "on").await?;
+    garden.change(|garden| garden.programs = list(101));
+    hub.until_it_has_trouble(Trouble::Strange).await?;
+    assert_eq!(hub.state("switch.program_p41"), None);
+    hub.stop().await
+}

@@ -4,6 +4,7 @@
 //! of these names in `components/esphome`, and `__init__.py` of the
 //! components.
 
+use super::degrees::{HOME, to_celsius};
 use super::numbers::{finite, meant, number, round_to, whole};
 use super::{assumed, on_off, set};
 use crate::adapter::session::Version;
@@ -142,8 +143,11 @@ pub fn update(state: Option<&UpdateStateResponse>, attributes: &mut Attributes) 
 }
 
 /// Whether `latest` is a newer version than `current`. If one of them is not
-/// made of numbers, any other one is.
+/// made of numbers, any other one is. What is behind an underscore says from
+/// which files it was made, and not which version it is.
 fn is_newer(latest: &str, current: &str) -> bool {
+    let [latest, current] =
+        [latest, current].map(|version| version.split_once('_').map_or(version, |(it, _)| it));
     let numbers = |version: &str| -> Option<Vec<u32>> {
         let version = version.strip_prefix('v').unwrap_or(version);
         let mut numbers: Vec<u32> = version
@@ -181,7 +185,7 @@ pub fn water_heater(
     // In tenths of a degree.
     let shown = |value: Option<f32>| {
         let value = value.and_then(finite);
-        json!(value.map(|value| round_to(value, 1)))
+        json!(value.map(|value| round_to(to_celsius(listed.temperature_unit, value), 1)))
     };
     let mode = state.and_then(|is| word(&HEATS, is.mode));
     let mut features = TARGET_TEMPERATURE;
@@ -216,6 +220,7 @@ pub fn water_heater(
         ("target_temp_high", json!(null)),
         ("target_temp_low", json!(null)),
         ("supported_features", json!(features)),
+        ("temperature_unit", json!(HOME)),
     ] {
         set(attributes, name, value);
     }

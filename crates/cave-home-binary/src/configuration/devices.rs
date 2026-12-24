@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `mqtt:`: how the devices of the home connect (`server`), and whether those that
-//! introduce themselves are in it (`discovery` and `discovery_prefix`).
+//! introduce themselves are in it (`discovery` and `discovery_prefix`), and the locks
+//! among them (`locks`).
 //!
 //! The ports for the devices and the adapter for those that introduce themselves
 //! both go by it. It is read once for both: a section that two read is told twice,
@@ -25,6 +26,10 @@ const ENCRYPTED: u16 = 8883;
 /// What the topics of the announcements begin with for everybody who changes
 /// nothing.
 const USUAL_PREFIX: &str = "homeassistant";
+
+/// What `check-config` says to somebody who wants the locks.
+const LOCKS_ARE_NEW: &str = "locks that introduce themselves have not been tried with a real one \
+                             yet; try yours at an open door before you rely on it";
 
 /// What else can stand in the section: the connection to the devices
 /// (`config_integration.py` of the integration), and each kind of thing.
@@ -80,6 +85,10 @@ pub struct DeviceSettings {
     /// What the topics begin with on which devices introduce themselves. `None` is a
     /// home that does not want any of them.
     pub announced: Option<String>,
+    /// Whether the locks among them are in the home. They have not been tried with
+    /// what a real one says (ADR-016), so somebody has to ask for them. As long as
+    /// nobody has said anything, those stay that the home has from before.
+    pub locks: Option<bool>,
 }
 
 /// Which devices can connect without encryption.
@@ -98,6 +107,7 @@ impl Default for DeviceSettings {
             encrypted_port: ENCRYPTED,
             unencrypted: Unencrypted::All,
             announced: Some(USUAL_PREFIX.to_owned()),
+            locks: None,
         }
     }
 }
@@ -123,6 +133,9 @@ impl DeviceSettings {
     fn keep_out_as(&mut self, node: &Node) {
         if matches!(node.field("discovery").map(Node::to_bool), Some(Ok(false))) {
             self.announced = None;
+        }
+        if matches!(node.field("locks").map(Node::to_bool), Some(Ok(false))) {
+            self.locks = Some(false);
         }
         let who = node
             .field(SERVER)
@@ -168,6 +181,13 @@ fn from_section(section: &Section<'_>) -> Option<DeviceSettings> {
     let prefix = block.take("discovery_prefix", prefix);
     let prefix = prefix.unwrap_or_else(|| USUAL_PREFIX.to_owned());
     settings.announced = is_wanted.then_some(prefix);
+    settings.locks = block.take("locks", Node::to_bool);
+    if let Some(field) = block
+        .field("locks")
+        .filter(|_| settings.locks == Some(true))
+    {
+        section.found.note(&field.place, LOCKS_ARE_NEW);
+    }
     let unused: Vec<_> = UNUSED
         .into_iter()
         .filter_map(|name| block.field(name))
@@ -290,6 +310,29 @@ mod tests {
             assert_eq!(told.len(), 1, "{told:?}");
             assert!(told[0].contains(expected), "{told:?}");
         }
+        Ok(())
+    }
+
+    /// They have not been tried with a real one, and somebody who wants them reads that.
+    /// Who does not want them means it, also next to a slip.
+    #[test]
+    fn locks_are_there_when_somebody_asks_for_them() -> TestResult {
+        let note = format!("line 1: {LOCKS_ARE_NEW}");
+        for (section, expected, said) in [
+            ("{discovery: true}", None, None),
+            ("{locks: false}", Some(false), None),
+            ("{locks: true}", Some(true), Some(note)),
+        ] {
+            let (settings, told) = read(section)?;
+            assert_eq!(settings.locks, expected, "{section}");
+            assert_eq!(told, Vec::from_iter(said), "{section}");
+        }
+        let (settings, told) = read("{locks: front}")?;
+        assert_eq!(settings.locks, None);
+        assert_eq!(told.len(), 1, "{told:?}");
+        let slip = "mqtt: {locks: false, discover: true}\n";
+        let mut reading = home_of(&[("configuration.yaml", slip)])?;
+        assert_eq!(DeviceSettings::read(&mut reading).locks, Some(false));
         Ok(())
     }
 

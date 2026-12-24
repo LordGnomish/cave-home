@@ -4,22 +4,23 @@
 # kilowatt-hours of the day, and what the adapters of the solar crates share.
 #
 # Port method: a behavioural reimplementation for the form of the sensors and
-# for counters that begin again, read in Home Assistant, release 2026.5.2
-# (Apache-2.0). The balance itself is our own: Home Assistant has it in its
+# for counters that begin again, read in Home Assistant (Apache-2.0), in
+# the release that `upstream_release` names. The balance itself is our own: Home Assistant has it in its
 # frontend and in what a household writes as templates.
 
 [crate]
 name             = "cave-home-energy"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
+upstream_release = "home-assistant/core 2026.12.3"
 upstream_subpath = "homeassistant/components/{sensor,binary_sensor,number,select}"
 port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
 upstream_license = "Apache-2.0"
 adr              = "ADR-007, ADR-035"
 spec_sources     = [
-    "home-assistant/core 2026.5.2, homeassistant/components/sensor/const.py — device classes, units, state classes",
-    "home-assistant/core 2026.5.2, homeassistant/components/sensor/recorder.py::reset_detected — when a counter has begun again",
-    "home-assistant/core 2026.5.2, homeassistant/components/{number,select}/__init__.py — the attributes of a number and of a select",
+    "home-assistant/core, homeassistant/components/sensor/const.py — device classes, units, state classes",
+    "home-assistant/core, homeassistant/components/sensor/recorder.py::reset_detected — when a counter has begun again",
+    "home-assistant/core, homeassistant/components/{number,select}/__init__.py — the attributes of a number and of a select",
+    "home-assistant/core, homeassistant/components/energy/data.py — which sensors stand for the grid, the roof and the battery",
     "Conservation of energy: what comes into the house goes somewhere",
 ]
 ported_at        = "2026-12-23"
@@ -27,12 +28,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 8 entries under [[mapped]], 6 under [[unmapped]].
-fill_ratio          = 0.57
-fill_ratio_basis    = "8 [[mapped]] of 14 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 7 entries under [[mapped]], 8 under [[unmapped]].
+fill_ratio          = 0.47
+fill_ratio_basis    = "7 [[mapped]] of 15 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.57 / (0.57 + (1-0.57)*(1-1.00))
+honest_ratio        = 1.00  # 0.47 / (0.47 + (1-0.47)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -65,6 +66,21 @@ spec = "Pauses between tries that grow"
 ours = "src/pace.rs"
 
 # ---- unmapped (not in this crate) --------------------------------------------
+
+[[unmapped]]
+area     = "A power that is told by two sensors, one for each direction"
+priority = "phase-1b"
+note     = "The energy page of Home Assistant takes them. Here one sensor says both, and what is above 0 can be turned around."
+
+[[unmapped]]
+area     = "A meter for the whole house"
+priority = "phase-1b"
+note     = "The energy page of Home Assistant takes one. Here the house is worked out from grid, roof and battery."
+
+[[unmapped]]
+area     = "What the battery took from the roof and what from the grid, how much it holds"
+priority = "phase-1b"
+note     = "The energy page of Home Assistant takes sensors for them. The balance here does not need them."
 
 [[unmapped]]
 area     = "What energy costs, tariffs, and CO2"

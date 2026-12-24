@@ -227,3 +227,49 @@ fn lists_of_days() -> TestResult {
     );
     Ok(())
 }
+
+/// A text that is longer than anybody reads is cut, between two letters.
+#[test]
+fn long_texts() -> TestResult {
+    let long = "\u{e9}".repeat(100_000);
+    let event = |text: &str| {
+        let lines = format!("SUMMARY:{text}\nDESCRIPTION:{text}\nLOCATION:{text}\nUID:{text}");
+        format!("BEGIN:VEVENT\nDTSTART:20270105\n{lines}\nEND:VEVENT\n")
+    };
+    let read = Calendar::read(text(&event(&long)).as_bytes())?;
+    let told: Vec<String> = read.problems.iter().map(ToString::to_string).collect();
+    let told: Vec<&str> = told.iter().map(String::as_str).collect();
+    let cut = "a text in this event is longer than your home keeps, and is cut";
+    assert_eq!(told, [format!("line 2: {cut}")]);
+    let next = read.calendar.next(&clock("UTC")?, NOW).ok_or("nothing")?;
+    for text in [
+        Some(next.summary()),
+        next.description(),
+        next.location(),
+        next.uid(),
+    ] {
+        let text = text.ok_or("no text")?;
+        assert!(long.starts_with(text));
+        assert!((16_000..=16_384).contains(&text.len()), "{}", text.len());
+    }
+    let short = "a".repeat(16_000);
+    assert_eq!(problems(&text(&event(&short)))?, [""; 0]);
+    Ok(())
+}
+
+/// All zones of a calendar together turn their clocks only so often, and one that
+/// is described again and again is one.
+#[test]
+fn many_time_zones() -> TestResult {
+    let march = "RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3";
+    assert_eq!(problems(&text(&zone("a", 2, march).repeat(300)))?, [""; 0]);
+    let daily = "RRULE:FREQ=DAILY;COUNT=1000";
+    let many: String = (0..200).map(|n| zone(&format!("a{n}"), 1, daily)).collect();
+    let told = problems(&text(&many))?;
+    assert!((50..=100).contains(&told.len()), "{}", told.len());
+    assert!(
+        told.iter().all(|line| line.contains("turned more often")),
+        "{told:?}"
+    );
+    Ok(())
+}

@@ -2,8 +2,8 @@
 //! The table of announcements, against what Home Assistant makes of them.
 //!
 //! `tests/data/announcements.json` has the announcements and what is said and
-//! asked afterwards, `home_assistant.json` how Home Assistant 2026.5.2 shows
-//! each thing after every step, and what it tells the device
+//! asked afterwards, `home_assistant.json` how Home Assistant shows each
+//! thing after every step, and what it tells the device
 //! (`ask_home_assistant.py`). Here the same goes through [`Devices`] and a real
 //! home, without a broker.
 
@@ -66,6 +66,8 @@ struct Known {
     serial_number: Option<String>,
     /// Whether it is in a room.
     area: bool,
+    /// What the device is known by that this one is a part of.
+    within: Option<Vec<String>>,
 }
 
 /// A folder of its own for a home, removed when the test is over.
@@ -105,10 +107,12 @@ struct Room {
 impl Room {
     fn new(home: Home) -> Result<Self, TestError> {
         let (sender, orders) = mpsc::channel(1);
+        let mut devices = Devices::new(home.clone(), "homeassistant".to_owned(), sender);
+        devices.locks = Some(true);
         Ok(Self {
             orders,
             runtime: tokio::runtime::Builder::new_current_thread().build()?,
-            devices: Devices::new(home.clone(), "homeassistant".to_owned(), sender),
+            devices,
             home,
             now: (Instant::now(), OffsetDateTime::now_utc()),
         })
@@ -175,6 +179,16 @@ impl Room {
             sw_version: device.sw_version,
             serial_number: device.serial_number,
             area: device.area_id.is_some(),
+            within: device.via_device_id.and_then(|via| {
+                let parent = self.home.devices().get(&via)?;
+                Some(
+                    parent
+                        .identifiers
+                        .into_iter()
+                        .map(|(_, name)| name)
+                        .collect(),
+                )
+            }),
         })
     }
 
@@ -258,11 +272,12 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 21] = [
+const OTHERWISE: [(&str, usize, &str); 28] = [
     ("again, json", 2, COLORLESS),
     ("again, json", 3, COLORLESS),
     ("again, json", 4, OLD_SCHEMA),
     ("again, template", 4, OLD_SCHEMA),
+    ("device without a name", 0, NAMELESS),
     ("device with a page, 0", 0, NAMELESS),
     ("device with a page, 4", 0, NAMELESS),
     ("again, siren", 5, SILENT_SIREN),
@@ -280,7 +295,19 @@ const OTHERWISE: [(&str, usize, &str); 21] = [
     ("water heater", 13, TOO_HOT),
     ("water heater with limits", 3, TOO_HOT),
     ("water heater with limits", 4, TOO_HOT),
+    ("water heater at its limits", 2, TOO_HOT),
+    ("device with a room and no id of its own", 0, WITHOUT_ID),
+    ("sensor of radon in another unit", 0, OWN_UNIT),
+    ("sensor of radon in another unit", 1, OWN_UNIT),
+    ("sensor in atmospheres of the weather", 0, OWN_UNIT),
+    ("sensor in atmospheres of the weather", 1, OWN_UNIT),
 ];
+
+/// Here it is with the other things of its device.
+const WITHOUT_ID: &str = "a thing that has no id of its own is shown without its device";
+
+/// The household has not chosen another one, and the home knows none.
+const OWN_UNIT: &str = "a sensor is shown in the unit of the region, and not in that of its device";
 
 /// It has not stopped because it was announced again.
 const SILENT_SIREN: &str = "a siren that is announced once more forgets whether it sounds";
@@ -301,7 +328,7 @@ const COLORLESS: &str = "a light that is announced once more forgets which color
 const OLD_SCHEMA: &str = "a light that changes its schema keeps the old one until the next start";
 
 /// A name nobody in the household has given it, and nobody understands.
-const NAMELESS: &str = "a device that says more than who it is, and not its name, is called `MQTT`";
+const NAMELESS: &str = "a device that does not say its name is called `MQTT`";
 
 fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String>, TestError> {
     let mut wrong = Vec::new();
@@ -358,7 +385,11 @@ fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String
         // An error in a message is the device's; here it is only not used.
         let is_message = step > 0 && case.steps[step - 1].say.is_some();
         let expected = Answer {
-            entities: expected.entities.iter().map(copy).collect(),
+            entities: expected
+                .entities
+                .iter()
+                .map(|shown| copy(shown, &expected.entities))
+                .collect(),
             told: expected.told.clone(),
             error: expected.error.clone().filter(|_| !is_message),
         };
@@ -377,13 +408,20 @@ fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String
     Ok(wrong)
 }
 
-fn copy(shown: &Shown) -> Shown {
+/// `shown` as this home can have it: it knows no device that has no things.
+fn copy(shown: &Shown, all: &[Shown]) -> Shown {
+    let mut device = shown.device.clone();
+    if let Some(device) = &mut device {
+        let of_all = || all.iter().filter_map(|shown| shown.device.as_ref());
+        let is_known = |within: &Vec<String>| of_all().any(|known| known.identifiers == *within);
+        device.within = device.within.take().filter(is_known);
+    }
     Shown {
         id: shown.id.clone(),
         name: shown.name.clone(),
         state: shown.state.clone(),
         attributes: shown.attributes.clone(),
-        device: shown.device.clone(),
+        device,
     }
 }
 
@@ -879,6 +917,37 @@ fn a_home_has_so_many_devices() -> TestResult {
     Ok(())
 }
 
+/// A device in a device is one of them, however many things it has.
+#[test]
+fn a_device_in_a_device_needs_room_in_the_home() -> TestResult {
+    let folder = Folder::new("devices-within")?;
+    let mut room = Room::new(folder.home()?)?;
+    let within = |id: &str| json!({ "device": { "identifiers": "box", "child_device": { "identifiers": id } } });
+    plug(&mut room, "a", within("a"))?;
+    for number in 3..MAX_DEVICES {
+        let info = DeviceInfo::default();
+        room.devices.count(Some(&number.to_string()), Some(&info));
+    }
+    plug(&mut room, "b", within("b"))?;
+    plug(&mut room, "c", within("c"))?;
+    plug(&mut room, "d", json!({ "device": { "identifiers": "d" } }))?;
+    let ids =
+        |room: &Room| -> Vec<String> { room.shown().into_iter().map(|shown| shown.id).collect() };
+    assert_eq!(ids(&room), ["switch.a", "switch.b"]);
+    // One more thing of the same, and one that changes to another device.
+    plug(&mut room, "e", within("a"))?;
+    plug(&mut room, "e", within("e"))?;
+    assert_eq!(room.device("switch.e").ok_or("no e")?.identifiers, ["a"]);
+    // The last thing of a device leaves room for another one.
+    plug(&mut room, "b", within("a"))?;
+    plug(&mut room, "c", within("c"))?;
+    assert_eq!(ids(&room), ["switch.a", "switch.b", "switch.c", "switch.e"]);
+    room.say("homeassistant/switch/c/config", "", false)?;
+    plug(&mut room, "d", within("d"))?;
+    assert_eq!(ids(&room), ["switch.a", "switch.b", "switch.d", "switch.e"]);
+    Ok(())
+}
+
 /// Somebody has removed a plug, and another device has its id now.
 #[test]
 fn a_thing_speaks_only_for_itself() -> TestResult {
@@ -1133,6 +1202,129 @@ fn a_thing_that_changes_its_device_is_counted_there() -> TestResult {
     Ok(())
 }
 
+/// The room a person has put the device in counts, and not the one it suggests.
+#[test]
+fn a_new_thing_is_called_after_the_room_of_its_device() -> TestResult {
+    let folder = Folder::new("rooms")?;
+    let device = json!({ "identifiers": "box", "name": "Box", "suggested_area": "Hall" });
+    let mut inner = device.clone();
+    inner["child_device"] = json!({ "identifiers": "socket", "name": "Socket" });
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({ "device": device }))?;
+    let attic = room.home.areas().create("Attic")?;
+    let known = room.home.devices().list().into_iter().next();
+    let known = known.ok_or("no device")?;
+    room.home.devices().set_area(&known.id, Some(&attic.id))?;
+    plug(&mut room, "b", json!({ "device": device }))?;
+    plug(&mut room, "c", json!({ "device": inner }))?;
+    let ids = [
+        "switch.attic_box_b",
+        "switch.attic_box_socket_c",
+        "switch.hall_box_a",
+    ];
+    let given: Vec<String> = room.shown().into_iter().map(|shown| shown.id).collect();
+    assert_eq!(given, ids);
+    let socket = room
+        .device("switch.attic_box_socket_c")
+        .ok_or("no socket")?;
+    assert_eq!(socket.within, Some(vec!["box".to_owned()]));
+    assert!(socket.area);
+    // Out of every room, and after a restart they are called as before.
+    room.home.devices().set_area(&known.id, None)?;
+    plug(&mut room, "d", json!({ "device": device }))?;
+    room.runtime.block_on(room.home.stop())?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "c", json!({ "device": inner }))?;
+    let given: Vec<String> = room.shown().into_iter().map(|shown| shown.id).collect();
+    let [b, c, a] = ids;
+    assert_eq!(given, [b, c, "switch.box_d", a]);
+    let socket = room.device(c).ok_or("no socket")?;
+    assert_eq!(socket.within, Some(vec!["box".to_owned()]));
+    Ok(())
+}
+
+/// A heating that is announced again shows the same one temperature or two, as
+/// long as it has both.
+#[test]
+fn a_heating_that_changes_shows_what_it_did() -> TestResult {
+    let folder = Folder::new("heating")?;
+    let mut room = Room::new(folder.home()?)?;
+    let says = |modes: &[&str], step: f64| {
+        json!({
+            "name": "a", "mode_command_topic": "m", "temperature_command_topic": "t",
+            "temperature_low_command_topic": "l", "temperature_high_command_topic": "h",
+            "modes": modes, "temp_step": step,
+        })
+    };
+    let place = "homeassistant/climate/a/config";
+    let shown = |room: &Room| {
+        let heating = room.home.states().get("climate.a")?;
+        let of = |name: &str| heating.attributes.get(name).and_then(Value::as_f64);
+        Some(["temperature", "target_temp_low", "target_temp_high"].map(of))
+    };
+    room.say(place, &says(&["heat", "heat_cool"], 1.0).to_string(), false)?;
+    let both = json!({ "entity_id": "climate.a", "target_temp_low": 18, "target_temp_high": 23 });
+    room.call("climate.set_temperature", &both)?;
+    let range = Some([None, Some(18.0), Some(23.0)]);
+    assert_eq!(shown(&room), range);
+    room.say(place, &says(&["heat", "heat_cool"], 0.5).to_string(), false)?;
+    assert_eq!(shown(&room), range);
+    room.say(place, &says(&["heat"], 0.5).to_string(), false)?;
+    assert_eq!(shown(&room), Some([Some(21.0), Some(18.0), Some(23.0)]));
+    // Nobody has to look at the limits before.
+    let number = *room.devices.held.keys().next().ok_or("no heating")?;
+    for (target, is_taken) in [(6.9, false), (7.0, true), (35.0, true), (35.1, false)] {
+        let wish = Wish::Temperature {
+            target: Some(target),
+            low: None,
+            high: None,
+            mode: None,
+        };
+        let asked = room.devices.ask(number, &wish, room.now);
+        assert_eq!(asked.is_ok(), is_taken, "{target}");
+    }
+    Ok(())
+}
+
+/// The home knows no device that has no things.
+#[test]
+fn a_device_finds_the_one_it_is_in_when_that_has_come() -> TestResult {
+    let folder = Folder::new("later")?;
+    let mut room = Room::new(folder.home()?)?;
+    let inner = json!({ "identifiers": "box", "child_device": { "identifiers": "socket" } });
+    plug(&mut room, "a", json!({ "device": inner }))?;
+    let within = |room: &Room| Some(room.device("switch.a")?.within);
+    assert_eq!(within(&room), Some(None));
+    plug(
+        &mut room,
+        "b",
+        json!({ "device": { "identifiers": "box" } }),
+    )?;
+    plug(&mut room, "a", json!({ "device": inner, "name": "Lamp" }))?;
+    assert_eq!(within(&room), Some(Some(vec!["box".to_owned()])));
+    Ok(())
+}
+
+/// A device does not get more room for its things by being many devices.
+#[test]
+fn a_device_in_a_device_is_counted_with_it() -> TestResult {
+    let folder = Folder::new("within")?;
+    let mut room = Room::new(folder.home()?)?;
+    let within = |id: &str| json!({ "device": { "identifiers": "full", "child_device": { "identifiers": id } } });
+    for number in 0..MAX_ENTITIES_OF_A_DEVICE {
+        plug(
+            &mut room,
+            &format!("p{number}"),
+            within(&number.to_string()),
+        )?;
+    }
+    assert_eq!(room.shown().len(), MAX_ENTITIES_OF_A_DEVICE);
+    plug(&mut room, "other", within("other"))?;
+    assert_eq!(room.shown().len(), MAX_ENTITIES_OF_A_DEVICE);
+    assert_eq!(room.devices.families.len(), 1);
+    Ok(())
+}
+
 /// The home keeps every name it has heard for a device, and every room.
 #[test]
 fn names_and_rooms_have_an_end() -> TestResult {
@@ -1166,7 +1358,7 @@ fn names_and_rooms_have_an_end() -> TestResult {
     // One that is there can be suggested.
     let device = json!({ "identifiers": "c", "suggested_area": "room 5" });
     plug(&mut room, "c", json!({ "device": device }))?;
-    assert!(room.device("switch.c").ok_or("no device")?.area);
+    assert!(room.device("switch.room_5_c").ok_or("no device")?.area);
     let long = "x".repeat(300);
     plug(&mut room, "long", json!({ "unique_id": long }))?;
     plug(

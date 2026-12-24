@@ -293,7 +293,8 @@ scene:
     })
     .await?;
     assert_eq!(hub.state("scene.night").as_deref(), Some("unknown"));
-    interface.says("8/0/1", byte(5))?;
+    // The bit between the number and the order to learn has no meaning.
+    interface.says("8/0/1", byte(0x45))?;
     hub.until("the night", |hub| {
         hub.state("scene.night").as_deref() != Some("unknown")
     })

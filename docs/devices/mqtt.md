@@ -43,10 +43,23 @@ has been tested with are our own.
 
 ## What your home understands
 
-Lamps, plugs, blinds, valves, locks, fans, heatings, water heaters, humidifiers,
+Lamps, plugs, blinds, valves, fans, heatings, water heaters, humidifiers,
 vacuum cleaners, sirens, alarm systems, sensors, buttons, and what else can be
-set on a device: a number, a choice, a text. It also shows whether there is a
+set on a device: a number, a choice, a text. A strip of sockets can have each
+socket as a device of its own. It also shows whether there is a
 newer program for a device, and starts the update when you ask for it.
+
+A lock is not in your home until you ask for it, because locks that introduce
+themselves have not been tried with a real one yet. The log says so when there is
+one. If you want it, write this, and try it at an open door before you rely on it:
+
+```yaml
+mqtt:
+  locks: true
+```
+
+A lock that was in your home before this line was needed stays there, so that your
+rules go on locking the door. The log says what to write each time your home starts.
 
 A button of a remote control is an event in your home. It shows when it was
 pressed last, and a rule can wait for it. `sudo cave-home devices` shows what it
@@ -82,6 +95,9 @@ mqtt:
 With `discovery: false` your home adds nobody and hears nobody. Those that were
 in it before stay on the page, as not available.
 
+`locks` is a word of this home alone. With `true` the locks that introduce themselves
+are in your home as well, and with `false` it is for them as with `discovery: false`.
+
 `server` in the same section is about [encrypted connections](https.md). What else
 stands in `mqtt:` in Home Assistant is not used: the address and the
 sign-in of another computer, because your devices sign in to your home, and
@@ -90,8 +106,8 @@ things that somebody has described by hand.
 ## What is not possible yet
 
 - Things that somebody has described by hand in `configuration.yaml`.
-- Cameras and pictures, lawn mowers, dates and times, and scenes that a device
-  keeps.
+- Cameras and pictures, senders of infrared light, lawn mowers, dates and times,
+  and scenes that a device keeps.
 - A rule with `trigger: device`. Use the event of the button.
 - When you remove a device from your home and it still introduces itself, it is
   there again after the next start.

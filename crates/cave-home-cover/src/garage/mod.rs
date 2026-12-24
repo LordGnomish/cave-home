@@ -5,7 +5,8 @@
 //! The questions and answers are those of the public documentation of the API
 //! (<https://opengarage.github.io/OpenGarage-Firmware/1.2.7/api/>), and how it
 //! looks in a home is from the integration `opengarage` of Home Assistant
-//! (Apache-2.0, release 2026.5.2). The firmware is GPL and was not opened.
+//! (Apache-2.0). The releases stand in `parity.manifest.toml`. The firmware is
+//! GPL and was not opened.
 //!
 //! The door moves only when somebody asks for exactly it. The home says `open`
 //! or `close` and never presses the button of the device, which would turn a

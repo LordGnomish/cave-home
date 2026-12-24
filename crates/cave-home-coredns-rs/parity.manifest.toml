@@ -191,7 +191,7 @@ note     = "ADR-004: canonical name form + ordering (the DNSSEC name primitives)
 [[unmapped]]
 area     = "Prometheus HTTP exposition (/metrics endpoint)"
 priority = "phase-1b"
-note     = "ADR-004 Phase 3: builtins::Metrics tracks the counters (queries by type, responses by rcode) the observability panels/alerts reference; the HTTP endpoint that renders them in the Prometheus text format is the deferred exposition shell (observability/panels/coredns-rs.json + alerts/coredns-rs.yml model the target)."
+note     = "ADR-004 Phase 3: builtins::Metrics tracks the counters (queries by type, responses by rcode) a home would watch; the HTTP endpoint that renders them in the Prometheus text format is the deferred exposition shell."
 
 [[unmapped]]
 area     = "Zone file watch / hot reload (file + reload + auto plugins)"

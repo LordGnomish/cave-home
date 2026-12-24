@@ -2,10 +2,9 @@
 //! How warm it is to be: the temperatures that a thermostat takes.
 //!
 //! Which ones it has is for the device to say, by the rules of Home Assistant
-//! (frontend 20260429.4,
-//! `src/state-control/climate/ha-state-control-climate-temperature.ts`). A finger
-//! goes by the steps of the device, and a button by half a degree: a tenth is
-//! too little for one press.
+//! (frontend, `src/state-control/climate/ha-state-control-climate-temperature.ts`).
+//! A finger goes by the steps of the device, and a button by half a degree: a
+//! tenth is too little for one press.
 //!
 //! A temperature is a whole number of hundredths of a degree here, so that a
 //! step more than 21.6 is 21.8 and not 21.800000000000004.
@@ -19,7 +18,7 @@ use std::fmt;
 pub struct Degrees(i32);
 
 /// What a thermostat goes from and to if it does not say
-/// (`homeassistant/components/climate/const.py`, release 2026.5.2).
+/// (`homeassistant/components/climate/const.py`).
 const USUAL_LIMITS: [Degrees; 2] = [Degrees(700), Degrees(3500)];
 
 /// What a button goes by, and a device that says nothing about its steps.
@@ -80,10 +79,10 @@ impl Dial {
     #[must_use]
     pub fn next(self) -> [Degrees; 2] {
         let (now, by) = (self.now.0, self.by().0);
-        let colder = Degrees((now - 1).div_euclid(by) * by).max(self.least);
-        let warmer = Degrees((now.div_euclid(by) + 1) * by).min(self.most);
+        let colder = Degrees((now - 1).div_euclid(by) * by);
+        let warmer = Degrees((now.div_euclid(by) + 1) * by);
         // Somebody may have set it at the device, beyond these limits.
-        let warmer = warmer.max(self.least);
+        let [colder, warmer] = [colder, warmer].map(|to| to.clamp(self.least, self.most));
         [colder.min(self.now), warmer.max(self.now)]
     }
 
@@ -163,17 +162,21 @@ impl Warmth {
         Some(Self { is, wanted })
     }
 
-    /// What a form with this `word` and `value` wants.
-    pub(crate) fn read(self, word: &str, value: &str) -> Option<Warm> {
+    /// What a form with this `word` and `value` wants. `other` is where the
+    /// second one of two temperatures is by the page: the device may not have
+    /// said yet what somebody has set a moment ago.
+    pub(crate) fn read(self, word: &str, value: &str, other: &str) -> Option<Warm> {
         match (self.wanted, word) {
             (Wanted::One(dial), ONE) => dial.read(value).map(Warm::To),
             (Wanted::Between([low, high]), LOW) => {
-                let low = low.read(value)?;
-                Some(Warm::Between(low, high.now))
+                let least = low.read(value)?;
+                let other = Dial { least, ..high }.read(other);
+                Some(Warm::Between(least, other.unwrap_or(high.now)))
             }
             (Wanted::Between([low, high]), HIGH) => {
-                let high = high.read(value)?;
-                Some(Warm::Between(low.now, high))
+                let most = high.read(value)?;
+                let other = Dial { most, ..low }.read(other);
+                Some(Warm::Between(other.unwrap_or(low.now), most))
             }
             _ => None,
         }

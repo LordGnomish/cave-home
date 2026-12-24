@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Scene — port of `homeassistant/components/scene/__init__.py`.
 //!
 //! A scene is a named snapshot of entity states; activating it

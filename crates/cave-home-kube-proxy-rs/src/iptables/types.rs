@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Internal data structures consumed by the rules builder. These mirror
 //! upstream `pkg/proxy/iptables/proxier.go` `servicePortInfo` /
 //! `endpointInfo` structs but trimmed to Phase 1 `ClusterIP` scope.

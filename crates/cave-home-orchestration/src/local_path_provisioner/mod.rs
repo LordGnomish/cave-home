@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of local-path-provisioner (Apache-2.0): copyright the authors of local-path-provisioner
 //! `local_path_provisioner` — the in-process port of K3s's bundled storage
 //! provisioner (rancher/local-path-provisioner v0.0.36, Apache-2.0).
 //!

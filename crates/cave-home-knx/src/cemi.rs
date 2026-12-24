@@ -27,6 +27,8 @@ const CONTROL: u8 = 0xBC;
 const FAILED: u8 = 0x01;
 /// In the second control byte: the destination is a group.
 const TO_A_GROUP: u8 = 0x80;
+/// In the second control byte: the addresses mean something else than usual.
+const OTHER_FORMAT: u8 = 0x0F;
 /// The second control byte: a group, over up to six couplers.
 const CONTROL_OF_GROUP: u8 = 0xE0;
 /// The service of KNX Data Secure, in ten bits.
@@ -120,7 +122,8 @@ impl Cemi {
             return Err(broken());
         };
         let group = GroupAddress::from_bytes([*d1, *d2]);
-        if second & TO_A_GROUP == 0 || group.raw() == 0 {
+        let is_to_a_group = second & TO_A_GROUP != 0 && second & OTHER_FORMAT == 0;
+        if !is_to_a_group || group.raw() == 0 {
             return Ok(Heard::Other);
         }
         // The first byte of the rest is not counted.

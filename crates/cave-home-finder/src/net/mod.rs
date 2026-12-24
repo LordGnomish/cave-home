@@ -4,7 +4,7 @@
 mod links;
 mod sockets;
 
-pub use links::{Interfaces, Link, links};
+pub use links::{Interfaces, Link, NAMES, links, names_in};
 pub use sockets::{Heard, Sockets, Way};
 
 use std::net::IpAddr;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Narrow iptables-MVP subset of the documented `k8s.io/api/core/v1` +
 //! `k8s.io/api/discovery/v1` shapes (the fuller decision-core model lives in
 //! [`crate::core::model`]).

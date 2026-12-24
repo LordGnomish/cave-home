@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of CoreDNS (Apache-2.0): copyright the CoreDNS authors
 // Copyright 2026 cave-home contributors
 //
 //! Lowering a parsed [`ServerBlock`] into a live [`Chain`].

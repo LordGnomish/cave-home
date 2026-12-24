@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `ActualStateOfWorld`.
 //!
 //! Hand-port of `pkg/kubelet/volumemanager/cache/actual_state_of_world.go`.

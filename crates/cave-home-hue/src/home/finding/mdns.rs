@@ -31,8 +31,10 @@ const LONGEST: usize = 9000;
 const MOST_RECORDS: usize = 64;
 const LONGEST_NAME: usize = 255;
 
-/// The most answers that are listened to.
-const MOST_ANSWERS: usize = 64;
+/// The most places that are heard of, and the most that one device can tell. A
+/// bridge has one, and a router may pass on what several of them say.
+const MOST_PLACES: usize = 64;
+const MOST_OF_ONE: usize = 4;
 
 /// Which bridges there are?
 pub fn question() -> Vec<u8> {
@@ -64,7 +66,8 @@ pub async fn ask(network: SocketAddr, time: Duration) -> io::Result<Vec<Heard>> 
     let mut heard: Vec<Heard> = Vec::new();
     let mut message = vec![0; LONGEST];
     let listening = async {
-        for _ in 0..MOST_ANSWERS {
+        let mut told: BTreeMap<IpAddr, usize> = BTreeMap::new();
+        while heard.len() < MOST_PLACES {
             let (length, from) = loop {
                 tokio::select! {
                     // An error is about a question that nobody took.
@@ -76,9 +79,15 @@ pub async fn ask(network: SocketAddr, time: Duration) -> io::Result<Vec<Heard>> 
                     }
                 }
             };
+            // Nobody takes the place of the others by saying a lot.
+            let told = told.entry(from.ip()).or_default();
+            if *told >= MOST_OF_ONE {
+                continue;
+            }
             for bridge in read(&message[..length], from.ip()) {
-                if !heard.contains(&bridge) {
+                if *told < MOST_OF_ONE && !heard.contains(&bridge) {
                     heard.push(bridge);
+                    *told += 1;
                 }
             }
         }

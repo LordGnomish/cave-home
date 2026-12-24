@@ -117,7 +117,11 @@ impl Hub {
 
     /// Start the adapter.
     pub async fn listen(&mut self) -> TestResult {
-        self.listen_with(Settings::default()).await
+        let settings = Settings {
+            locks: Some(true),
+            ..Settings::default()
+        };
+        self.listen_with(settings).await
     }
 
     pub async fn listen_with(&mut self, settings: Settings) -> TestResult {
@@ -292,7 +296,8 @@ pub async fn plug_in(hub: &Hub, name: &str) -> Result<Device, TestError> {
     device
         .say_for_later(&format!("{name}/there"), "online")
         .await?;
-    hub.until_it_is(&format!("light.{name}"), "off").await?;
+    hub.until_it_is(&format!("light.hall_{name}"), "off")
+        .await?;
     Ok(device)
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! gRPC error translation for the remote CRI client.
 //!
 //! `pkg/kubelet/cri/remote` treats a `NOT_FOUND` from the runtime specially —

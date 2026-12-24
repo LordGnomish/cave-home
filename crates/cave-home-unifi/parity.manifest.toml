@@ -179,3 +179,9 @@ note     = "An account of its own without a second factor, or a key, is needed."
 area     = "The cloud of the manufacturer"
 priority = "permanent"
 note     = "Charter §9: the home talks to the console in the house only."
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[unrecorded]]
+area = "Doors"
+note = "No recording of a real door was found under a licence that fits: home-assistant/core 2026.12.3 (tests/components/unifi_access) and py-unifi-access 1.6.2 (MIT, tests) make theirs up. ADR-016 asks for one, so the doors are in the home only with `doors:` below `unifi:`, and `check-config` says that they are new (cave-home-binary, src/adapters/unifi.rs)."

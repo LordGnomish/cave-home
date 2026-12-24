@@ -160,7 +160,15 @@ spec = "A path means what it says: what stands behind the name of an object is 4
 ours = "src/apirest.rs::{handle,create,replace,patch,keeps_its_name}, cave-home-apiserver-rs src/handler.rs::{check_place,check_new_name}"
 
 [[mapped]]
-spec = "A pod is started once, whatever becomes of its status, and what is left of one that is gone is removed"
+spec = "A request means what it says: labelSelector and fieldSelector for lists and watches, limit and continue (every piece has the version of the first one), dryRun is 400 because nothing is only tried here, the preconditions of a DELETE are 409 when they do not hold; what cannot be read is 400. A list is written object by object and is no larger than the room for answers: 507 without limit, fewer objects with it. A new object has no status, but for a node, and one of a kind without namespaces has none"
+ours = "src/apirest.rs::{list,Selection,Piece,can_be_deleted,create}, src/own_port/watch.rs, cave-home-apiserver-rs src/registry.rs::{Registry::objects_after,Registry::watch_next_matching}"
+
+[[mapped]]
+spec = "What a request cannot change, as in Kubernetes 1.38: labels, annotations and finalizers that are none (422, or 400 in a new object), what is immutable, the node of a pod, a new finalizer of an object that is going (422), the namespaces default, kube-system and kube-public (403). DeleteOptions are read in the query and in the body. An object goes with its last finalizer. A patch of another kind than merge and strategic merge is 415, sendInitialEvents is 422"
+ours = "src/apirest/rules.rs, src/apirest.rs::{patch,goes_if_it_can,options_of}, src/own_port/watch.rs::beginning"
+
+[[mapped]]
+spec = "A pod is started once, whatever it says of itself and whatever becomes of its status; what is left of one that is gone is removed, and the images that no other pod names"
 ours = "src/lifecycle.rs::PodRuntime::reconcile"
 
 [[mapped]]
@@ -213,10 +221,10 @@ ours = "src/orders.rs::{Orders,Counter,give}"
 
 [[mapped]]
 spec = "`matter add` adds a Matter device that is in the network with the code from its box, which it asks for unless it stands in the command, and says what it is called in the home, also in a home that has none yet; `matter devices` shows them, with those that cannot be reached; `matter remove <entity>` says what goes with the device, asks, and removes it, without a question with `--yes`"
-ours = "src/adapters/matter.rs, src/cli.rs::{parse_matter,agrees}, src/main.rs::{ask,order_after_asking,order_after_typing}"
+ours = "src/adapters/matter.rs, src/cli.rs::{parse_matter,agrees}, src/main.rs::{ask,give_an_order,order_after_asking}"
 
 [[mapped]]
-spec = "A Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json) and its devices in the home. `zigbee join [--code <code> --address <address>]` lets devices join for four minutes and says what each is called in the home, `zigbee devices` shows them, `zigbee remove <entity>` removes one with everything that belongs to it, and `zigbee new-network --forget-devices` begins a new network where another one is lost with that, once and never as a setting"
+spec = "A Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json) and its devices in the home. `zigbee join [--code]` lets devices join for four minutes and says what each is called in the home, `zigbee devices` shows them, `zigbee remove <entity>` removes one with everything that belongs to it, and `zigbee new-network --forget-devices` begins a new network where another one is lost with that, once and never as a setting"
 ours = "src/adapters/zigbee.rs, src/cli.rs::parse_zigbee"
 
 [[mapped]]

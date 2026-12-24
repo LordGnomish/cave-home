@@ -12,6 +12,7 @@ mod lights;
 mod log;
 mod meters;
 mod older;
+mod recorded;
 mod relays;
 mod rules;
 mod sensors;

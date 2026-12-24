@@ -299,9 +299,10 @@ impl ApiServer {
                 let patched = if ctype.starts_with("application/json-patch+json") {
                     let ops = crate::patch::ops_from_json(&body)?;
                     crate::patch::apply_json_patch(&existing, &ops)?
+                } else if ctype.starts_with("application/strategic-merge-patch+json") {
+                    crate::strategic::apply_strategic_patch(&gvr.resource, &existing, &body)?
                 } else {
-                    // merge-patch+json and strategic-merge-patch+json (the latter
-                    // approximated by merge) and the default.
+                    // merge-patch+json and the default.
                     crate::patch::apply_merge_patch(&existing, &body)
                 };
                 let admitted = self.admit(
@@ -363,7 +364,7 @@ fn list_options(rp: &ResourcePath, req: &Request) -> Result<ListOptions> {
         opts.label_selector = LabelSelector::parse(&ls)?;
     }
     if let Some(fs) = req.query_get("fieldSelector") {
-        opts.field_selector = FieldSelector::parse(&fs)?;
+        opts.field_selector = FieldSelector::parse_for(&rp.gvr(), &fs)?;
     }
     if let Some(limit) = req.query_get("limit") {
         opts.limit = limit
@@ -456,7 +457,10 @@ pub fn check_place(object: &Value, gvr: &GroupVersionResource, rp: &ResourcePath
 
     // metadata.namespace consistency: a non-empty body namespace must equal the
     // URL namespace; an empty one inherits it.
-    if (rp.is_named() || !rp.namespace.is_empty())
+    // A kind that has no namespaces is told so by the registry.
+    let has_namespaces = gvk::is_namespaced(gvr) != Some(false);
+    if has_namespaces
+        && (rp.is_named() || !rp.namespace.is_empty())
         && !body_meta.namespace.is_empty()
         && body_meta.namespace != rp.namespace
     {

@@ -2,7 +2,7 @@
 //! Heat pumps by way of their maker: the API of Viessmann Climate Solutions.
 //!
 //! The addresses, the names and the form of the answers are those of `PyViCare`
-//! 2.70.0 (Apache-2.0), which Home Assistant uses.
+//! (Apache-2.0), which Home Assistant uses.
 
 mod api;
 mod budget;
@@ -10,7 +10,7 @@ mod features;
 mod sign_in;
 mod tokens;
 
-pub use sign_in::{SignIn, SignInError, sign_out};
+pub use sign_in::{SignIn, SignInError, SignedIn};
 
 use super::entities::{About, one_line};
 use super::orders::{NotDone, Order};
@@ -18,12 +18,13 @@ use super::point::What;
 use super::pump::{Place, Pump, Write};
 use super::{LOG, until};
 use api::{Api, Trouble, client};
+use budget::Who;
 use cave_home_hub::Refused;
 use features::Features;
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
@@ -63,6 +64,10 @@ pub struct MakerSettings {
     /// is set for the client.
     #[serde(default = "redirect")]
     pub redirect: String,
+    /// Where the sign-in is kept, for its owner only: a name in the data folder of
+    /// the home, or a whole path. Without it the name is `heat-pump-sign-in.json`.
+    #[serde(default)]
+    pub token_file: Option<PathBuf>,
     /// How many seconds to wait from one look to the next, or longer if the
     /// calls would not last for the day.
     #[serde(default = "every")]
@@ -136,6 +141,7 @@ impl MakerSettings {
             data_goes_to_the_maker: false,
             client_id: client_id.into(),
             redirect: redirect(),
+            token_file: None,
             every_seconds: every(),
             calls_in_ten_minutes: in_ten_minutes(),
             calls_in_a_day: in_a_day(),
@@ -143,7 +149,11 @@ impl MakerSettings {
         }
     }
 
-    pub(super) fn check(&self) -> Result<(), NoMaker> {
+    /// Whether the maker can be asked with these.
+    ///
+    /// # Errors
+    /// Something is missing, or not safe.
+    pub fn check(&self) -> Result<(), NoMaker> {
         if !self.data_goes_to_the_maker {
             return Err(NoMaker::NobodyAgreed);
         }
@@ -211,8 +221,25 @@ struct Device {
     /// What was set, until it is in what the device says, and how often it was
     /// looked for.
     changed: Option<(Write, u32)>,
+    /// What somebody wants of it, until it is known how it is: the last answer is
+    /// too old to go by.
+    waiting: Vec<Order>,
+    /// When to look what has become of a command although the home saves its
+    /// questions.
+    look_at: Option<Instant>,
+    /// When it was looked at for somebody last.
+    looked: Option<Instant>,
     /// Whether the log says that the maker does not reach it.
     is_said_away: bool,
+    /// Whether the maker has refused to say how it is, the last time.
+    is_refused: bool,
+}
+
+impl Device {
+    /// Whether what it has said last is older than `stale`.
+    fn is_old(&self, stale: Duration, now: Instant) -> bool {
+        self.read.is_none_or(|read| now >= read + stale)
+    }
 }
 
 pub struct Account {
@@ -231,6 +258,8 @@ pub struct Account {
     pause: Duration,
     /// What the log says already.
     said: Option<Trouble>,
+    /// Whether it says that there is no heat pump.
+    is_said_empty: bool,
 }
 
 impl Account {
@@ -248,6 +277,7 @@ impl Account {
             from: None,
             is_saving: false,
             said: None,
+            is_said_empty: false,
         })
     }
 
@@ -299,8 +329,12 @@ impl Account {
     fn take(&mut self, order: Order) {
         let mut devices = self.devices.iter_mut();
         let device = devices.find(|device| device.pump.about.key == order.device);
-        if let Some(device) = device {
-            device.pump.take(order, Instant::now());
+        let Some(device) = device else { return };
+        let now = Instant::now();
+        if device.pump.is_there() && device.is_old(self.pace.stale, now) {
+            device.waiting.push(order);
+        } else {
+            device.pump.take(order, now);
         }
     }
 
@@ -315,17 +349,51 @@ impl Account {
         let stale = self.devices.iter().filter(|device| device.pump.is_there());
         let stale = stale.filter(|_| !self.is_saving);
         let stale = stale.filter_map(|device| Some(device.read? + self.stale()));
-        let writes = self
-            .devices
-            .iter()
-            .filter_map(|device| device.pump.next_moment());
+        let writes = self.devices.iter().flat_map(|device| {
+            let moments = [device.pump.next_moment(), device.look_at];
+            moments.into_iter().flatten()
+        });
         let all = looks.chain(stale).chain(writes);
         all.min().unwrap_or(self.next)
     }
 
     async fn write_all(&mut self) -> Result<(), Refused> {
         for place in 0..self.devices.len() {
+            self.look_for_somebody(place).await?;
             self.write(place).await?;
+        }
+        Ok(())
+    }
+
+    /// Look how the heat pump at `place` is with one of the questions that are
+    /// for people, if something is to be decided by an answer that is too old, or
+    /// to see what a command has done.
+    async fn look_for_somebody(&mut self, place: usize) -> Result<(), Refused> {
+        let (now, stale) = (Instant::now(), self.pace.stale);
+        let device = &mut self.devices[place];
+        // The way back goes without it if there is no answer.
+        let is_tried = device.looked.is_some_and(|then| now < then + stale);
+        let is_back = !is_tried && device.is_old(stale, now) && device.pump.is_to_go_back();
+        let is_due = device.look_at.is_some_and(|at| at <= now);
+        if device.waiting.is_empty() && !is_due && !is_back {
+            return Ok(());
+        }
+        device.look_at = None;
+        device.looked = Some(now);
+        let who = if device.waiting.is_empty() && !is_back {
+            Who::Afterwards
+        } else {
+            Who::Somebody
+        };
+        let looked = self.look(place, who).await?;
+        let device = &mut self.devices[place];
+        for order in std::mem::take(&mut device.waiting) {
+            match looked {
+                Ok(()) => device.pump.take(order, Instant::now()),
+                Err(trouble) => {
+                    let _ = order.answer.send(Err(self.place.not_done(trouble)));
+                }
+            }
         }
         Ok(())
     }
@@ -338,20 +406,27 @@ impl Account {
             if now >= self.next {
                 let found = self.find_devices().await;
                 self.next = Instant::now() + self.pace.who_is_there;
-                self.note(found)?;
+                if found.is_ok() && self.said == Some(Trouble::Refused) {
+                    // That is over when it says how the heat pump is, and not before.
+                    self.from = None;
+                } else {
+                    self.note(found)?;
+                }
             }
             for place in 0..self.devices.len() {
                 let device = &self.devices[place];
                 let is_due = device.is_online && Instant::now() >= device.next;
                 if is_due && self.from.is_none_or(|from| now >= from) {
-                    let looked = self.look(place).await?;
-                    self.note(looked)?;
+                    let looked = self.look(place, Who::Home).await?;
+                    if !self.is_refused_again(place, looked) {
+                        self.note(looked)?;
+                    }
                 }
             }
         }
         let (now, stale) = (Instant::now(), self.stale());
         for device in &mut self.devices {
-            let is_old = device.read.is_none_or(|read| now >= read + stale);
+            let is_old = device.is_old(stale, now);
             let is_stale = is_old && !self.is_saving;
             if device.pump.is_there() && is_stale {
                 device.pump.is_away(&NotDone::MakerAway)?;
@@ -362,14 +437,33 @@ impl Account {
         Ok(())
     }
 
+    /// Whether the maker refuses once more to say how the heat pump at `place` is, and
+    /// does not refuse that of another one. That is no news, and the other one does
+    /// not wait for it.
+    fn is_refused_again(&mut self, place: usize, looked: Result<(), Trouble>) -> bool {
+        let is_refused = looked == Err(Trouble::Refused);
+        let was_refused = std::mem::replace(&mut self.devices[place].is_refused, is_refused);
+        let mut others = self.devices.iter().filter(|one| one.is_online);
+        is_refused && was_refused && others.any(|one| !one.is_refused)
+    }
+
     /// Ask which heat pumps there are.
     async fn find_devices(&mut self) -> Result<(), Trouble> {
         let now = self.time();
         let path = "/equipment/installations?includeGateways=true";
-        let answer = self.api.get(path, now).await?;
+        let answer = self.api.get(path, Who::Home, now).await?;
         // An answer without a list says nothing about who is there.
         let list = answer["data"].as_array().ok_or(Trouble::Away)?;
         let found = devices(list);
+        if !found.is_empty() {
+            self.is_said_empty = false;
+        } else if !std::mem::replace(&mut self.is_said_empty, true) {
+            tracing::warn!(
+                target: LOG,
+                "your account with the maker has no heat pump — sign in with the one that you use \
+                 in its app, with `sudo cave-home vicare sign-in`"
+            );
+        }
         for known in &mut self.devices {
             known.is_online = false;
         }
@@ -392,7 +486,11 @@ impl Account {
                 read: None,
                 next: Instant::now(),
                 changed: None,
+                waiting: Vec::new(),
+                look_at: None,
+                looked: None,
                 is_said_away: false,
+                is_refused: false,
             });
         }
         for device in self.devices.iter_mut().filter(|device| !device.is_online) {
@@ -418,12 +516,12 @@ impl Account {
         self.pace.every.unwrap_or(every)
     }
 
-    /// Ask how the heat pump at `place` is.
-    async fn look(&mut self, place: usize) -> Result<Result<(), Trouble>, Refused> {
+    /// Ask for `who` how the heat pump at `place` is.
+    async fn look(&mut self, place: usize, who: Who) -> Result<Result<(), Trouble>, Refused> {
         let (now, every) = (self.time(), self.between_looks());
         let device = &mut self.devices[place];
         let path = format!("/features/{}/features/", device.path);
-        let answer = match self.api.get(&path, now).await {
+        let answer = match self.api.get(&path, who, now).await {
             Ok(answer) => answer,
             Err(trouble) => {
                 device.next = Instant::now() + every;
@@ -450,6 +548,7 @@ impl Account {
         device.pump.about.serial = device.features.serial();
         device.is_said_away = false;
         device.read = Some(Instant::now());
+        device.pump.all_is_said();
         device.pump.learn(device.features.readings())?;
         // What was set may take a moment to be in the answers.
         let is_done = device.changed.as_ref().is_none_or(|(write, looks)| {
@@ -498,6 +597,7 @@ impl Account {
         };
         if answer.is_ok() {
             device.next = Instant::now() + self.pace.after_a_change;
+            device.look_at = self.is_saving.then_some(device.next);
             // What a programme that was switched on makes of the rest is up to
             // the device.
             device.changed = (write.point.what != What::Program).then_some((write, 0));
@@ -528,7 +628,11 @@ impl Account {
                 let left = until.saturating_sub(self.time()).max(1);
                 Duration::from_secs(left.unsigned_abs())
             }
-            Trouble::Away | Trouble::DeviceAway | Trouble::Refused => {
+            Trouble::Away | Trouble::DeviceAway | Trouble::Refused | Trouble::NoTokens => {
+                if trouble == Trouble::Refused && self.said != Some(trouble) {
+                    // The account may be another one, with another heat pump.
+                    self.next = Instant::now();
+                }
                 let pause = self.pause;
                 self.pause = self.place.pace.next_pause(pause);
                 pause
@@ -548,8 +652,8 @@ impl Account {
             self.said = Some(trouble);
             let what = match trouble {
                 Trouble::NotSignedIn => {
-                    "your home is not signed in with the maker of the heat pump — sign in, in the \
-                     settings of the heat pump"
+                    "your home is not signed in with the maker of the heat pump — sign in with \
+                     `cave-home vicare sign-in`"
                         .to_owned()
                 }
                 Trouble::Saving(until) => format!(
@@ -562,13 +666,27 @@ impl Account {
                      you see is from before",
                     self.place.hour(until)
                 ),
-                Trouble::Away | Trouble::DeviceAway | Trouble::Refused => {
+                Trouble::Refused => {
+                    "the maker of the heat pump answers, and does not let your home see how it is \
+                     — look at your account and your client on its page for developers; your home \
+                     tries it again by itself"
+                        .to_owned()
+                }
+                Trouble::Away | Trouble::DeviceAway | Trouble::NoTokens => {
                     "the maker of the heat pump does not answer — your home tries it again by \
                      itself"
                         .to_owned()
                 }
             };
             tracing::warn!(target: LOG, "{what}");
+            let is_warmer = self.devices.iter().any(|one| one.pump.has_extra_heat());
+            if trouble == Trouble::NotSignedIn && is_warmer {
+                tracing::warn!(
+                    target: LOG,
+                    "extra heat is on, and your home cannot end it: the hot water stays as warm as \
+                     it is until somebody signs in again, or sets it at the heat pump"
+                );
+            }
         }
         Ok(())
     }
@@ -602,7 +720,7 @@ impl Place {
             Trouble::NoMoreUntil(until) | Trouble::Saving(until) => {
                 NotDone::NoMoreUntil(self.hour(until))
             }
-            Trouble::Away => NotDone::MakerAway,
+            Trouble::Away | Trouble::NoTokens => NotDone::MakerAway,
             Trouble::DeviceAway => NotDone::Away,
             Trouble::Refused => NotDone::NotTaken,
         }

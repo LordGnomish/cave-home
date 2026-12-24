@@ -13,6 +13,7 @@ mod log;
 mod maker;
 mod other_bridges;
 mod portal;
+mod recorded;
 mod rules;
 mod support;
 mod vitocal;

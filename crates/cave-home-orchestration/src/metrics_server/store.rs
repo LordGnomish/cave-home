@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of metrics-server (Apache-2.0): copyright 2018-2021 The Kubernetes Authors
 //! In-memory ring-buffer point storage and the cumulative-counter → CPU-rate
 //! computation.
 //!

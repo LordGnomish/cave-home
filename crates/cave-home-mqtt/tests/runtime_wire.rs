@@ -484,7 +484,7 @@ async fn websocket_answers_each_packet_in_its_own_binary_message() -> TestResult
     let mut burst = frame(&connect("ws"))?;
     burst.extend(frame(&subscribe("t", 1))?);
     burst.extend(frame(&PacketV5::PingReq)?);
-    ws.send(Message::Binary(burst)).await?;
+    ws.send(Message::Binary(burst.into())).await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::Success))
@@ -500,8 +500,8 @@ async fn websocket_reassembles_a_packet_split_across_messages() -> TestResult {
     let mut ws = ws_client(addr).await?;
     let whole = frame(&connect("ws"))?;
     let (head, tail) = whole.split_at(5);
-    ws.send(Message::Binary(head.to_vec())).await?;
-    ws.send(Message::Binary(tail.to_vec())).await?;
+    ws.send(Message::Binary(head.to_vec().into())).await?;
+    ws.send(Message::Binary(tail.to_vec().into())).await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::Success))
@@ -515,7 +515,7 @@ async fn websocket_currently_reads_text_messages_as_packet_bytes() -> TestResult
     let mut ws = ws_client(addr).await?;
     // Every byte of this CONNECT is below 0x80, so it is valid UTF-8.
     let text = String::from_utf8(frame(&connect("ws"))?)?;
-    ws.send(Message::Text(text)).await?;
+    ws.send(Message::Text(text.into())).await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::Success))
@@ -527,13 +527,15 @@ async fn websocket_currently_reads_text_messages_as_packet_bytes() -> TestResult
 async fn websocket_ignores_ping_frames_between_packets() -> TestResult {
     let addr = ws_server(open_broker()).await?;
     let mut ws = ws_client(addr).await?;
-    ws.send(Message::Binary(frame(&connect("ws"))?)).await?;
+    ws.send(Message::Binary(frame(&connect("ws"))?.into()))
+        .await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::Success))
     );
-    ws.send(Message::Ping(vec![1, 2, 3])).await?;
-    ws.send(Message::Binary(frame(&PacketV5::PingReq)?)).await?;
+    ws.send(Message::Ping(vec![1, 2, 3].into())).await?;
+    ws.send(Message::Binary(frame(&PacketV5::PingReq)?.into()))
+        .await?;
     assert_eq!(ws_next(&mut ws).await?, WsEvent::Packet(PacketV5::PingResp));
     Ok(())
 }
@@ -542,7 +544,8 @@ async fn websocket_ignores_ping_frames_between_packets() -> TestResult {
 async fn websocket_closes_when_the_first_packet_is_not_connect() -> TestResult {
     let addr = ws_server(open_broker()).await?;
     let mut ws = ws_client(addr).await?;
-    ws.send(Message::Binary(frame(&PacketV5::PingReq)?)).await?;
+    ws.send(Message::Binary(frame(&PacketV5::PingReq)?.into()))
+        .await?;
     assert_eq!(ws_next(&mut ws).await?, WsEvent::Close);
     Ok(())
 }
@@ -552,16 +555,17 @@ async fn websocket_closes_on_malformed_packet_bytes() -> TestResult {
     let addr = ws_server(open_broker()).await?;
     // Before CONNECT.
     let mut ws = ws_client(addr).await?;
-    ws.send(Message::Binary(vec![0x00, 0x00])).await?;
+    ws.send(Message::Binary(vec![0x00, 0x00].into())).await?;
     assert_eq!(ws_next(&mut ws).await?, WsEvent::Close);
     // After CONNECT.
     let mut ws = ws_client(addr).await?;
-    ws.send(Message::Binary(frame(&connect("ws"))?)).await?;
+    ws.send(Message::Binary(frame(&connect("ws"))?.into()))
+        .await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::Success))
     );
-    ws.send(Message::Binary(vec![0x00, 0x00])).await?;
+    ws.send(Message::Binary(vec![0x00, 0x00].into())).await?;
     assert_eq!(ws_next(&mut ws).await?, WsEvent::Close);
     Ok(())
 }
@@ -570,7 +574,8 @@ async fn websocket_closes_on_malformed_packet_bytes() -> TestResult {
 async fn websocket_refuses_bad_credentials_with_a_connack_and_closes() -> TestResult {
     let addr = ws_server(closed_broker()).await?;
     let mut ws = ws_client(addr).await?;
-    ws.send(Message::Binary(frame(&connect("ws"))?)).await?;
+    ws.send(Message::Binary(frame(&connect("ws"))?.into()))
+        .await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::BadUserNameOrPassword))
@@ -588,7 +593,7 @@ async fn websocket_closes_after_disconnect_and_answers_a_client_close() -> TestR
         reason_code: ReasonCode::Success,
         properties: vec![],
     }))?);
-    ws.send(Message::Binary(burst)).await?;
+    ws.send(Message::Binary(burst.into())).await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::Success))
@@ -597,7 +602,8 @@ async fn websocket_closes_after_disconnect_and_answers_a_client_close() -> TestR
 
     // A client that closes first gets the closing handshake completed.
     let mut ws = ws_client(addr).await?;
-    ws.send(Message::Binary(frame(&connect("ws2"))?)).await?;
+    ws.send(Message::Binary(frame(&connect("ws2"))?.into()))
+        .await?;
     assert_eq!(
         ws_next(&mut ws).await?,
         WsEvent::Packet(connack(ReasonCode::Success))

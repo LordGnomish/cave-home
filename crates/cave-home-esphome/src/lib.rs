@@ -16,7 +16,7 @@
 //! - [`message`], [`entity`], [`label`] — the names of the first 29
 //!   messages, and a small model of entities with words for a household.
 //!
-//! What is said, and when, is as in `aioesphomeapi` 44.24.1 (MIT), the client
+//! What is said, and when, is as in `aioesphomeapi` (MIT), the client
 //! library of the protocol. The firmware of the devices (GPL-3.0) was **not**
 //! read: cave-home is the hub and only has to speak to them. What is here and
 //! what is not is in `parity.manifest.toml`.

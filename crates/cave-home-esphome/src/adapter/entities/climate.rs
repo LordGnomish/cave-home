@@ -2,9 +2,10 @@
 //! Heating and cooling (`components/esphome/climate.py`,
 //! `components/climate/__init__.py`).
 //!
-//! Temperatures are in degrees Celsius, as there: a device that says another
-//! unit is not converted.
+//! The home counts in degrees Celsius. A device that counts in other degrees is
+//! heard and told in those.
 
+use super::degrees::{HOME, from_celsius, to_celsius};
 use super::numbers::{finite, meant, round_to, whole};
 use super::{Message, set};
 use crate::adapter::session::Version;
@@ -30,7 +31,16 @@ const MODES: [&str; 7] = [
     "auto",
 ];
 /// 1 is none.
-const ACTIONS: [&str; 7] = ["off", "", "cooling", "heating", "idle", "drying", "fan"];
+const ACTIONS: [&str; 8] = [
+    "off",
+    "",
+    "cooling",
+    "heating",
+    "idle",
+    "drying",
+    "fan",
+    "defrosting",
+];
 const FAN_MODES: [&str; 10] = [
     "on", "off", "auto", "low", "medium", "high", "middle", "focus", "diffuse", "quiet",
 ];
@@ -42,7 +52,6 @@ const PRESETS: [&str; 8] = [
 const OFF: &str = "off";
 const COOL: &str = "cool";
 const HEAT: &str = "heat";
-const AUTO: &str = "auto";
 
 /// Since this version a device says in one number what it can.
 const HAS_FLAGS: Version = Version(1, 13);
@@ -119,8 +128,8 @@ fn features(listed: &Listed, version: Version) -> u32 {
     .fold(targets, |all, (_, feature)| all | feature)
 }
 
-/// A temperature in the steps in which the device measures: whole degrees,
-/// halves or tenths.
+/// A temperature of the device for the home, in the steps in which the device
+/// measures: whole degrees, halves or tenths.
 fn temperature(listed: &Listed, value: Option<f64>) -> Value {
     let steps = [
         listed.visual_current_temperature_step,
@@ -131,6 +140,7 @@ fn temperature(listed: &Listed, value: Option<f64>) -> Value {
     let Some(value) = value.filter(|value| value.is_finite()) else {
         return Value::Null;
     };
+    let value = to_celsius(listed.temperature_unit, value);
     if step >= 1.0 {
         json!(whole(value))
     } else if step >= 0.5 {
@@ -140,7 +150,9 @@ fn temperature(listed: &Listed, value: Option<f64>) -> Value {
     }
 }
 
-/// The temperatures the device is to reach, by its mode.
+/// The temperatures the device is to reach. One that heats below a temperature
+/// and cools above another one says both, and only the one for its mode counts
+/// when it does just one of the two.
 struct Targets {
     one: Option<f64>,
     low: Option<f64>,
@@ -152,7 +164,7 @@ fn targets(abilities: u32, mode: Option<&str>, state: &ClimateStateResponse) -> 
         finite(state.target_temperature_low),
         finite(state.target_temperature_high),
     );
-    let one = if abilities & (CAN_HAVE_TWO_TARGETS | HAS_TWO_TARGETS) == 0 && mode != Some(AUTO) {
+    let one = if abilities & (CAN_HAVE_TWO_TARGETS | HAS_TWO_TARGETS) == 0 {
         finite(state.target_temperature)
     } else {
         match mode {
@@ -161,12 +173,7 @@ fn targets(abilities: u32, mode: Option<&str>, state: &ClimateStateResponse) -> 
             _ => None,
         }
     };
-    let has_range = mode != Some(AUTO);
-    Targets {
-        one,
-        low: low.filter(|_| has_range),
-        high: high.filter(|_| has_range),
-    }
+    Targets { one, low, high }
 }
 
 pub fn shown(
@@ -202,6 +209,7 @@ pub fn shown(
 
     let mut all = vec![
         ("supported_features", json!(features)),
+        ("temperature_unit", json!(HOME)),
         (
             "hvac_modes",
             json!(words(&MODES, &listed.supported_modes, &[])),
@@ -284,7 +292,8 @@ pub fn message(
             let current = state.and_then(|is| word(&MODES, is.mode));
             let mode = mode.map(HvacMode::word).or(current);
             let has_two = features(listed, version) & TARGET_RANGE != 0;
-            to_temperature(command.unwrap_or_default(), *to, mode, has_two)?
+            let to = for_the_device(listed, *to);
+            to_temperature(command.unwrap_or_default(), to, mode, has_two)?
         }
         Climate::Humidity(humidity) => ClimateCommandRequest {
             has_target_humidity: true,
@@ -364,6 +373,17 @@ fn to_mode(listed: &Listed, mode: HvacMode) -> Result<ClimateCommandRequest, Con
     })
 }
 
+/// `to` in the degrees of the device.
+fn for_the_device(listed: &Listed, to: Temperature) -> Temperature {
+    let least = meant(listed.visual_min_temperature);
+    let most = meant(listed.visual_max_temperature);
+    let theirs = |celsius| from_celsius(listed.temperature_unit, celsius, least, most);
+    match to {
+        Temperature::To(to) => Temperature::To(theirs(to)),
+        Temperature::Between(low, high) => Temperature::Between(theirs(low), theirs(high)),
+    }
+}
+
 /// `command` with the temperature `to`, for a device that is in `mode` then.
 /// One that `has_two` heats below the lower one and cools above the higher one.
 fn to_temperature(
@@ -408,7 +428,7 @@ mod tests {
     use cave_home_hub::ControlError;
     use cave_home_hub::command::{Climate, HvacMode, Temperature};
 
-    const VERSION: Version = Version(1, 14);
+    const VERSION: Version = Version(1, 21);
 
     /// It heats below the lower temperature and cools above the higher one, so
     /// the mode says which of them a single one is.

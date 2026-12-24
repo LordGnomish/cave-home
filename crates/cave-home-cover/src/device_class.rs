@@ -96,7 +96,7 @@ impl DeviceClass {
     ];
 
     /// Its word in Home Assistant (`CoverDeviceClass`,
-    /// `components/cover/const.py`, release 2026.5.2).
+    /// `components/cover/const.py`).
     #[must_use]
     pub const fn word(self) -> &'static str {
         match self {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Volume manager (emptyDir + hostPath only — Phase 1).
 //!
 //! Hand-port of `pkg/kubelet/volumemanager/` + `pkg/volume/{emptydir,hostpath}`.

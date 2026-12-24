@@ -84,27 +84,34 @@ struct Said {
 
 impl Neighbours {
     /// Something arrived from `from` in the network `link`. What is of no use is left out.
-    pub fn hear(&mut self, link: u32, from: IpAddr, bytes: &[u8], now: Instant) {
+    /// Says whether what is known is another than before; that something was
+    /// heard once more is no difference.
+    pub fn hear(&mut self, link: u32, from: IpAddr, bytes: &[u8], now: Instant) -> bool {
         let Some(said) = read(bytes, from) else {
-            return;
+            return false;
         };
         if said.is_goodbye {
             let is_its_own = |root: &Root| root.place.ip() == from;
-            if self.roots.get(&said.uuid).is_some_and(is_its_own) {
+            let goes = self.roots.get(&said.uuid).is_some_and(is_its_own);
+            if goes {
                 self.roots.remove(&said.uuid);
             }
-            return;
+            return goes;
         }
         let Some((place, path)) = said.location else {
-            return;
+            return false;
         };
         let ends = now + said.lasts;
         if let Some(root) = self.roots.get_mut(&said.uuid) {
             root.link = link;
             root.heard = now;
             root.ends = ends;
-            root.hue_bridge = said.hue_bridge.or_else(|| root.hue_bridge.take());
-            if (root.place, &root.path) != (place, &path) {
+            let is_another_bridge = said.hue_bridge.is_some() && said.hue_bridge != root.hue_bridge;
+            if is_another_bridge {
+                root.hue_bridge = said.hue_bridge;
+            }
+            let is_elsewhere = (root.place, &root.path) != (place, &path);
+            if is_elsewhere {
                 root.place = place;
                 root.path = path;
                 root.description = None;
@@ -112,11 +119,11 @@ impl Neighbours {
                 root.fetch_at = Some(now);
                 root.is_on_its_way = false;
             }
-            return;
+            return is_another_bridge || is_elsewhere;
         }
         let of_one = self.roots.values().filter(|root| root.place.ip() == from);
         if self.roots.len() >= MOST || of_one.count() >= MOST_OF_ONE {
-            return;
+            return false;
         }
         let root = Root {
             link,
@@ -131,6 +138,7 @@ impl Neighbours {
             is_on_its_way: false,
         };
         self.roots.insert(said.uuid, root);
+        true
     }
 
     /// The descriptions to fetch now.

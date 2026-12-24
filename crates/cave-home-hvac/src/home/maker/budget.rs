@@ -9,7 +9,8 @@
 //! does not name them there.
 //!
 //! The home asks by itself only until nine tenths of a window are used. The rest
-//! is for what people and their rules want of the heat pump.
+//! is for what people and their rules want of the heat pump, and half of that also
+//! for a look at what has become of it.
 
 use super::super::files;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ const SAVED_EVERY: u32 = 10;
 pub enum Who {
     /// The home looks how things are.
     Home,
+    /// The home looks what a command of somebody has done.
+    Afterwards,
     /// Somebody waits for it.
     Somebody,
 }
@@ -51,6 +54,10 @@ struct Windows {
     day: Window,
     /// The maker has said itself that it answers nothing until then.
     closed_until: i64,
+    /// Whether the home knows that there were no others: it was stopped, and did
+    /// not end otherwise.
+    #[serde(default)]
+    is_complete: bool,
 }
 
 pub struct Budget {
@@ -58,6 +65,8 @@ pub struct Budget {
     limits: [(i64, u32); 2],
     windows: Windows,
     unsaved: u32,
+    /// Whether the file has one of this start already.
+    is_begun: bool,
 }
 
 impl Budget {
@@ -69,17 +78,19 @@ impl Budget {
         let windows: Option<Windows> =
             content.and_then(|content| serde_json::from_slice(&content).ok());
         let mut windows = windows.unwrap_or_default();
-        if windows.day.calls > 0 {
+        if windows.day.calls > 0 && !windows.is_complete {
             // Those that may have been made since it was written.
             for window in [&mut windows.short, &mut windows.day] {
                 window.calls = window.calls.saturating_add(SAVED_EVERY - 1);
             }
         }
+        windows.is_complete = false;
         Self {
             path,
             limits: [(TEN_MINUTES, in_ten_minutes), (DAY, in_a_day)],
             windows,
             unsaved: 0,
+            is_begun: false,
         }
     }
 
@@ -104,6 +115,7 @@ impl Budget {
             }
             let limit = match who {
                 Who::Home => limit - limit / 10,
+                Who::Afterwards => limit - limit / 20,
                 Who::Somebody => limit,
             };
             if window.calls >= limit {
@@ -115,7 +127,11 @@ impl Budget {
         self.unsaved += 1;
         if self.unsaved >= SAVED_EVERY {
             self.save();
+        } else if !self.is_begun {
+            // From now on the file says that there may be more of them.
+            self.write();
         }
+        self.is_begun = true;
         Ok(())
     }
 
@@ -140,6 +156,16 @@ impl Budget {
             return;
         }
         self.unsaved = 0;
+        self.write();
+    }
+
+    /// There are no more calls: the next start begins with exactly these.
+    pub fn stop(&mut self) {
+        self.windows.is_complete = true;
+        self.save();
+    }
+
+    fn write(&self) {
         // It is only for the next start, and the maker counts as well.
         if let Ok(content) = serde_json::to_vec(&self.windows) {
             let _ = files::write(&self.path, &content);
@@ -227,6 +253,51 @@ mod tests {
         let mut after = Budget::open(path.clone(), 100, 100);
         let left = (0..100).take_while(|_| after.take(Who::Somebody, NOON).is_ok());
         assert_eq!(left.count(), 71);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The home was stopped, and knows how many there were.
+    #[test]
+    fn a_stop_that_was_a_good_one_costs_no_calls() {
+        let (mut budget, path) = budget("stop", 100, 100);
+        for _ in 0..12 {
+            for _ in 0..3 {
+                assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+            }
+            budget.stop();
+            budget = Budget::open(path.clone(), 100, 100);
+        }
+        let left = (0..100).take_while(|_| budget.take(Who::Somebody, NOON).is_ok());
+        assert_eq!(left.count(), 64);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// It was stopped, and the next time the power went.
+    #[test]
+    fn a_good_stop_counts_until_the_next_start() {
+        let (mut budget, path) = budget("then-power", 100, 100);
+        assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+        budget.stop();
+        budget = Budget::open(path.clone(), 100, 100);
+        assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+        budget = Budget::open(path.clone(), 100, 100);
+        let left = (0..100).take_while(|_| budget.take(Who::Somebody, NOON).is_ok());
+        assert_eq!(left.count(), 89);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The power went after a few of them.
+    #[test]
+    fn the_first_calls_of_a_start_count_whatever_happens() {
+        let (mut budget, path) = budget("power", 100, 100);
+        for _ in 0..4 {
+            for _ in 0..3 {
+                assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+            }
+            budget = Budget::open(path.clone(), 100, 100);
+        }
+        let left = (0..100).take_while(|_| budget.take(Who::Somebody, NOON).is_ok());
+        assert!(left.count() <= 88);
         let _ = std::fs::remove_file(path);
     }
 

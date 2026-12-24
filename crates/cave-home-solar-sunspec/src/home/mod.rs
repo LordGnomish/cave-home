@@ -14,7 +14,7 @@
 //!     // The inverter, and the meter that is reached through it.
 //!     places: vec![Place {
 //!         address: Address::read("192.0.2.10", PORT)?,
-//!         units: vec![1, 240],
+//!         units: vec![1, 200],
 //!         pace: Pace::default(),
 //!     }],
 //!     site: Some(Site::new(52.5, 13.4)?),
@@ -41,6 +41,7 @@
 //! | `string_1_power`, `string_1_energy`, `string_1_voltage`, `string_1_current`, … | 160 |
 //! | `meter_power`, `meter_consumed`, `meter_produced` | 201 to 204, 211 to 214 |
 //! | `battery_charge`, `battery_power`, `battery_status`, `battery_problem` | 802, 713, 124 |
+//! | `battery_energy`, `battery_return_energy` | 160 of an inverter of Fronius: what came out of its battery, and what went into it |
 //!
 //! What a device has never said is not in the home. `problem` has the attribute
 //! `problems`, a list. The power of a battery is above 0 when it gives; that of
@@ -223,6 +224,8 @@ struct Device {
     /// How often in a row it has refused to say a part of it.
     refusals: u32,
     is_said: bool,
+    /// Whether what it was taken for before is out of the home.
+    is_tidy: bool,
 }
 
 /// Everything behind one address.
@@ -321,6 +324,7 @@ impl Station {
                 Some(device) => Device {
                     info,
                     found,
+                    is_tidy: false,
                     ..device
                 },
                 None => Device {
@@ -332,6 +336,7 @@ impl Station {
                     misses: 0,
                     refusals: 0,
                     is_said: false,
+                    is_tidy: false,
                 },
             });
         }
@@ -418,10 +423,16 @@ impl Station {
             things.inverter(&says, &events);
         }
         let mut refused = None;
+        let mut flows = None;
         if let Some(block) = found.strings() {
             if let Some(values) = self.read(unit, block, &mut refused).await? {
                 // Some have fewer strings than they say. The rest is still good.
-                things.strings(&decode_strings(&values).unwrap_or_default());
+                let mut strings = decode_strings(&values).unwrap_or_default();
+                flows = found.flows_among(&mut strings);
+                things.strings(&strings);
+                if let Some(flows) = &flows {
+                    things.flows(flows, strings.len());
+                }
             }
         }
         if let Some(block) = found.meter() {
@@ -431,7 +442,11 @@ impl Station {
         }
         if let Some(block) = found.battery() {
             if let Some(values) = self.read(unit, block, &mut refused).await? {
-                things.battery(&decode_battery(block.model, &values).map_err(strange)?);
+                let mut says = decode_battery(block.model, &values).map_err(strange)?;
+                if let Some(flows) = &flows {
+                    says.power_w = says.power_w.or_else(|| flows.power_w());
+                }
+                things.battery(&says);
             }
         }
         things.is_whole = refused.is_none();
@@ -472,6 +487,10 @@ impl Station {
         device.last = said.shown;
         device.misses = 0;
         device.is_said = false;
+        if !said.no_strings.is_empty() && !device.is_tidy {
+            self.remove(&said.no_strings)?;
+            device.is_tidy = true;
+        }
         Ok(())
     }
 
@@ -483,6 +502,22 @@ impl Station {
                 let state = shown.state.as_deref();
                 let more = shown.more.clone();
                 self.board.show(info, &shown.thing, state, more)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Take everything whose id begins like one of these out of the home, also
+    /// what it knows from an earlier start.
+    fn remove(&self, beginnings: &[String]) -> Result<(), Refused> {
+        for entity in self.board.home().own_entities(PLATFORM) {
+            let id = entity.unique_id();
+            if beginnings.iter().any(|begins| id.starts_with(begins)) {
+                match entity.remove() {
+                    // Somebody has done that already.
+                    Err(Refused::Removed(_)) => {}
+                    answer => answer?,
+                }
             }
         }
         Ok(())
@@ -511,6 +546,11 @@ impl Station {
     fn miss(&mut self, unit: u8, device: &mut Device) -> Result<(), Refused> {
         device.misses = device.misses.saturating_add(1);
         if device.misses < MISSES {
+            return Ok(());
+        }
+        let owner = self.owners.lock().get(&device.key).copied();
+        if owner.is_some_and(|owner| owner != (self.number, unit)) {
+            // Who does not show it says nothing about it.
             return Ok(());
         }
         let has_inverter = device.found.inverter().is_some();

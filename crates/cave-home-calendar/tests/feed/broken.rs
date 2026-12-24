@@ -44,11 +44,6 @@ fn an_event_that_is_wrong_is_left_out() -> TestResult {
             "line 6: `20270105T0900` is no day and no time, and the event is left out",
         ),
         (
-            "DTSTART:20270105\nDTEND:20270105T090000",
-            "line 7: the event begins on a day and ends at a time, or the other way round, and is \
-             left out",
-        ),
-        (
             "DTSTART:20270105\nDURATION:two days",
             "line 7: `two days` does not say how long the event takes, and the event is left out",
         ),

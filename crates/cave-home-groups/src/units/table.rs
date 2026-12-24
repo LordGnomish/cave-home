@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! What the units of a sensor are worth in one another, written by
 //! `tools/compare.py units` from `util/unit_conversion.py` and
 //! `components/sensor/const.py` of Home Assistant 2026.5.2 (Apache-2.0).

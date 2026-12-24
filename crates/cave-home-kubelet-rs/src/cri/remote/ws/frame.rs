@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! RFC 6455 WebSocket frame codec.
 //!
 //! [`encode`] serialises a [`Frame`]; per RFC 6455 §5.3 a client MUST mask the

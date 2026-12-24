@@ -69,6 +69,7 @@ async fn a_thermostat_with_modes() -> TestResult {
         hub.attributes("climate.bath"),
         json!({
             "hvac_modes": ["cool", "heat", "off"],
+            "temperature_unit": "°C",
             "min_temp": 7.0,
             "max_temp": 28.0,
             "target_temp_step": 0.5,
@@ -251,6 +252,32 @@ climate:
         ("6/0/6".to_owned(), Payload::Small(0))
     );
     hub.until_it_is("climate.office", "off").await?;
+    hub.stop().await
+}
+
+/// Somebody turns it up by two degrees at the wall. It tells its new temperature and
+/// then how far that is from its own, and nobody else can be asked.
+#[tokio::test]
+async fn a_thermostat_that_is_turned_at_the_wall() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "climate: {name: Office, temperature_address: 6/0/1, \
+                target_temperature_state_address: 6/0/3, setpoint_shift_address: 6/0/4, \
+                setpoint_shift_state_address: 6/0/5, temperature_step: 1}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("6/0/3", degrees(20.0)?)?;
+    interface.says("6/0/5", byte(0))?;
+    hub.until_it_has("climate.office", "max_temp", json!(26.0))
+        .await?;
+    interface.says("6/0/3", degrees(22.0)?)?;
+    interface.says("6/0/5", byte(2))?;
+    hub.until_it_has("climate.office", "temperature", json!(22.0))
+        .await?;
+    hub.until_it_has("climate.office", "max_temp", json!(26.0))
+        .await?;
+    let warm = json!({ "temperature": 23 });
+    hub.call("climate.set_temperature", "climate.office", warm)
+        .await?;
+    assert_eq!(interface.command().await?, ("6/0/4".to_owned(), byte(3)));
     hub.stop().await
 }
 

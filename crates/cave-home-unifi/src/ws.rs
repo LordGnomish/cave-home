@@ -390,6 +390,10 @@ mod real {
     /// device with everything about it.
     const LONGEST: usize = 4 * 1024 * 1024;
 
+    /// So much is read from a connection at once, and kept for it as long as it
+    /// lasts.
+    const READ_AT_ONCE: usize = 4 * 1024;
+
     /// The live connection: a tungstenite stream mapped to [`WsMessage`].
     ///
     /// A console that has gone without a word is noticed: when nothing comes for
@@ -494,6 +498,7 @@ mod real {
             let tls = tls.map_err(|e| UnifiError::WebSocket(format!("tls: {e}")))?;
             let connector = Connector::Rustls(tls);
             let limits = WebSocketConfig::default()
+                .read_buffer_size(READ_AT_ONCE)
                 .max_message_size(Some(LONGEST))
                 .max_frame_size(Some(LONGEST));
             // Without the delay that TCP puts between small packets.

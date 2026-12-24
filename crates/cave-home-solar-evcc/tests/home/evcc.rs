@@ -64,7 +64,7 @@ pub struct SmallEvcc {
 pub fn noon() -> Value {
     json!({
         "siteTitle": "Home",
-        "version": "0.310.0",
+        "version": "0.321.1",
         "forecast": { "solar": { "scale": 1.0 } },
         "grid": { "power": -320.4, "energy": 1200.5, "returnEnergy": 3400.25 },
         "pvPower": 6100,
@@ -242,6 +242,7 @@ impl Shared {
             let place = steps.next()?.parse::<usize>().ok()?.checked_sub(1)?;
             let key = match steps.next()? {
                 "mode" => "mode",
+                "alwayscharge" => "alwaysCharge",
                 "limitsoc" => "limitSoc",
                 "mincurrent" => "minCurrent",
                 "maxcurrent" => "maxCurrent",
@@ -277,7 +278,7 @@ impl Shared {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let welcome = paths(&self.model.lock().state).to_string();
-        line.send(Message::Text(welcome)).await.ok()?;
+        line.send(Message::Text(welcome.into())).await.ok()?;
         loop {
             tokio::select! {
                 _ = hang_up.changed() => return None,
@@ -295,7 +296,7 @@ impl Shared {
 /// Say `text`, in parts if it is a long one.
 async fn say(line: &mut WebSocketStream<TcpStream>, text: String) -> Option<()> {
     if text.len() < PART {
-        return line.send(Message::Text(text)).await.ok();
+        return line.send(Message::Text(text.into())).await.ok();
     }
     let parts = text.as_bytes().chunks(PART);
     let last = parts.len() - 1;

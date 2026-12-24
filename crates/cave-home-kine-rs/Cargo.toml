@@ -40,7 +40,7 @@ async-stream = { version = "0.3", optional = true }
 # External SQL datastore drivers (pure-Rust, cached). No TLS feature pulled in —
 # kine talks to a local/sidecar database over a trusted link.
 tokio-postgres = { version = "0.7", optional = true }
-mysql_async    = { version = "0.34", optional = true, default-features = false, features = ["minimal"] }
+mysql_async    = { version = "0.37", optional = true, default-features = false, features = ["minimal"] }
 
 [build-dependencies]
 tonic-build = { version = "0.12", optional = true }

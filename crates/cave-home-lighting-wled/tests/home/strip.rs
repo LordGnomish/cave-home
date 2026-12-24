@@ -477,7 +477,7 @@ async fn line(shared: &Shared, mut stream: TcpStream, head: &str) -> Option<()> 
     let mut news = shared.news.subscribe();
     let _open = Open::new(shared);
     let first = shared.model.lock().report();
-    line.send(Message::Text(first)).await.ok()?;
+    line.send(Message::Text(first.into())).await.ok()?;
     loop {
         let says = tokio::select! {
             () = shared.hang_up.notified() => {
@@ -498,7 +498,7 @@ async fn line(shared: &Shared, mut stream: TcpStream, head: &str) -> Option<()> 
                 }
             }
         };
-        line.send(Message::Text(says)).await.ok()?;
+        line.send(Message::Text(says.into())).await.ok()?;
     }
 }
 

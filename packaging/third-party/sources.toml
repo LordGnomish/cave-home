@@ -1,0 +1,483 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# What in cave-home is from others: code and tables that were taken over into
+# files of ours, and programs whose source was read before a part was written.
+# The libraries that cargo fetches are not here; `notices.py` finds them itself.
+# Neither are the projects whose source must not be read (ADR-002): nothing is
+# from them.
+#
+#   name       how it is called
+#   upstream   where it is
+#   release    what was read
+#   licence    an SPDX expression of what is under [allowed]
+#   copyright  who has it, as its licence or its files say
+#   text       the file next to this one with its licence. That of Apache-2.0 is
+#              the LICENSE of cave-home
+#   notice     its NOTICE, which Apache-2.0 wants to be passed on
+#   note       more to know
+#   files      ours in which something of it is: code, a table, a formula. Each
+#              has a line at its head, which `sources.py --write` puts there
+#   data       the same, without room for such a line
+#   read_for   the crates that were written anew after its source was read
+#   cited_as   how our files name one of its files, as a regular expression: a
+#              crate that does so has to be listed here
+#
+# `packaging/sources.py` holds this against the files, and CI fails when it is
+# wrong. Another licence is allowed by adding it here, after reading it: it has
+# to let the program stay under Apache-2.0.
+
+allowed = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+# ---- the home ----------------------------------------------------------------
+
+[[source]]
+name      = "Home Assistant"
+upstream  = "https://github.com/home-assistant/core"
+release   = "2026.5.2 and 2026.12.3"
+licence   = "Apache-2.0"
+copyright = "the authors of Home Assistant"
+note      = "Its licence names no holder. Which release a crate follows is in its parity.manifest.toml."
+cited_as  = 'components/[a-z_{},]+/[a-z_{},]+\.(py|json)'
+files     = [
+    "crates/cave-home-automation/src/automation/conditions.rs",
+    "crates/cave-home-automation/src/automation/engine.rs",
+    "crates/cave-home-automation/src/automation/mod.rs",
+    "crates/cave-home-automation/src/automation/triggers.rs",
+    "crates/cave-home-automation/src/config_entry.rs",
+    "crates/cave-home-automation/src/context.rs",
+    "crates/cave-home-automation/src/error.rs",
+    "crates/cave-home-automation/src/event_bus.rs",
+    "crates/cave-home-automation/src/lib.rs",
+    "crates/cave-home-automation/src/scene.rs",
+    "crates/cave-home-automation/src/script.rs",
+    "crates/cave-home-automation/src/service.rs",
+    "crates/cave-home-automation/src/state.rs",
+    "crates/cave-home-automation/src/template.rs",
+    "crates/cave-home-automation/src/template/python.rs",
+    "crates/cave-home-core/src/area_registry.rs",
+    "crates/cave-home-core/src/automation.rs",
+    "crates/cave-home-core/src/config.rs",
+    "crates/cave-home-core/src/context.rs",
+    "crates/cave-home-core/src/core_context.rs",
+    "crates/cave-home-core/src/device_registry.rs",
+    "crates/cave-home-core/src/entity.rs",
+    "crates/cave-home-core/src/entity_registry.rs",
+    "crates/cave-home-core/src/event.rs",
+    "crates/cave-home-core/src/event_bus.rs",
+    "crates/cave-home-core/src/helpers/person.rs",
+    "crates/cave-home-core/src/helpers/scene.rs",
+    "crates/cave-home-core/src/helpers/zone.rs",
+    "crates/cave-home-core/src/loader.rs",
+    "crates/cave-home-core/src/service.rs",
+    "crates/cave-home-core/src/state.rs",
+    "crates/cave-home-core/src/state_machine.rs",
+    "crates/cave-home-core/src/template.rs",
+    "crates/cave-home-core/src/util.rs",
+    "crates/cave-home-cover/src/somfy/kinds.rs",
+    "crates/cave-home-esphome/src/adapter/entities/numbers.rs",
+    "crates/cave-home-finder/src/table/mod.rs",
+    "crates/cave-home-finder/src/table/usb.rs",
+    "crates/cave-home-groups/src/units/table.rs",
+    "crates/cave-home-hub/src/color.rs",
+    "crates/cave-home-hub/src/color/names.rs",
+    "crates/cave-home-hue/src/bridge.rs",
+    "crates/cave-home-hue/src/errors.rs",
+    "crates/cave-home-hue/src/home/finding.rs",
+    "crates/cave-home-hue/src/home/light.rs",
+    "crates/cave-home-hue/src/home/pairing.rs",
+    "crates/cave-home-hue/src/home/scenes.rs",
+    "crates/cave-home-hue/src/home/view.rs",
+    "crates/cave-home-hue/src/v2/color.rs",
+    "crates/cave-home-knx/src/value/table.rs",
+    "crates/cave-home-mqtt-discovery/src/abbreviations.rs",
+    "crates/cave-home-mqtt-discovery/src/colors.rs",
+    "crates/cave-home-shelly/src/gen1/things.rs",
+    "crates/cave-home-shelly/src/gen2/things.rs",
+]
+read_for  = [
+    "cave-home-automation",
+    "cave-home-binary",
+    "cave-home-calendar",
+    "cave-home-configuration",
+    "cave-home-core",
+    "cave-home-cover",
+    "cave-home-devices",
+    "cave-home-energy",
+    "cave-home-esphome",
+    "cave-home-finder",
+    "cave-home-freeathome",
+    "cave-home-groups",
+    "cave-home-helpers",
+    "cave-home-history",
+    "cave-home-hub",
+    "cave-home-hue",
+    "cave-home-hvac",
+    "cave-home-knx",
+    "cave-home-lighting-wled",
+    "cave-home-lock",
+    "cave-home-matter",
+    "cave-home-mqtt-discovery",
+    "cave-home-notify",
+    "cave-home-portal",
+    "cave-home-portal-server",
+    "cave-home-presence",
+    "cave-home-shelly",
+    "cave-home-solar-evcc",
+    "cave-home-solar-forecast",
+    "cave-home-solar-hoymiles",
+    "cave-home-solar-sunspec",
+    "cave-home-unifi",
+    "cave-home-unifi-network",
+    "cave-home-vacuum",
+    "cave-home-water",
+    "cave-home-weather",
+    "cave-home-zigbee",
+]
+
+[[source]]
+name      = "the frontend of Home Assistant"
+upstream  = "https://github.com/home-assistant/frontend"
+release   = "20261125.7, and 20260429.0 for the history"
+licence   = "Apache-2.0"
+copyright = "the authors of Home Assistant"
+read_for  = ["cave-home-history", "cave-home-portal"]
+
+[[source]]
+name      = "annotatedyaml"
+upstream  = "https://github.com/home-assistant-libs/annotatedyaml"
+release   = "1.0.2"
+licence   = "Apache-2.0"
+copyright = "2025 Home Assistant Devs"
+read_for  = ["cave-home-configuration"]
+
+[[source]]
+name      = "Astral"
+upstream  = "https://github.com/sffjunkie/astral"
+release   = "2.2"
+licence   = "Apache-2.0"
+copyright = "Simon Kennedy and the authors of Astral"
+note      = "Its licence names no holder; the names are from its file AUTHORS."
+files     = ["crates/cave-home-automation/src/sun.rs"]
+
+[[source]]
+name      = "the CLDR of Unicode"
+upstream  = "https://github.com/unicode-org/cldr"
+release   = "common/supplemental/windowsZones.xml, read on 2026-12-23"
+licence   = "Unicode-3.0"
+copyright = "2001–2026 Unicode, Inc."
+text      = "unicode-cldr.txt"
+note      = "The names Windows has for time zones."
+data      = ["crates/cave-home-calendar/src/feed/windows.txt"]
+
+[[source]]
+name      = "PyMetno"
+upstream  = "https://github.com/Danielhiversen/pyMetno"
+release   = "0.14.0"
+licence   = "MIT"
+copyright = "2018 Daniel Høyer Iversen"
+text      = "pymetno.txt"
+read_for  = ["cave-home-weather"]
+
+[[source]]
+name      = "ntfy"
+upstream  = "https://github.com/binwiederhier/ntfy"
+release   = "2.39.0"
+licence   = "Apache-2.0 OR GPL-2.0-only"
+copyright = "2021 Philipp C. Heckel"
+note      = "Taken under Apache-2.0."
+read_for  = ["cave-home-notify"]
+
+# ---- devices -----------------------------------------------------------------
+
+[[source]]
+name      = "aioesphomeapi"
+upstream  = "https://github.com/esphome/aioesphomeapi"
+release   = "46.35.1"
+licence   = "MIT"
+copyright = "2018 Otto Winter"
+text      = "aioesphomeapi.txt"
+note      = "The client library. The firmware (GPL-3.0) is not read."
+files     = ["crates/cave-home-esphome/src/adapter/entities/numbers.rs"]
+read_for  = ["cave-home-esphome"]
+
+[[source]]
+name      = "xknx"
+upstream  = "https://github.com/XKNX/xknx"
+release   = "4.1.1"
+licence   = "MIT"
+copyright = "Julius Mittenzwei, Matthias Alphart, Marvin Wichmann and the authors of xknx"
+text      = "xknx.txt"
+note      = "Its licence names no holder; the names are the authors in its pyproject.toml."
+files     = [
+    "crates/cave-home-knx/src/home/travel.rs",
+    "crates/cave-home-knx/src/value/table.rs",
+]
+read_for  = ["cave-home-finder", "cave-home-knx"]
+
+[[source]]
+name      = "aiohue"
+upstream  = "https://github.com/home-assistant-libs/aiohue"
+release   = "4.9.4"
+licence   = "Apache-2.0"
+copyright = "2018 Paulus Schoutsen"
+files     = [
+    "crates/cave-home-hue/src/discovery.rs",
+    "crates/cave-home-hue/src/errors.rs",
+    "crates/cave-home-hue/src/lib.rs",
+    "crates/cave-home-hue/src/util.rs",
+    "crates/cave-home-hue/src/v1/*.rs",
+    "crates/cave-home-hue/src/v2/*.rs",
+]
+read_for  = ["cave-home-hue"]
+
+[[source]]
+name      = "aioshelly"
+upstream  = "https://github.com/home-assistant-libs/aioshelly"
+release   = "13.25.0"
+licence   = "Apache-2.0"
+copyright = "2018 Paulus Schoutsen"
+files     = ["crates/cave-home-shelly/src/models.rs"]
+read_for  = ["cave-home-shelly"]
+
+[[source]]
+name      = "python-overkiz-api"
+upstream  = "https://github.com/iMicknl/python-overkiz-api"
+release   = "2.3.4"
+licence   = "MIT"
+copyright = "2020 Mick Vleeshouwer"
+text      = "python-overkiz-api.txt"
+read_for  = ["cave-home-cover"]
+
+[[source]]
+name      = "local-abbfreeathome"
+upstream  = "https://github.com/kingsleyadam/local-abbfreeathome"
+release   = "3.14.1"
+licence   = "MIT"
+copyright = "2024 Adam Kingsley"
+text      = "local-abbfreeathome.txt"
+files     = [
+    "crates/cave-home-free-home/src/function.rs",
+    "crates/cave-home-free-home/src/pairing.rs",
+]
+read_for  = ["cave-home-free-home", "cave-home-freeathome"]
+
+[[source]]
+name      = "local-abbfreeathome-hass"
+upstream  = "https://github.com/kingsleyadam/local-abbfreeathome-hass"
+release   = "1.21.0"
+licence   = "MIT"
+copyright = "2024 Adam Kingsley"
+text      = "local-abbfreeathome-hass.txt"
+read_for  = ["cave-home-finder", "cave-home-freeathome"]
+
+[[source]]
+name      = "freeathome-local-api-client"
+upstream  = "https://github.com/lion-and-bear/freeathome-local-api-client"
+release   = "main, read on 2026-12-23"
+licence   = "MIT"
+copyright = "2022 Philip Gerke"
+text      = "freeathome-local-api-client.txt"
+read_for  = ["cave-home-freeathome"]
+
+[[source]]
+name      = "unifi-discovery"
+upstream  = "https://github.com/uilibs/unifi-discovery"
+release   = "1.5.0"
+licence   = "Apache-2.0"
+copyright = "2022 J. Nick Koston"
+read_for  = ["cave-home-finder"]
+
+[[source]]
+name      = "PyViCare"
+upstream  = "https://github.com/openviess/PyViCare"
+release   = "2.70.0"
+licence   = "Apache-2.0"
+copyright = "the authors of PyViCare"
+note      = "Its licence names no holder."
+read_for  = ["cave-home-hvac"]
+
+[[source]]
+name      = "Open3E"
+upstream  = "https://github.com/open3e/open3e"
+release   = "commit 98b9da6"
+licence   = "Apache-2.0"
+copyright = "the authors of Open3E"
+note      = "Its licence names no holder."
+read_for  = ["cave-home-hvac"]
+
+[[source]]
+name      = "Valetudo"
+upstream  = "https://github.com/Hypfer/Valetudo"
+release   = "2026.12.0"
+licence   = "Apache-2.0"
+copyright = "2018 Sören Beye"
+read_for  = ["cave-home-vacuum"]
+
+[[source]]
+name      = "ezsp"
+upstream  = "https://crates.io/crates/ezsp"
+release   = "1.2.3"
+licence   = "MIT"
+copyright = "2024 Paulmann Licht GmbH"
+text      = "ezsp.txt"
+note      = "Read for layouts that are in a document of Silicon Labs; no code is from it."
+read_for  = ["cave-home-zigbee", "cave-home-zigbee-stick"]
+
+[[source]]
+name      = "the models of the SunSpec Alliance"
+upstream  = "https://github.com/sunspec/models"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "the SunSpec Alliance"
+note      = "Its licence names no holder. Where a value stands and what it means."
+cited_as  = "sunspec/models"
+read_for  = ["cave-home-solar-sunspec"]
+
+[[source]]
+name      = "connectedhomeip"
+upstream  = "https://github.com/project-chip/connectedhomeip"
+release   = "v1.3.0.0"
+licence   = "Apache-2.0"
+copyright = "2020-2024 Project CHIP Authors, 2013-2018 Nest Labs, Inc., 2019 Google LLC"
+notice    = "connectedhomeip-NOTICE.txt"
+files     = [
+    "crates/cave-home-matter/src/acl.rs",
+    "crates/cave-home-matter/src/clusters/*.rs",
+    "crates/cave-home-matter/src/error.rs",
+    "crates/cave-home-matter/src/fabric.rs",
+    "crates/cave-home-matter/src/group_key.rs",
+    "crates/cave-home-matter/src/ota.rs",
+    "crates/cave-home-matter/src/setup_payload.rs",
+    "crates/cave-home-matter/src/transport/*.rs",
+]
+data      = ["crates/cave-home-matter/tests/vectors/*.txt"]
+read_for  = ["cave-home-matter"]
+
+[[source]]
+name      = "matter.js"
+upstream  = "https://github.com/matter-js/matter.js"
+release   = "0.18.2"
+licence   = "Apache-2.0"
+copyright = "the authors of matter.js"
+notice    = "matter.js-NOTICE.txt"
+read_for  = ["cave-home-matter"]
+
+[[source]]
+name      = "rs-matter"
+upstream  = "https://github.com/project-chip/rs-matter"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "Project CHIP Authors"
+read_for  = ["cave-home-matter"]
+
+# ---- several computers -------------------------------------------------------
+
+[[source]]
+name      = "Kubernetes"
+upstream  = "https://github.com/kubernetes/kubernetes"
+release   = "v1.36.1"
+licence   = "Apache-2.0"
+copyright = "2014-2025 The Kubernetes Authors"
+files     = [
+    "crates/cave-home-kube-proxy-rs/src/api/mod.rs",
+    "crates/cave-home-kube-proxy-rs/src/cache/mod.rs",
+    "crates/cave-home-kube-proxy-rs/src/iptables/*.rs",
+    "crates/cave-home-kube-proxy-rs/src/proxier/*.rs",
+    "crates/cave-home-kubelet-rs/src/api/mod.rs",
+    "crates/cave-home-kubelet-rs/src/cri/*.rs",
+    "crates/cave-home-kubelet-rs/src/kubelet.rs",
+    "crates/cave-home-kubelet-rs/src/pleg/*.rs",
+    "crates/cave-home-kubelet-rs/src/podworker/*.rs",
+    "crates/cave-home-kubelet-rs/src/status/*.rs",
+    "crates/cave-home-kubelet-rs/src/volume/*.rs",
+    "crates/cave-home-scheduler-rs/src/*.rs",
+]
+
+[[source]]
+name      = "the interface for runtimes of Kubernetes"
+upstream  = "https://github.com/kubernetes/cri-api"
+release   = "kubernetes-1.30.0"
+licence   = "Apache-2.0"
+copyright = "2020 The Kubernetes Authors"
+note      = "The file itself, without the annotations for the generator of Go. It has the notice it came with."
+data      = ["crates/cave-home-kubelet-rs/proto/api.proto"]
+
+[[source]]
+name      = "etcd"
+upstream  = "https://github.com/etcd-io/etcd"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "the etcd authors"
+note      = "A part of api/etcdserverpb/rpc.proto and api/mvccpb/kv.proto."
+files     = ["crates/cave-home-kine-rs/proto/rpc.proto"]
+
+[[source]]
+name      = "kine"
+upstream  = "https://github.com/k3s-io/kine"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "the authors of kine"
+note      = "Its licence names no holder."
+cited_as  = "k3s-io/kine"
+read_for  = ["cave-home-kine-rs"]
+
+[[source]]
+name      = "flannel"
+upstream  = "https://github.com/flannel-io/flannel"
+release   = "commit d47fd8e"
+licence   = "Apache-2.0"
+copyright = "2015-2024 flannel authors"
+files     = [
+    "crates/cave-home-cni-flannel/src/device.rs",
+    "crates/cave-home-cni-flannel/src/hostgw.rs",
+    "crates/cave-home-cni-flannel/src/mac.rs",
+    "crates/cave-home-cni-flannel/src/route_network.rs",
+    "crates/cave-home-cni-flannel/src/subnet_env.rs",
+    "crates/cave-home-cni-flannel/src/subnet_registry.rs",
+    "crates/cave-home-cni-flannel/src/vxlan_network.rs",
+]
+
+[[source]]
+name      = "local-path-provisioner"
+upstream  = "https://github.com/rancher/local-path-provisioner"
+release   = "v0.0.36"
+licence   = "Apache-2.0"
+copyright = "the authors of local-path-provisioner"
+note      = "Its licence names no holder."
+files     = [
+    "crates/cave-home-orchestration/src/local_path_provisioner/config.rs",
+    "crates/cave-home-orchestration/src/local_path_provisioner/helper.rs",
+    "crates/cave-home-orchestration/src/local_path_provisioner/mod.rs",
+    "crates/cave-home-orchestration/src/local_path_provisioner/path.rs",
+    "crates/cave-home-orchestration/src/local_path_provisioner/provision.rs",
+    "crates/cave-home-orchestration/src/local_path_provisioner/reclaim.rs",
+]
+
+[[source]]
+name      = "metrics-server"
+upstream  = "https://github.com/kubernetes-sigs/metrics-server"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "2018-2021 The Kubernetes Authors"
+files     = ["crates/cave-home-orchestration/src/metrics_server/*.rs"]
+
+[[source]]
+name      = "CoreDNS"
+upstream  = "https://github.com/coredns/coredns"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "the CoreDNS authors"
+note      = "The order of its plugins."
+files     = ["crates/cave-home-coredns-rs/src/build.rs"]

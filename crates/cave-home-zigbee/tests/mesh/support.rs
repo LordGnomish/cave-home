@@ -55,6 +55,8 @@ pub fn config(stick: &Stick, scratch: &Scratch) -> MeshConfig {
         retry: Duration::from_millis(20),
         retry_most: Duration::from_millis(100),
         settle: Duration::from_millis(50),
+        lock_looks: [50, 100, 200, 400].map(Duration::from_millis),
+        lock_silence: Duration::from_millis(500),
         ..Timing::default()
     };
     config

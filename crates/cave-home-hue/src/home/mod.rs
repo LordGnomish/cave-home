@@ -31,7 +31,7 @@
 //! ```
 //!
 //! What the home shows of a lamp, a sensor or a button is what Home Assistant
-//! shows of it, release 2026.5.2 (`components/hue/v2`, Apache-2.0).
+//! shows of it (`components/hue/v2`, Apache-2.0).
 //!
 //! - `bridges`: which bridges there are, each with a connection of its own.
 //! - `claims`: which bridge has what.

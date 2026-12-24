@@ -4,7 +4,8 @@
 //! The makers of devices count in many ways: `1.10.2`, `2024.12`, `v3`,
 //! `20231204`, `1.0.0-beta.2`. Home Assistant asks `awesomeversion` (release
 //! 25.8.0, MIT, © 2020-2022 Joakim Sørensen), whose rules these are, read in
-//! its source.
+//! its source. For the name of a channel it has a rule of its own
+//! (`components/update/entity.py`).
 
 use regex::{Captures, Regex};
 use std::cmp::Ordering;
@@ -21,13 +22,14 @@ enum Form {
     Hex,
     /// `1.2.3-beta.2`
     Semantic,
-    /// The name of a channel: `stable`.
-    Channel,
     /// `1.2.3.4`
     Simple,
     /// `1.2rc3`, as in Python.
     Python,
 }
+
+/// Words that stand for a version, and are the name of a channel.
+const CHANNELS: [&str; 4] = ["beta", "dev", "latest", "stable"];
 
 /// An expression for a whole text. The ones here are part of the program: if
 /// one could not be read, nothing would be of its form.
@@ -119,9 +121,7 @@ impl<'a> Version<'a> {
         let is_hex = |digits: &str| {
             !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_hexdigit())
         };
-        let form = if ["latest", "dev", "stable", "beta"].contains(&text) {
-            Form::Channel
-        } else if text.strip_prefix("0x").is_some_and(is_hex) {
+        let form = if text.strip_prefix("0x").is_some_and(is_hex) {
             Form::Hex
         } else if !text.is_empty() && text.bytes().all(|digit| digit.is_ascii_digit()) {
             Form::Build
@@ -137,7 +137,7 @@ impl<'a> Version<'a> {
             return None;
         };
         let addition = match form {
-            Form::Channel | Form::Hex => None,
+            Form::Hex => None,
             Form::Semantic => behind_the_hyphen(text)
                 .map(|all| parts_of(&WORD, all).map_or(all, |parts| group(&parts, 1))),
             _ => parts_of(&WORD, last_section(text)).map(|parts| group(&parts, 1)),
@@ -209,27 +209,20 @@ pub fn is_newer(new: &str, old: &str) -> Option<bool> {
     if bare(new) == bare(old) {
         return Some(false);
     }
-    let (new, old) = (Version::read(new)?, Version::read(old)?);
-    if new.form == Form::Channel || old.form == Form::Channel {
-        return Some(by_channel(&new, &old));
+    // Such a word does not say how new it is, so anything else is new.
+    if [new, old]
+        .map(bare)
+        .iter()
+        .any(|text| CHANNELS.contains(text))
+    {
+        return Some(true);
     }
+    let (new, old) = (Version::read(new)?, Version::read(old)?);
     let numbers = new.by_numbers(&old);
     if numbers.is_ne() {
         return Some(numbers.is_gt());
     }
     Some(by_addition(&new, &old).unwrap_or_else(|| by_words(&new, &old)))
-}
-
-/// A channel is newer than every number.
-fn by_channel(new: &Version<'_>, old: &Version<'_>) -> bool {
-    let place = |version: &Version<'_>| {
-        let channels = ["stable", "beta", "latest", "dev"];
-        channels.iter().position(|channel| *channel == version.text)
-    };
-    match (place(new), place(old)) {
-        (Some(new), Some(old)) => new > old,
-        (new, _) => new.is_some(),
-    }
 }
 
 /// By what the last section says besides its number. The version itself is

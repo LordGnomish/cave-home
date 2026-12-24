@@ -46,6 +46,12 @@ pub fn is_private(id: &str) -> bool {
     PRIVATE.contains(&kind(id))
 }
 
+/// Whether the state of the entity `id` is a text that somebody writes, and may
+/// be a password.
+pub fn is_text(id: &str) -> bool {
+    matches!(kind(id), "text" | "input_text")
+}
+
 /// Whether the entity `id` is to be recorded, as the recorder of Home
 /// Assistant decides it (`helpers/entityfilter.py`, release 2026.5.2): an id
 /// that is named decides before a pattern and a pattern before a kind, and an

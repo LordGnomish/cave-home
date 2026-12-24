@@ -15,7 +15,7 @@ use jiff::tz::{TimeZone, TimeZoneDatabase};
 
 /// The names that Windows gives to time zones, which are in the calendars of
 /// Outlook and Exchange. Each stands for the zone that the CLDR of Unicode
-/// lists for the whole world
+/// lists for the whole world in release 49.1
 /// (<https://github.com/unicode-org/cldr/blob/main/common/supplemental/windowsZones.xml>).
 /// The `ical` package has the same table. The licence is in
 /// `windows-LICENSE.txt`.
@@ -27,6 +27,24 @@ const YEARS: (i16, i16) = (1900, 2200);
 
 /// How often the clocks of such a zone can be turned, by all of its parts.
 const MOST_TURNS: usize = 2000;
+
+/// The same for all zones that one calendar describes.
+const MOST_OF_ALL: usize = 100_000;
+
+/// What is left of the limits that these zones share.
+pub struct Room {
+    effort: Effort,
+    turns: usize,
+}
+
+impl Room {
+    pub const fn new() -> Self {
+        Self {
+            effort: Effort::of_zones(),
+            turns: MOST_OF_ALL,
+        }
+    }
+}
 
 /// No name of a zone is longer.
 const LONGEST_NAME: usize = 255;
@@ -69,9 +87,10 @@ pub fn named(name: &str) -> Option<Zone> {
     }
     // `/example.org/20260101/Europe/Berlin`: a name that says who gives it.
     let parts = name.strip_prefix('/')?.split('/').collect::<Vec<_>>();
-    let ends = (1..parts.len()).map(|from| parts[from..].join("/"));
-    ends.filter(|end| end.contains('/'))
-        .find_map(|end| known(&end))
+    // `America/Argentina/Ushuaia` has three parts, and no name has more.
+    let ends = [3, 2].map(|count| parts.len().checked_sub(count).filter(|from| *from > 0));
+    let mut ends = ends.into_iter().flatten();
+    ends.find_map(|from| known(&parts[from..].join("/")))
 }
 
 impl Zone {
@@ -184,10 +203,15 @@ pub fn until(text: &str) -> Option<Until> {
 /// # Errors
 /// A line of them makes no sense, there is none, or they turn the clocks too
 /// often.
-pub fn described(at: usize, parts: &[Part], effort: &Effort) -> Result<Zone, Problem> {
+pub fn described(at: usize, parts: &[Part], room: &mut Room) -> Result<Zone, Problem> {
+    let too_many = || Problem::new(at, What::TooManyTurns);
+    let most = MOST_TURNS.min(room.turns);
+    if most == 0 {
+        return Err(too_many());
+    }
     let mut turns = Vec::new();
     for part in parts {
-        let (moments, from, to) = part.turns(effort)?;
+        let (moments, from, to) = part.turns(&room.effort)?;
         // When the clocks are put forward, the times that they leave out
         // still count by the old offset.
         let left_out = jiff::SignedDuration::from_secs((to - from).max(0));
@@ -195,10 +219,15 @@ pub fn described(at: usize, parts: &[Part], effort: &Effort) -> Result<Zone, Pro
             let begins = moment.checked_add(left_out).unwrap_or(moment);
             (begins, from, to)
         }));
-        if turns.len() > MOST_TURNS || effort.is_short() {
-            return Err(Problem::new(at, What::TooManyTurns));
+        if turns.len() > most || room.effort.is_short() {
+            if most < MOST_TURNS {
+                // Nobody looks at those behind it any more.
+                room.turns = 0;
+            }
+            return Err(too_many());
         }
     }
+    room.turns -= turns.len();
     turns.sort_by_key(|(begins, ..)| *begins);
     let Some((_, before, _)) = turns.first().copied() else {
         return Err(Problem::new(at, What::NoDate("VTIMEZONE".to_owned())));

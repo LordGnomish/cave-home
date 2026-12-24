@@ -25,8 +25,8 @@
 //! # States
 //!
 //! Which entities there are, and which attributes they have, is as in Home
-//! Assistant, release 2026.5.2 (`components/knx`). The platform is `knx`, and the
-//! unique ids are those of Home Assistant.
+//! Assistant (`components/knx`), in the release that `parity.manifest.toml` names.
+//! The platform is `knx`, and the unique ids are those of Home Assistant.
 //!
 //! The home believes what is on the bus. A thing with an address for its state is
 //! as it says there: a command changes nothing until it does, and if it says
@@ -35,21 +35,43 @@
 //!
 //! With every new connection the states are asked, two at a time, and again when
 //! nobody has told them for an hour, or as `sync_state` says. Until a thing has
-//! answered it is `unknown`. Without a connection everything is `unavailable`.
+//! answered it is `unknown`; only a blind keeps its place, see below. Without a
+//! connection everything is `unavailable`.
 //!
 //! # Commands
 //!
 //! They are the services of the home. A call returns when the interface has said
 //! that everything was on the bus. One telegram is on its way at a time. While
 //! others wait, a newer value for the same address takes the place of an older one,
-//! and what nobody waits for any more is not sent. Steps and scenes all count.
-//! Without a connection nothing waits for later.
+//! and what nobody waits for any more is not sent. Steps and scenes all count, and
+//! when 64 of them wait for one address the next one is an error. Without a
+//! connection nothing waits for later.
+//!
+//! # Blinds
+//!
+//! One that does not find a place by itself is sent up or down and stopped after the
+//! time that takes. It ends where somebody wanted it last:
+//!
+//! - Which way that is, or whether it is to stop at once, is decided when it is the
+//!   turn of the telegram. Until then the blind goes on.
+//! - A stop goes before everything else that waits, and is said up to three times.
+//! - What was wanted of all blinds before something newer was wanted of this one
+//!   does not count for it. It has to go along for a moment, and comes back.
+//! - If the connection ends while it is on its way, it comes to its place as soon as
+//!   there is one again, unless it is at its end by then. That is known, and in the
+//!   log.
+//!
+//! Nobody knows where it is until it has been at one of its ends. After a break of
+//! the connection it is where it was, as far as the home knows: `assumed_state`
+//! says so until the bus has told where it is or goes. A garage, a gate or a door that
+//! stood is `unknown` then: somebody may have opened it at the wall.
 //!
 //! # What only the log says
 //!
 //! One sentence each time it begins: there is no connection, and why; nothing in
 //! the house answers for an address; a value is of another kind than the file
-//! says; something wants a key; what the file has and the home has not.
+//! says; something wants a key; a blind could not be stopped; what the file has and
+//! the home has not.
 
 mod asking;
 mod climate;
@@ -187,6 +209,7 @@ impl Knx {
                 own,
                 name: described.name,
                 line: described.line,
+                sync: described.sync,
                 thing: thing::thing(described.kind, home.clock()),
             });
         }
@@ -220,7 +243,7 @@ async fn run(
     mut stopped: oneshot::Receiver<()>,
 ) {
     loop {
-        if let Some((ticket, telegram)) = house.next_out() {
+        if let Some((ticket, telegram)) = house.next_out(Instant::now()) {
             line.send(ticket, telegram);
         }
         let next_at = house.next_at(Instant::now());

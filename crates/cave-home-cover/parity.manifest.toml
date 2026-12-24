@@ -11,7 +11,9 @@
 
 [crate]
 name             = "cave-home-cover"
-upstream_repo    = "home-assistant/core 2026.5.2, components overkiz and opengarage (Apache-2.0) + iMicknl/python-overkiz-api 1.20.3 (MIT)"
+upstream_repo    = "home-assistant/core (components cover, overkiz and opengarage, Apache-2.0) + iMicknl/python-overkiz-api (MIT) + Danielhiversen/pyOpenGarage (MIT)"
+# The newest of each on 2026-12-23. This is the only place where they stand.
+upstream_release = "home-assistant/core 2026.12.3, pyoverkiz 2.3.4, open-garage 0.3.1"
 port_method      = "behavioural-reimplementation"
 upstream_license = "Apache-2.0"
 spec_sources     = [
@@ -89,7 +91,7 @@ spec = "Somfy box: HTTPS with the token of the developer mode, the certificate r
 ours = "src/somfy/line.rs, src/somfy/stored.rs, src/http.rs"
 
 [[mapped]]
-spec = "Somfy box: setup, events (register, fetch, a listener that is forgotten), a box that restarts, a token that is refused, a box that is busy"
+spec = "Somfy box: setup, events (register, fetch, a listener that is forgotten, what others have the box do), a box that restarts, a box behind it that is down, a token that is refused, a box that is busy"
 ours = "src/somfy/connection.rs"
 
 [[mapped]]
@@ -101,7 +103,7 @@ spec = "overkiz cover.py COVER_DESCRIPTIONS: awnings, blinds, shutters, slats, c
 ours = "src/somfy/kinds.rs, src/somfy/things.rs"
 
 [[mapped]]
-spec = "overkiz button.py (my position), sensor.py and binary_sensor.py: wind, sun, rain, light, temperature, humidity, contacts, smoke, water, battery, signal, defects"
+spec = "overkiz button.py (saved positions, steps of slats), services.py (position and slats at once), sensor.py and binary_sensor.py: wind, sun, rain, light, temperature, humidity, contacts, smoke, water, battery, signal, defects"
 ours = "src/somfy/things.rs"
 
 [[mapped]]
@@ -131,9 +133,19 @@ priority = "later"
 note     = "overkiz has light, switch, lock, siren, alarm_control_panel, climate, water_heater, number, select and scene. Only what opens and closes and its sensors are here."
 
 [[unmapped]]
-area     = "overkiz: the slow way of a shutter (setClosureAndLinearSpeed), identify, sensors for energy, air and gas"
+area     = "The speed of a cover (CoverEntityFeature.SPEED = 256, setClosureAndLinearSpeed)"
+priority = "next"
+note     = "The home has a command for it (Command::CoverAtSpeed); no cover here reports `supported_speeds` yet. A box then gets setClosureAndLinearSpeed with the closure and `lowspeed` for `slow`."
+
+[[unmapped]]
+area     = "The limits of slats (open_tilt_position, tilt_start_angle, tilt_end_angle of a cover)"
+priority = "next"
+note     = "New attributes in Home Assistant 2026.12, which the home knows; no cover here reports them yet. The flaps of a BioclimaticPergola open to 60 here as well."
+
+[[unmapped]]
+area     = "overkiz: identify, the button `Toggle` of motors with one button, sensors for energy, air and gas, the end of a timer, ogp:UnavailableFeaturesState"
 priority = "later"
-note     = "Home Assistant has a second cover for the slow way and buttons to find a device."
+note     = "No kind of cover in Home Assistant looks at the last one."
 
 [[unmapped]]
 area     = "OpenGarage: restart button, light and remote lock of doors with Security+, its own log"
@@ -154,6 +166,40 @@ note     = "ADR-015: a position calculated from the time a motor runs. Until the
 area     = "Legacy open/close-only compatibility shim for position-capable covers"
 priority = "permanent"
 note     = "Charter §7 always-latest + §8 no-backcompat: cave-home models the current cover domain only; no historical open/close-only compatibility mode is shipped."
+
+# ---- deviations on purpose --------------------------------------------------
+
+[[deviation]]
+area = "Motors that do not say where they are (RTS)"
+note = "Home Assistant assumes since 2026.12 that such a cover is where the last order has sent it. Here it stays `unknown`, with `assumed_state`: a motor that has not heard the order does not say so either."
+
+[[deviation]]
+area = "Doors and gates that do not know where they are (position 124)"
+note = "Home Assistant shows them where they were to go. Here they have no position then, and an order that has failed is told as one."
+
+[[deviation]]
+area = "Doors and gates with one button (cycle)"
+note = "There open and close both press it. Here nobody moves such a door until the household has said `one_button: true` for it, and the next press waits half a minute."
+
+[[deviation]]
+area = "A motor of which the box does not know what it moves (RTSGeneric)"
+note = "There it has no device class. Here it is a gate until the household says what it is, and turned round for an awning."
+
+[[deviation]]
+area = "Problems"
+note = "A binary sensor for each device that answers says that the last order came to nothing, and why. There is none in Home Assistant."
+
+[[deviation]]
+area = "A dead sensor"
+note = "What a sensor measures is not available while the box calls it dead. In Home Assistant the last value stays."
+
+[[deviation]]
+area = "OpenGarage"
+note = "Home Assistant presses the button (`click`). Here the device is told `open` or `close`, in the body of a POST from 1.2.7 on, and no order is given twice."
+
+[[deviation]]
+area = "Names and tokens after a start of the box"
+note = "What the settings say of a motor is kept by its address while the box has another name for it. A token that the box took before is tried again every half minute for ten minutes, before anybody is asked for a new one."
 
 # ---- spec_test (designed from spec / HA cover domain semantics) ------------
 
@@ -195,7 +241,7 @@ ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
 
 [[spec_test]]
 designed_for = "A Somfy box in the home: devices, orders, a box that is away, trust, the rule against wind, the log"
-ours         = "tests/home/{devices,orders,away,trust,rules,log}.rs"
+ours         = "tests/home/{devices,orders,away,trust,rules,log,newer}.rs"
 
 [[spec_test]]
 designed_for = "A garage door with an OpenGarage"
@@ -204,3 +250,7 @@ ours         = "tests/home/garage.rs"
 [[spec_test]]
 designed_for = "The program with an awning, from configuration.yaml to a rule that brings it in"
 ours         = "crates/cave-home-binary/tests/somfy/"
+
+[[spec_test]]
+designed_for = "41 covers of real boxes look as in Home Assistant: recordings of its tests (Apache-2.0), state, position, slats, features and class"
+ours         = "tests/home/recorded.rs, tests/home/recorded/"

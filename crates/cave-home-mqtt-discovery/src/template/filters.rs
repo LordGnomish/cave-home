@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a template can use, as Home Assistant has it
 //! (`helpers/template/extensions/type_cast.py`, `math.py`, `functional.py` and
-//! `serialization.py`, release 2026.5.2). What is the same in the engine is
-//! the engine's.
+//! `serialization.py`). What is the same in the engine is the engine's.
 
 use super::{MAX_PRODUCT, TO_JSON_SPACED, option};
 use crate::text;

@@ -2,6 +2,7 @@
 //! The list of what is there: from sightings to devices, and from one moment
 //! to the next.
 
+mod at_home;
 mod group;
 
 use crate::found::{Change, Found, Known, Place, Standing};
@@ -9,6 +10,7 @@ use crate::kind::Kind;
 use crate::sighting::Sighting;
 use crate::store::{Kept, KeptDevice, KeptIgnored};
 use crate::text::word;
+use at_home::{AtHome, bare};
 use group::groups;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
@@ -26,6 +28,9 @@ struct Entry {
     found: Found,
     /// All it was recognised by so far.
     ids: BTreeSet<String>,
+    /// The same without what is written between their digits, as the home may
+    /// have them, and its unique id with them.
+    bare: BTreeSet<String>,
     /// When it is mentioned; none once it was.
     told_at: Option<Instant>,
     /// Until when it is waited for, after a restart.
@@ -37,10 +42,12 @@ struct Entry {
 #[derive(Debug)]
 pub struct Book {
     entries: Vec<Entry>,
-    known: Vec<Known>,
+    known: AtHome,
     ignored: Vec<KeptIgnored>,
     /// The ids of the devices that were news, the oldest ones first.
     told: VecDeque<String>,
+    /// The same ones.
+    is_told: HashSet<String>,
     news: Vec<Found>,
     settle: Duration,
 }
@@ -53,6 +60,7 @@ impl Book {
             .found
             .into_iter()
             .map(|kept| Entry {
+                bare: all_bare(&kept.ids, &kept.unique_id),
                 ids: kept.ids,
                 found: Found {
                     id: kept.id,
@@ -73,8 +81,9 @@ impl Book {
             .collect();
         let mut book = Self {
             entries,
-            known: Vec::new(),
+            known: AtHome::default(),
             ignored: kept.ignored,
+            is_told: kept.told.iter().cloned().collect(),
             told: kept.told.into(),
             news: Vec::new(),
             settle,
@@ -95,7 +104,7 @@ impl Book {
     /// What the home has. The next [`update`](Self::update) tells what this
     /// changes.
     pub fn set_known(&mut self, known: Vec<Known>) {
-        self.known = known;
+        self.known = AtHome::new(known);
     }
 
     /// The devices that are of no interest.
@@ -239,6 +248,10 @@ impl Book {
                 ids.insert(id.clone());
             }
         }
+        let is_as_before = |old: &&Entry| old.ids == ids && old.found.unique_id == unique_id;
+        let bare = old
+            .filter(is_as_before)
+            .map_or_else(|| all_bare(&ids, &unique_id), |old| old.bare.clone());
         let id = old.map_or_else(
             || {
                 let kind = serde_json::to_value(kind).ok();
@@ -261,6 +274,7 @@ impl Book {
                 is_here: true,
             },
             ids,
+            bare,
             told_at: old.map_or(Some(now + self.settle), |entry| entry.told_at),
             waits_until: None,
             moved_to: old.and_then(|entry| entry.moved_to.clone()),
@@ -269,14 +283,12 @@ impl Book {
 
     /// Give each device its standing.
     fn judge(&mut self) {
+        let ignored = self.ignored.iter().flat_map(|ignored| &ignored.ids);
+        let ignored: HashSet<&String> = ignored.collect();
         for entry in &mut self.entries {
-            entry.found.standing = if self.known.iter().any(|known| is_it(known, entry)) {
+            entry.found.standing = if self.known.has(&entry.found, &entry.bare) {
                 Standing::AtHome
-            } else if self
-                .ignored
-                .iter()
-                .any(|ignored| !ignored.ids.is_disjoint(&entry.ids))
-            {
+            } else if entry.ids.iter().any(|id| ignored.contains(id)) {
                 Standing::Ignored
             } else {
                 Standing::New
@@ -306,7 +318,7 @@ impl Book {
             } else if before.get(&entry.found.id) != Some(&entry.found) {
                 changes.push(Change::Changed(entry.found.clone()));
             }
-            let move_ = self.known.iter().find_map(|known| moved(known, entry));
+            let move_ = self.known.moved(&entry.found, &entry.bare);
             if let Some((from, to)) = move_ {
                 if entry.moved_to.as_ref() != Some(&to) {
                     entry.moved_to = Some(to);
@@ -324,24 +336,42 @@ impl Book {
     }
 
     fn look_for_news(&mut self) {
-        let mut told: HashSet<String> = self.told.iter().cloned().collect();
         for entry in &self.entries {
             if entry.told_at.is_some() || !entry.found.is_new() {
                 continue;
             }
-            if entry.ids.iter().all(|id| !told.contains(id)) {
+            if entry.ids.iter().all(|id| !self.is_told.contains(id)) {
                 self.news.push(entry.found.clone());
             }
             // What it is known by grows, and may be all that is left one day.
             for id in &entry.ids {
-                if told.insert(id.clone()) {
+                if !self.is_told.contains(id) {
+                    self.is_told.insert(id.clone());
                     self.told.push_back(id.clone());
                 }
             }
         }
-        while self.told.len() > MOST_TOLD {
-            self.told.pop_front();
+        self.forget_told();
+    }
+
+    /// Leave out the oldest ids when there are too many, but none of a device
+    /// that is in the list: it would be news once more.
+    fn forget_told(&mut self) {
+        let mut too_many = self.told.len().saturating_sub(MOST_TOLD);
+        if too_many == 0 {
+            return;
         }
+        let in_use = self.entries.iter().flat_map(|entry| &entry.ids);
+        let in_use: HashSet<&String> = in_use.collect();
+        let is_told = &mut self.is_told;
+        self.told.retain(|id| {
+            let stays = too_many == 0 || in_use.contains(id);
+            if !stays {
+                too_many -= 1;
+                is_told.remove(id);
+            }
+            stays
+        });
     }
 
     /// What has to be there after a restart.
@@ -396,64 +426,13 @@ fn place(best: &[&Sighting], old: Option<&Entry>) -> Place {
     Place::Network(addresses)
 }
 
-/// An id without the characters that are written between its digits.
-fn bare(id: &str) -> String {
-    id.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect::<String>()
-        .to_lowercase()
-}
-
-fn has_id(known: &Known, entry: &Entry) -> Option<bool> {
-    let id = Some(bare(known.id.as_ref()?)).filter(|id| !id.is_empty())?;
-    let own = entry.ids.iter().filter_map(|id| id.split_once(':'));
-    Some(bare(&entry.found.unique_id) == id || own.into_iter().any(|(_, own)| bare(own) == id))
-}
-
-fn ips(place: &Place) -> BTreeSet<IpAddr> {
-    match place {
-        Place::Network(addresses) => addresses.iter().map(SocketAddr::ip).collect(),
-        Place::Stick(_) => BTreeSet::new(),
-    }
-}
-
-/// Whether `known` is this device. The address only counts when there is no
-/// id: tomorrow it can be that of another device.
-fn is_it(known: &Known, entry: &Entry) -> bool {
-    let is_only_a_kind = known.id.is_none() && known.addresses.is_empty() && known.path.is_none();
-    match known.kind {
-        Some(kind) if kind != entry.found.kind => return false,
-        Some(_) if is_only_a_kind => return true,
-        _ => {}
-    }
-    if let Some(is_it) = has_id(known, entry) {
-        return is_it;
-    }
-    match &entry.found.place {
-        Place::Stick(path) => known.path.as_ref() == Some(path),
-        Place::Network(addresses) => addresses
-            .iter()
-            .any(|address| known.addresses.contains(&address.ip())),
-    }
-}
-
-/// If the home reaches this device at an address it does not have any more:
-/// that address, and where it is now.
-fn moved(known: &Known, entry: &Entry) -> Option<(Vec<IpAddr>, BTreeSet<IpAddr>)> {
-    if !entry.found.is_here || has_id(known, entry) != Some(true) {
-        return None;
-    }
-    let now = ips(&entry.found.place);
-    if known.addresses.iter().any(|ip| now.contains(ip)) {
-        return None;
-    }
-    // Without an address of the same family there is nothing to compare; it
-    // may not have said that one yet.
-    let is_comparable = known
-        .addresses
-        .iter()
-        .any(|ip| now.iter().any(|other| other.is_ipv4() == ip.is_ipv4()));
-    is_comparable.then(|| (known.addresses.clone(), now))
+/// All that a device with these ids can be known by at home.
+fn all_bare(ids: &BTreeSet<String>, unique_id: &str) -> BTreeSet<String> {
+    let own = ids.iter().filter_map(|id| Some(id.split_once(':')?.1));
+    own.chain([unique_id])
+        .map(bare)
+        .filter(|id| !id.is_empty())
+        .collect()
 }
 
 #[cfg(test)]

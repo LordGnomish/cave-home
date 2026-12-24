@@ -93,15 +93,18 @@ pub fn byte(value: f64) -> u8 {
     u8::try_from(whole(value).clamp(0, 255)).unwrap_or_default()
 }
 
-/// `value` divided by a thousand, with three places more than it had
-/// (`SensorEntity.state`, `components/sensor/__init__.py`, release 2026.5.2).
+/// `value` divided by a thousand, with every digit it had and without noughts at
+/// the end but for one, as Home Assistant 2026.12.3 writes it.
 pub fn thousandth(value: f64) -> String {
     let written = Value::from(value).to_string();
     let places = written
         .split_once('.')
         .map_or(0, |(_, places)| places.len());
     let places = places.min(12) + 3;
-    format!("{:.places$}", value / 1000.0)
+    let written = format!("{:.places$}", value / 1000.0);
+    let short = written.trim_end_matches('0');
+    let end = if short.ends_with('.') { "0" } else { "" };
+    format!("{short}{end}")
 }
 
 #[cfg(test)]
@@ -152,7 +155,7 @@ mod tests {
     #[test]
     fn watt_hours_become_kilowatt_hours_without_losing_a_digit() {
         assert_eq!(thousandth(1234.567), "1.234567");
-        assert_eq!(thousandth(1230.0), "1.2300");
-        assert_eq!(thousandth(0.0), "0.0000");
+        assert_eq!(thousandth(1230.0), "1.23");
+        assert_eq!(thousandth(0.0), "0.0");
     }
 }

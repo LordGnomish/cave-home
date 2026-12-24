@@ -41,6 +41,7 @@ async fn a_garden_is_in_the_home_with_its_names() -> TestResult {
     assert_eq!(hub.attribute("valve.lawn", "device_class"), "water");
     assert_eq!(hub.attribute("valve.lawn", "supported_features"), 3);
     assert_eq!(hub.attribute("valve.lawn", "station"), 1);
+    assert_eq!(hub.attribute("valve.lawn", "is_closed"), true);
     assert_eq!(hub.attribute("valve.pump", "supported_features"), 0);
     let number = "number.lawn_duration";
     for (name, value) in [
@@ -81,6 +82,7 @@ async fn a_program_runs_and_its_end_is_seen() -> TestResult {
     hub.until_it_is("sensor.garden_running_program", "Morning")
         .await?;
     assert_eq!(hub.attribute("valve.lawn", "minutes_left"), 7);
+    assert_eq!(hub.attribute("valve.lawn", "is_closed"), false);
     assert_eq!(hub.attribute("valve.lawn", "started_by"), "Morning");
     assert_eq!(hub.attribute("valve.lawn", "waiting"), false);
     assert_eq!(hub.state("valve.beds").as_deref(), Some("closed"));

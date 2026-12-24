@@ -8,6 +8,7 @@ mod sign_out;
 use crate::answer::{self, Answer};
 use crate::asked::{self, Done};
 use crate::changes::Changes;
+use crate::codes::Codes;
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
@@ -53,6 +54,8 @@ pub struct Site {
     pub tries: Tries,
     pub origins: Origins,
     pub refusals: Refusals,
+    /// How many codes each lock has had.
+    pub codes: Codes,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -224,7 +227,7 @@ impl Site {
         let Some(form) = form(request, &[signed_in.cookie]).await else {
             return reader.refused(Problem::OldPage, &path);
         };
-        match asked::carry_out(&self.home, &page, &form).await {
+        match asked::carry_out(&self.home, &self.codes, &page, &form).await {
             Ok(done) => {
                 if done != Done::Asked {
                     self.streams.home_has_changed();

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Why there is no connection to a device, in words for the household.
 
+use super::mac::MacAddress;
+
 /// Why a connection has not come about, or has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trouble {
@@ -18,12 +20,29 @@ pub enum Trouble {
     /// it: whoever wrote the key down relies on it.
     HasNoKey,
     WrongPassword,
+    /// It has no key, and the time in which it could be given one is over. It
+    /// speaks to nobody until it starts again.
+    TooLateForAKey,
     /// It has another name than the one that was written down.
     OtherName,
-    /// It is another device than the one that was written down.
-    OtherDevice,
+    /// It is another device than the one that was written down, which the home
+    /// knows by this address.
+    OtherDevice {
+        known_as: MacAddress,
+        now: MacAddress,
+    },
     /// It is another device than the one that was at this address before.
-    Replaced,
+    Replaced {
+        before: MacAddress,
+        now: MacAddress,
+    },
+    /// The settings name it at another address.
+    Elsewhere,
+    /// It had a key when it was reached at another address.
+    KeyIsGone(MacAddress),
+    /// It is known, and has another key than the one it was spoken to with. The
+    /// home tries that one next.
+    HasAnotherKey(MacAddress),
     /// The home reaches the same device at another address already.
     Twice,
     /// It does not say which device it is.
@@ -50,9 +69,13 @@ impl Trouble {
                 | Self::WrongKey
                 | Self::HasNoKey
                 | Self::WrongPassword
+                | Self::TooLateForAKey
                 | Self::OtherName
-                | Self::OtherDevice
-                | Self::Replaced
+                | Self::OtherDevice { .. }
+                | Self::Replaced { .. }
+                | Self::Elsewhere
+                | Self::KeyIsGone(_)
+                | Self::HasAnotherKey(_)
                 | Self::Twice
                 | Self::Nameless
                 | Self::TooMany
@@ -93,17 +116,43 @@ impl Trouble {
                 "has another password than your home has for it; copy the password from the \
                  settings of the device once more"
             }
+            Self::TooLateForAKey => {
+                "speaks to nobody any more, because it has no key and the time to give it one is \
+                 over; give it a key in its settings, or take it off power for a moment"
+            }
             Self::OtherName => {
                 "has another name than the one you gave for it; check its address and its name"
             }
-            Self::OtherDevice => {
-                "has another MAC address than the one you gave for it, so your home leaves it \
-                 alone; check its address, and the MAC address if you have replaced the device"
+            Self::OtherDevice { known_as, now } => {
+                return format!(
+                    "the device at `{host}` has another MAC address than the one you gave for it, \
+                     so your home leaves it alone; check its address; if you have replaced the \
+                     device, write `mac: {now}` and `replaces: {known_as}` for it and start your \
+                     home again"
+                );
             }
-            Self::Replaced => {
-                "is another device than the one that was there before, so your home leaves it \
-                 alone; check the address of the device, or start your home again if you have \
-                 replaced it"
+            Self::Replaced { before, now } => {
+                return format!(
+                    "the device at `{host}` is another one than before, so your home leaves it \
+                     alone; check the address of the device; if you have replaced it, write \
+                     `mac: {now}` and `replaces: {before}` for it and start your home again; if it \
+                     is a new one, write only the first"
+                );
+            }
+            Self::Elsewhere => {
+                "is one that you have given another address for, by its MAC address, so your home \
+                 leaves it alone here; check the addresses of the two devices"
+            }
+            Self::KeyIsGone(mac) => {
+                return format!(
+                    "the device at `{host}` had a key when your home reached it at another \
+                     address, and has none here, so your home leaves it alone; check the address \
+                     and the key of the device; if it is the right one without a key, write `mac: \
+                     {mac}` for it"
+                );
+            }
+            Self::HasAnotherKey(_) => {
+                "has another key than your home has for it; check the address of the device"
             }
             Self::Twice => {
                 "is a device that your home reaches at another address already; one of the two is \

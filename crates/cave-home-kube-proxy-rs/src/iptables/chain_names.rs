@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Chain-naming helpers — a behavioural reimplementation of the *documented*
 //! kube-proxy iptables chain-naming scheme (`KUBE-SVC-`/`KUBE-SEP-`/… +
 //! truncated base32(SHA-256) hash).

@@ -15,15 +15,14 @@ upstream    = "home-assistant/core, XKNX/xknx and the public KNX specification"
 port-method = "behavioural-reimplementation"
 adr         = "ADR-011, ADR-035"
 
-# The releases whose source the behaviour was read from.
+# The behaviour was read in the source of these. The releases stand in
+# `upstream_release` of parity.manifest.toml, and nowhere else.
 [package.metadata.upstream.home-assistant]
 repo    = "home-assistant/core"
-release = "2026.5.2"
 subpath = "homeassistant/components/{knx,cover,climate,scene,light}"
 
 [package.metadata.upstream.xknx]
 repo    = "XKNX/xknx"
-release = "3.15.0"
 
 # A server for other KNX programs, which nobody has begun.
 [package.metadata.clean-room]

@@ -284,7 +284,7 @@ impl Modern {
         let id = self.with(|model| model.id());
         let mut first = json!({"src": id, "dst": "ws", "method": method});
         first["params"] = params;
-        line.send(Message::Text(first.to_string())).await?;
+        line.send(Message::Text(first.to_string().into())).await?;
         let talking = talk(line, self.inner.clone());
         tokio::select! {
             () = talking => Err("the hub has hung up".into()),
@@ -566,7 +566,7 @@ async fn talk(mut line: WebSocketStream<TcpStream>, inner: Arc<Inner>) {
         tokio::select! {
             biased;
             Ok(news) = tells.recv() => {
-                if line.send(Message::Text(news.to_string())).await.is_err() {
+                if line.send(Message::Text(news.to_string().into())).await.is_err() {
                     return;
                 }
             }
@@ -591,7 +591,7 @@ async fn talk(mut line: WebSocketStream<TcpStream>, inner: Arc<Inner>) {
                 }
                 last = number;
                 if let Some(answer) = inner.answer(&frame).await {
-                    if line.send(Message::Text(answer)).await.is_err() {
+                    if line.send(Message::Text(answer.into())).await.is_err() {
                         return;
                     }
                 }

@@ -42,7 +42,7 @@ fn kept(folder: &Scratch) -> Result<BTreeMap<String, String>, TestError> {
     for entry in fs::read_dir(folder.path())? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("hue-") && !name.ends_with(".forgotten") {
+        if name.starts_with("hue-") && name.contains(".json") {
             let content: Value =
                 serde_json::from_slice(&fs::read(entry.path())?).unwrap_or_default();
             let id = content["bridge_id"].as_str().unwrap_or_default();
@@ -402,5 +402,60 @@ async fn a_bridge_says_whether_it_still_knows_the_home() -> TestResult {
     let limit = Duration::from_secs(30);
     let known = tokio::time::timeout(limit, paired.is_known_at(&bridge.host())).await?;
     assert_eq!(known, Some(false));
+    Ok(())
+}
+
+/// Of two bridges, one has lost its file while the home did not run.
+#[tokio::test]
+async fn the_lamps_of_a_bridge_that_is_missing_stay_until_somebody_says_so() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    let other = second("Study").await?;
+    pair(&house.folder, &other).await?;
+    house.is("light.desk", "off").await?;
+    within(house.devices.stop()).await?;
+    fs::remove_file(
+        house
+            .folder
+            .path()
+            .join(format!("hue-bridge-{SECOND}.json")),
+    )?;
+    assert_eq!(PairedBridge::lost(house.folder.path()), [SECOND]);
+    house.devices = connect(&house.folder, &house.home, quick())?;
+    house.is("light.lamp_1", "off").await?;
+    tokio::time::sleep(quick().look_again * 4).await;
+    assert!(house.home.states().is_state("light.desk", "unavailable"));
+
+    PairedBridge::forget_lost(house.folder.path(), SECOND)?;
+    house
+        .until("the lamp is gone", || house.state("light.desk").is_err())
+        .await?;
+    house.is("light.lamp_1", "off").await?;
+    house
+        .until("nobody misses it any more", || {
+            PairedBridge::lost(house.folder.path()).is_empty()
+        })
+        .await?;
+    house.stop().await
+}
+
+/// An earlier version has paired the bridge again after it was forgotten.
+#[tokio::test]
+async fn a_mark_beside_a_file_is_outdated() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    PairedBridge::forget_lost(house.folder.path(), FIRST)?;
+    let mark = house
+        .folder
+        .path()
+        .join(format!("hue-bridge-{FIRST}.forgotten"));
+    house.until("the mark is gone", || !mark.exists()).await?;
+    house.is("light.lamp_1", "off").await?;
+    // So it is a file that is missing, and nobody has said a word.
+    fs::remove_file(house.folder.path().join(FILE_NAME))?;
+    house.is("light.lamp_1", "unavailable").await?;
+    tokio::time::sleep(quick().look_again * 4).await;
+    assert!(house.state("light.lamp_1").is_ok());
+    house.devices.stop().await;
+    within(house.home.stop()).await??;
+    house.bridge.goes_away().await;
     Ok(())
 }

@@ -57,6 +57,9 @@ points, and they share one underlying mechanism:
    `cavehome join <token>` / `cavehome status` / `cavehome
    destroy` for scripted deploys and homelabber-persona users
    running cave-home on top of a Debian / NixOS / Arch box.
+   *(2026-12-24: this command line is `cave-home` itself, and there is
+   no second program for it. `status`, `node list` and `node join` are
+   not ready yet and say so.)*
 3. **Portal "Add node" UI (the seam-hider).** A wizard that
    renders the CLI flow as QR codes / token sharing / IP
    pickers, so the headline persona never sees the CLI but the

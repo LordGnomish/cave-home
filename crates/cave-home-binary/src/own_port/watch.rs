@@ -17,9 +17,10 @@ use super::answer::counted;
 use super::guests::{Guest, Guests};
 use super::limits::SMALL;
 use super::{flips, has_flipped};
-use crate::apirest::status_body;
+use crate::apirest::{Selection, status_body};
 use crate::http::HttpRequest;
 use crate::server::SharedRegistry;
+use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::json::Value;
 use cave_home_apiserver_rs::path::{self, ResourcePath};
 use cave_home_apiserver_rs::registry::{WatchEventKind, WatchPosition};
@@ -46,6 +47,26 @@ pub struct Watch {
     place: Option<Guest>,
 }
 
+/// The `resourceVersion` that a watch begins with, and which objects it is about.
+fn beginning(
+    request: &HttpRequest,
+    gvr: &GroupVersionResource,
+) -> Result<(u64, Selection), Status> {
+    if request.query_text("sendInitialEvents")?.is_some() {
+        // Whoever hears that lists the objects first, and watches then.
+        let why = "your home does not know `sendInitialEvents`: list the objects first";
+        return Err(Status::invalid(why));
+    }
+    let after = request.query_text("resourceVersion")?.unwrap_or_default();
+    let why = |_| Status::bad_request("this `resourceVersion` is none of your home");
+    let after = if after.is_empty() {
+        0
+    } else {
+        after.parse().map_err(why)?
+    };
+    Ok((after, Selection::of(request, gvr)?))
+}
+
 /// What comes next in a watch.
 enum GoesOn {
     With(Box<Changes>),
@@ -67,19 +88,22 @@ impl Watch {
         registry: &SharedRegistry,
         closing: &flag::Receiver<bool>,
     ) -> Option<Self> {
-        let is_one = matches!(request.query_value("watch"), Some("true" | "1"));
+        // Everything but these two is yes, also the name alone, as in Kubernetes.
+        let says = request.query_text("watch").ok()??.to_lowercase();
+        let is_one = !["false", "0"].contains(&&*says);
         if !is_one || request.method != "GET" {
             return None;
         }
-        let after = request.query_value("resourceVersion");
         let of = path::parse(&request.path).ok()?;
         if !of.subresource.is_empty() {
             return None;
         }
+        let gvr = of.gvr();
         let changes = Changes {
             registry: registry.clone(),
             of,
-            after: after.and_then(|after| after.parse().ok()).unwrap_or(0),
+            begins: beginning(request, &gvr),
+            selection: Selection::default(),
             position: None,
             reader: None,
             is_over: false,
@@ -95,7 +119,7 @@ impl Watch {
     ///
     /// # Errors
     /// Nobody knows any more what has happened since the version it is to begin
-    /// with.
+    /// with, or the request cannot be read.
     pub async fn begins(mut self, place: Guest, reader: Reader) -> Result<Self, Status> {
         if let GoesOn::With(changes) = &mut self.goes_on {
             changes.find_the_beginning().await?;
@@ -131,8 +155,9 @@ struct Changes {
     registry: SharedRegistry,
     /// What it is about: one object, those of a namespace, or all of a kind.
     of: ResourcePath,
-    /// The `resourceVersion` of the request.
-    after: u64,
+    /// The `resourceVersion` of the request, and which objects it selects.
+    begins: Result<(u64, Selection), Status>,
+    selection: Selection,
     /// What has been told, `None` before the beginning.
     position: Option<WatchPosition>,
     reader: Option<Reader>,
@@ -143,8 +168,10 @@ struct Changes {
 
 impl Changes {
     async fn find_the_beginning(&mut self) -> Result<WatchPosition, Status> {
+        let (after, selection) = self.begins.clone()?;
+        self.selection = selection;
         let registry = self.registry.lock().await;
-        let position = registry.watch_from(&self.of.gvr(), self.after)?;
+        let position = registry.watch_from(&self.of.gvr(), after)?;
         drop(registry);
         self.position = Some(position);
         Ok(position)
@@ -177,7 +204,14 @@ impl Changes {
         };
         let registry = self.registry.lock().await;
         let is_about = |object: &Value| self.is_about(object);
-        let next = registry.watch_next(&self.of.gvr(), &mut position, is_about)?;
+        let selects = |object: &Value| self.selection.selects(object);
+        let selects: Option<&dyn Fn(&Value) -> bool> = if self.selection == Selection::default() {
+            None
+        } else {
+            Some(&selects)
+        };
+        let next =
+            registry.watch_next_matching(&self.of.gvr(), &mut position, is_about, selects)?;
         // Without room it is not written out, nor is it the next time.
         if let (Some((_, object)), Some(reader)) = (next, &self.reader) {
             let weight = object.weight();
@@ -229,7 +263,6 @@ mod tests {
     use super::*;
     use crate::node::LocalNode;
     use crate::server::seeded_registry;
-    use cave_home_apiserver_rs::gvk::GroupVersionResource;
     use cave_home_apiserver_rs::json::obj;
     use hyper::Request;
     use std::future::poll_fn;
@@ -264,6 +297,12 @@ mod tests {
         assert!(is_a_watch("GET", "/api/v1/pods?resourceVersion=8&watch=1")?);
         assert!(!is_a_watch("GET", "/api/v1/pods")?);
         assert!(!is_a_watch("GET", "/api/v1/pods?watch=false")?);
+        for yes in ["watch", "watch=", "watch=TRUE", "watch=yes", "w%61tch=1"] {
+            assert!(is_a_watch("GET", &format!("/api/v1/pods?{yes}"))?, "{yes}");
+        }
+        for no in ["watch=0", "watch=False", "x=watch"] {
+            assert!(!is_a_watch("GET", &format!("/api/v1/pods?{no}"))?, "{no}");
+        }
         assert!(!is_a_watch("HEAD", "/api/v1/pods?watch=true")?);
         assert!(!is_a_watch("DELETE", "/api/v1/pods?watch=true")?);
         assert!(!is_a_watch("GET", "/healthz?watch=true")?);
@@ -324,6 +363,33 @@ mod tests {
         let event = timeout(10 * EVERY, poll_fn(|context| watch.poll_next(context))).await?;
         let event = event.ok_or("the watch is over")?;
         Ok(String::from_utf8(event.to_vec())?)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_tells_of_the_objects_it_selects() -> TestResult {
+        let registry = registry();
+        let (_close, closing) = flag::channel(false);
+        for (query, expected) in [
+            (
+                "fieldSelector=metadata.name%3Dkube-public",
+                &["kube-public"][..],
+            ),
+            ("labelSelector=color%3Dred", &[]),
+        ] {
+            let target = format!("/api/v1/namespaces?watch=true&{query}");
+            let watch = watch("GET", &target, &registry, &closing)?;
+            let mut watch = watch.ok_or("no watch")?;
+            let mut told = Vec::new();
+            while let Ok(event) = next(&mut watch).await {
+                let event = Value::parse(&event)?;
+                let name = event
+                    .pointer("object.metadata.name")
+                    .and_then(Value::as_str);
+                told.push(name.ok_or("no name")?.to_owned());
+            }
+            assert_eq!(told, expected, "{query}");
+        }
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `PodRecord` — last-seen snapshot kept by the `GenericPLEG`.
 //!
 //! Hand-port of `pkg/kubelet/pleg/generic.go::podRecord`.

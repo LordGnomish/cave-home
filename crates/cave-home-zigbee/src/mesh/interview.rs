@@ -6,6 +6,10 @@ use std::time::Duration;
 
 use tokio::time::sleep;
 
+use super::abilities::{
+    CLIMATE, COOL_TO, COVER, HEAT_TO, LIFT, LOCAL_TEMPERATURE, LOCK, LOCK_STATE, RUNNING_STATE,
+    SYSTEM_MODE, TILT,
+};
 use super::device::{Colour, Device, Endpoint, Stage, Zone};
 use super::talk::Urgency;
 use super::{Eui64, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, zdo};
@@ -112,6 +116,20 @@ fn wanted(cluster: u16) -> Vec<Wanted> {
         TEMPERATURE => vec![of(FIRST, T::Int16, 10, HOUR, Some(Int16(20)))],
         HUMIDITY => vec![of(FIRST, T::Uint16, 10, HOUR, Some(Uint16(100)))],
         OCCUPANCY => vec![of(FIRST, T::Bitmap8, 0, HOUR, None)],
+        COVER => vec![
+            of(LIFT, T::Uint8, 1, HOUR, Some(Uint8(1))),
+            of(TILT, T::Uint8, 1, HOUR, Some(Uint8(1))),
+        ],
+        // The document says it of the first one only. A device that cannot report
+        // the others refuses just those.
+        CLIMATE => vec![
+            of(LOCAL_TEMPERATURE, T::Int16, 10, HOUR, Some(Int16(10))),
+            of(COOL_TO, T::Int16, 1, HOUR, Some(Int16(10))),
+            of(HEAT_TO, T::Int16, 1, HOUR, Some(Int16(10))),
+            of(SYSTEM_MODE, T::Enum8, 1, HOUR, None),
+            of(RUNNING_STATE, T::Bitmap16, 1, HOUR, None),
+        ],
+        LOCK => vec![of(LOCK_STATE, T::Enum8, 0, HOUR, None)],
         _ => Vec::new(),
     }
 }
@@ -246,6 +264,7 @@ impl Inner {
             )
             .await?;
         device.endpoints.clear();
+        (device.manufacturer, device.model) = (None, None);
         for id in ids {
             let question = |sequence, short| zdo::simple_desc(sequence, short, id);
             let cluster = zdo::cluster::SIMPLE_DESC;
@@ -265,7 +284,14 @@ impl Inner {
                 Err(error) => return Err(error),
             }
         }
-        if let Some(id) = device.serving(BASIC).map(|endpoint| endpoint.id) {
+        let endpoints = device.endpoints.iter();
+        let with_names = endpoints.filter(|endpoint| endpoint.serves(BASIC));
+        let with_names: Vec<u8> = with_names.map(|endpoint| endpoint.id).collect();
+        for id in with_names {
+            if device.manufacturer.is_some() || device.model.is_some() {
+                break;
+            }
+            // Some locks tell their name at another one than the first.
             let names = self
                 .read(
                     address,
@@ -293,6 +319,7 @@ impl Inner {
         let address = device.address;
         let mut endpoints = std::mem::take(&mut device.endpoints);
         for endpoint in &mut endpoints {
+            let mut lock_reports = false;
             for cluster in endpoint.inputs.clone() {
                 let records: Vec<u8> = wanted(cluster).iter().flat_map(record).collect();
                 if records.is_empty() {
@@ -307,10 +334,12 @@ impl Inner {
                         Urgency::Question,
                         0x06,
                         &records,
-                        |_| Some(()),
+                        // A single success stands for all of them (2.5.8).
+                        |frame| Some(frame.command_id == 0x07 && frame.payload == [0]),
                     )
                     .await;
-                answered(done)?;
+                let reports = answered(done)?.unwrap_or(false);
+                lock_reports |= cluster == LOCK && reports;
             }
             for cluster in endpoint.outputs.clone() {
                 if is_asked_by_buttons(cluster) {
@@ -320,6 +349,7 @@ impl Inner {
             if endpoint.serves(COLOUR) {
                 endpoint.colour = self.colour(address, endpoint.id).await?;
             }
+            self.learn(address, endpoint, lock_reports).await?;
             if endpoint.serves(IAS_ZONE) {
                 endpoint.zone = self.enrol(address, endpoint, hub).await?;
             }
@@ -525,7 +555,7 @@ impl Inner {
                 endpoint.map(|endpoint| endpoint.inputs.clone())
             });
             let served = served.flatten().unwrap_or_default();
-            for cluster in [ON_OFF, LEVEL, COLOUR] {
+            for cluster in [ON_OFF, LEVEL, COLOUR, COVER, CLIMATE] {
                 let attributes = state_of(cluster);
                 if served.contains(&cluster) {
                     let read = inner
@@ -542,7 +572,7 @@ impl Inner {
 
 /// Take a refusal for an answer, and silence too: the device is there and
 /// cannot do this, or does not say so.
-fn answered<T>(result: Result<T, MeshError>) -> Result<Option<T>, MeshError> {
+pub fn answered<T>(result: Result<T, MeshError>) -> Result<Option<T>, MeshError> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(MeshError::Refused | MeshError::NoReply) => Ok(None),
@@ -622,6 +652,33 @@ mod tests {
         assert!(mesh.inner.at(address, 1));
         mesh.inner.tell_values(address, 1, LEVEL, &values);
         assert!(events.try_recv().is_ok());
+        mesh.stop().await?;
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    /// The clock of a small computer is not set until it has the internet.
+    #[tokio::test]
+    async fn a_month_does_not_go_by_with_the_clock_being_set()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-month-{}", std::process::id()));
+        let mesh = mesh(&folder)?;
+        let now = super::super::seconds();
+        let gone = |address| {
+            mesh.inner
+                .with(|state| state.gone.get(&Eui64(address)).copied())
+        };
+        mesh.inner.with(|state| {
+            state.gone.insert(Eui64(1), Some(60));
+            state.gone.insert(Eui64(2), Some(now - 31 * 24 * 3600));
+            state.gone.insert(Eui64(3), None);
+        });
+        let is_gone = [1, 2, 3].map(|address| mesh.is_gone(Eui64(address)));
+        assert_eq!(is_gone, [false, true, true]);
+        mesh.inner.with(super::super::State::count_from_now);
+        assert!(gone(1).flatten().is_some_and(|since| since >= now));
+        assert_eq!(gone(2).flatten(), Some(now - 31 * 24 * 3600));
+        assert_eq!(gone(3), Some(None));
         mesh.stop().await?;
         std::fs::remove_dir_all(&folder)?;
         Ok(())

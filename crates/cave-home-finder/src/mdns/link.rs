@@ -140,7 +140,8 @@ impl Link {
     }
 
     /// An answer: first which devices there are, then where they are, then the
-    /// addresses, in whatever order they are in the message.
+    /// addresses, in whatever order they are in the message. Says whether any
+    /// of it is another than before.
     pub fn learn(
         &mut self,
         wanted: &[(Wanted, Name)],
@@ -148,7 +149,8 @@ impl Link {
         message: Message,
         now: Instant,
         random: &mut Rng,
-    ) {
+    ) -> bool {
+        let mut has_changed = false;
         let (pointers, rest): (Vec<_>, Vec<_>) = message
             .records
             .into_iter()
@@ -166,7 +168,7 @@ impl Link {
                 continue;
             };
             if instance.is_directly_in(name) && wanted.wants(&instance.first()) {
-                self.point(instance, at, from, record.ttl, now, random);
+                has_changed |= self.point(instance, at, from, record.ttl, now, random);
             }
         }
         for record in services {
@@ -178,9 +180,15 @@ impl Link {
                 Data::Srv { .. } if record.ttl.is_zero() => instance.leaves(now),
                 Data::Srv { port, host } => {
                     self.hosts.entry(host.clone()).or_default();
+                    let is_as_before = |old: &Place| old.port == port && old.host == host;
+                    has_changed |= !instance.place.as_ref().is_some_and(is_as_before);
                     instance.place = Some(Place { port, host, ends });
                 }
-                Data::Txt(txt) if !record.ttl.is_zero() => instance.txt = Some((txt, ends)),
+                Data::Txt(txt) if !record.ttl.is_zero() => {
+                    let is_as_before = |(old, _): &(Txt, Instant)| *old == txt;
+                    has_changed |= !instance.txt.as_ref().is_some_and(is_as_before);
+                    instance.txt = Some((txt, ends));
+                }
                 _ => {}
             }
         }
@@ -195,12 +203,14 @@ impl Link {
                 continue;
             }
             if let Some(host) = self.hosts.get_mut(&record.name) {
-                locate(host, ip, record.ttl, record.is_the_only_one, now);
+                has_changed |= locate(host, ip, record.ttl, record.is_the_only_one, now);
             }
         }
         self.ask_for_missing(now, random);
+        has_changed
     }
 
+    /// There is a device, or not any more. Says whether it is one more.
     fn point(
         &mut self,
         name: Name,
@@ -209,21 +219,21 @@ impl Link {
         ttl: Duration,
         now: Instant,
         random: &mut Rng,
-    ) {
+    ) -> bool {
         if ttl.is_zero() {
             if let Some(instance) = self.instances.get_mut(&name) {
                 instance.leaves(now);
             }
-            return;
+            return false;
         }
         if let Some(instance) = self.instances.get_mut(&name) {
             instance.is_heard(from, ttl, now, random);
-            return;
+            return false;
         }
         let of_one = self.instances.values().filter(|one| one.from == from);
         if self.instances.len() >= MOST || of_one.count() >= MOST_OF_ONE {
             self.is_full = true;
-            return;
+            return false;
         }
         let mut instance = Instance {
             service,
@@ -239,6 +249,7 @@ impl Link {
         };
         instance.is_heard(from, ttl, now, random);
         self.instances.insert(name, instance);
+        true
     }
 
     fn ask_for_missing(&mut self, now: Instant, random: &mut Rng) {
@@ -503,14 +514,21 @@ const fn leads_somewhere(ip: IpAddr) -> bool {
 
 /// Note that a device has this address. If it says so, the ones it had before
 /// in the same family are over in a second; what was heard within the last one
-/// belongs to the same announcement (RFC 6762, 10.2).
-fn locate(host: &mut Vec<Address>, ip: IpAddr, ttl: Duration, is_the_only_one: bool, now: Instant) {
+/// belongs to the same announcement (RFC 6762, 10.2). Says whether it is one
+/// more.
+fn locate(
+    host: &mut Vec<Address>,
+    ip: IpAddr,
+    ttl: Duration,
+    is_the_only_one: bool,
+    now: Instant,
+) -> bool {
     if ttl.is_zero() {
         for address in host.iter_mut().filter(|address| address.ip == ip) {
             address.is_leaving = true;
             address.ends = address.ends.min(now + SECOND);
         }
-        return;
+        return false;
     }
     let ends = later(now, ttl);
     for address in host.iter_mut() {
@@ -532,7 +550,11 @@ fn locate(host: &mut Vec<Address>, ip: IpAddr, ttl: Duration, is_the_only_one: b
     };
     if let Some(there) = host.iter_mut().find(|address| address.ip == ip) {
         *there = address;
-    } else if host.len() < MOST_ADDRESSES {
+        return false;
+    }
+    let has_room = host.len() < MOST_ADDRESSES;
+    if has_room {
         host.push(address);
     }
+    has_room
 }

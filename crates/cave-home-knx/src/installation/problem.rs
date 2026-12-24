@@ -145,7 +145,10 @@ pub enum Expected {
     Positive,
     From(f64, f64),
     WholeFrom(i64, i64),
-    SyncState,
+    SyncState {
+        /// Whether it can be `false`.
+        or_never: bool,
+    },
     Fields,
 }
 
@@ -163,6 +166,12 @@ pub enum NoteKind {
     },
     NoEffect {
         field: &'static str,
+    },
+    /// It has the same addresses as another thing of this kind. Home Assistant tells
+    /// them apart by `unique_id`.
+    SameAddress {
+        part: Part,
+        first_line: usize,
     },
     /// `tunneling` and the like: that is for the hub to know.
     Connection {
@@ -354,10 +363,14 @@ impl fmt::Display for Expected {
             Self::Positive => f.write_str("a number that is not below 0"),
             Self::From(least, most) => write!(f, "a number from {least} to {most}"),
             Self::WholeFrom(least, most) => write!(f, "a whole number from {least} to {most}"),
-            Self::SyncState => f.write_str(
-                "`true`, `false`, a number of minutes from 2 to 1440, or `init`, `expire 60`, \
-                 `every 60`",
-            ),
+            Self::SyncState { or_never } => {
+                let never = if *or_never { "`false`, " } else { "" };
+                write!(
+                    f,
+                    "`true`, {never}a number of minutes from 2 to 1440, or `init`, `expire 60`, \
+                     `every 60`"
+                )
+            }
             Self::Fields => f.write_str("fields, each with a colon"),
         }
     }
@@ -375,6 +388,11 @@ impl fmt::Display for NoteKind {
                 "`{field}` is not possible yet; the {part} works without it"
             ),
             Self::NoEffect { field } => write!(f, "`{field}` changes nothing here"),
+            Self::SameAddress { part, first_line } => write!(
+                f,
+                "it has the same address as another {part}, in line {first_line}, and `unique_id` \
+                 is not possible yet; it is not in the home"
+            ),
             Self::Connection { field } => write!(
                 f,
                 "`{field}` changes nothing here: the address of the KNX interface is a setting of \

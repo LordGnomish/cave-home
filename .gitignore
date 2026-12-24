@@ -22,3 +22,6 @@ Thumbs.db
 
 # Scratch worktrees of local tooling; never part of this tree
 /.autopilot/
+
+# What Python keeps of its scripts.
+__pycache__/

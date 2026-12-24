@@ -222,6 +222,21 @@ mod tests {
     use super::*;
     use time::macros::datetime;
 
+    /// An address can be longer than a mark.
+    #[test]
+    fn how_long_a_line_of_a_server_can_be() -> Result<(), Box<dyn std::error::Error>> {
+        let mut headers = HeaderMap::new();
+        for (length, is_way, is_mark) in
+            [(900, true, true), (6000, true, false), (9000, false, false)]
+        {
+            let text = "a".repeat(length);
+            headers.insert(LOCATION, text.parse()?);
+            assert_eq!(header(&headers, &LOCATION, LONGEST_WAY).is_some(), is_way);
+            assert_eq!(header(&headers, &LOCATION, LONGEST_MARK).is_some(), is_mark);
+        }
+        Ok(())
+    }
+
     #[test]
     fn how_long_a_server_wants_to_be_left_alone() {
         let now = datetime!(2027-01-05 9:00 UTC);

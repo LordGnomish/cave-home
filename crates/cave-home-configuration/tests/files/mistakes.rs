@@ -42,13 +42,6 @@ fn a_file_that_is_no_yaml_says_what_to_look_for() -> TestResult {
         ),
         ("host: a\nname b\nport: 1\n", 2, no_colon),
         ("host: a\nname:\"b\"\nport: 1\n", 2, no_colon),
-        // The line after it is right.
-        ("one:\n  host:192.0.2.1\n  port: 1\n", 2, no_colon),
-        ("one:\n  - host:192.0.2.1\n    port: 1\n", 2, no_colon),
-        ("one:\n  host:a\n  name:b\n  port: 1\n", 2, no_colon),
-        ("one:\n  host: a\n    name: b\n", 3, place),
-        ("one:\n  http://192.0.2.1\n  port: 1\n", 3, place),
-        ("one:\n  12:30\n  port: 1\n", 3, place),
         (
             "host: \"a\nname: \"b\"\n",
             2,
@@ -67,7 +60,8 @@ fn a_file_that_is_no_yaml_says_what_to_look_for() -> TestResult {
         (
             "host: a\nname: *night\n",
             2,
-            "`*night` repeats a block that is marked `&night`, and there is none above",
+            "`*` repeats a block that is marked `&` with the same name, and there is none above; a text \
+             that starts with `*` has to stand in quotes",
         ),
         (
             "one: &a\n  host: a\n  two: *a\n",
@@ -126,6 +120,11 @@ fn a_missing_space_is_told_where_it_is_missing() -> TestResult {
         ("one:\n  http://192.0.2.1\n  port: 1\n", 3, place),
         ("one:\n  12:30\n  port: 1\n", 3, place),
         ("one:\n  the roof # south\n  port: 1\n", 2, other),
+        // A colon belongs to these, and the line below them is wrong.
+        ("one:\n  - a4:c1:38:11:22:33\n other: 1\n", 3, place),
+        ("one:\n  - fd00::1\n other: 1\n", 3, place),
+        ("one:\n  - broker:1883\n other: 1\n", 3, place),
+        ("one:\n  two: |\n    note:this\n other: 1\n", 4, place),
     ])
 }
 
@@ -153,8 +152,8 @@ fn all_mistakes_are_told_in_the_order_of_the_file() -> TestResult {
     assert_eq!(
         mistakes(&folder.read()?, "x")?,
         "configuration.yaml, line 2: `a` stands here a second time; the first one is in line 2\n\
-         configuration.yaml, line 4: `*four` repeats a block that is marked `&four`, and there is \
-         none above\n\
+         configuration.yaml, line 4: `*` repeats a block that is marked `&` with the same name, \
+         and there is none above; a text that starts with `*` has to stand in quotes\n\
          configuration.yaml, line 5: there is no file `six.yaml`"
     );
     Ok(())
@@ -247,5 +246,23 @@ fn a_name_that_cannot_be_used_leaves_the_other_sections_as_they_are() -> TestRes
         "h: 1",
     ];
     assert_eq!(all, expected);
+    Ok(())
+}
+
+/// Somebody has a password that begins with a sign, and has not put it in
+/// quotes. The message says where that is, and not what it is.
+#[test]
+fn a_password_without_its_quotes_is_not_repeated() -> TestResult {
+    for sign in ["!", "*", "@", "%"] {
+        let text = format!("x:\n  password: {sign}QUFBQU7x\n");
+        let folder = Folder::with(&[("configuration.yaml", &text)])?;
+        let told = match folder.read() {
+            Ok(configuration) => mistakes(&configuration, "x")?,
+            Err(error) => error.to_string(),
+        };
+        let quotes = format!("a text that starts with `{sign}` has to stand in quotes");
+        assert!(told.contains(&quotes), "{told}");
+        assert!(!told.contains("QUFB"), "{told}");
+    }
     Ok(())
 }

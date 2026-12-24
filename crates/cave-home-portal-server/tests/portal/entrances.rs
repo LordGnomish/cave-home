@@ -3,9 +3,10 @@
 //! by a form without that answer: one of a page of before, or a second press.
 
 use crate::client::{Answer, Browser};
+use crate::device_page::next_change;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
 use cave_home_hub::Command;
-use cave_home_hub::command::{Cover, Lock};
+use cave_home_hub::command::{Cover, Lock, Percent};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::error::TryRecvError;
 
@@ -76,6 +77,83 @@ async fn a_door_opens_when_somebody_has_said_yes() -> TestResult {
             assert_eq!(answer.status, 303, "{id}: {answer:?}");
             assert_eq!(asked.try_recv(), Ok(Command::Cover(Cover::Stop)), "{id}");
         }
+    }
+    hub.stop().await
+}
+
+/// "A little" is an answer to the same question, and nothing that a form gets
+/// without it.
+#[tokio::test]
+async fn a_garage_opens_a_little_when_somebody_has_said_so() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (id, mut asked) = hub.add_switched("cover", "Garage door", "closed", Does::Silently)?;
+    let garage = |position: u8| {
+        json!({
+            "device_class": "garage",
+            "supported_features": 15,
+            "current_position": position,
+        })
+    };
+    let page = format!("/device/{id}");
+    let mut browser = hub.signed_in("en").await?;
+    hub.report(&id, "closed", garage(0))?;
+    for sure in [None, Some("no")] {
+        let answer = press(&mut browser, &page, [&id, "a_little"], sure).await?;
+        assert_eq!(answer.status, 409, "{sure:?}: {answer:?}");
+        assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    }
+    let answer = press(&mut browser, &page, [&id, "a_little"], Some("yes")).await?;
+    assert_eq!(answer.status, 303, "{answer:?}");
+    let a_little = Percent::new(10).ok_or("no percent")?;
+    assert_eq!(
+        asked.try_recv(),
+        Ok(Command::Cover(Cover::Position(a_little)))
+    );
+    // It is open further by now. An old page does not close it.
+    hub.report(&id, "open", garage(60))?;
+    let answer = press(&mut browser, &page, [&id, "a_little"], Some("yes")).await?;
+    assert_eq!(answer.status, 403, "{answer:?}");
+    // The tile does not have it.
+    hub.report(&id, "closed", garage(0))?;
+    let answer = press(&mut browser, "/action", [&id, "a_little"], Some("yes")).await?;
+    assert_eq!(answer.status, 403, "{answer:?}");
+    assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// An open page gets the door anew when something about it changes. Its question
+/// names the room there as well.
+#[tokio::test]
+async fn a_door_that_comes_with_an_event_asks_like_the_one_before() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let hall = hub.home.areas().create("Hall")?.id;
+    let garage = || json!({ "device_class": "garage" });
+    let door = hub.add("cover", "Garage door", Some(("opening", garage())))?;
+    hub.home.entities().set_area(&door, Some(&hall))?;
+    let browser = hub.signed_in("en").await?;
+    let pages = [
+        "/".to_owned(),
+        format!("/room/{hall}"),
+        format!("/device/{door}"),
+    ];
+    let mut streams = Vec::new();
+    for page in &pages {
+        let mut stream = hub.client().await?;
+        let request = browser.head(&format!("GET /events?page={page}")) + "\r\n";
+        stream.send(request).await?;
+        assert_eq!(stream.head().await?.status, 200, "{page}");
+        // The first one is a sign of life.
+        stream.part().await?;
+        streams.push(stream);
+    }
+    hub.report(&door, "closed", garage())?;
+    for (stream, page) in streams.iter_mut().zip(&pages) {
+        let (id, html) = next_change(stream).await?;
+        assert_eq!(id, door, "{page}");
+        let sentence = "<p>Open <bdi>Garage door</bdi> (<bdi>Hall</bdi>)?</p>";
+        assert!(html.contains(sentence), "{page}: {html}");
     }
     hub.stop().await
 }

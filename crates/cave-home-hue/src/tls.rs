@@ -3,7 +3,7 @@
 //!
 //! A bridge has a certificate that no authority known to this computer has
 //! signed. Home Assistant accepts any for that reason
-//! (`components/hue/config_flow.py`, release 2026.5.2). Here the certificate is
+//! (`components/hue/config_flow.py`). Here the certificate is
 //! remembered when the bridge is paired, and from then on nothing else is
 //! accepted: the key of the home goes to that bridge or to nobody.
 //!

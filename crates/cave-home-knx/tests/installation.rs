@@ -55,6 +55,7 @@ knx:
       color_temperature_mode: RELATIVE
       min_kelvin: 2550
       max_kelvin: 6200
+      sync_state: every 5
   switch:
     name: Coffee machine
     address: 2561
@@ -62,6 +63,7 @@ knx:
     invert: no
     respond_to_read: true
     device_class: outlet
+    sync_state: 30
   cover:
     - name: "Blind"
       move_long_address: "3/0/0"
@@ -77,6 +79,7 @@ knx:
       invert_position: false
       invert_angle: true
       device_class: shutter
+      sync_state: expire 120
   climate:
     - name: "Bath"
       temperature_address: "6/2/1"
@@ -111,6 +114,7 @@ knx:
       humidity_state_address: "6/2/22"
       min_temp: 7.0
       max_temp: 28
+      sync_state: init
   sensor:
     - name: "Outside"
       state_address: "6/2/30"
@@ -141,13 +145,13 @@ fn a_house_with_one_of_each() -> TestResult {
         things(HOUSE)?,
         [
             thing("light", "Kitchen", "1/0/9", 4),
-            thing("switch", "Coffee machine", "1/2/1", 17),
-            thing("cover", "Blind", "3/0/0_3/3/0", 24),
-            thing("climate", "Bath", "6/2/1_6/2/3_6/2/2_6/2/4", 39),
-            thing("sensor", "Outside", "6/2/30", 73),
-            thing("sensor", "Wind", "6/2/31", 80),
-            thing("binary_sensor", "Window", "6/2/40", 84),
-            thing("scene", "Dinner", "8/7/8_23", 91),
+            thing("switch", "Coffee machine", "1/2/1", 18),
+            thing("cover", "Blind", "3/0/0_3/3/0", 26),
+            thing("climate", "Bath", "6/2/1_6/2/3_6/2/2_6/2/4", 42),
+            thing("sensor", "Outside", "6/2/30", 77),
+            thing("sensor", "Wind", "6/2/31", 84),
+            thing("binary_sensor", "Window", "6/2/40", 88),
+            thing("scene", "Dinner", "8/7/8_23", 95),
         ]
     );
     assert_eq!(notes(HOUSE)?, [""; 0]);
@@ -269,6 +273,76 @@ fn addresses_that_are_none() {
     }
 }
 
+/// What takes commands is asked how it is, if there is an address for that. Whoever
+/// does not want it leaves that address out.
+#[test]
+fn only_what_is_measured_need_not_be_asked() {
+    for thing in [
+        "light: {name: A, address: 1/1/1",
+        "switch: {name: A, address: 1/1/1",
+        "cover: {name: A, move_long_address: 1/1/1",
+        "climate: {name: A, temperature_address: 1/1/1, target_temperature_state_address: 1/1/2",
+    ] {
+        for (written, is_fine) in [
+            ("true", true),
+            ("init", true),
+            ("false", false),
+            ("0", false),
+        ] {
+            let problems = problems(&format!("{thing}, sync_state: {written}}}\n"));
+            assert_eq!(
+                problems.is_empty(),
+                is_fine,
+                "{thing}, {written}: {problems:?}"
+            );
+            for problem in problems {
+                let why = format!(
+                    "`sync_state` needs `true`, a number of minutes from 2 to 1440, or `init`, \
+                     `expire 60`, `every 60`, not `{written}`"
+                );
+                assert!(problem.ends_with(&why), "{problem}");
+            }
+        }
+    }
+}
+
+/// Everything can be for the maintenance of the house, and only what can be changed
+/// belongs to its settings.
+#[test]
+fn a_category_is_one_of_two() -> TestResult {
+    let text = "
+switch: {name: A, address: 1/1/1, entity_category: configuration}
+sensor: {name: B, state_address: 1/1/2, type: energy, entity_category: config}
+binary_sensor:
+  - {name: C, state_address: 1/1/3, entity_category: config}
+  - {name: D, state_address: 1/1/4, entity_category: diagnostic}
+";
+    assert_eq!(
+        problems(text),
+        [
+            "line 2, switch \"A\": `entity_category` cannot be `configuration`; it can be \
+             `config` or `diagnostic`",
+            "line 3, sensor \"B\": `entity_category` cannot be `config`; it can be `diagnostic`",
+            "line 5, binary sensor \"C\": `entity_category` cannot be `config`; it can be \
+             `diagnostic`",
+        ]
+    );
+    // Nothing in it is none.
+    let none = "switch: {name: A, address: 1/1/1, entity_category: ''}\n";
+    assert_eq!(notes(none)?, [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn classes_that_home_assistant_has_had_since_2026() -> TestResult {
+    let text = "
+sensor: {name: Cellar, state_address: 1/1/1, type: 4byte_float, device_class: radon}
+binary_sensor: {name: Window, state_address: 1/1/2, device_class: glass_break}
+";
+    assert_eq!(things(text)?.len(), 2);
+    Ok(())
+}
+
 /// Two things of a kind with one address: Home Assistant would show one of
 /// them.
 #[test]
@@ -287,6 +361,14 @@ light:
         problems(text),
         [
             "line 5, switch \"B\": it has the same address as another switch, in line 3; the home \
+             could not tell the two apart"
+        ]
+    );
+    let one_line = "light: [{name: A, address: 1/1/1}, {name: B, address: 1/1/1}]\n";
+    assert_eq!(
+        problems(one_line),
+        [
+            "line 1, light \"B\": it has the same address as another light, in line 1; the home \
              could not tell the two apart"
         ]
     );
@@ -420,6 +502,47 @@ climate:
     );
 }
 
+/// Home Assistant tells them apart if one of them has an id of its own. A home here
+/// cannot do that yet, so the first one is in it, and the rest of the house.
+#[test]
+fn the_same_address_twice_with_an_id() -> TestResult {
+    for (first, second) in [
+        ("unique_id: a", "unique_id: b"),
+        ("unique_id: a", "invert: no"),
+    ] {
+        for (one, other) in [(first, second), (second, first)] {
+            let text = format!(
+                "switch:\n  - {{name: A, address: 1/1/1, {one}}}\n  \
+                 - {{name: B, address: 1/1/1, {other}}}\n  - {{name: C, address: 1/1/2}}\n"
+            );
+            let names: Vec<String> = things(&text)?.into_iter().map(|thing| thing.1).collect();
+            assert_eq!(names, ["A", "C"], "{text}");
+            let expected = "line 3, switch \"B\": it has the same address as another switch, in \
+                            line 2, and `unique_id` is not possible yet; it is not in the home";
+            assert!(notes(&text)?.iter().any(|note| note == expected), "{text}");
+        }
+    }
+    Ok(())
+}
+
+/// A thing that has no name of its own is called like its device.
+#[test]
+fn a_device_has_a_name() -> TestResult {
+    let text = "
+light:
+  - {address: 1/1/1, device: {id: lamp, name: Lamp in the hall}}
+  - {name: Kitchen, address: 1/1/2, device: {id: lamp, name: Another lamp}}
+";
+    let names: Vec<String> = things(text)?.into_iter().map(|thing| thing.1).collect();
+    assert_eq!(names, ["Lamp in the hall", "Kitchen"]);
+    let nameless = "light: {address: 1/1/1, device: {id: lamp}}\n";
+    assert_eq!(
+        problems(nameless),
+        ["line 1, light 1: a light needs `name`"]
+    );
+    Ok(())
+}
+
 /// What Home Assistant can do and a home here cannot do yet is said, and the
 /// rest of the house works.
 #[test]
@@ -430,6 +553,11 @@ knx:
     - name: Ceiling
       address: 1/1/1
       entity_category: config
+      unique_id: ceiling
+      default_entity_id: light.ceiling
+      device:
+        id: lamp
+        name: Lamp
   fan:
     - name: Bath
       address: 1/1/4
@@ -456,15 +584,20 @@ knx:
         notes(text)?,
         [
             "line 6, light \"Ceiling\": `entity_category` changes nothing here",
-            "line 7: `fan` is not possible yet; nothing of it is in the home",
-            "line 10: `expose` is not possible yet; nothing of it is in the home",
-            "line 17, thermostat \"Office\": `fan_speed_address` is not possible yet; the \
-             thermostat works without it",
-            "line 22, sensor \"Meter\": `always_callback` is not possible yet; the sensor works \
+            "line 7, light \"Ceiling\": `unique_id` is not possible yet; the light works without \
+             it",
+            "line 8, light \"Ceiling\": `default_entity_id` is not possible yet; the light works \
              without it",
-            "line 26, binary sensor \"Button\": `ignore_internal_state` is not possible yet; the \
+            "line 9, light \"Ceiling\": `device` is not possible yet; the light works without it",
+            "line 12: `fan` is not possible yet; nothing of it is in the home",
+            "line 15: `expose` is not possible yet; nothing of it is in the home",
+            "line 22, thermostat \"Office\": `fan_speed_address` is not possible yet; the \
+             thermostat works without it",
+            "line 27, sensor \"Meter\": `always_callback` is not possible yet; the sensor works \
+             without it",
+            "line 31, binary sensor \"Button\": `ignore_internal_state` is not possible yet; the \
              binary sensor works without it",
-            "line 27, binary sensor \"Button\": `context_timeout` is not possible yet; the binary \
+            "line 32, binary sensor \"Button\": `context_timeout` is not possible yet; the binary \
              sensor works without it",
         ]
     );

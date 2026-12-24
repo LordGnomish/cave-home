@@ -3,9 +3,9 @@
 
 use super::claims::{Claims, Fate};
 use super::light::Now;
-use super::link::{Enabling, Link, Target, Way};
-use super::scenes::{SceneWay, Scenes};
-use super::view::{PLATFORM, Press, Thing, View};
+use super::link::{Link, Switch, Target, Way};
+use super::scenes::{SceneWay, Scenes, ToChoose};
+use super::view::{PLATFORM, Press, Switched, Thing, View};
 use cave_home_core::AreaRegistry;
 use cave_home_hub::{
     AreaEntry, Attributes, Context, Control, DeviceInfo, Event, EventOrigin, Home, NewEntity,
@@ -53,6 +53,8 @@ struct Entity {
     name: String,
     device: DeviceInfo,
     target: Option<Target>,
+    switched: Option<Switched>,
+    choices: Vec<(String, String)>,
     /// How it was when the bridge spoke of it last. Commands go by it.
     now: Arc<Mutex<Now>>,
     /// What was reported last, `None` while it is not available.
@@ -230,6 +232,8 @@ impl Shown {
             entity.name == thing.name
                 && entity.device == thing.device
                 && entity.target == thing.target
+                && entity.switched == thing.switched
+                && entity.choices == thing.choices
         });
         if !is_as_before {
             self.add(&key, thing)?;
@@ -297,9 +301,12 @@ impl Shown {
             };
             self.scenes.lock().insert(thing.id.clone(), way.clone());
             Some(Arc::new(way) as Arc<dyn Control>)
-        } else if let Some(kind) = thing.enables {
+        } else if let Some(switched) = thing.switched {
             let id = thing.id.clone();
-            Some(Arc::new(Enabling { link, kind, id }) as Arc<dyn Control>)
+            Some(Arc::new(Switch { link, switched, id }) as Arc<dyn Control>)
+        } else if thing.domain == "select" {
+            let (scenes, choices) = (self.scenes.clone(), thing.choices.clone());
+            Some(Arc::new(ToChoose { scenes, choices }) as Arc<dyn Control>)
         } else {
             thing.target.clone().map(|target| {
                 let now = now.clone();
@@ -326,7 +333,7 @@ impl Shown {
         };
         // The home has forgotten how it was if somebody has removed it.
         let is_there = before.is_some_and(|entity| entity.own.id().is_some());
-        let own = if thing.enables.is_some() {
+        let own = if thing.switched.is_some() {
             self.home.add_setting(new, control)?
         } else if thing.is_available {
             self.home.add(new, control)?
@@ -343,6 +350,8 @@ impl Shown {
             name: thing.name.clone(),
             device: thing.device.clone(),
             target: thing.target.clone(),
+            switched: thing.switched,
+            choices: thing.choices.clone(),
             reported,
             pressed,
         };
@@ -389,7 +398,7 @@ impl Shown {
             }
             let key = (own.domain().to_owned(), own.unique_id().to_owned());
             let Some(entity) = self.entities.get(&key) else {
-                match self.claims.fate(&key, self.patience) {
+                match self.claims.fate(Some(&self.bridge), &key, self.patience) {
                     Fate::Stays => {}
                     Fate::Waits => is_missing = true,
                     Fate::Goes => {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What is known of a robot, as things of the home.
 //!
-//! The states, attributes and features of `vacuum` are those of Home Assistant,
-//! release 2026.5.2 (`components/vacuum`), and which state Valetudo's words
+//! The states, attributes and features of `vacuum` are those of Home Assistant
+//! (`components/vacuum/entity.py`, `const.py`), and which state Valetudo's words
 //! stand for is what Valetudo itself tells Home Assistant
 //! (`HA_STATE_MAPPINGS`, `backend/lib/mqtt/status/StatusStateMqttHandle.js`).
 

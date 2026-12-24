@@ -280,9 +280,10 @@ fn a_water_heater() -> TestResult {
             target_temperature_step: 0.5,
             supported_modes: vec![0, 1, 5],
             supported_features: 31,
+            temperature_unit: 2,
             ..ListEntitiesWaterHeaterResponse::default()
         },
-        "0a06626f696c6572151d0000001a06426f696c657222056d64693a6230013807450000f0414d00008242550000003f5a03000105601f",
+        "0a06626f696c6572151d0000001a06426f696c657222056d64693a6230013807450000f0414d00008242550000003f5a03000105601f6802",
     )?;
     same(
         &WaterHeaterStateResponse {
@@ -292,8 +293,9 @@ fn a_water_heater() -> TestResult {
             mode: 1,
             device_id: 7,
             state: 3,
+            missing_state: true,
         },
-        "0d1d00000015000042421d00005c42200128073003",
+        "0d1d00000015000042421d00005c422001280730034801",
     )?;
     Ok(())
 }

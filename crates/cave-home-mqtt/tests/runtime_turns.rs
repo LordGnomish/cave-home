@@ -274,13 +274,15 @@ async fn the_answers_to_a_great_many_packets_are_written_in_between() -> TestRes
         let stream = TcpStream::connect(address).await?;
         let url = format!("ws://{address}/mqtt");
         let (mut device, _) = tokio_tungstenite::client_async(url, stream).await?;
-        device.send(Message::Binary(connect.to_vec())).await?;
+        device
+            .send(Message::Binary(connect.to_vec().into()))
+            .await?;
         let connack = within("the CONNACK", device.next()).await?;
         let connack = connack.ok_or("closed instead of a CONNACK")??;
         assert_eq!(connack.into_data().first(), Some(&0x20));
 
         let pingreq = [0xc0, 0x00].repeat(PACKETS);
-        device.send(Message::Binary(pingreq)).await?;
+        device.send(Message::Binary(pingreq.into())).await?;
         let mut answers = 0;
         while answers < 2 * PACKETS {
             let answer = within("the next answer", device.next()).await?;

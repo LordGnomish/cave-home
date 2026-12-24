@@ -26,6 +26,16 @@ fn hundreds_of_calendars() -> TestResult {
         Some(path) => std::fs::read_to_string(path)?,
         None => include_str!("calendars.txt").to_owned(),
     };
+    compare(&text)
+}
+
+/// 200 more, with the rules and forms that the package reads since 14.0.
+#[test]
+fn hundreds_of_newer_calendars() -> TestResult {
+    compare(include_str!("newer.txt"))
+}
+
+fn compare(text: &str) -> TestResult {
     let mut wrong = Vec::new();
     let mut count = 0;
     for one in text.trim_end().split("\n\n") {

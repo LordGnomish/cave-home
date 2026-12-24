@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.components.person`.
 //!
 //! A person aggregates one or more `device_tracker` entities into a single

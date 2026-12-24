@@ -11,8 +11,8 @@ use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -30,6 +30,9 @@ const EVERYBODY: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(224, 0, 0, 251)), 5353);
 const SERVICE: &str = "_hue._tcp.local";
 const KEY: &str = "example-key-of-this-test";
+
+/// The programs that this run of the tests has started.
+static PROGRAMS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 // ---- a bridge ----------------------------------------------------------------------------
 
@@ -62,9 +65,7 @@ impl Bridge {
             while let Ok((length, from)) = socket.recv_from(&mut question).await {
                 let is_for_bridges = question[..length].windows(4).any(|bytes| bytes == b"_hue");
                 let is_question = question[2] & 0x80 == 0;
-                // Nobody else in the network has to hear of it.
-                let is_from_here = std::net::UdpSocket::bind((from.ip(), 0)).is_ok();
-                if is_for_bridges && is_question && is_from_here {
+                if is_for_bridges && is_question && is_from_here(from) {
                     let _ = socket.send_to(&answer, from).await;
                 }
             }
@@ -81,6 +82,34 @@ impl Bridge {
             running: [answers, served],
         })
     }
+}
+
+/// Whether this run of the tests asks from the address `from`: this process, or
+/// a program that it has started. Another run on this computer hears the same
+/// questions, and has bridges with the same ids. Nobody else in the network has
+/// to hear of them either.
+fn is_from_here(from: SocketAddr) -> bool {
+    let sockets = std::fs::read_to_string("/proc/net/udp").unwrap_or_default();
+    let port = format!(":{:04X}", from.port());
+    let socket = sockets.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        let is_it = words.nth(1)?.ends_with(&port);
+        let number = words.nth(7)?;
+        is_it.then(|| format!("socket:[{number}]"))
+    });
+    let mut processes = PROGRAMS
+        .lock()
+        .map(|programs| programs.clone())
+        .unwrap_or_default();
+    processes.push(std::process::id());
+    let files = processes
+        .iter()
+        .filter_map(|process| std::fs::read_dir(format!("/proc/{process}/fd")).ok())
+        .flatten()
+        .filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
+    let mut files = files.filter_map(|file| file.into_os_string().into_string().ok());
+    std::net::UdpSocket::bind((from.ip(), 0)).is_ok()
+        && socket.is_some_and(|socket| files.any(|file| file == socket))
 }
 
 fn certificate() -> Result<TlsAcceptor, TestError> {
@@ -217,6 +246,9 @@ async fn hue(
         .stderr(Stdio::piped());
     let ended = spawn_blocking(move || {
         let mut program = command.spawn()?;
+        if let Ok(mut programs) = PROGRAMS.lock() {
+            programs.push(program.id());
+        }
         if let Some(mut typed) = program.stdin.take() {
             // Whoever asks nothing does not read it either.
             let _ = typed.write_all(answer.as_bytes());
@@ -331,6 +363,42 @@ async fn a_bridge_is_found_paired_and_forgotten() -> TestResult {
     );
     assert!(!folder.join("hue-bridge.json").exists());
     assert!(folder.join("hue-bridge-00005e005303.json").exists());
+    Ok(())
+}
+
+/// A bridge whose file is missing can be forgotten beside another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bridge_that_is_missing_can_be_forgotten() -> TestResult {
+    let home = Scratch::new()?;
+    let folder = home.path();
+    let certificate = "ab".repeat(32);
+    let bridge = format!(
+        r#"{{"version": 1, "host": "192.0.2.21", "bridge_id": "00005e005301",
+        "application_key": "example", "certificate": "{certificate}"}}"#
+    );
+    std::fs::write(folder.join("hue-bridge.json"), bridge)?;
+    for id in ["00005e005301", "00005e005304"] {
+        std::fs::write(folder.join(format!("hue-bridge-{id}.known")), "")?;
+    }
+    let (is_good, said) = hue(folder, &["forget"], "").await?;
+    assert!(
+        !is_good && said.contains("005301") && said.contains("005304"),
+        "{said}"
+    );
+    let mark = folder.join("hue-bridge-00005e005304.forgotten");
+    let (is_good, said) = hue(folder, &["forget", "005304"], "no\n").await?;
+    assert!(!is_good && said.contains("bridge 005304"), "{said}");
+    assert!(!mark.exists());
+    let (is_good, said) = hue(folder, &["forget", "005304"], "yes\n").await?;
+    assert!(is_good && mark.exists(), "{said}");
+    assert!(folder.join("hue-bridge.json").exists());
+
+    // Which bridge a damaged file is about, nobody can say, and the lamps stay as
+    // long as it is there. So nobody reads that they go.
+    std::fs::write(folder.join("hue-bridge.json"), "{")?;
+    let (is_good, said) = hue(folder, &["forget", "005301"], "yes\n").await?;
+    assert!(!is_good && said.contains("Add the bridge again"), "{said}");
+    assert!(!folder.join("hue-bridge-00005e005301.forgotten").exists());
     Ok(())
 }
 

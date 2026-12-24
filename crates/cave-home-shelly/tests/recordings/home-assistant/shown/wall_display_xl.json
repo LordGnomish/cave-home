@@ -1,0 +1,202 @@
+{
+ "cloud-cloud": {
+  "state": "on",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "devicepower:0-external_power": {
+  "state": "on",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name External power"
+  }
+ },
+ "illuminance:0-illuminance": {
+  "state": "120",
+  "attributes": {
+   "device_class": "illuminance",
+   "friendly_name": "Test name Illuminance",
+   "state_class": "measurement",
+   "unit_of_measurement": "lx"
+  }
+ },
+ "illuminance:0-illuminance_illumination": {
+  "state": "twilight",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Test name Illuminance level",
+   "options": [
+    "dark",
+    "twilight",
+    "bright"
+   ]
+  }
+ },
+ "input:0": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "button",
+   "event_type": null,
+   "event_types": [
+    "btn_down",
+    "btn_up",
+    "double_push",
+    "long_push",
+    "single_push",
+    "triple_push"
+   ],
+   "friendly_name": "Test name Input 0"
+  }
+ },
+ "input:2-input": {
+  "state": "on",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Input 2"
+  }
+ },
+ "input:3": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "button",
+   "event_type": null,
+   "event_types": [
+    "btn_down",
+    "btn_up",
+    "double_push",
+    "long_push",
+    "single_push",
+    "triple_push"
+   ],
+   "friendly_name": "Test name Input 3"
+  }
+ },
+ "input:4": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "button",
+   "event_type": null,
+   "event_types": [
+    "btn_down",
+    "btn_up",
+    "double_push",
+    "long_push",
+    "single_push",
+    "triple_push"
+   ],
+   "friendly_name": "Test name Input 4"
+  }
+ },
+ "media-media": {
+  "state": "idle",
+  "attributes": {
+   "device_class": "speaker",
+   "friendly_name": "Test name",
+   "media_content_type": "music",
+   "supported_features": 152117,
+   "volume_level": 0.7
+  }
+ },
+ "motion:0-motion": {
+  "state": "on",
+  "attributes": {
+   "device_class": "motion",
+   "friendly_name": "Test name Motion"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "switch:0": {
+  "state": "on",
+  "attributes": {
+   "friendly_name": "Test name"
+  }
+ },
+ "switch:0-switch_source": {
+  "state": "rpc_set",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Test name Last command source"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "2.4.4",
+   "latest_version": "2.4.4",
+   "release_summary": null,
+   "release_url": "https://github.com/ShellyGroup/Wall-Display-Changelog",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "2.4.4",
+   "latest_version": "2.4.4",
+   "release_summary": null,
+   "release_url": "https://github.com/ShellyGroup/Wall-Display-Changelog",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-15T21:33:41+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "turn_off_screen": {
+  "state": "unknown",
+  "attributes": {
+   "friendly_name": "Test name Turn off the screen"
+  }
+ },
+ "turn_on_screen": {
+  "state": "unknown",
+  "attributes": {
+   "friendly_name": "Test name Turn on the screen"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-48",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}

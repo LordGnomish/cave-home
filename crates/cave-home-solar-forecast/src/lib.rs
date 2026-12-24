@@ -29,7 +29,7 @@
 //!   from latitude, day-of-year and solar time (NOAA / Spencer formulas).
 //! - [`irradiance`] — extraterrestrial + clear-sky beam/global irradiance and
 //!   the cloud-cover derate.
-//! - [`array`] — the validated panel-array model and the plane-of-array →
+//! - [`mod@array`] — the validated panel-array model and the plane-of-array →
 //!   AC-power conversion.
 //! - [`forecast`] — the daily energy integral, the instantaneous reading and
 //!   all input validation.

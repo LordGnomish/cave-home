@@ -7,7 +7,7 @@ use crate::book::Book;
 use crate::found::Change;
 use crate::kind::Kind;
 use crate::mdns::Listener;
-use crate::net::{Heard, Link, Sockets, Way, links};
+use crate::net::{Heard, Interfaces, Link, NAMES, Sockets, Way, links, names_in};
 use crate::pace::Pace;
 use crate::sighting::Sighting;
 use crate::ssdp::{Description, Job, Neighbours, fetch};
@@ -16,8 +16,9 @@ use crate::words::{FinderError, Trouble};
 use crate::{knx, table, unifi};
 use fastrand::Rng;
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -85,6 +86,8 @@ pub(super) struct Engine {
 /// What has answered to a search.
 struct Answer {
     sighting: Sighting,
+    /// Who has sent it. It can name other addresses as its own.
+    from: IpAddr,
     link: u32,
     ends: Instant,
 }
@@ -325,7 +328,7 @@ impl Engine {
         }
         if self.networks.is_empty() {
             self.lonely_since.get_or_insert(now);
-            troubles.push(Trouble::NoNetwork);
+            troubles.extend(self.why_there_is_none(&names_in(Path::new(NAMES))));
         } else {
             self.lonely_since = None;
         }
@@ -336,6 +339,26 @@ impl Engine {
         self.tell_troubles();
     }
 
+    /// Why there is no network to look in, on a computer that has networks with
+    /// the names `there`.
+    fn why_there_is_none(&self, there: &BTreeSet<String>) -> Vec<Trouble> {
+        let Interfaces::Only(names) = &self.config.interfaces else {
+            return vec![Trouble::NoNetwork];
+        };
+        let is_nowhere = |name: &&String| !there.contains(*name);
+        let mut troubles: Vec<Trouble> = names
+            .iter()
+            .filter(is_nowhere)
+            .map(|network| Trouble::NoSuchNetwork {
+                network: network.clone(),
+            })
+            .collect();
+        if troubles.len() < names.len() || names.is_empty() {
+            troubles.push(Trouble::NoNetwork);
+        }
+        troubles
+    }
+
     /// A network is there: it is new, or it was there before.
     fn enter(&mut self, link: Link, now: Instant) -> std::io::Result<()> {
         let number = link.number;
@@ -343,11 +366,14 @@ impl Engine {
         if let Some(network) = self.networks.get_mut(&number).filter(fits) {
             if network.sockets.link().nets != link.nets {
                 self.listener.link_has(number, &link.nets);
+                // Another address of a device may be the best one now.
+                self.update_at = Some(now);
                 network.sockets.set_link(link);
             }
             return network.sockets.open();
         }
         self.listener.link_came(number, &link.nets, now);
+        self.update_at = Some(now);
         let mut sockets = Sockets::new(link, self.config.ports, self.to_us.clone());
         let result = sockets.open();
         let (first, longest) = SEARCH;
@@ -395,21 +421,23 @@ impl Engine {
 
     fn hear(&mut self, first: &Heard) {
         let now = Instant::now();
-        self.hear_one(first, now);
+        let mut has_changed = self.hear_one(first, now);
         for _ in 0..AT_ONCE {
             let Ok(next) = self.heard.try_recv() else {
                 break;
             };
-            self.hear_one(&next, now);
+            has_changed |= self.hear_one(&next, now);
         }
-        self.has_news();
+        if has_changed {
+            self.has_news();
+        }
     }
 
-    fn hear_one(&mut self, heard: &Heard, now: Instant) {
+    /// Says whether what is known is another than before.
+    fn hear_one(&mut self, heard: &Heard, now: Instant) -> bool {
         let (from, bytes) = (heard.from, heard.bytes.as_slice());
         if heard.way == Way::Mdns {
-            self.listener.hear(heard.link, from, bytes, now);
-            return;
+            return self.listener.hear(heard.link, from, bytes, now);
         }
         // The others answer to this computer alone; one from another network
         // has nothing to say here.
@@ -418,38 +446,43 @@ impl Engine {
             .get(&heard.link)
             .is_some_and(|network| network.sockets.link().nets.iter().any(|net| net.has(from)));
         if !is_near {
-            return;
+            return false;
         }
         if heard.way == Way::Announcement {
-            self.neighbours.hear(heard.link, from, bytes, now);
+            self.neighbours.hear(heard.link, from, bytes, now)
         } else if let Some(gateway) = knx::read(bytes, from) {
-            self.answered(heard.link, from, table::by_knx(&gateway, now));
+            self.answered(heard.link, from, table::by_knx(&gateway, now))
         } else if let Some(reply) = unifi::read(bytes) {
-            if let Some(sighting) = table::by_unifi(&reply, from, now) {
-                self.answered(heard.link, from, sighting);
-            }
+            table::by_unifi(&reply, from, now)
+                .is_some_and(|sighting| self.answered(heard.link, from, sighting))
         } else {
-            self.neighbours.hear(heard.link, from, bytes, now);
+            self.neighbours.hear(heard.link, from, bytes, now)
         }
     }
 
-    fn answered(&mut self, link: u32, from: IpAddr, sighting: Sighting) {
+    /// Something has answered to a search. Says whether that is another answer
+    /// than before.
+    fn answered(&mut self, link: u32, from: IpAddr, sighting: Sighting) -> bool {
         let key = (sighting.kind, sighting.unique_id.clone());
         let (all, of_one) = MOST_ANSWERS;
-        let is_there = self.answers.contains_key(&key);
-        let from_there = |answer: &&Answer| answer.sighting.ips().any(|ip| ip == from);
-        if is_there
+        let before = self.answers.get(&key);
+        let is_there = before.is_some();
+        let is_as_before = before.is_some_and(|before| before.sighting.is_as(&sighting));
+        let from_there = |answer: &&Answer| answer.from == from;
+        let has_room = is_there
             || (self.answers.len() < all
-                && self.answers.values().filter(from_there).count() < of_one)
-        {
+                && self.answers.values().filter(from_there).count() < of_one);
+        if has_room {
             let ends = sighting.heard + ANSWER;
             let answer = Answer {
                 sighting,
+                from,
                 link,
                 ends,
             };
             self.answers.insert(key, answer);
         }
+        has_room && !is_as_before
     }
 
     // --- telling -------------------------------------------------------------
@@ -500,7 +533,9 @@ impl Engine {
             .is_some_and(|since| since.elapsed() < GRACE);
         let mut logged = Vec::new();
         for trouble in troubles {
-            if trouble == Trouble::NoNetwork && is_too_early {
+            let is_no_network =
+                matches!(trouble, Trouble::NoNetwork | Trouble::NoSuchNetwork { .. });
+            if is_no_network && is_too_early {
                 continue;
             }
             if !self.logged.contains(&trouble) {
@@ -617,7 +652,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Folder, TestResult};
+    use crate::net::Net;
+    use crate::testing::{Answer, Folder, LINK, TestResult, at};
     use std::io;
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -659,13 +695,11 @@ mod tests {
         assert!(quick(&mut writes, later + SECOND));
     }
 
-    /// The system does not say which networks there are, as in a service that
-    /// may not ask. Nobody would know why nothing is found.
-    #[test]
-    fn a_person_hears_that_the_networks_are_not_known() -> TestResult {
-        let folder = Folder::new()?;
+    /// An engine in `folder` that has nothing to do yet.
+    fn engine(folder: &Folder, interfaces: Interfaces) -> Engine {
         let mut config = Config::new(folder.path().to_owned());
         config.sticks = None;
+        config.interfaces = interfaces;
         let now = Instant::now();
         let book = Book::new(Kept::default(), config.settle, now);
         let shared = Arc::new(Mutex::new(Shared {
@@ -674,14 +708,144 @@ mod tests {
             changes: None,
         }));
         let store = Store::new(folder.path().to_owned());
-        let mut engine = Engine::new(config, book, store, Arc::clone(&shared));
+        let mut engine = Engine::new(config, book, store, shared);
+        engine.update_at = None;
+        engine
+    }
+
+    #[test]
+    fn the_list_is_put_in_order_when_something_has_changed() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let now = Instant::now();
+        let near = Net::new(at("192.0.2.1"), 24);
+        engine.listener.link_came(LINK, &[near], now);
+        let bridge = Answer::new("_hue._tcp.local", "Hall", "hue.local", 443);
+        let heard = |answer: Answer| Heard {
+            link: LINK,
+            way: Way::Mdns,
+            from: at("192.0.2.9"),
+            bytes: answer.address("192.0.2.9").bytes(),
+        };
+        let first = heard(bridge.clone());
+        engine.hear(&first);
+        assert!(engine.update_at.take().is_some());
+        engine.hear(&first);
+        assert_eq!(engine.update_at, None);
+        // One that says something else is enough, whatever comes after it.
+        let other = bridge.txt(&["a=b"]);
+        engine.to_us.try_send(heard(other.clone()))?;
+        engine.hear(&heard(other));
+        assert!(engine.update_at.take().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_to_a_search_counts_when_it_is_another_one() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let from = at("192.0.2.9");
+        let now = Instant::now();
+        let mut says_more = |name: &str, second: u32| {
+            let one = Sighting::new(Kind::KnxGateway, "a", now + SECOND * second);
+            engine.answered(LINK, from, one.name(Some(name.to_owned())))
+        };
+        assert!(says_more("Office", 0));
+        assert!(!says_more("Office", 9));
+        assert!(says_more("Hall", 10));
+        let ends = engine.answers.values().map(|answer| answer.ends).next();
+        assert_eq!(ends, Some(now + SECOND * 10 + ANSWER));
+        Ok(())
+    }
+
+    /// One device has so many answers, and none of them is counted for another
+    /// device whose address it names.
+    #[test]
+    fn an_answer_is_counted_for_the_device_that_has_sent_it() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let [one, other] = [at("192.0.2.9"), at("192.0.2.10")];
+        let mut takes = |id: &str, from: IpAddr| {
+            let both = [from, other].map(|ip| std::net::SocketAddr::new(ip, 443));
+            let sighting = Sighting::new(Kind::UnifiConsole, id, Instant::now());
+            engine.answered(LINK, from, sighting.at(both.to_vec()))
+        };
+        for number in 0..MOST_ANSWERS.1 {
+            assert!(takes(&format!("one-{number}"), one));
+        }
+        assert!(!takes("one more", one));
+        assert!(takes("other", other));
+        Ok(())
+    }
+
+    /// Which address of a device is the best one depends on it.
+    #[test]
+    fn another_address_of_this_computer_is_a_reason_to_look_at_the_list() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let now = Instant::now();
+        let mut take = |addresses: &[&str]| {
+            let nets = addresses.iter().map(|one| Net::new(at(one), 64)).collect();
+            let link = Link {
+                number: LINK,
+                name: "not-there".to_owned(),
+                nets,
+            };
+            engine.take_networks(Ok(vec![link]), now);
+            engine.update_at.take().is_some()
+        };
+        assert!(take(&["2001:db8::1"]));
+        assert!(!take(&["2001:db8::1"]));
+        assert!(take(&["2001:db8::1", "2001:db8:1::1"]));
+        assert!(!take(&["2001:db8::1", "2001:db8:1::1"]));
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_that_no_network_has_is_told_with_that_name() -> TestResult {
+        let folder = Folder::new()?;
+        let only = |names: &[&str]| {
+            let names = names.iter().map(|name| (*name).to_owned());
+            Interfaces::Only(names.collect())
+        };
+        let nobody = |network: &str| Trouble::NoSuchNetwork {
+            network: network.to_owned(),
+        };
+        let there = ["eth0".to_owned(), "lo".to_owned()].into();
+        for (interfaces, expected) in [
+            (only(&["etho"]), vec![nobody("etho")]),
+            (
+                only(&["etho", "wlno"]),
+                vec![nobody("etho"), nobody("wlno")],
+            ),
+            // Its cable is out.
+            (only(&["eth0"]), vec![Trouble::NoNetwork]),
+            (
+                only(&["etho", "eth0"]),
+                vec![nobody("etho"), Trouble::NoNetwork],
+            ),
+            (Interfaces::Home, vec![Trouble::NoNetwork]),
+        ] {
+            let engine = engine(&folder, interfaces);
+            assert_eq!(engine.why_there_is_none(&there), expected);
+        }
+        Ok(())
+    }
+
+    /// The system does not say which networks there are, as in a service that
+    /// may not ask. Nobody would know why nothing is found.
+    #[test]
+    fn a_person_hears_that_the_networks_are_not_known() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let now = Instant::now();
         engine.take_networks(Err(io::Error::other("not allowed")), now);
         let trouble = Trouble::NetworksUnknown {
             reason: "not allowed".to_owned(),
         };
-        assert_eq!(shared.lock().troubles, [trouble]);
+        assert_eq!(engine.shared.lock().troubles, [trouble]);
         engine.take_networks(Ok(Vec::new()), now);
-        assert_eq!(shared.lock().troubles, [Trouble::NoNetwork]);
+        assert_eq!(engine.shared.lock().troubles, [Trouble::NoNetwork]);
         Ok(())
     }
 }

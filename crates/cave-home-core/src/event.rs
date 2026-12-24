@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.core.Event`.
 //!
 //! Events carry a string `event_type` (e.g. `state_changed`), a JSON

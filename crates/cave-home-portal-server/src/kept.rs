@@ -152,7 +152,11 @@ impl KeptFile {
     }
 
     fn remove(&self) -> io::Result<()> {
-        fs::remove_file(self.folder.join(FILE_NAME))?;
+        match fs::remove_file(self.folder.join(FILE_NAME)) {
+            // Somebody has done that already.
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            removed => removed?,
+        }
         File::open(&self.folder)?.sync_all()
     }
 
@@ -329,6 +333,22 @@ mod tests {
         fs::remove_dir(&in_the_way)?;
         assert!(file.save(sessions(1, 1000)));
         assert_eq!(open(&folder)?.1, sessions(1, 1000));
+        Ok(())
+    }
+
+    /// Somebody has done what the log says and deleted it. The new list still
+    /// cannot be written, and nobody is in the one that is gone.
+    #[test]
+    fn a_file_that_somebody_has_deleted_has_nobody_in_it() -> TestResult {
+        let folder = Folder::new()?;
+        let (mut file, _, said) = open(&folder)?;
+        assert!(file.save(sessions(2, 1000)));
+        fs::create_dir(folder.path().join(format!(".{FILE_NAME}.unfinished")))?;
+        fs::remove_file(folder.path().join(FILE_NAME))?;
+        assert!(file.save(sessions(1, 1000)));
+        let lines = said.take();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("cannot be saved"), "{lines:?}");
         Ok(())
     }
 

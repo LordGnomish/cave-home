@@ -609,6 +609,10 @@ impl World {
         };
         if let Some(device) = hears {
             let address = device.address;
+            // `SL_ZIGBEE_APS_OPTION_ENCRYPTION`
+            if (profile, cluster) == (0x0104, 0x0101) && aps[6] & 0x20 == 0 {
+                device.open_messages += 1;
+            }
             let said = device.hear(profile, cluster, endpoint, &message);
             self.at(Duration::ZERO, sent(true));
             self.say(address, said);

@@ -86,6 +86,16 @@ impl Sighting {
         self
     }
 
+    /// Whether it says the same as `other`, whenever that was heard.
+    pub fn is_as(&self, other: &Self) -> bool {
+        let heard = self.heard;
+        let other = Self {
+            heard,
+            ..other.clone()
+        };
+        *self == other
+    }
+
     pub fn ips(&self) -> impl Iterator<Item = IpAddr> {
         self.addresses.iter().map(SocketAddr::ip)
     }

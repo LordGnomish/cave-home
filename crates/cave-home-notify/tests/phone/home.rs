@@ -724,6 +724,117 @@ async fn a_room_gets_a_message() -> TestResult {
     Ok(())
 }
 
+/// Everybody but one, or but a room, as Home Assistant has it.
+#[tokio::test]
+async fn somebody_can_be_left_out() -> TestResult {
+    log();
+    let hub = Hub::new().await?;
+    let room = hub.home.areas().create("Upstairs")?.id;
+    hub.home.entities().set_area("notify.ben", Some(&room))?;
+    let (anna, ben) = ("notify.anna", "notify.ben");
+    let mut told = [0, 0];
+    for (to, exclude, expected) in [
+        (json!("all"), json!({ "entity_id": ben }), [1, 0]),
+        (json!("all"), json!({ "entity_id": [ben, anna] }), [0, 0]),
+        (json!("all"), json!({ "area_id": room }), [1, 0]),
+        (
+            json!("all"),
+            json!({ "area_id": [room], "entity_id": anna }),
+            [0, 0],
+        ),
+        (json!([ben, anna]), json!({ "entity_id": ben }), [1, 0]),
+        (json!("notify.family"), json!({ "entity_id": ben }), [1, 0]),
+        (
+            json!("all"),
+            json!({ "entity_id": "notify.family" }),
+            [0, 0],
+        ),
+        (json!(ben), json!({ "area_id": room }), [0, 0]),
+        // Nobody is left out by these.
+        (json!("all"), json!({}), [1, 1]),
+        (
+            json!("all"),
+            json!({ "entity_id": null, "area_id": null }),
+            [1, 1],
+        ),
+        (
+            json!("all"),
+            json!({ "entity_id": [], "area_id": "none" }),
+            [1, 1],
+        ),
+        (json!("all"), json!({ "entity_id": "notify.eve" }), [1, 1]),
+        (json!("all"), json!({ "area_id": "cellar" }), [1, 1]),
+    ] {
+        let data = json!({ "message": "a", "entity_id": to, "exclude": exclude });
+        hub.call("send_message", data).await?;
+        for (told, more) in told.iter_mut().zip(expected) {
+            *told += more;
+        }
+        let now = [hub.all("anna").await?.len(), hub.all("ben").await?.len()];
+        assert_eq!(now, told, "{to}, {exclude}");
+    }
+    // Somebody may wait for it.
+    log().line("went to nobody", "`exclude`").await?;
+    // Whoever writes them expects that somebody is left out.
+    log().line("`notify.eve`", "left out").await?;
+    log().line("`cellar`", "left out").await?;
+    assert_eq!(log().about("the room `none`").len(), 0);
+    for (exclude, expected) in [
+        (json!({ "entity_id": "all" }), "`all`"),
+        (json!({ "entity_id": "Ben" }), "`Ben`"),
+        (
+            json!({ "entity_id": "notify.ben, notify.anna" }),
+            "is no entity",
+        ),
+        (json!({ "floor_id": "x" }), "`floor_id`"),
+        (json!({ "exclude": { "entity_id": ben } }), "`exclude`"),
+        (json!("x"), "`exclude`"),
+        (json!(null), "`exclude`"),
+        (json!([]), "`exclude`"),
+    ] {
+        let data = json!({ "message": "a", "entity_id": "all", "exclude": exclude });
+        let wrong = hub.wrong("send_message", data).await;
+        assert!(wrong.contains(expected), "{exclude}: {wrong}");
+    }
+    let only = json!({ "message": "a", "exclude": { "entity_id": ben } });
+    let wrong = hub.wrong("send_message", only).await;
+    assert!(wrong.contains("needs an `entity_id`"), "{wrong}");
+    let now = [hub.all("anna").await?.len(), hub.all("ben").await?.len()];
+    assert_eq!(now, told);
+    Ok(())
+}
+
+/// If one of several cannot be told, the log names them, and the others are told.
+#[tokio::test]
+async fn the_log_names_who_was_not_told() -> TestResult {
+    log();
+    let people = "people:\n  - name: Zora\n  - name: Yusuf\n";
+    let hub = Hub::with(people, wide()).await?;
+    let one = json!({ "message": "a" });
+    let mut sent = 0;
+    while hub.call("zora", one.clone()).await.is_ok() {
+        sent += 1;
+        assert!(sent < 100);
+    }
+    // There is room for one more every five seconds, so it may take a few.
+    let mut wrong = None;
+    for _ in 0..20 {
+        let answer = hub.call("family", one.clone()).await;
+        if let Err(error) = answer {
+            wrong = Some(error.to_string());
+            break;
+        }
+    }
+    let wrong = wrong.ok_or("everybody was told")?;
+    assert!(wrong.contains("`zora`"), "{wrong}");
+    assert_ne!(hub.all("yusuf").await?.len(), 0);
+    log()
+        .line("`zora`", "did not get a message for several")
+        .await?;
+    assert_eq!(log().about("`yusuf` did not get").len(), 0);
+    Ok(())
+}
+
 /// A rule aims at a room with `target`, as at the lights in it.
 #[tokio::test]
 async fn a_rule_writes_to_a_room() -> TestResult {

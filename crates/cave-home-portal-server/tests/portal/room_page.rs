@@ -267,8 +267,10 @@ async fn what_the_question_has_not_named_stays_as_it_is() -> TestResult {
     assert_eq!(asked(&mut blind_asked), close);
     // A page from before the question had names in its form says nothing about
     // what somebody has read.
+    hub.report(&blind, "open", class("blind"))?;
     let answer = press_with(&mut browser, "/action", everything, &[]).await?;
     is_about(&answer, Problem::OldPage, words::OLD_PAGE);
+    assert_eq!(asked(&mut blind_asked), []);
     // No other device closes because its name is in the form.
     let lamp = hub.add("light", "Lamp", Some(("on", json!({}))))?;
     for id in [lamp, "cover.none".to_owned()] {
@@ -279,6 +281,43 @@ async fn what_the_question_has_not_named_stays_as_it_is() -> TestResult {
     }
     for device in [&mut blind_asked, &mut door_asked, &mut gate_asked] {
         assert_eq!(asked(device), []);
+    }
+    hub.stop().await
+}
+
+/// The blinds of one room come down, and those of another room stay as they are.
+/// So does a door there, whatever the form names.
+#[tokio::test]
+async fn what_closes_in_a_room_is_in_the_room() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut covers = Vec::new();
+    for (name, class) in [("Here", "blind"), ("There", "blind"), ("Garage", "garage")] {
+        let (id, device) = hub.add_switched("cover", name, "open", Does::AsAsked)?;
+        covers.push((id, json!({ "device_class": class }), device));
+    }
+    let garage = covers[2].0.clone();
+    let room = furnish(&hub, "Kitchen", &[&covers[0].0])?;
+    furnish(&hub, "Hall", &[&covers[1].0, &garage])?;
+    let mut browser = hub.signed_in("en").await?;
+    let address = format!("/room/{room}");
+    for (word, named) in [("blinds_down", vec![]), ("everything_closed", vec![garage])] {
+        for (id, says, _) in &covers {
+            hub.report(id, "open", says.clone())?;
+        }
+        let answer = press_with(&mut browser, &address, word, &named).await?;
+        if named.is_empty() {
+            assert_eq!(answer.leads_to(), Some(&*address), "{answer:?}");
+        } else {
+            is_about(&answer, Problem::NotAll, words::NOT_ALL);
+        }
+        let asked = covers.iter_mut().map(|(.., device)| asked(device));
+        let asked: Vec<Vec<Command>> = asked.collect();
+        assert_eq!(
+            asked,
+            [vec![Command::Cover(Cover::Close)], vec![], vec![]],
+            "{word}"
+        );
     }
     hub.stop().await
 }

@@ -104,7 +104,7 @@ async fn everything_is_as_it_was_in_whatever_order_it_comes() -> TestResult {
     assert_eq!(
         ids,
         [
-            "light.reading",
+            "light.hall_reading",
             "sensor.power_of_the_house",
             "switch.plug",
             "switch.plug_2"
@@ -134,9 +134,12 @@ async fn a_lamp_that_is_away_during_the_restart_keeps_its_place() -> TestResult 
     hub.stop().await?;
     let hub = Hub::start(&scratch).await?;
     drop(plug_in(&hub, "kitchen").await?);
-    assert_eq!(hub.state("light.reading").as_deref(), Some("unavailable"));
+    assert_eq!(
+        hub.state("light.hall_reading").as_deref(),
+        Some("unavailable")
+    );
     drop(plug_in(&hub, "reading").await?);
-    assert_eq!(hub.ids(), ["light.kitchen", "light.reading"]);
+    assert_eq!(hub.ids(), ["light.hall_kitchen", "light.hall_reading"]);
     hub.stop().await
 }
 
@@ -147,13 +150,19 @@ async fn the_adapter_can_be_started_again() -> TestResult {
     let mut hub = Hub::start(&scratch).await?;
     let mut lamp = plug_in(&hub, "reading").await?;
     hub.stop_listening().await?;
-    assert_eq!(hub.state("light.reading").as_deref(), Some("unavailable"));
+    assert_eq!(
+        hub.state("light.hall_reading").as_deref(),
+        Some("unavailable")
+    );
     lamp.say_for_later("reading/state", json!({ "state": "ON" }))
         .await?;
     hub.listen().await?;
-    hub.until_it_is("light.reading", "on").await?;
-    hub.call("light.turn_off", json!({ "entity_id": "light.reading" }))
-        .await?;
+    hub.until_it_is("light.hall_reading", "on").await?;
+    hub.call(
+        "light.turn_off",
+        json!({ "entity_id": "light.hall_reading" }),
+    )
+    .await?;
     assert_eq!(lamp.hear().await?.1, r#"{"state":"OFF"}"#);
     hub.stop().await
 }

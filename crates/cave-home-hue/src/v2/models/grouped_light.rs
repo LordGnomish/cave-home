@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/models/grouped_light.py
+// Source: home-assistant-libs/aiohue aiohue/v2/models/grouped_light.py
 //! v2 `grouped_light` — the resource that backs "control all lights in a
 //! room / zone" in the v2 API. Mirrors `aiohue.v2.models.grouped_light`.
 

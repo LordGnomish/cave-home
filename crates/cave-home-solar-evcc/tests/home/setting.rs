@@ -107,3 +107,19 @@ async fn a_rule_sets_the_mode() -> TestResult {
     adapter.stop().await;
     home.stop().await
 }
+
+/// What the mode `minpv` was in older versions is a setting of its own.
+#[tokio::test]
+async fn a_car_that_always_gets_a_little() -> TestResult {
+    let evcc = SmallEvcc::start(noon(), Lines::Open).await?;
+    let home = home()?;
+    let adapter = listen(&home, &evcc)?;
+    let always = "select.garage_always_charge";
+    home.until_it_is(always, "off").await?;
+    let data = json!({ "entity_id": always, "option": "once" });
+    home.call("select.select_option", data).await?;
+    home.until_it_is(always, "once").await?;
+    assert_eq!(evcc.orders(), ["POST /api/loadpoints/1/alwayscharge/once"]);
+    adapter.stop().await;
+    home.stop().await
+}

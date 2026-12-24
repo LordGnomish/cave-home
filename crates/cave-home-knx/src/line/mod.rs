@@ -149,7 +149,7 @@ impl Default for Times {
             answer: Duration::from_secs(10),
             ack: Duration::from_secs(1),
             confirmation: Duration::from_secs(3),
-            heartbeat: Duration::from_secs(60),
+            heartbeat: Duration::from_secs(30),
             goodbye: Duration::from_secs(1),
             description: Duration::from_secs(2),
             first_pause: Duration::from_secs(1),

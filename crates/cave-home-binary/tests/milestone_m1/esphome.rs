@@ -127,6 +127,7 @@ fn answer(
         key: LAMP,
         state,
         device_id: 0,
+        missing_state: false,
     };
     Ok(match frame.message_type {
         HelloRequest::NUMBER => {

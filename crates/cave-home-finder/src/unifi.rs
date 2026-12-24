@@ -2,9 +2,9 @@
 //! Searching for `UniFi` devices.
 //!
 //! Ubiquiti has not published how its devices find each other. The messages
-//! are those of `unifi-discovery` 1.4.0 (Apache-2.0), which Home Assistant
-//! 2026.5.2 uses: a head with version, command and length, then fields with a
-//! type, a length and a value.
+//! are those of `unifi-discovery` (Apache-2.0), which Home Assistant uses, in the
+//! version that `parity.manifest.toml` names: a head with version, command and
+//! length, then fields with a type, a length and a value.
 
 use crate::sighting::mac_of;
 use crate::text::{clean, hex_of};
@@ -16,6 +16,10 @@ pub const GROUP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(233, 89, 188, 1)
 /// The questions in both versions: devices answer one or the other.
 pub const SEARCH: [[u8; 4]; 2] = [[1, 0, 0, 0], [2, 8, 0, 0]];
 
+/// The most addresses of one device, as many as over mDNS. A console has one in
+/// each network.
+const MOST_ADDRESSES: usize = 16;
+
 /// What a device has answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
@@ -25,6 +29,8 @@ pub struct Reply {
     pub platform: Option<String>,
     /// The long one, from newer devices.
     pub model: Option<String>,
+    /// Its own ones, in every network it is in.
+    pub addresses: Vec<Ipv4Addr>,
     /// Only the consoles answer in this version.
     pub is_console: bool,
 }
@@ -47,6 +53,8 @@ pub fn read(bytes: &[u8]) -> Option<Reply> {
         is_console,
         ..Reply::default()
     };
+    let mut for_people = None;
+    let mut announced: Vec<([u8; 6], [u8; 4])> = Vec::new();
     while let Some(([kind, high, low], behind)) = fields.split_first_chunk::<3>() {
         let length = usize::from(u16::from_be_bytes([*high, *low]));
         // One that is cut off ends the reading; the ones before it count.
@@ -57,15 +65,36 @@ pub fn read(bytes: &[u8]) -> Option<Reply> {
         let text = || clean(&String::from_utf8_lossy(value));
         match kind {
             0x01 => reply.mac = mac_of(&hex_of(value)),
-            // An address of six bytes, then one of IP.
-            0x02 if reply.mac.is_none() => {
-                reply.mac = value.get(..6).and_then(|mac| mac_of(&hex_of(mac)));
+            // An address of six bytes, then one of IP; the second kind is the
+            // one it wants to be reached at.
+            0x02 | 0x2f => {
+                if let Some((mac, rest)) = value.split_first_chunk::<6>() {
+                    announced.extend(rest.first_chunk::<4>().map(|ip| (*mac, *ip)));
+                }
             }
+            0x06 => for_people = text(),
             0x0b => reply.name = text(),
             0x0c => reply.platform = text(),
             0x14 if reply.model.is_none() => reply.model = text(),
             0x15 => reply.model = text(),
             _ => {}
+        }
+    }
+    // The name for people has spaces where the other one has lines.
+    reply.name = for_people.or(reply.name);
+    if reply.mac.is_none() {
+        let mut macs = announced.iter().map(|(mac, _)| hex_of(mac));
+        reply.mac = macs.find_map(|mac| mac_of(&mac));
+    }
+    // A console names its neighbours and its provider as well. Its own hardware
+    // addresses differ in the last byte only.
+    let own = reply.mac.as_deref().and_then(|mac| mac.get(..10));
+    for (mac, ip) in announced {
+        let ip = Ipv4Addr::from(ip);
+        let is_own = own.is_some() && hex_of(&mac).get(..10) == own;
+        let has_room = reply.addresses.len() < MOST_ADDRESSES;
+        if has_room && is_own && !ip.is_unspecified() && !reply.addresses.contains(&ip) {
+            reply.addresses.push(ip);
         }
     }
     Some(reply)
@@ -108,6 +137,7 @@ pub mod tests {
                 name: Some("Front door".to_owned()),
                 platform: Some("UVC G4 Doorbell".to_owned()),
                 model: None,
+                addresses: vec![Ipv4Addr::new(192, 0, 2, 9)],
                 is_console: false,
             })
         );
@@ -121,6 +151,39 @@ pub mod tests {
             assert!(reply.is_console);
             assert_eq!(reply.model.as_deref(), Some("Dream Machine"));
         }
+    }
+
+    #[test]
+    fn a_console_has_a_name_for_people_and_an_address_in_each_network() {
+        let at = |last: u8, ip: [u8; 4]| [&[2, 0, 0x5e, 0xaa, 0, last][..], &ip].concat();
+        let bytes = answer(
+            [2, 9],
+            &[
+                (0x0b, b"Living-Room"),
+                (0x02, &at(0x41, [192, 0, 2, 1])),
+                (0x02, &at(0x42, [198, 51, 100, 1])),
+                // The provider, a neighbour, and an address nobody has set.
+                (0x02, &[2, 0, 0x5e, 0xbb, 0, 0x41, 203, 0, 113, 1]),
+                (0x02, &at(0x43, [0, 0, 0, 0])),
+                (0x2f, &at(0x41, [192, 0, 2, 1])),
+                (0x06, b"Living Room"),
+                (0x01, &MAC),
+            ],
+        );
+        let reply = read(&bytes).unwrap_or_default();
+        assert_eq!(reply.name.as_deref(), Some("Living Room"));
+        let expected = [[192, 0, 2, 1], [198, 51, 100, 1]].map(Ipv4Addr::from);
+        assert_eq!(reply.addresses, expected);
+    }
+
+    #[test]
+    fn a_device_has_so_many_addresses() {
+        let at = |last: u8| [&MAC[..], &[192, 0, 2, last]].concat();
+        let all: Vec<_> = (1..=100).map(at).collect();
+        let fields: Vec<(u8, &[u8])> = all.iter().map(|one| (0x02, &**one)).collect();
+        let reply = read(&answer([2, 9], &fields)).unwrap_or_default();
+        assert_eq!(reply.addresses.len(), MOST_ADDRESSES);
+        assert_eq!(reply.addresses[0], Ipv4Addr::new(192, 0, 2, 1));
     }
 
     #[test]

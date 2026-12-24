@@ -25,6 +25,11 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
             r#"<path d="M9 2.8v4.7M15 2.8v4.7M12 16.9v4.3"/>"#,
             r#"<path d="M6.2 7.5h11.6v3.6a5.8 5.8 0 0 1-11.6 0z"/>"#
         ),
+        ("fan", _) => concat!(
+            r#"<circle cx="12" cy="12" r="1.7"/><path d="M12 10.3c-3-.9-4.2-2.9-3.6-4.9.6-2 2.9-2.9 4.8-2 2.3 1.1 2 4.4-1.2 6.9z"/>"#,
+            r#"<path transform="rotate(120 12 12)" d="M12 10.3c-3-.9-4.2-2.9-3.6-4.9.6-2 2.9-2.9 4.8-2 2.3 1.1 2 4.4-1.2 6.9z"/>"#,
+            r#"<path transform="rotate(240 12 12)" d="M12 10.3c-3-.9-4.2-2.9-3.6-4.9.6-2 2.9-2.9 4.8-2 2.3 1.1 2 4.4-1.2 6.9z"/>"#
+        ),
         ("lock", false) => concat!(
             r#"<rect x="4.8" y="10.6" width="14.4" height="10" rx="2.6"/>"#,
             r#"<path d="M8.2 10.6V7.3a3.8 3.8 0 0 1 7.6 0v3.3M12 14.4v2.4"/>"#
@@ -68,6 +73,8 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
         // ---- buttons ----
         ("minus", _) => r#"<path d="M5.6 12h12.8"/>"#,
         ("plus", _) => r#"<path d="M5.6 12h12.8M12 5.6v12.8"/>"#,
+        ("previous", _) => r#"<path d="M6.4 5.8v12.4M18 6.2v11.6L9.6 12z"/>"#,
+        ("next", _) => r#"<path d="M17.6 5.8v12.4M6 6.2v11.6l8.4-5.8z"/>"#,
         // ---- rooms ----
         ("sofa", _) => concat!(
             r#"<path d="M5.4 10.6V7.8a3 3 0 0 1 3-3h7.2a3 3 0 0 1 3 3v2.8"/>"#,

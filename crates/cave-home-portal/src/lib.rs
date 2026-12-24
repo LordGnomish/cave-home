@@ -125,6 +125,7 @@ pub mod metrics;
 pub mod moment;
 pub mod page;
 pub mod palette;
+pub mod player;
 pub mod serving;
 pub mod theme;
 pub mod together;

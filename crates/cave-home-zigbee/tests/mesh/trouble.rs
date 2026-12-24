@@ -8,7 +8,7 @@ use crate::support::{
 use cave_home_zigbee::ezsp::ncp::{Callback, Ncp};
 use cave_home_zigbee::mesh::{Eui64, Mesh, MeshError, MeshEvent, Port, Stage};
 use cave_home_zigbee_stick::devices::Device;
-use cave_home_zigbee_stick::stick::{Fault, Noise, Stick};
+use cave_home_zigbee_stick::stick::{Fault, Noise, Stick, World};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -1322,6 +1322,111 @@ async fn a_device_that_is_back_is_there() -> TestResult {
         world.rejoin(PLUG);
     });
     is_so("it is there", || is_available(&mesh, PLUG)).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// It had no power when somebody removed it, and is back later. It is told once
+/// more to leave, and is a device of the home only when somebody adds it again.
+#[tokio::test]
+async fn a_removed_device_does_not_come_back_when_it_has_power() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    add(&stick, &mesh, vec![Device::plug(PLUG)]).await?;
+    stick.with(|world| world.device(PLUG).listens = false);
+    assert!(!mesh.remove(Eui64(PLUG)).await?);
+    // Much later: nothing is remembered of the moment.
+    mesh.stop().await?;
+    let mesh = start(&stick, &scratch).await?;
+    stick.with(|world| world.rejoin(PLUG));
+    let has_left =
+        |world: &mut World| world.device(PLUG).short == cave_home_zigbee_stick::devices::NOWHERE;
+    is_so("it has left", || stick.with(has_left)).await?;
+    assert_eq!(mesh.devices(), []);
+    assert_eq!(mesh.newcomers(), []);
+
+    let plug = stick.with(|world| {
+        world.device(PLUG).reset();
+        world.device(PLUG).clone()
+    });
+    add(&stick, &mesh, vec![plug]).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// One that says nothing after it has joined is known by its address, and can be
+/// removed.
+#[tokio::test]
+async fn a_newcomer_without_a_word_is_known_by_its_address() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    mesh.permit_join(Duration::from_secs(100)).await?;
+    let silent = Device {
+        listens: false,
+        ..Device::plug(PLUG)
+    };
+    assert!(stick.with(|world| world.join(silent)));
+    is_so("it is there", || mesh.newcomers() == [Eui64(PLUG)]).await?;
+    assert_eq!(mesh.devices(), []);
+    assert!(!mesh.remove(Eui64(PLUG)).await?);
+    assert_eq!(mesh.newcomers(), []);
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// Whoever goes away while the network is being opened leaves it closed.
+#[tokio::test]
+async fn a_network_that_nobody_waits_for_is_closed() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let before = stick.with(|world| world.policy.get(&0).copied());
+    // Whoever waits goes away after so many steps, later and later, until the
+    // network is open before that.
+    let mut steps = 1;
+    let mut is_done = false;
+    while !is_done {
+        {
+            let mut opening = std::pin::pin!(mesh.permit_join(Duration::from_secs(200)));
+            for _ in 0..steps {
+                tokio::select! {
+                    biased;
+                    opened = &mut opening => {
+                        opened?;
+                        is_done = true;
+                        break;
+                    }
+                    () = tokio::task::yield_now() => {}
+                }
+            }
+        }
+        if is_done {
+            mesh.stop_joining().await?;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        is_so("it is closed", || {
+            stick.with(|world| !world.is_open() && world.policy.get(&0).copied() == before)
+        })
+        .await?;
+        steps *= 2;
+    }
+    assert!(steps > 2, "it was open at once");
+
+    // Closed while it is being opened, and opened again right after that.
+    let (opened, closed) = tokio::join!(
+        mesh.permit_join(Duration::from_secs(200)),
+        mesh.stop_joining()
+    );
+    assert!(opened.is_err() && closed.is_ok());
+    assert!(!stick.with(|world| world.is_open()));
+    let (closed, opened) = tokio::join!(
+        mesh.stop_joining(),
+        mesh.permit_join(Duration::from_secs(200))
+    );
+    assert!(opened.is_ok() && closed.is_ok());
+    assert!(stick.with(|world| world.is_open()));
     mesh.stop().await?;
     Ok(())
 }

@@ -202,6 +202,9 @@ Each door is a `lock`, and says whether it is open. To unlock it opens it for a
 moment, as with a card, and then it locks itself. Your home does not hold a door
 open. Who has come in is an `event`, and whoever rings there as well.
 
+Nobody has tried this with a real door yet. Try yours while it is open before you
+rely on it; `sudo cave-home check-config` says so once more.
+
 ## What your home keeps
 
 - If your home remembers what has happened (`recorder:`), it leaves out where people

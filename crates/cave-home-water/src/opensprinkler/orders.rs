@@ -14,8 +14,9 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::{Notify, oneshot};
 
-/// How many can wait for one controller.
-const MOST: usize = 64;
+/// How many can wait for one controller. All stations of the largest one, 200,
+/// can be closed at once.
+const MOST: usize = 256;
 
 /// The longest rain delay a controller takes, in hours.
 pub const LONGEST_DELAY: u16 = 32_767;
@@ -65,6 +66,11 @@ pub enum NotDone {
     NotPermitted,
     #[error("the garden does not have this program any more")]
     NoProgram,
+    #[error(
+        "it is open together with other stations — close the one that opens them, or stop \
+         everything"
+    )]
+    Together,
     #[error("everything was stopped before it was its turn")]
     Stopped,
     #[error("it cannot do that")]
@@ -75,7 +81,7 @@ impl From<NotDone> for ControlError {
     fn from(why: NotDone) -> Self {
         match why {
             NotDone::CannotDoThat => Self::NotSupported,
-            NotDone::NotPermitted | NotDone::NoProgram | NotDone::Stopped => {
+            NotDone::NotPermitted | NotDone::NoProgram | NotDone::Together | NotDone::Stopped => {
                 Self::Unsuitable(why.to_string())
             }
             why => Self::Unreachable(why.to_string()),
@@ -160,6 +166,13 @@ impl Orders {
         }
     }
 
+    /// The next one if it is to stop everything.
+    pub fn next_stop(&self) -> Option<Waiting> {
+        let waiting = &mut self.queue.lock().waiting;
+        let is_stop = waiting.front()?.order == Order::StopAll;
+        is_stop.then(|| waiting.pop_front()).flatten()
+    }
+
     /// Wait until there may be one.
     pub async fn news(&self) {
         self.news.notified().await;
@@ -170,7 +183,8 @@ impl Orders {
         self.queue.lock().closed = None;
     }
 
-    /// It takes none any more. Those that wait hear why.
+    /// It takes none any more. Those that wait hear why, and who wanted water to
+    /// end hears that it may still run.
     pub fn close(&self, why: NotDone) {
         let waiting = {
             let mut queue = self.queue.lock();
@@ -178,6 +192,11 @@ impl Orders {
             std::mem::take(&mut queue.waiting)
         };
         for one in waiting {
+            let ends_water = matches!(one.order, Order::Close(_) | Order::StopAll);
+            let why = match why {
+                NotDone::NoAnswer if ends_water => NotDone::MayRun,
+                why => why,
+            };
             let _ = one.answer.send(Err(why));
         }
     }
@@ -290,9 +309,14 @@ mod tests {
         assert_eq!(add(Order::Close(0)), Err(NotDone::Busy));
         assert_eq!(add(Order::StopAll), Ok(()));
         assert_eq!(orders.next().map(|next| next.order), Some(Order::StopAll));
-        // Everybody hears what became of it.
+        assert_eq!(orders.next().map(|next| next.order), Some(Order::Close(0)));
+        // Everybody hears what became of it. Who wanted water to end hears that it
+        // may still run.
+        assert_eq!(add(Order::Open(0)), Ok(()));
         orders.close(NotDone::NoAnswer);
         let heard = answers.iter_mut().filter_map(|one| one.try_recv().ok());
-        assert_eq!(heard.collect::<Vec<_>>(), [Err(NotDone::NoAnswer); MOST]);
+        let mut expected = vec![Err(NotDone::MayRun); MOST - 1];
+        expected.push(Err(NotDone::NoAnswer));
+        assert_eq!(heard.collect::<Vec<_>>(), expected);
     }
 }

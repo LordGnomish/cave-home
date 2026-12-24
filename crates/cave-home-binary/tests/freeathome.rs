@@ -225,7 +225,7 @@ impl Inner {
         let mut socket = WebSocketStream::from_raw_socket(socket, Role::Server, None).await;
         loop {
             tokio::select! {
-                text = said.recv() => socket.send(Message::Text(text.ok()?)).await.ok()?,
+                text = said.recv() => socket.send(Message::Text(text.ok()?.into())).await.ok()?,
                 frame = socket.next() => drop(frame?.ok()?),
             }
         }

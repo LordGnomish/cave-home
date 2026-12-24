@@ -187,48 +187,60 @@ async fn whoever_has_signed_out_is_out_after_a_restart_as_well() -> TestResult {
 }
 
 /// When the list can neither be written nor removed the next start would bring
-/// everybody back. So nobody is told that they are out.
+/// everybody back. Whoever has lost a phone wants it out all the same, and the
+/// page says how long that is good for.
 #[tokio::test]
-async fn signing_out_counts_when_it_is_written_down() -> TestResult {
+async fn whoever_signs_out_is_out_until_the_next_start_at_least() -> TestResult {
     let folder = Scratch::new()?;
-    let (hub, mut browser, other) = two_in(&folder).await?;
-    let mut stream = open_page(&hub, &browser).await?;
+    let (hub, mut browser, mut other) = two_in(&folder).await?;
+    let mut streams = Vec::new();
+    for one in [&browser, &other] {
+        streams.push(open_page(&hub, one).await?);
+    }
     let list = folder.path().join(LIST);
     std::fs::remove_file(&list)?;
     std::fs::create_dir(&list)?;
     let before = hub.lines.all().len();
-    for word in ["here", "everywhere"] {
-        let answer = sign_out(&mut browser, word).await?;
-        is_about(&answer, Problem::Hub, words::HUB_PROBLEM);
-        let token = browser.get("/sign-out").await?.token()?;
+    let kept = [browser.clone(), other.clone()];
+    for (one, word, stays) in [
+        (&mut browser, "here", [false, true]),
+        (&mut other, "everywhere", [false, false]),
+    ] {
+        let token = one.get("/sign-out").await?.token()?;
         let fields = [("action", word), ("token", &*token)];
-        let answer = browser.submit("/sign-out", &fields).await?;
-        assert_eq!(answer.leads_to(), Some("/sign-out"), "{answer:?}");
-        let page = browser.get("/sign-out").await?;
-        let says = words::HUB_PROBLEM.text(Lang::En);
+        let request = one.form("/sign-out", &format!("http://{}", hub.address), &fields);
+        let mut client = Client::connect(hub.address).await?;
+        client.send(&request).await?;
+        let answer = client.answer().await?;
+        assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
+        one.keep_cookies_of(&answer)?;
+        let says = words::OUT_FOR_NOW.text(Lang::En);
+        let page = one.get("/sign-in").await?;
         assert!(page.body.contains(says), "{page:?}");
-        for one in [&browser, &other] {
-            assert!(is_in(one).await?, "{word}");
+        // It says that once.
+        let again = one.get("/sign-in").await?;
+        assert!(!again.body.contains(says), "{again:?}");
+        for (one, stays) in kept.iter().zip(stays) {
+            assert_eq!(is_in(one).await?, stays, "{word}");
         }
     }
-    assert!(!stream.has_heard()?, "its pages go on");
+    for mut stream in streams {
+        assert_eq!(stream.part().await?, None);
+    }
     // The log says it once, and what it means.
     let lines = hub.lines.all().split_off(before);
     assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].contains("the next start would sign them in again"),
-        "{lines:?}"
-    );
-    // As soon as the disk is all right it works.
+    let means = "whoever signs out is signed in again after the next start";
+    assert!(lines[0].contains(means), "{lines:?}");
+    // As soon as the disk is all right the next change is written down.
     std::fs::remove_dir(&list)?;
-    let answer = sign_out(&mut browser, "everywhere").await?;
-    assert_eq!(answer.leads_to(), Some("/sign-in"), "{answer:?}");
-    assert_eq!(stream.part().await?, None);
-    assert!(!is_in(&other).await?);
+    let new = hub.signed_in("en").await?;
     hub.stop().await?;
     let hub = Hub::start(folder.path()).await?;
-    let mut again = hub.browser("en");
-    again.cookies.clone_from(&other.cookies);
-    assert!(!is_in(&again).await?);
+    for (one, stays) in kept.iter().zip([false, false]).chain([(&new, true)]) {
+        let mut again = hub.browser("en");
+        again.cookies.clone_from(&one.cookies);
+        assert_eq!(is_in(&again).await?, stays);
+    }
     hub.stop().await
 }

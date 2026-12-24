@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! In-memory `MockCriClient` — deterministic, single-process state machine
 //! used by every kubelet sub-system test.
 //!
@@ -351,10 +352,11 @@ impl CriClient for MockCriClient {
 
     async fn remove_image(&self, image: ImageSpec) -> CriResult<()> {
         // Idempotent: keyed by repo-tag (the pull key) or image id.
-        self.state
-            .lock()
-            .images
-            .retain(|key, img| *key != image.image && img.id != image.image);
+        let mut state = self.state.lock();
+        if state.images.remove(&image.image).is_none() {
+            state.images.retain(|_, img| img.id != image.image);
+        }
+        drop(state);
         Ok(())
     }
 

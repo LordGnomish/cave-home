@@ -3,7 +3,7 @@
 
 use super::ms;
 use crate::home::light::Lamp;
-use crate::home::thing::{Refusal, Thing, Wish};
+use crate::home::thing::{Refusal, Thing, Voice, Wish};
 use crate::installation::{self, Kind};
 use crate::telegram::{GroupTelegram, Payload};
 use crate::{GroupAddress, GroupService, IndividualAddress};
@@ -43,7 +43,7 @@ impl Bench {
             service: GroupService::Write,
             payload,
         };
-        Ok(self.lamp.hear(&telegram, false, self.now).is_news)
+        Ok(self.lamp.hear(&telegram, Voice::Other, self.now).is_news)
     }
 
     fn turns(&mut self, group: &str, is_on: bool) -> Result<bool, crate::KnxError> {
@@ -111,7 +111,7 @@ fn three_dimmers_are_one_color() -> TestResult {
     assert_eq!(bench.shows("brightness"), 9);
     // Nothing is due for a bus that is gone.
     assert!(!bench.tells("1/0/1", &[7])?);
-    bench.lamp.forget();
+    bench.lamp.forget(bench.now);
     assert_eq!(bench.lamp.next_at(due), None);
     assert_eq!(bench.state(), None);
     Ok(())
@@ -157,7 +157,7 @@ fn dimmers_with_switches() -> TestResult {
     bench.turns("1/1/3", false)?;
     bench.tells("1/0/4", &[255])?;
     assert_eq!(bench.shows("rgb_color"), json!([255, 0, 255]));
-    bench.lamp.forget();
+    bench.lamp.forget(bench.now);
     bench.tells("1/0/4", &[255])?;
     bench.tells("1/0/5", &[255])?;
     bench.tells("1/0/2", &[9])?;
@@ -370,7 +370,7 @@ fn colors_are_forgotten() -> TestResult {
         }
         bench.turns("1/0/1", true)?;
         assert_ne!(bench.shows("hs_color"), Value::Null, "{fields}");
-        bench.lamp.forget();
+        bench.lamp.forget(bench.now);
         assert_eq!(bench.state(), None);
         bench.turns("1/0/1", true)?;
         // One half of a color is none.

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Script runner — port of `homeassistant/helpers/script.py`.
 //!
 //! A script is a sequence of [`Action`]s executed in order; each

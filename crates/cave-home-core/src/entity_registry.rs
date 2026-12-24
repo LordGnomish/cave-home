@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.helpers.entity_registry`.
 //!
 //! Maps an integration's stable `unique_id` (scoped by `platform` and

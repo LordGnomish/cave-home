@@ -251,7 +251,7 @@ async fn websocket_connect_is_acknowledged() -> TestResult {
     let (mut ws, _resp) = tokio_tungstenite::client_async(format!("ws://{addr}/mqtt"), tcp).await?;
 
     let frame = encode_v5(&connect("ws-client", true, 0))?;
-    ws.send(Message::Binary(frame.to_vec())).await?;
+    ws.send(Message::Binary(frame.to_vec().into())).await?;
 
     let msg = timeout(WAIT, ws.next())
         .await?

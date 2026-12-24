@@ -19,11 +19,14 @@ pub fn clean(text: &str) -> Option<String> {
 fn is_hidden(character: char) -> bool {
     character.is_control()
         || matches!(character,
-            '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+            // Letters of Korean without a shape.
+            '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
 }
 
 /// `text` as one word that a person can type: letters, digits and `-_.:@`, and
-/// `-` for everything else.
+/// `-` for everything else. Letters that show nothing are left out: nobody could
+/// type them.
 pub fn word(text: &str) -> String {
     let plain = |c: char| {
         if c.is_alphanumeric() || "-_.:@".contains(c) {
@@ -32,7 +35,9 @@ pub fn word(text: &str) -> String {
             '-'
         }
     };
-    text.chars().take(LONGEST).map(plain).collect()
+    let is_seen = |c: &char| !(c.is_alphanumeric() && is_hidden(*c));
+    let seen = text.chars().filter(is_seen);
+    seen.take(LONGEST).map(plain).collect()
 }
 
 /// The hexadecimal digits of `text` in small letters, if there are `count` of
@@ -77,5 +82,21 @@ mod tests {
             Some("B\u{fc}ro \u{2014} 1")
         );
         assert_eq!(clean(" \u{200b} "), None);
+    }
+
+    #[test]
+    fn letters_that_show_nothing_are_left_out() {
+        for empty in ['\u{3164}', '\u{115f}', '\u{1160}', '\u{ffa0}'] {
+            let text = format!("{empty}a{empty}b{empty}");
+            assert_eq!(clean(&text).as_deref(), Some("ab"), "{empty:?}");
+            assert_eq!(word(&text), "ab", "{empty:?}");
+            assert_eq!(clean(&empty.to_string()), None);
+        }
+        // These are letters like any other.
+        assert_eq!(
+            clean("\u{ac70}\u{c2e4}").as_deref(),
+            Some("\u{ac70}\u{c2e4}")
+        );
+        assert_eq!(word("\u{1100}\u{1161}"), "\u{1100}\u{1161}");
     }
 }

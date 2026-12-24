@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `WorkType`, `PodWorkerState`, `SyncOutcome`.
 //!
 //! Hand-port of the `WorkType` constants in `pkg/kubelet/pod_workers.go`.

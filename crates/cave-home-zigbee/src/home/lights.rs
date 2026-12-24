@@ -284,7 +284,7 @@ impl Control for Lamp {
     }
 }
 
-fn refused(error: MeshError) -> ControlError {
+pub fn refused(error: MeshError) -> ControlError {
     match error {
         MeshError::Refused => ControlError::NotSupported,
         error => ControlError::Unreachable(error.to_string()),
@@ -298,7 +298,7 @@ fn tenths(time: Duration) -> u16 {
 }
 
 /// The whole number next to `value`, from 0 to `most`.
-fn nearest<T: Copy + Default + Into<f64> + std::str::FromStr>(value: f64, most: T) -> T {
+pub fn nearest<T: Copy + Default + Into<f64> + std::str::FromStr>(value: f64, most: T) -> T {
     // Written and read, because a cast says nothing about what is beyond.
     let text = format!("{:.0}", value.clamp(0.0, most.into()));
     text.parse().unwrap_or_default()

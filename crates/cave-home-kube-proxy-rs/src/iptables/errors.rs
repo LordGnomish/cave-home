@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Error types for the iptables sub-system.
 //!
 //! Loosely modelled after `pkg/util/iptables/iptables.go` errors but Rust-ified

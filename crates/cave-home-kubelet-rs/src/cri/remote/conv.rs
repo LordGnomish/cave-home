@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Marshalling between the hand-ported CRI subset (`crate::cri::types`) and the
 //! generated `runtime.v1` wire types (`super::proto`).
 //!

@@ -8,14 +8,16 @@
 # Alliance (https://github.com/sunspec/models, Apache-2.0) and from the Modbus
 # application protocol, version 1.1b3. No other implementation was opened. How
 # a device looks in the home (entities, classes, units, most names) was read in
-# Home Assistant, release 2026.5.2 (Apache-2.0), `components/fronius` and
-# `components/sensor`; nothing is transcribed.
+# Home Assistant (Apache-2.0), `components/fronius` and `components/sensor`;
+# nothing is transcribed. The libraries that `components/fronius` uses
+# (fronius-modbus, fronius-solarapi) are GPL: they were NOT opened (ADR-002).
 #
 # No real inverter has been connected yet. The devices of the tests are our own.
 
 [crate]
 name             = "cave-home-solar-sunspec"
 upstream_repo    = "SunSpec Alliance public information-model specification"
+upstream_release = "sunspec/models v2026-04-20, home-assistant/core 2026.12.3"
 port_method      = "spec-based"
 upstream_license = "Apache-2.0"
 spec_sources     = [
@@ -25,7 +27,8 @@ spec_sources     = [
     "SunSpec Alliance — Inverter models 101/102/103 (integer + scale factor) and 111/112/113 (float32), incl. the St operating-state enumeration",
     "github.com/sunspec/models json/model_{124,160,201,202,203,204,211,212,213,214,701,713,802}.json — the places, types and enumerations of the values",
     "MODBUS Application Protocol Specification V1.1b3 — functions 3, 4, 6 and 16, their limits, exception codes",
-    "home-assistant/core 2026.5.2, homeassistant/components/fronius/{sensor.py,strings.json}, components/sensor/const.py — classes, units, state classes and names",
+    "home-assistant/core, homeassistant/components/fronius/{sensor.py,strings.json}, components/sensor/const.py — classes, units, state classes and names",
+    "Fronius, manual of the Modbus interface (https://manuals.fronius.com/html/4204102649/en-US.html) — the numbers of the devices, and the two last blocks of model 160 for charging and discharging",
 ]
 ported_at        = "2026-05-29"
 updated_at       = "2026-12-23"
@@ -34,13 +37,13 @@ adr              = "ADR-002, ADR-007, ADR-035"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 19 entries under [[mapped]], 8 that are not here
+# Counted, not estimated: 20 entries under [[mapped]], 8 that are not here
 # ([[unmapped]], [[scope_cut]]). The scope is what these lists say.
-fill_ratio          = 0.70
-fill_ratio_basis    = "19 [[mapped]] of 27 entries in this file; decoders, Modbus TCP and the adapter are here, serial lines and setting are not"
+fill_ratio          = 0.71
+fill_ratio_basis    = "20 [[mapped]] of 28 entries in this file; decoders, Modbus TCP and the adapter are here, serial lines and setting are not"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of somebody else
 adr_justified_ratio = 1.00  # every entry that is not here has a priority and a note
-honest_ratio        = 1.00  # 0.70 / (0.70 + (1-0.70)*(1-1.00))
+honest_ratio        = 1.00  # 0.71 / (0.71 + (1-0.71)*(1-1.00))
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -119,6 +122,10 @@ ours = "src/home/chain.rs"
 [[mapped]]
 spec = "Sensors with the classes and units of Home Assistant; asleep at night, not available when it is gone by day"
 ours = "src/home/{mod,things}.rs"
+
+[[mapped]]
+spec = "The battery of a Fronius among the blocks of model 160: how much goes in and comes out, and the energy of both"
+ours = "src/home/chain.rs::Found::flows_among"
 
 # ---- unmapped (NOT in this crate; Phase 1b/2 disposition) ------------------
 

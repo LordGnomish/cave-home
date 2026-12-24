@@ -1,0 +1,134 @@
+{
+ "cloud-cloud": {
+  "state": "off",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "illuminance:0-illuminance_illumination": {
+  "state": "twilight",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Test name Illuminance level",
+   "options": [
+    "dark",
+    "twilight",
+    "bright"
+   ]
+  }
+ },
+ "presencezone:200-presencezone_num_objects": {
+  "state": "1",
+  "attributes": {
+   "friendly_name": "Test name Room detected objects",
+   "state_class": "measurement",
+   "unit_of_measurement": "objects"
+  }
+ },
+ "presencezone:200-presencezone_state": {
+  "state": "on",
+  "attributes": {
+   "device_class": "occupancy",
+   "friendly_name": "Test name Room occupancy"
+  }
+ },
+ "presencezone:201-presencezone_num_objects": {
+  "state": "1",
+  "attributes": {
+   "friendly_name": "Test name My zone detected objects",
+   "state_class": "measurement",
+   "unit_of_measurement": "objects"
+  }
+ },
+ "presencezone:201-presencezone_state": {
+  "state": "on",
+  "attributes": {
+   "device_class": "occupancy",
+   "friendly_name": "Test name My zone occupancy"
+  }
+ },
+ "presencezone:202-presencezone_num_objects": {
+  "state": "0",
+  "attributes": {
+   "friendly_name": "Test name New zone detected objects",
+   "state_class": "measurement",
+   "unit_of_measurement": "objects"
+  }
+ },
+ "presencezone:202-presencezone_state": {
+  "state": "off",
+  "attributes": {
+   "device_class": "occupancy",
+   "friendly_name": "Test name New zone occupancy"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "1.8.99",
+   "latest_version": "1.8.99",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "1.8.99",
+   "latest_version": "1.8.99",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-26T15:55:14+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-60",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}

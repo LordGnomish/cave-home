@@ -1,0 +1,120 @@
+{
+ "cct:0": {
+  "state": "off",
+  "attributes": {
+   "brightness": null,
+   "color_mode": null,
+   "color_temp_kelvin": null,
+   "friendly_name": "Test name Living room lamp",
+   "hs_color": null,
+   "max_color_temp_kelvin": 6500,
+   "min_color_temp_kelvin": 2700,
+   "rgb_color": null,
+   "supported_color_modes": [
+    "color_temp"
+   ],
+   "supported_features": 32,
+   "xy_color": null
+  }
+ },
+ "cct:0-cct_source": {
+  "state": "transition",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Test name Living room lamp last command source"
+  }
+ },
+ "cct:0-energy_cct": {
+  "state": "0.200589",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Test name Living room lamp energy",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "cct:0-power_cct": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Living room lamp power",
+   "state_class": "measurement",
+   "unit_of_measurement": "W"
+  }
+ },
+ "cloud-cloud": {
+  "state": "off",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "1.8.99-dev144333",
+   "latest_version": "1.8.99-dev144333",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "1.8.99-dev144333",
+   "latest_version": "1.8.99-dev144333",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-24T02:30:09+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-50",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}

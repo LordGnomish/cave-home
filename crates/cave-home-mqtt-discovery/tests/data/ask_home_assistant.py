@@ -1,22 +1,45 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Asks Home Assistant, release 2026.5.2, what it makes of the announcements in
-`announcements.json` and of the templates in `templates.json`, and writes its
-answers to `home_assistant.json` and back to `templates.json`. What it makes of five
-hundred colors goes to `colors.json`, and which of two versions is newer to
-`versions.json`. `triggers.json` gets which messages set off a rule that waits for
-the trigger.
+"""Asks Home Assistant, in the release that `parity.manifest.toml` names, what
+it makes of the announcements in `announcements.json` and of the templates in
+`templates.json`, and writes its answers to `home_assistant.json` and back to
+`templates.json`. What it makes of five hundred colors goes to `colors.json`, and
+which of two versions is newer to `versions.json`. `triggers.json` gets which
+messages set off a rule that waits for the trigger.
 
-It is not part of the tests of the crate, which read the answers. To ask again:
+It is not part of the tests of the crate, which read the answers. To ask again,
+with RELEASE for the release:
 
     uv venv -p 3.14 venv
-    uv pip install -p venv/bin/python homeassistant==2026.5.2 \\
-        pytest-homeassistant-custom-component==0.13.331 paho-mqtt janus \\
-        habluetooth==6.1.0 bluetooth-auto-recovery==1.5.3 \\
-        bluetooth-adapters==2.1.0 hassil==3.5.0 ha-ffmpeg==3.2.2 \\
-        home-assistant-intents==2026.5.5 PyTurboJPEG==1.8.3 numpy==2.3.2
+    uv pip install -p venv/bin/python homeassistant==RELEASE paho-mqtt==2.1.0 \\
+        janus mutagen aiohasupervisor==0.11.0 habluetooth==7.2.1 \\
+        bluetooth-auto-recovery==1.6.4 bluetooth-adapters==2.4.0 \\
+        hassil==3.13.1 ha-ffmpeg==3.2.2 home-assistant-intents==2026.12.1 \\
+        infrared-protocols==10.9.0 PyTurboJPEG==1.8.3 numpy==2.3.2 \\
+        pytest pytest-asyncio pytest-aiohttp \\
+        pytest-cov pytest-freezer pytest-socket pytest-timeout \\
+        pytest-unordered pytest-xdist respx requests-mock syrupy
+    uv pip install -p venv/bin/python --no-deps \\
+        pytest-homeassistant-custom-component==0.13.375
     python3 make_table.py
-    venv/bin/python -m pytest --asyncio-mode=auto ask_home_assistant.py
+    venv/bin/python ask_home_assistant.py
+
+The helper for pytest is made for one release of Home Assistant and can be a
+little older than the one that is asked. What it needs besides is done here
+before it starts.
 """
+
+if __name__ == "__main__":
+    import sys
+
+    # Home Assistant wants to be first.
+    import homeassistant.components.logger as logger
+    import pytest
+    from homeassistant.components.logger import helpers
+
+    # The helper for pytest looks for it in the old place.
+    logger._clear_logger_overwrites = helpers._clear_logger_overwrites
+    options = ["-q", "-p", "no:cacheprovider", "--asyncio-mode=auto"]
+    sys.exit(pytest.main([*options, __file__, *sys.argv[1:]]))
 
 import datetime
 import json
@@ -32,7 +55,7 @@ from homeassistant.components.mqtt.models import (
     MqttValueTemplateException,
     PayloadSentinel,
 )
-from homeassistant.components.update import _version_is_newer
+from homeassistant.components.update.entity import _version_is_newer
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -68,14 +91,17 @@ def device(hass, entity_id):
     entity = er.async_get(hass).async_get(entity_id)
     if entity is None or entity.device_id is None:
         return None
-    known = dr.async_get(hass).async_get(entity.device_id)
+    devices = dr.async_get(hass)
+    known = devices.async_get(entity.device_id)
+    # A device in another one says only who it is and what it is called.
+    parent = devices.async_get(getattr(known, "parent_device_id", None) or "")
     names = "name manufacturer model hw_version sw_version serial_number".split()
     return {
         "identifiers": sorted(name for _, name in known.identifiers),
-        "connections": sorted(list(pair) for pair in known.connections),
-        "area": known.area_id is not None,
-        "via": known.via_device_id is not None,
-    } | {name: getattr(known, name) for name in names}
+        "connections": sorted(list(pair) for pair in getattr(known, "connections", [])),
+        "area": dr.async_get_effective_area_id(hass, known) is not None,
+        "within": parent and sorted(name for _, name in parent.identifiers),
+    } | {name: getattr(known, name, None) for name in names}
 
 
 def snapshot(hass, mqtt, before):

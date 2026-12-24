@@ -5,7 +5,9 @@
 use crate::client::{Answer, Browser, Client};
 use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
-use cave_home_hub::command::{Climate, Color, Cover, HvacMode, Percent, Temperature, TurnOn};
+use cave_home_hub::command::{
+    Climate, Color, Cover, Fan, HvacMode, MediaPlayer, Percent, Temperature, TurnOn,
+};
 use cave_home_hub::{Command, ControlError, DeviceInfo, NewEntity};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live::{HOME_CHANGED, STILL_THERE};
@@ -216,6 +218,17 @@ async fn what_is_set_on_the_page_of_a_blind_arrives_there() -> TestResult {
     let half = Percent::new(50).ok_or("no percent")?;
     let slats = json!({ "current_position": 40, "current_tilt_position": 40 });
     let open = json!({ "current_position": 100 });
+    let somewhere = json!({});
+    let level = json!({
+        "current_tilt_position": 50,
+        "open_tilt_position": 50,
+        "closed_tilt_positions": [0, 100],
+    });
+    let turned = json!({
+        "current_tilt_position": 100,
+        "open_tilt_position": 50,
+        "closed_tilt_positions": [0, 100],
+    });
     let to = |cover| Some(Command::Cover(cover));
     let cases = [
         (&slats, "open", "", to(Cover::Open)),
@@ -228,6 +241,13 @@ async fn what_is_set_on_the_page_of_a_blind_arrives_there() -> TestResult {
         (&slats, "slats", "50", to(Cover::TiltPosition(half))),
         // It is as far open as it gets.
         (&open, "open", "", None),
+        // Nobody knows how far this one is.
+        (&somewhere, "open", "", to(Cover::Open)),
+        // Slats that are level in the middle, and closed on both sides.
+        (&level, "open_slats", "", None),
+        (&level, "close_slats", "", to(Cover::CloseTilt)),
+        (&turned, "open_slats", "", to(Cover::OpenTilt)),
+        (&turned, "close_slats", "", None),
     ];
     arrives("cover", "open", cases).await
 }
@@ -267,6 +287,115 @@ async fn what_is_set_on_the_page_of_a_thermostat_arrives_there() -> TestResult {
         (*says, *word, *value, Some(command))
     });
     arrives("climate", "heat", cases).await
+}
+
+#[tokio::test]
+async fn what_is_set_on_the_page_of_a_fan_arrives_there() -> TestResult {
+    let few = json!({
+        "supported_features": 57,
+        "percentage": 33,
+        "percentage_step": 33.333_333_333_333_336,
+        "preset_modes": ["auto", "sleep"],
+    });
+    let many = json!({ "supported_features": 1, "percentage": 40 });
+    let to = |fan| Some(Command::Fan(fan));
+    let speed = |percent| Ok::<_, TestError>(Fan::Speed(Percent::new(percent).ok_or("none")?));
+    let cases = [
+        (&few, "speed", "66", to(speed(66)?)),
+        (&few, "speed", "100", to(speed(100)?)),
+        (
+            &few,
+            "programme",
+            "sleep",
+            to(Fan::Preset("sleep".to_owned())),
+        ),
+        (&few, "turn_off", "", to(Fan::Off)),
+        (&many, "speed", "50", to(speed(50)?)),
+    ];
+    arrives("fan", "on", cases).await
+}
+
+#[tokio::test]
+async fn what_is_set_on_the_page_of_a_player_arrives_there() -> TestResult {
+    let all = json!({
+        "supported_features": 23997,
+        "volume_level": 0.4,
+        "source": "TV",
+        "source_list": ["TV", "Radio"],
+    });
+    let mut silent = all.clone();
+    silent["is_volume_muted"] = json!(true);
+    // It only goes by steps, like its remote control, and cannot wait.
+    let steps = json!({ "supported_features": 1024 + 4096 });
+    let to = |player| Some(Command::MediaPlayer(player));
+    let cases = [
+        (&all, "previous", "", to(MediaPlayer::Previous)),
+        (&all, "pause", "", to(MediaPlayer::Pause)),
+        (&all, "next", "", to(MediaPlayer::Next)),
+        (&all, "volume", "35", to(MediaPlayer::Volume(0.35))),
+        (&all, "volume", "0", to(MediaPlayer::Volume(0.0))),
+        (&all, "mute", "", to(MediaPlayer::Mute(true))),
+        (&all, "unmute", "", None),
+        (&silent, "unmute", "", to(MediaPlayer::Mute(false))),
+        (&silent, "mute", "", None),
+        (
+            &all,
+            "source",
+            "Radio",
+            to(MediaPlayer::Source("Radio".to_owned())),
+        ),
+        (&all, "turn_off", "", to(MediaPlayer::Off)),
+        // It plays already.
+        (&all, "play", "", None),
+        (&steps, "stop", "", to(MediaPlayer::Stop)),
+        (&steps, "louder", "", to(MediaPlayer::VolumeUp)),
+        (&steps, "quieter", "", to(MediaPlayer::VolumeDown)),
+    ];
+    arrives("media_player", "playing", cases).await
+}
+
+/// Somebody sets both temperatures one after the other, and the device takes its
+/// time to say what it has heard of the first one.
+#[tokio::test]
+async fn the_second_of_two_temperatures_leaves_the_first_as_it_is_wanted() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (id, mut asked) = hub.add_switched("climate", "Device", "heat_cool", Does::Silently)?;
+    let says = json!({
+        "supported_features": 2,
+        "target_temp_low": 19,
+        "target_temp_high": 24.5,
+        "min_temp": 16,
+        "max_temp": 30,
+    });
+    hub.report(&id, "heat_cool", says)?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/sign-out").await?.token()?;
+    for (word, value, other, low, high) in [
+        ("low", "20", "26", 20.0, 26.0),
+        ("high", "24", "17.5", 17.5, 24.0),
+        // The page knows nothing of the other one, or something that cannot be.
+        ("low", "20", "", 20.0, 24.5),
+        ("low", "20", "warm", 20.0, 24.5),
+        ("low", "20", "19.5", 20.0, 24.5),
+        ("low", "20", "30.5", 20.0, 24.5),
+        ("high", "24", "15.5", 19.0, 24.0),
+        ("high", "24", "24.5", 19.0, 24.0),
+    ] {
+        let fields = [
+            ("entity", &*id),
+            ("action", word),
+            ("value", value),
+            ("other", other),
+            ("token", &*token),
+        ];
+        let answer = browser.post(&format!("/device/{id}"), &fields).await?;
+        assert_eq!(answer.status, 303, "{word} {other}: {answer:?}");
+        let to = Temperature::Between(low, high);
+        let warm = Command::Climate(Climate::Temperature { to, mode: None });
+        assert_eq!(asked.try_recv(), Ok(warm), "{word} {other}");
+    }
+    hub.stop().await
 }
 
 #[tokio::test]

@@ -1,0 +1,204 @@
+{
+ "cloud-cloud": {
+  "state": "off",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "cover:0": {
+  "state": "unknown",
+  "attributes": {
+   "assumed_state": true,
+   "device_class": "shutter",
+   "friendly_name": "Test name",
+   "is_closed": null,
+   "supported_features": 11
+  }
+ },
+ "cover:0-cover_in_locked": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Test name Input lock"
+  }
+ },
+ "cover:0-current": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "current",
+   "friendly_name": "Test name Current",
+   "state_class": "measurement",
+   "unit_of_measurement": "A"
+  }
+ },
+ "cover:0-energy": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Test name Energy",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "cover:0-freq": {
+  "state": "50.0",
+  "attributes": {
+   "device_class": "frequency",
+   "friendly_name": "Test name Frequency",
+   "state_class": "measurement",
+   "unit_of_measurement": "Hz"
+  }
+ },
+ "cover:0-overcurrent": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Overcurrent"
+  }
+ },
+ "cover:0-overpower": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Overpowering"
+  }
+ },
+ "cover:0-overtemp": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Overheating"
+  }
+ },
+ "cover:0-overvoltage": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Overvoltage"
+  }
+ },
+ "cover:0-power": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Power",
+   "state_class": "measurement",
+   "unit_of_measurement": "W"
+  }
+ },
+ "cover:0-switch_pf": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power_factor",
+   "friendly_name": "Test name Power factor",
+   "state_class": "measurement"
+  }
+ },
+ "cover:0-switch_source": {
+  "state": "init",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Test name Last command source"
+  }
+ },
+ "cover:0-temperature": {
+  "state": "36.4",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "Test name Temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "cover:0-voltage": {
+  "state": "217.7",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Test name Voltage",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "input:0-input": {
+  "state": "off",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Input 0"
+  }
+ },
+ "input:1-input": {
+  "state": "off",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Input 1"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "1.6.1",
+   "latest_version": "1.6.1",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "1.6.1",
+   "latest_version": "1.6.1",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-26T15:57:39+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-53",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}

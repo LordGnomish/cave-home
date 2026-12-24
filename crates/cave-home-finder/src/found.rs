@@ -104,6 +104,9 @@ pub enum Change {
     Changed(Found),
     /// A device that the home has is at another address, and not at `from` any
     /// more. This is said once for each new address.
+    ///
+    /// This is a hint and no proof: whoever follows it looks whether the same
+    /// device answers there, as Home Assistant does.
     Moved { found: Found, from: Vec<IpAddr> },
     /// It has said goodbye, or was not heard for too long. This is how it was.
     Gone(Found),

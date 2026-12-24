@@ -297,7 +297,7 @@ impl Link {
                     stream.write_all(bytes).await?;
                     stream.flush().await?;
                 }
-                Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec())).await?,
+                Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec().into())).await?,
             }
             Ok(())
         })
@@ -312,7 +312,7 @@ impl Link {
                 Self::Tcp(stream) => read_frame(stream).await,
                 Self::Tls(stream) => read_frame(stream).await,
                 Self::Ws(ws) => match ws.next().await {
-                    Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes)),
+                    Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes.to_vec())),
                     Some(Ok(Message::Close(_))) => Ok(None),
                     Some(Ok(other)) => Err(format!("unexpected message {other:?}").into()),
                     Some(Err(error)) => Err(error.into()),
@@ -755,7 +755,7 @@ async fn pingreq_in_one_websocket_message_ends_the_connection(version: Version) 
         return Err("not a WebSocket connection".into());
     };
     let bulk = PINGREQ.repeat(PINGREQ_BYTES / PINGREQ.len());
-    let _ = within("sending the message", ws.send(Message::Binary(bulk))).await?;
+    let _ = within("sending the message", ws.send(Message::Binary(bulk.into()))).await?;
 
     wills
         .expect("the Will of the client", &will_message("pinging"))

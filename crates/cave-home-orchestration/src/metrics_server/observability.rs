@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of metrics-server (Apache-2.0): copyright 2018-2021 The Kubernetes Authors
 //! Prometheus metric-name constants and the exported pipeline snapshot.
 //!
 //! Scrape latency, scrape error rate, and storage memory footprint.
@@ -5,9 +7,8 @@
 //! metrics-server self-instruments — scrape duration, a scrape success/failure
 //! counter, and storage size. This module names those series (the cave-home
 //! `cave_home_metrics_server_*` namespace) and folds a live [`Scraper`] +
-//! [`Storage`] into one [`MetricsSnapshot`] the observability track
-//! (`observability/panels/metrics-server.json`) renders. It is the source of
-//! truth for the metric names the panel JSON references.
+//! [`Storage`] into one [`MetricsSnapshot`]. No program serves these numbers
+//! yet.
 
 use super::scraper::Scraper;
 use super::store::Storage;

@@ -2,7 +2,7 @@
 //! The page of one room, and the buttons for everything of one kind at once,
 //! which the home has as well.
 
-use super::{ANY_DIRECTION, Pages, Section, hidden, name_in, shown};
+use super::{ANY_DIRECTION, MOVES, Pages, Section, hidden, name_in, shown};
 use crate::area::{Area, Entity, Home};
 use crate::html::Markup;
 use crate::icon;
@@ -48,8 +48,12 @@ impl Pages<'_> {
             body.element("main", &[], |main| {
                 main.text_in("h1", &[ANY_DIRECTION], name);
                 if devices.is_empty() {
-                    let empty = words::EMPTY_ROOM.text(self.lang);
-                    main.text_in("p", &[("class", "nothing")], empty);
+                    let says = if is_empty {
+                        words::EMPTY_ROOM
+                    } else {
+                        words::UNSHOWN_HERE
+                    };
+                    main.text_in("p", &[("class", "nothing")], says.text(self.lang));
                 } else {
                     let kinds = Kinds::among(devices.iter().copied(), states);
                     self.together(main, &kinds, &address);
@@ -91,7 +95,10 @@ impl Pages<'_> {
         }
         let action = format!("{}#{TOGETHER}", address.forms());
         let form = |markup: &mut Markup, what: Together, icon: Option<&str>, says: Words| {
-            let attributes = [("method", "post"), ("action", &*action)];
+            let mut attributes = vec![("method", "post"), ("action", &*action)];
+            if what != Together::LightsOff {
+                attributes.push(MOVES);
+            }
             markup.element("form", &attributes, |form| {
                 hidden(form, field::ACTION, what.word());
                 if what == Together::EverythingClosed {
@@ -150,21 +157,21 @@ impl Pages<'_> {
         });
     }
 
-    /// Links to the rooms of `home` that have no device. There is no other way
-    /// to them.
-    pub(super) fn empty_rooms(&self, main: &mut Markup, home: &Home) {
-        const HEADING: &str = "empty-rooms";
+    /// Links to the rooms of `home` that have no tile. There is no other way to
+    /// them. The page of each says whether it is empty.
+    pub(super) fn other_rooms(&self, main: &mut Markup, home: &Home) {
+        const HEADING: &str = "other-rooms";
         let rooms = home.areas().iter();
-        let empty: Vec<&Area> = rooms
+        let others: Vec<&Area> = rooms
             .filter(|room| home.entities_in(&room.id).is_empty())
             .collect();
-        if empty.is_empty() {
+        if others.is_empty() {
             return;
         }
         main.element("nav", &[("aria-labelledby", HEADING)], |nav| {
-            let heading = words::EMPTY_ROOMS.text(self.lang);
+            let heading = words::OTHER_ROOMS.text(self.lang);
             nav.text_in("h2", &[("id", HEADING)], heading);
-            for room in empty {
+            for room in others {
                 let name = shown(&room.name, words::ROOM_WITHOUT_NAME.text(self.lang));
                 let page = Address::Room(room.id.clone()).path();
                 nav.text_in("a", &[("href", &page), ANY_DIRECTION], name);

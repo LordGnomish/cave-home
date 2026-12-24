@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `EmptyDirPlugin`.
 //!
 //! Hand-port of `pkg/volume/emptydir/empty_dir.go` (v1.36.1). Phase 1

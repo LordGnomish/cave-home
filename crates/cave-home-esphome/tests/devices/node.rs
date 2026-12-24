@@ -31,12 +31,12 @@ pub struct Setup {
 impl Setup {
     pub fn new(name: &str, friendly_name: &str, mac: &str) -> Self {
         Self {
-            version: (1, 14),
+            version: (1, 21),
             info: DeviceInfoResponse {
                 name: name.into(),
                 friendly_name: friendly_name.into(),
                 mac_address: mac.into(),
-                esphome_version: "2026.4.1".into(),
+                esphome_version: "2026.12.2".into(),
                 model: "example board".into(),
                 ..DeviceInfoResponse::default()
             },
@@ -235,7 +235,7 @@ async fn serve(stream: TcpStream, inside: &Inside) -> TestResult {
             Ok(event) = next_of(&mut news) => {
                 match event {
                     News::State(state) => wire.send(&[state]).await?,
-                    News::Goodbye => wire.send(&[DisconnectRequest {}.body()]).await?,
+                    News::Goodbye => wire.send(&[DisconnectRequest::default().body()]).await?,
                 }
                 continue;
             }
@@ -247,6 +247,7 @@ async fn serve(stream: TcpStream, inside: &Inside) -> TestResult {
                     api_version_minor: setup.version.1,
                     server_info: "example".into(),
                     name: setup.info.name.clone(),
+                    ..Default::default()
                 };
                 wire.send(&[hello.body()]).await?;
             }
@@ -315,6 +316,7 @@ fn done(number: u32, body: &[u8]) -> Result<Option<Body>, TestError> {
                 key: command.key,
                 state: command.state,
                 device_id: command.device_id,
+                missing_state: false,
             };
             Some(state.body())
         }

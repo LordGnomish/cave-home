@@ -15,7 +15,7 @@ const RULES: &str = "
   actions:
     - action: light.turn_on
       target:
-        entity_id: light.reading
+        entity_id: light.hall_reading
       data:
         brightness: 100
 - alias: Warm enough
@@ -26,7 +26,7 @@ const RULES: &str = "
   actions:
     - action: light.turn_off
       target:
-        entity_id: light.reading
+        entity_id: light.hall_reading
 ";
 
 #[tokio::test]
@@ -56,7 +56,7 @@ async fn a_door_switches_a_lamp_on_and_the_warmth_switches_it_off() -> TestResul
     house.say("door", "ON").await?;
     assert_eq!(lamp.hear().await?.1, r#"{"state":"ON","brightness":100}"#);
     lamp.say("reading/state", json!({ "state": "ON" })).await?;
-    hub.until_it_is("light.reading", "on").await?;
+    hub.until_it_is("light.hall_reading", "on").await?;
     house.say("room", json!({ "t": 22.5 })).await?;
     assert_eq!(lamp.hear().await?.1, r#"{"state":"OFF"}"#);
     hub.stop().await

@@ -55,6 +55,10 @@ const TWICE: &str = "the device with this `mac` stands there twice; remove one o
 const ANY_CERTIFICATE: &str = "`verify_ssl` does nothing here: your home remembers the \
                                certificate of your console and takes no other";
 
+/// What `check-config` says to somebody who wants the doors.
+const DOORS_ARE_NEW: &str = "doors with UniFi Access have not been tried with a real one yet; try \
+                             yours at an open door before you rely on it";
+
 /// Something in the section is wrong, and a person reads what.
 #[derive(Debug)]
 struct Told;
@@ -333,6 +337,7 @@ fn doors(block: &Block<'_>, found: &Findings) -> Result<Option<AccessSettings>, 
     let certificate = certificate(&block);
     block.finish();
     let usual = AccessSettings::new(token.ok_or(Told)?.trim());
+    found.note(&field.place, DOORS_ARE_NEW);
     let port = port.and_then(|port| u16::try_from(port).ok());
     Ok(Some(AccessSettings {
         port: port.unwrap_or(usual.port),
@@ -371,10 +376,13 @@ mod tests {
         Ok((settings, told(reading)))
     }
 
-    /// The settings in a section that is right.
+    /// The settings in a section that is right. Whoever wants the doors reads that they
+    /// are new.
     fn right(section: &str) -> Result<UnifiConfig, Box<dyn std::error::Error>> {
         let (settings, told) = read(section)?;
-        assert_eq!(told, [""; 0], "{section}");
+        let has_doors = section.contains("doors:");
+        assert_eq!(told.len(), usize::from(has_doors), "{section}: {told:?}");
+        assert!(told.iter().all(|line| line.ends_with(DOORS_ARE_NEW)));
         Ok(settings.ok_or_else(|| format!("nothing: {section}"))?)
     }
 

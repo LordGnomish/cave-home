@@ -2,7 +2,7 @@
 //! The services of the home that write to phones: `notify.<person>`,
 //! `notify.family` for everybody, and `notify.send_message`.
 //!
-//! They are those of Home Assistant 2026.5.2 (`components/notify`), with what
+//! They are those of Home Assistant (`components/notify`), with what
 //! its app understands in `data`
 //! (<https://companion.home-assistant.io/docs/notifications/notifications-basic/>,
 //! <https://companion.home-assistant.io/docs/notifications/actionable-notifications/>),
@@ -16,6 +16,7 @@ use super::settings::{self, FAMILY, Person};
 use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, now, secrets, server};
 use crate::{DedupCache, Notification, Priority, RateLimiter, Topic};
 use cave_home_automation::service::service_handler;
+use cave_home_automation::state::valid_entity_id;
 use cave_home_automation::{HassError, HassResult, SupportsResponse};
 use cave_home_hub::{AreaEntry, Attributes, Home, NewEntity, Refused};
 use futures_util::future::join_all;
@@ -192,7 +193,7 @@ impl Speaker {
             }
         });
         let schema = |data: &Value| -> HassResult<Value> {
-            let known = ["message", "title", "entity_id", "area_id"];
+            let known = ["message", "title", "entity_id", "area_id", "exclude"];
             let checked = checked(data, &known).and_then(|data| {
                 let is_given = |name| data.get(name).is_some_and(|value| !value.is_null());
                 if is_given("entity_id") || is_given("area_id") {
@@ -261,7 +262,14 @@ impl Speaker {
         let mut ids = given("entity_id")?;
         // `none` is the word for no room, as it is for no entity.
         for room in given("area_id")?.iter().filter(|room| *room != "none") {
-            ids.extend(self.in_room(room));
+            let there = self.in_room(room);
+            if there.is_empty() {
+                tracing::warn!(
+                    target: "cave_home_notify",
+                    "a message was for the room `{room}`, and none of your people is in it"
+                );
+            }
+            ids.extend(there);
         }
         let mut people: Vec<String> = Vec::new();
         for id in ids {
@@ -282,7 +290,75 @@ impl Speaker {
             };
             people.extend(more);
         }
+        if let Some(exclude) = data.get("exclude") {
+            let left_out = self.left_out_by(exclude)?;
+            let was_for_somebody = !people.is_empty();
+            people.retain(|person| !left_out.contains(person));
+            if was_for_somebody && people.is_empty() {
+                tracing::warn!(
+                    target: "cave_home_notify",
+                    "a message went to nobody: `exclude` leaves out everybody it was for"
+                );
+            }
+        }
         Ok(once(people))
+    }
+
+    /// The people that `exclude` takes out of a target. Somebody who was to be left
+    /// out and is told all the same would be worse than an error, so nothing in it
+    /// is passed over but what is not there.
+    fn left_out_by(&self, exclude: &Value) -> Result<Vec<String>, String> {
+        let fields = exclude
+            .as_object()
+            .ok_or("takes names with values for `exclude`")?;
+        let mut ids = Vec::new();
+        for (name, value) in fields {
+            let is_room = match name.as_str() {
+                "entity_id" => false,
+                "area_id" => true,
+                _ => return Err(format!("cannot leave out a `{name}`")),
+            };
+            let given = match value {
+                Value::Null => Vec::new(),
+                Value::Array(items) => items.iter().collect(),
+                one => vec![one],
+            };
+            for value in given {
+                let Some(id) = value.as_str() else {
+                    return Err(format!("takes one or more names for `{name}` in `exclude`"));
+                };
+                if !is_room {
+                    if !valid_entity_id(id) {
+                        return Err(format!("cannot leave out `{id}`, which is no entity"));
+                    }
+                    ids.push(id.to_owned());
+                } else if id != "none" {
+                    let there = self.in_room(id);
+                    if there.is_empty() {
+                        tracing::warn!(
+                            target: "cave_home_notify",
+                            "the room `{id}` was to be left out of a message, and none of your \
+                             people is in it"
+                        );
+                    }
+                    ids.extend(there);
+                }
+            }
+        }
+        let mut people = Vec::new();
+        for id in ids {
+            if id == self.family {
+                people.extend(self.everybody());
+            } else if let Some(listed) = self.people.iter().find(|it| it.entity == id) {
+                people.push(listed.person.id.clone());
+            } else {
+                tracing::warn!(
+                    target: "cave_home_notify",
+                    "`{id}` was to be left out of a message, and there is nobody with this name"
+                );
+            }
+        }
+        Ok(people)
     }
 
     /// The room with the name or the id `room`.
@@ -304,17 +380,10 @@ impl Speaker {
             let area = area.or_else(|| self.room(from_file.as_deref()?));
             area.is_some_and(|area| area.id == room)
         };
-        let found: Vec<String> = entities
+        entities
             .filter(is_there)
             .map(|(entity, _)| entity.clone())
-            .collect();
-        if found.is_empty() {
-            tracing::warn!(
-                target: "cave_home_notify",
-                "a message was for the room `{room}`, and none of your people is in it"
-            );
-        }
-        found
+            .collect()
     }
 
     /// Give everybody in `to` the message, each their own. If one of them
@@ -322,8 +391,18 @@ impl Speaker {
     async fn tell(&self, to: &[String], wish: &Wish) -> Result<(), String> {
         let shared = (to.len() > 1).then(|| self.shared.fetch_add(1, Ordering::Relaxed));
         let told = to.iter().map(|person| self.tell_one(person, wish, shared));
-        let told: Result<Vec<()>, String> = join_all(told).await.into_iter().collect();
-        told?;
+        let told = join_all(told).await;
+        if to.len() > 1 {
+            for (person, told) in to.iter().zip(&told) {
+                if let Err(why) = told {
+                    tracing::error!(
+                        target: "cave_home_notify",
+                        "`{person}` did not get a message for several people: it {why}"
+                    );
+                }
+            }
+        }
+        told.into_iter().collect::<Result<Vec<()>, String>>()?;
         if to.len() == self.people.len() {
             self.note(&self.family);
         }

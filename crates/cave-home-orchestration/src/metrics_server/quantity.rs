@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of metrics-server (Apache-2.0): copyright 2018-2021 The Kubernetes Authors
 //! The `resource.Quantity` slice metrics-server depends on.
 //!
 //! Integer-only CPU (`DecimalSI`) and memory (`BinarySI`) quantity formatting.

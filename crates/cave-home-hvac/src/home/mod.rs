@@ -81,13 +81,14 @@
 //! heat pump is `unavailable`, and somebody signs in again; the adapter need not
 //! be started again for that.
 //!
-//! Who does not agree any more signs out with [`sign_out`], and switches
+//! Who does not agree any more signs out with [`MakerSettings::sign_out`], and switches
 //! `data_goes_to_the_maker` off. From then on nothing is asked. The client on the
 //! maker's page is removed there.
 //!
 //! # What the home gets
 //!
-//! As in Home Assistant, release 2026.5.2 (`components/vicare`), with names in
+//! As in Home Assistant (`components/vicare`, in the release that
+//! `parity.manifest.toml` names), with names in
 //! the words of a household. The platform is `heat_pump`.
 //!
 //! | | |
@@ -105,8 +106,9 @@
 //! the home.
 //!
 //! A circuit that is switched on again goes on as it was before, with cooling or
-//! without. If the hub has not seen it on since its start, it heats. It cools
-//! only if somebody says so.
+//! without. If the hub has not seen it on since its start, it heats. One that
+//! only cooled goes on with that for a week, and heats after that. Otherwise it
+//! cools only if somebody says so.
 //!
 //! # Extra heat
 //!
@@ -144,9 +146,11 @@
 //! rested for two seconds, and nothing that is so already is sent at all. There
 //! are five seconds from one command to the next, because the heat pump keeps
 //! what it is told in a memory that wears out. For the same reason people and
-//! rules together set it 30 times in an hour at most, and 100 times in a day
-//! ([`MostWrites`]); after that a call is an error that says until when. The way
-//! back from extra heat is always written.
+//! rules together set it 27 times in an hour at most, and 90 times in a day
+//! ([`MostWrites`]); after that a call is an error that says until when. Extra heat
+//! and its way back have at most half of the whole, so that a day with many clouds
+//! leaves room for people. The last tenth is for a circuit that is switched on
+//! again or made warmer. The way back from extra heat is always written.
 //!
 //! # The calls of the API
 //!
@@ -155,7 +159,8 @@
 //! never with the last tenth of the calls: they are for what people want. When
 //! the maker says that there were too many, it is not asked again before the time
 //! it names. When the home has used its share, what was said last goes on
-//! counting, so that people can still set something. When it does not answer, the pauses grow from half a minute to half
+//! counting, so that people can still set something; before something is set by an
+//! answer that is older than a quarter of an hour, it looks once more. When it does not answer, the pauses grow from half a minute to half
 //! an hour. What was said last counts for a quarter of an hour, or for three
 //! looks if those are further apart.
 //!
@@ -183,8 +188,8 @@ mod pump;
 mod services;
 mod table;
 
-pub use extra::ExtraHeat;
-pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, sign_out};
+pub use extra::{ExtraHeat, FILE_NAME as EXTRA_HEAT_FILE};
+pub use maker::{MakerPace, MakerSettings, NoMaker, Servers, SignIn, SignInError, SignedIn};
 pub use open3e::Open3e;
 pub use point::What;
 pub use table::{Ask, CommandTo, Entry, Healthy, Online, Table, TableError};
@@ -248,8 +253,9 @@ impl HeatPumpConfig {
 /// How often a heat pump is set at most, by people and rules together.
 ///
 /// It keeps what it is told in a memory that wears out, and a rule that goes back
-/// and forth would do that in a short time. The way back from extra heat is
-/// always written, and counts.
+/// and forth would do that in a short time. A tenth of it is kept for a circuit
+/// that is switched on again or made warmer, and extra heat has half of it at most. The way back
+/// from extra heat is always written, and counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MostWrites {
     pub in_an_hour: u32,
@@ -341,7 +347,8 @@ pub enum NotStarted {
     )]
     WayBack { path: PathBuf, reason: io::Error },
     #[error(
-        "the extra heat in the settings is for a day at most, and not for colder water or rooms"
+        "the extra heat in the settings is for a day at most, for rooms that are 5 degrees warmer \
+         at most, and not for colder ones"
     )]
     ExtraHeat,
     #[error(transparent)]

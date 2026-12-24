@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Real CRI v1 gRPC client — the transport that talks to containerd.
 //!
 //! This module is the line-by-line port target of

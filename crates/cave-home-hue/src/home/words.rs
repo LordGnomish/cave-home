@@ -41,6 +41,13 @@ pub enum Part {
     /// The switch that turns a sensor on and off.
     MotionEnabled,
     LightEnabled,
+    /// The switch for a place in which lamps notice who moves, by the name it
+    /// has in the Hue app.
+    MotionAware,
+    /// Before the name of a place to watch films.
+    Entertainment,
+    /// The scene of a room, to choose from.
+    Scene,
 }
 
 impl Part {
@@ -66,6 +73,13 @@ impl Part {
                 "Lichtsensor aktiviert",
                 "Işık sensörü etkin",
             ],
+            Self::MotionAware => ["MotionAware"; 3],
+            Self::Entertainment => [
+                "Entertainment area",
+                "Entertainment-Bereich",
+                "Eğlence alanı",
+            ],
+            Self::Scene => ["Scene", "Szene", "Sahne"],
         });
         let name = format!("{device} {part}");
         match self {
@@ -73,6 +87,12 @@ impl Part {
             _ => name,
         }
     }
+}
+
+/// The name of the switch for the automation `name` of the Hue app.
+pub fn automation_name(name: &str, language: Language) -> String {
+    let what = language.of(["Automation", "Automatisierung", "Otomasyon"]);
+    format!("{what}: {name}")
 }
 
 #[cfg(test)]

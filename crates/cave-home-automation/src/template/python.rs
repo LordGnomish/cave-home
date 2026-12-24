@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Values as Python has them: which go together, and what comes out.
 //!
 //! The functions behind the operators of a template

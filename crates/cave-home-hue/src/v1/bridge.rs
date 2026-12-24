@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v1/__init__.py
+// Source: home-assistant-libs/aiohue aiohue/v1/__init__.py
 //! v1 bridge — top-level wrapper that ties the v1 controllers to a host + key.
 //!
 //! Mirrors `aiohue.v1.HueBridgeV1` — owns the request callable and exposes

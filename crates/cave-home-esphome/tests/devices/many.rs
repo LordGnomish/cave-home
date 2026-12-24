@@ -24,6 +24,7 @@ fn plug(number: usize) -> Setup {
         key: 1,
         state: true,
         device_id: 0,
+        missing_state: false,
     })
 }
 

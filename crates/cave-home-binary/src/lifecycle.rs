@@ -125,11 +125,12 @@ fn pods_of<'a>(reg: &'a Registry, node_name: &'a str) -> impl Iterator<Item = &'
     pods.filter(move |p| node_name_of(p) == node_name)
 }
 
-/// Collect the pods bound to `node_name` that are not yet `Running` — the
-/// kubelet's work-list for one sync pass.
-fn runnable_pods(reg: &Registry, node_name: &str) -> Vec<PodPlan> {
+/// Collect the pods bound to `node_name` that were not `started`, or do not say
+/// that they are `Running` — the kubelet's work-list for one sync pass. What a
+/// pod says alone does not count: it can be a copy of one that ran.
+fn work_list(reg: &Registry, node_name: &str, started: &HashSet<String>) -> Vec<PodPlan> {
     pods_of(reg, node_name)
-        .filter(|p| phase_of(p) != "Running")
+        .filter(|p| phase_of(p) != "Running" || !started.contains(uid_of(p)))
         .filter_map(|p| {
             Some(PodPlan {
                 namespace: namespace_of(p),
@@ -165,8 +166,14 @@ fn read_containers(pod: &Value) -> Vec<ContainerPlan> {
 /// The node-local kubelet runtime: owns the CRI client and converges bound pods.
 pub struct PodRuntime {
     cri: MockCriClient,
-    /// The sandbox of every pod that was started, by the uid of the pod.
-    started: Mutex<HashMap<String, String>>,
+    /// What every pod has that was started, by its uid.
+    started: Mutex<HashMap<String, Started>>,
+}
+
+/// What a pod has in the runtime.
+struct Started {
+    sandbox: String,
+    images: HashSet<String>,
 }
 
 impl Default for PodRuntime {
@@ -185,7 +192,7 @@ impl PodRuntime {
         }
     }
 
-    fn started(&self) -> MutexGuard<'_, HashMap<String, String>> {
+    fn started(&self) -> MutexGuard<'_, HashMap<String, Started>> {
         self.started.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -201,7 +208,8 @@ impl PodRuntime {
     pub async fn reconcile(&self, reg: &SharedRegistry, node_name: &str) -> usize {
         let objects = reg.lock().await;
         let gone = self.gone(&pods_of(&objects, node_name).map(uid_of).collect());
-        let plans = runnable_pods(&objects, node_name);
+        let started = self.started().keys().cloned().collect();
+        let plans = work_list(&objects, node_name, &started);
         drop(objects);
         self.clean_up(gone).await;
         let mut ran = 0;
@@ -211,7 +219,9 @@ impl PodRuntime {
                 let Ok(sandbox) = self.run_pod(&plan).await else {
                     continue;
                 };
-                self.started().insert(plan.uid.clone(), sandbox);
+                let images = plan.containers.iter().map(|c| c.image.clone()).collect();
+                let started = Started { sandbox, images };
+                self.started().insert(plan.uid.clone(), started);
                 ran += 1;
             }
             mark_running(&mut *reg.lock().await, &plan);
@@ -225,24 +235,40 @@ impl PodRuntime {
         self.started()
             .iter()
             .filter(|(uid, _)| !there.contains(uid.as_str()))
-            .map(|(uid, sandbox)| (uid.clone(), sandbox.clone()))
+            .map(|(uid, pod)| (uid.clone(), pod.sandbox.clone()))
             .collect()
     }
 
-    /// Remove the sandboxes of the pods that are `gone`.
+    /// Remove the sandboxes of the pods that are `gone`, and the images that no
+    /// other pod has.
     async fn clean_up(&self, gone: Vec<(String, String)>) {
+        let mut images = HashSet::new();
         for (uid, sandbox) in gone {
             // It is tried again the next time if one of them fails.
             if self.cri.stop_pod_sandbox(&sandbox).await.is_ok()
                 && self.cri.remove_pod_sandbox(&sandbox).await.is_ok()
             {
-                self.started().remove(&uid);
+                let pod = self.started().remove(&uid);
+                images.extend(pod.into_iter().flat_map(|pod| pod.images));
             }
+        }
+        if images.is_empty() {
+            return;
+        }
+        for pod in self.started().values() {
+            images.retain(|image| !pod.images.contains(image));
+        }
+        for image in images {
+            // An image that stays is no harm to anybody but the disk.
+            let _ = self.cri.remove_image(ImageSpec { image }).await;
         }
     }
 
     /// Drive one pod through the CRI sandbox + container lifecycle, and return
     /// its sandbox.
+    ///
+    /// The mock does not fail here. With a real runtime a step can: then the
+    /// sandbox has to be removed, or there is another one with every pass.
     async fn run_pod(&self, plan: &PodPlan) -> cave_home_kubelet_rs::cri::CriResult<String> {
         let sandbox_cfg = PodSandboxConfig {
             metadata: PodSandboxMetadata {
@@ -283,6 +309,11 @@ impl PodRuntime {
 /// Write the observed `Running` status (phase + conditions + per-container
 /// statuses) onto the pod via a merge patch — the kubelet status update.
 fn mark_running(reg: &mut Registry, plan: &PodPlan) {
+    let there = reg.object(&pods_gvr(), &plan.namespace, &plan.name);
+    if there.map(uid_of) != Some(plan.uid.as_str()) {
+        // It is gone, or another one has its name by now.
+        return;
+    }
     let container_statuses: Vec<Value> = plan
         .containers
         .iter()
@@ -505,6 +536,58 @@ mod tests {
         assert_eq!(runtime.reconcile(&shared, "hub-01").await, 0);
         assert_eq!(sandboxes(&runtime).await?, 0);
         assert!(runtime.started().is_empty());
+        Ok(())
+    }
+
+    /// Whatever it says about itself.
+    #[tokio::test]
+    async fn a_pod_that_says_that_it_runs_is_started() -> TestResult {
+        let mut reg = Registry::new();
+        let mut copy = pod("nginx", "hub-01");
+        copy.insert("status", obj([("phase", Value::from("Running"))]));
+        seed(&mut reg, copy)?;
+        let shared: SharedRegistry = Arc::new(Mutex::new(reg));
+        let runtime = PodRuntime::new();
+        for started in [1, 0] {
+            assert_eq!(runtime.reconcile(&shared, "hub-01").await, started);
+            assert_eq!(sandboxes(&runtime).await?, 1);
+        }
+        let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
+        assert!(got.pointer("status.containerStatuses").is_some());
+        Ok(())
+    }
+
+    /// Another pod can have its name by the time it runs.
+    #[test]
+    fn a_status_is_for_the_pod_that_was_started() -> TestResult {
+        let mut reg = Registry::new();
+        seed(&mut reg, pod("nginx", "hub-01"))?;
+        let plans = work_list(&reg, "hub-01", &HashSet::new());
+        let plan = plans.first().ok_or("nothing to do")?;
+        reg.delete(&pods_gvr(), "default", "nginx")?;
+        seed(&mut reg, pod("nginx", "hub-01"))?;
+        mark_running(&mut reg, plan);
+        assert_eq!(phase_of(&reg.get(&pods_gvr(), "default", "nginx")?), "");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_runtime_forgets_an_image_that_no_pod_names() -> TestResult {
+        let with_image = |name: &str, image: &str| {
+            let text = pod(name, "hub-01").to_json_string();
+            Value::parse(&text.replacen("nginx:1.27", image, 1))
+        };
+        let shared: SharedRegistry = Arc::new(Mutex::new(Registry::new()));
+        let runtime = PodRuntime::new();
+        for (name, image) in [("a", "one"), ("b", "one"), ("c", "two")] {
+            seed(&mut *shared.lock().await, with_image(name, image)?)?;
+        }
+        runtime.reconcile(&shared, "hub-01").await;
+        for (gone, images) in [("c", 1), ("a", 1), ("b", 0)] {
+            shared.lock().await.delete(&pods_gvr(), "default", gone)?;
+            runtime.reconcile(&shared, "hub-01").await;
+            assert_eq!(runtime.cri.list_images(None).await?.len(), images, "{gone}");
+        }
         Ok(())
     }
 }

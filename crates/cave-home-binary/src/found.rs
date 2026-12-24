@@ -5,6 +5,7 @@
 //! ([`cave_home_finder::saved`]). A home that runs brings them up to date within
 //! seconds, and looks for itself whether somebody has ignored something.
 
+use crate::adapters::where_it_is_off;
 use crate::cli::Found as Wanted;
 use crate::config::ConfigLayer;
 use crate::log::one_line;
@@ -12,6 +13,9 @@ use cave_home_finder::{FinderError, Language, Notice, Standing, saved};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::Path;
+
+/// The page about where the home looks.
+const ABOUT: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/finding.md";
 
 /// What `cave-home found` says about the home with its data in `folder`, or does.
 ///
@@ -76,13 +80,31 @@ fn notices(folder: &Path) -> Result<Option<Vec<Notice>>, FinderError> {
 }
 
 fn list(folder: &Path) -> Result<String, FinderError> {
-    let Some(notices) = notices(folder)? else {
-        return Ok(
-            "Your home has not looked around yet: it does so while it runs, and has a list \
-                   after a few seconds."
-                .to_owned(),
-        );
+    let notices = notices(folder)?;
+    let Some(place) = where_it_is_off(folder) else {
+        return Ok(notices.map_or_else(
+            || {
+                format!(
+                    "Your home has not looked around yet: it does so while it runs, and has a \
+                     list after a few seconds. One that runs with `--portal-bind 127.0.0.1` \
+                     looks nowhere until its settings name a network: {ABOUT}"
+                )
+            },
+            |notices| shown(&notices, folder),
+        ));
     };
+    let mut said = format!(
+        "Your home does not look for new devices, because of {place}: `finder` is switched off \
+         there. Without that line it looks for them, once you have started it again."
+    );
+    if let Some(notices) = notices {
+        said.push_str("\n\nWhat it had found before that:\n\n");
+        said.push_str(&shown(&notices, folder));
+    }
+    Ok(said)
+}
+
+fn shown(notices: &[Notice], folder: &Path) -> String {
     let (new, others): (Vec<_>, Vec<_>) = notices
         .iter()
         .partition(|one| one.standing == Standing::New && one.can_be_taken_in);
@@ -118,7 +140,7 @@ fn list(folder: &Path) -> Result<String, FinderError> {
              {ignored} that you did not want. `cave-home found --json` has all of them."
         );
     }
-    Ok(said)
+    said
 }
 
 fn told(error: &FinderError, folder: &Path) -> String {
@@ -230,6 +252,58 @@ mod tests {
         let home = Home::new("")?;
         assert!(answer(&home.0, &Wanted::List)?.contains("has not looked around yet"));
         assert_eq!(answer(&home.0, &Wanted::Json)?, "[]");
+        Ok(())
+    }
+
+    #[test]
+    fn a_home_that_is_not_to_look_says_which_line_says_so() -> TestResult {
+        let home = Home::new("")?;
+        let settings = |text: &str| std::fs::write(home.0.join("configuration.yaml"), text);
+        settings("knx:\nfinder: false\n")?;
+        let said = answer(&home.0, &Wanted::List)?;
+        assert_eq!(
+            said,
+            "Your home does not look for new devices, because of configuration.yaml, line 2: \
+             `finder` is switched off there. Without that line it looks for them, once you have \
+             started it again."
+        );
+        for text in ["finder: true\n", "finder:\n", "finder: maybe\n", "", "a: ["] {
+            settings(text)?;
+            let said = answer(&home.0, &Wanted::List)?;
+            assert!(
+                said.starts_with("Your home has not looked around yet"),
+                "{said}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_a_home_found_before_it_stopped_looking_is_still_shown() -> TestResult {
+        let home = Home::new(&device("hue_bridge", 21, "Hall", "new"))?;
+        std::fs::write(home.0.join("configuration.yaml"), "finder: false\n")?;
+        let said = answer(&home.0, &Wanted::List)?;
+        assert!(said.starts_with("Your home does not look"), "{said}");
+        assert!(
+            said.contains("\n\nWhat it had found before that:\n\n"),
+            "{said}"
+        );
+        assert!(
+            said.contains("New at home:") && said.contains("Hall"),
+            "{said}"
+        );
+        let json = answer(&home.0, &Wanted::Json)?;
+        assert!(json.starts_with('['), "programs read this: {json}");
+        Ok(())
+    }
+
+    /// Its page only opens on this computer, and nobody has named a network.
+    #[test]
+    fn a_home_without_a_list_says_when_there_will_be_none() -> TestResult {
+        let home = Home::new("")?;
+        let said = answer(&home.0, &Wanted::List)?;
+        assert!(said.contains("--portal-bind"), "{said}");
+        assert!(said.contains("docs/devices/finding.md"), "{said}");
         Ok(())
     }
 

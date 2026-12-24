@@ -20,7 +20,7 @@
 
 use crate::errors::EmuError;
 use parking_lot::Mutex;
-use rand::Rng;
+use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Write as _;

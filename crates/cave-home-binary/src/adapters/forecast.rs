@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `solar_forecast:`: what the roofs will make today and tomorrow. The fields of
-//! a roof are those that people know from the dialogue of Home Assistant 2026.5.2
+//! a roof are those that people know from the dialogue of Home Assistant
 //! for its forecast; it has no section for that. This one asks nobody on the
 //! internet, so it is not called after the service that Home Assistant asks.
 //!

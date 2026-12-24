@@ -29,8 +29,11 @@ async fn ten_thousand_announcements_of_one_device_leave_room_for_the_others() ->
         loud.say_for_later(&topic, sensor(number, "loud")).await?;
     }
     // Everybody else is heard behind it, and a lamp is switched before that.
-    hub.call("light.turn_on", json!({ "entity_id": "light.reading" }))
-        .await?;
+    hub.call(
+        "light.turn_on",
+        json!({ "entity_id": "light.hall_reading" }),
+    )
+    .await?;
     assert_eq!(lamp.hear().await?.1, r#"{"state":"ON"}"#);
     drop(plug_in(&hub, "kitchen").await?);
     let of_the_loud = hub.ids().len() - 2;

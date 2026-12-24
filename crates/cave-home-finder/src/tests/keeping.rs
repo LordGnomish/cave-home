@@ -152,7 +152,9 @@ async fn without_a_network_the_finder_waits_for_one() -> TestResult {
     let mut config = config(&folder, ports);
     config.interfaces = Interfaces::Only(vec!["not-there".to_owned()]);
     let finder = Finder::start(config)?;
-    until(|| finder.troubles() == [Trouble::NoNetwork]).await?;
+    let network = "not-there".to_owned();
+    let trouble = Trouble::NoSuchNetwork { network };
+    until(|| finder.troubles() == [trouble.clone()]).await?;
     finder.stop().await;
     Ok(())
 }

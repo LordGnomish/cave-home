@@ -379,3 +379,75 @@ async fn one_choice_of_a_scene_is_one_change() -> TestResult {
     house.until("the rule runs", || runs() == times + 1).await?;
     house.stop().await
 }
+
+/// The scenes of a room are together as one thing to choose from.
+#[tokio::test]
+async fn a_room_says_which_scene_it_is_in_and_takes_another_one() -> TestResult {
+    let house = House::start(with_scenes()).await?;
+    let id = "select.kitchen_scene";
+    assert_eq!(house.state(id)?.name(), "Kitchen Scene");
+    assert_eq!(house.state(id)?.state, "unknown");
+    let options = json!(["Aurora", "Natural light", "Relax"]);
+    assert_eq!(house.attribute(id, "options")?, options);
+    assert_eq!(
+        house.attribute("select.downstairs_scene", "options")?,
+        json!(["Relax"])
+    );
+    let choose = |option: &str| json!({"entity_id": id, "option": option});
+    assert_eq!(
+        asked(&house, "select.select_option", choose("Relax")).await?,
+        [(
+            "scene/sc1".to_owned(),
+            json!({"recall": {"action": "active"}})
+        )]
+    );
+    // It is the same as choosing the scene itself.
+    house
+        .until("the scene says when", || {
+            !house.home.states().is_state(RELAX, "unknown")
+        })
+        .await?;
+    let status = |active: &str| json!({ "active": active });
+    house.bridge.happens(
+        "update",
+        &json!([{"id": "sc1", "type": "scene", "status": status("static")}]),
+    )?;
+    house.is(id, "Relax").await?;
+    assert_eq!(
+        asked(&house, "select.select_option", choose("Natural light")).await?,
+        [(
+            "smart_scene/ss1".to_owned(),
+            json!({"recall": {"action": "activate"}})
+        )]
+    );
+    // It stays that one while it shows another one of the day.
+    house.bridge.happens(
+        "update",
+        &json!([
+            {"id": "ss1", "type": "smart_scene", "state": "active"},
+            {"id": "sc1", "type": "scene", "status": status("inactive")},
+            {"id": "sc2", "type": "scene", "status": status("static")},
+        ]),
+    )?;
+    house.is(id, "Natural light").await?;
+    // A new name in the app is one here.
+    house.bridge.happens(
+        "update",
+        &json!([{"id": "sc2", "type": "scene", "metadata": {"name": "Relax"}}]),
+    )?;
+    house
+        .until("two of them have one name", || {
+            house
+                .attribute(id, "options")
+                .is_ok_and(|options| options == json!(["Natural light", "Relax", "Relax (2)"]))
+        })
+        .await?;
+    assert_eq!(
+        asked(&house, "select.select_option", choose("Relax (2)")).await?,
+        [(
+            "scene/sc2".to_owned(),
+            json!({"recall": {"action": "active"}})
+        )]
+    );
+    house.stop().await
+}

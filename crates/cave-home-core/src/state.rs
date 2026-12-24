@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.core.State` + `EntityId`.
 //!
 //! HA models every device as an entity in the form `domain.object_id`

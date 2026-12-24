@@ -48,6 +48,9 @@
 //!
 //! A robot is itself and not its address: it keeps its place in the home when it
 //! gets another one, and another robot that gets the old address is another one.
+//! What a robot has said at its address about the broker can be old: if one on
+//! the broker says at which address it is, and a robot is connected there, it is
+//! that one, whatever its name.
 //! If two robots have had the same name on the broker, the home waits after a
 //! start until one of them says at its address that the name is its own.
 //!
@@ -73,7 +76,7 @@
 //!
 //! | | |
 //! |---|---|
-//! | `vacuum.clean_area` | `cleaning_area_id`: rooms of the home, as in Home Assistant 2026.5.2. They are the rooms of the robot with the same name, or those in [`VacuumConfig::rooms`]. |
+//! | `vacuum.clean_area` | `cleaning_area_id`: rooms of the home, as in Home Assistant. They are the rooms of the robot with the same name, or those in [`VacuumConfig::rooms`]. |
 //! | `valetudo.clean_rooms` | `rooms`: names or numbers on the map of the robot; `repeats`, `in_order` |
 //! | `valetudo.clean_zone` | `zone`: `[left, top, right, bottom]` or a list of them, in centimetres of its map; `repeats` |
 //! | `valetudo.go_to` | `x`, `y`, in centimetres of its map |

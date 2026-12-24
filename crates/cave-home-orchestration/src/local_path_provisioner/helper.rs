@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of local-path-provisioner (Apache-2.0): copyright the authors of local-path-provisioner
 //! The helper-pod **command** decision (port of the pure parts of the upstream
 //! `createHelperPod`).
 //!

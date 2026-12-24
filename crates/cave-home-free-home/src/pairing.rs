@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of local-abbfreeathome (MIT): copyright 2024 Adam Kingsley
 // Copyright 2026 cave-home contributors
 //! free@home pairing IDs — the *role* of a datapoint.
 //!

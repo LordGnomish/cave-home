@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of flannel (Apache-2.0): copyright 2015-2024 flannel authors
 //! The host-gw backend — port of `pkg/backend/hostgw/hostgw.go`.
 //!
 //! host-gw is the no-encapsulation backend: every node routes a peer's pod

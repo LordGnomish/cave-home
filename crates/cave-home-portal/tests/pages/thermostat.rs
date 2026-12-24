@@ -5,9 +5,11 @@
 use crate::html::{self, Element};
 use crate::{TestResult, pages};
 use cave_home_portal::area::{Domain, Entity};
+use cave_home_portal::control::Wish;
 use cave_home_portal::label::Lang;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::warmth::Warm;
 use std::collections::BTreeSet;
 
 /// The features of a thermostat, as Home Assistant counts them.
@@ -118,8 +120,10 @@ fn a_button_is_half_a_degree() -> TestResult {
             [further("16"), further("16.5")],
         ),
         (30.0, None, Some((16.0, 30.0)), [further("29.5"), end("30")]),
-        // It was set at the device, below what it lets others set.
+        // It was set at the device, below what it lets others set,
         (5.0, None, None, [end("5"), further("7")]),
+        // and above that.
+        (25.0, None, Some((16.0, 24.0)), [further("24"), end("25")]),
     ] {
         let mut state = heater();
         state.numbers.retain(|(name, _)| name != "temperature");
@@ -147,6 +151,57 @@ fn a_button_is_half_a_degree() -> TestResult {
         assert_eq!(words, says);
         for step in panel.all_with_class("step") {
             assert_eq!(step.all_with_class("unseen").len(), 0);
+        }
+    }
+    Ok(())
+}
+
+/// Two temperatures have two buttons each. Whoever hears one of them hears for
+/// which it is, after the word that everybody sees.
+#[test]
+fn the_buttons_of_two_temperatures_have_names_of_their_own() -> TestResult {
+    let state = EntityState::on_off("heat_cool")
+        .with_number("supported_features", TWO_TEMPERATURES)
+        .with_number("target_temp_low", 19.0)
+        .with_number("target_temp_high", 24.5);
+    for (lang, names) in [
+        (
+            Lang::En,
+            [
+                "Colder: Not colder than",
+                "Warmer: Not colder than",
+                "Colder: Not warmer than",
+                "Warmer: Not warmer than",
+            ],
+        ),
+        (
+            Lang::De,
+            [
+                "Kälter: Nicht kälter als",
+                "Wärmer: Nicht kälter als",
+                "Kälter: Nicht wärmer als",
+                "Wärmer: Nicht wärmer als",
+            ],
+        ),
+        (
+            Lang::Tr,
+            [
+                "Daha soğuk: En az",
+                "Daha sıcak: En az",
+                "Daha soğuk: En çok",
+                "Daha sıcak: En çok",
+            ],
+        ),
+    ] {
+        let panel = panel(&state, lang)?;
+        let steps = panel.all_with_class("step");
+        let found: Vec<String> = steps.iter().map(|one| one.words()).collect();
+        assert_eq!(found, names);
+        for (step, name) in steps.iter().zip(names) {
+            let unseen = step.all_with_class("unseen");
+            let unseen = unseen.first().ok_or("nothing for the ear")?.words();
+            let seen = name.split(':').next().unwrap_or_default();
+            assert_eq!(format!("{seen}{unseen}"), name);
         }
     }
     Ok(())
@@ -182,6 +237,32 @@ fn the_slider_of_a_thermostat_has_its_limits_and_steps() -> TestResult {
     Ok(())
 }
 
+/// The home takes a temperature the way the page writes it, and only one that
+/// the thermostat can have.
+#[test]
+fn a_form_sets_what_the_thermostat_takes() -> TestResult {
+    let state = heater()
+        .with_number("min_temp", 16.0)
+        .with_number("max_temp", 30.0);
+    let read = |value: &str| match Wish::read(Domain::Climate, &state, "temperature", value) {
+        Some(Wish::Warmth(Warm::To(degrees))) => Ok(Some(degrees.to_string())),
+        None => Ok(None),
+        other => Err(format!("{value:?}: {other:?}")),
+    };
+    for value in ["16", "21.5", "21.25", "30"] {
+        assert_eq!(read(value)?.as_deref(), Some(value));
+    }
+    for value in ["15.99", "30.01", "-20", "1e9"] {
+        assert_eq!(read(value)?, None, "{value:?}");
+    }
+    for value in [
+        "", "21,5", "21.50", "+21.5", " 21.5", "021.5", "2.15e1", "21.456", "NaN",
+    ] {
+        assert_eq!(read(value)?, None, "{value:?}");
+    }
+    Ok(())
+}
+
 /// An air conditioner that heats below the first temperature and cools above the
 /// second one.
 #[test]
@@ -209,6 +290,25 @@ fn a_thermostat_can_stay_between_two_temperatures() -> TestResult {
         ["21°", "19°", "24.5°"],
         "how warm it is is there once"
     );
+    // Whoever sets both in a row sets both: each form has the other one as well,
+    // and the script knows where that is by now.
+    for form in panel.all("form") {
+        let field = |name: &str| {
+            let mut fields = form.all("input").into_iter();
+            fields.find(|one| one.get("name") == Some(name))
+        };
+        let word = field("action").and_then(|one| one.get("value"));
+        let expected = match word {
+            Some("low") => ("24.5", "high"),
+            Some("high") => ("19", "low"),
+            _ => return Err(format!("a form for {word:?}").into()),
+        };
+        let other = field("other").ok_or("nothing about the other one")?;
+        assert_eq!(other.get("type"), Some("hidden"));
+        let says = (other.get("value"), other.get("data-of"));
+        assert_eq!(says, (Some(expected.0), Some(expected.1)));
+        assert!(panel.by_id(expected.1).is_some());
+    }
     // Neither goes beyond the other.
     for (id, least, most) in [("low", "7", "24.5"), ("high", "19", "35")] {
         let field = panel.by_id(id).ok_or("no field")?;
@@ -235,7 +335,7 @@ fn a_thermostat_can_stay_between_two_temperatures() -> TestResult {
     Ok(())
 }
 
-/// Home Assistant, core 2026.5.2, `components/climate/const.py`.
+/// Home Assistant, core, `components/climate/const.py`.
 #[test]
 fn a_thermostat_offers_what_it_has_said_it_can_do() -> TestResult {
     let all = |features: f64| {
@@ -256,6 +356,13 @@ fn a_thermostat_offers_what_it_has_said_it_can_do() -> TestResult {
         (all(ONE_TEMPERATURE), &["mode", "temperature"]),
         (all(PRESET), &["mode", "programme"]),
         (all(FAN), &["fan_speed", "mode"]),
+        // It says between which two it stays, and not that it takes others.
+        (
+            all(0.0)
+                .with_number("target_temp_low", 19.0)
+                .with_number("target_temp_high", 24.0),
+            &["mode"],
+        ),
         // One mode is nothing to choose from.
         (heater().with_list("hvac_modes", ["heat"]), &["temperature"]),
         // It has not said how warm it is to be: many do not while they are off.

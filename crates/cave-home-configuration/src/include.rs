@@ -80,6 +80,11 @@ impl Builder<'_, '_> {
         }
         let Some((tag, example)) = TAGS.iter().find(|(name, _)| *name == tag) else {
             let near = nearest(tag, TAGS.iter().map(|(name, _)| *name));
+            // Without a name that is meant it is a text, a password say.
+            if near.is_none() {
+                self.wrong(place, &Wrong::Character('!'));
+                return None;
+            }
             let what = format!("`{}` is not known here{}", shown(tag), did_you_mean(near));
             self.tell(place, what);
             return None;

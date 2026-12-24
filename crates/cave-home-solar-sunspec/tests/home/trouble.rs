@@ -500,6 +500,8 @@ async fn a_device_stays_with_the_connection_that_shows_it() -> TestResult {
         asked.filter(|asked| asked.2 == OF_INVERTER).count()
     };
     let before = of_first();
+    // It is missed again and again meanwhile.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     first.plug_in_again().await?;
     first.is_asked(60).await?;
     let of_first = first.asked().into_iter();
@@ -508,6 +510,38 @@ async fn a_device_stays_with_the_connection_that_shows_it() -> TestResult {
     second.put(1, OF_INVERTER, &inverter(800, 10_000, RUNNING));
     home.until_it_is(POWER, "800").await?;
     assert_eq!(home.state("sensor.meter_power").as_deref(), Some("0"));
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// The first of two connections is gone since noon. It says nothing about the
+/// inverter that the second one shows, neither at night nor in the morning.
+#[tokio::test]
+async fn who_does_not_show_a_device_does_not_send_it_to_sleep() -> TestResult {
+    let [mut first, second] = [Device::plug_in().await?, Device::plug_in().await?];
+    first.put(1, BASE, &roof(5000, 9_990_000, RUNNING, [0, 1000, 1000]));
+    let home = home()?;
+    let adapter = look_after(&home, vec![place(&first, &[1])?, place(&second, &[1])?])?;
+    home.until_it_is(POWER, "5000").await?;
+    second.put(1, BASE, &roof(700, 10_000_000, RUNNING, [0, 1000, 1000]));
+    first.unplug().await;
+    let shown = [
+        (POWER, "700"),
+        ("sensor.roof_8_total_energy", "10000"),
+        ("sensor.roof_8_status", "running"),
+        ("sensor.roof_8_ac_voltage", "230.1"),
+        ("binary_sensor.roof_8_problem", "off"),
+        ("sensor.meter_power", "0"),
+    ];
+    home.until_they_are(&shown).await?;
+    // Half past ten in the evening, and half past eight the next morning.
+    for hours in [10 * 3600 + 1800, 10 * 3600] {
+        home.clock.pass(Duration::from_secs(hours));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for (id, state) in shown {
+            assert_eq!(home.state(id).as_deref(), Some(state), "{id}");
+        }
+    }
     adapter.stop().await;
     home.stop().await
 }

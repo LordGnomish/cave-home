@@ -419,6 +419,7 @@ async fn an_adapter_finds_its_entities_from_before() -> TestResult {
     ] {
         home.add(new, None)?;
     }
+    home.entities().rename("light.lamp", Some("Reading lamp"))?;
     home.stop().await?;
     drop(home);
     let home = scratch.home()?;
@@ -431,7 +432,10 @@ async fn an_adapter_finds_its_entities_from_before() -> TestResult {
     let first = own.first().ok_or("one of them")?;
     let not_yet = Refused::NotAdded("light.lamp".to_owned());
     assert_eq!(first.report("on", Attributes::new()), Err(not_yet));
+    // What its device calls it, and not what a person does.
+    assert_eq!(first.name().as_deref(), Some("Lamp"));
     first.remove()?;
+    assert_eq!(first.name(), None);
     assert_eq!(ids(&home.own_entities("mqtt")), ["2"]);
     assert_eq!(ids(&home.own_entities("hue")), ["1"]);
     assert!(home.own_entities("knx").is_empty());

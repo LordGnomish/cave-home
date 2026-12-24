@@ -4,24 +4,51 @@
 use crate::bridge::HOT_WATER;
 use crate::support::{Hub, TestResult};
 use crate::vitocal::{Vitocal, winter};
+use std::cell::RefCell;
 use std::fmt::{self, Write as _};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{DefaultGuard, set_default};
+use tracing::subscriber::set_global_default;
 use tracing::{Event, Metadata, Subscriber};
 
 /// What the adapter writes into the log.
 #[derive(Clone, Default)]
 pub struct Log(Arc<Mutex<Vec<String>>>);
 
+thread_local! {
+    /// Where the lines of this thread go, while somebody wants them.
+    static HERE: RefCell<Option<Log>> = const { RefCell::new(None) };
+}
+
+/// While it lives, the lines of this thread are kept.
+pub struct Listening;
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        HERE.with_borrow_mut(|here| *here = None);
+    }
+}
+
+/// Have every line of every test go to the log of its own thread from now on. A log
+/// that comes and goes with a test would miss a line now and then that another
+/// test was the first to write.
+pub fn listen() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // Nobody else in here sets one.
+        let _ = set_global_default(Everybody);
+    });
+}
+
 impl Log {
     /// The log of this thread, for as long as the guard lives. A test has one
     /// thread, and the adapter runs on it.
-    pub fn new() -> (Self, DefaultGuard) {
+    pub fn new() -> (Self, Listening) {
+        listen();
         let log = Self::default();
-        let guard = set_default(log.clone());
-        (log, guard)
+        HERE.with_borrow_mut(|here| *here = Some(log.clone()));
+        (log, Listening)
     }
 
     pub fn lines(&self) -> Vec<String> {
@@ -30,9 +57,23 @@ impl Log {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    /// Keep `line` in the log of this thread, if it has one.
+    fn keep(line: String) {
+        // At the end of a thread there may be none any more.
+        let _ = HERE.try_with(|here| {
+            if let Some(log) = here.borrow().as_ref() {
+                let mut lines = log.0.lock().unwrap_or_else(PoisonError::into_inner);
+                lines.push(line);
+            }
+        });
+    }
 }
 
-impl Subscriber for Log {
+/// The one that hears all threads.
+struct Everybody;
+
+impl Subscriber for Everybody {
     /// Everything, also what a library says for those who look for a mistake.
     fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
         true
@@ -41,10 +82,7 @@ impl Subscriber for Log {
     fn new_span(&self, span: &Attributes<'_>) -> Id {
         let mut text = Sentence::default();
         span.record(&mut text);
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(text.0);
+        Log::keep(text.0);
         Id::from_u64(1)
     }
 
@@ -55,10 +93,7 @@ impl Subscriber for Log {
     fn event(&self, event: &Event<'_>) {
         let mut text = Sentence(format!("{}: ", event.metadata().target()));
         event.record(&mut text);
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(text.0);
+        Log::keep(text.0);
     }
 
     fn enter(&self, _span: &Id) {}

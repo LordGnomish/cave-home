@@ -106,6 +106,7 @@ impl Hub {
     }
 
     pub async fn by_clock(clock: Clock) -> Result<Self, TestError> {
+        crate::log::listen();
         let mut auth = Authenticator::default();
         // The sign-in at the broker is the program's.
         auth.set_anonymous(true);

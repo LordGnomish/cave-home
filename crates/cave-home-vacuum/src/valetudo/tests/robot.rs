@@ -60,15 +60,51 @@ pub struct TestRobot {
     serving: JoinHandle<()>,
 }
 
+async fn both_at_one_port() -> io::Result<(TcpListener, TcpListener)> {
+    let here = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = here.local_addr()?.port();
+    let there = TcpListener::bind(("127.0.0.2", port)).await?;
+    Ok((here, there))
+}
+
 impl TestRobot {
     pub async fn start(answers: Answers) -> Result<Self, TestError> {
         let any = SocketAddr::from(([127, 0, 0, 1], 0));
         Self::start_at(any, answers).await
     }
 
+    /// Two robots at two addresses, with the same port.
+    pub async fn start_two(one: Answers, other: Answers) -> Result<(Self, Self), TestError> {
+        let (here, there) = within("a port that is free at both", async {
+            loop {
+                // Another test can have the port of the first at the second.
+                if let Ok(both) = both_at_one_port().await {
+                    return both;
+                }
+            }
+        })
+        .await?;
+        Ok((Self::at(here, one)?, Self::at(there, other)?))
+    }
+
     /// A robot that comes back to its address, or another one that gets it.
     pub async fn start_at(address: SocketAddr, answers: Answers) -> Result<Self, TestError> {
-        let listener = TcpListener::bind(address).await?;
+        let listener = within("the address is free", async {
+            loop {
+                match TcpListener::bind(address).await {
+                    // Another test has it for the moment.
+                    Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    bound => return bound,
+                }
+            }
+        })
+        .await??;
+        Self::at(listener, answers)
+    }
+
+    fn at(listener: TcpListener, answers: Answers) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
         let inside = Arc::new(Mutex::new(Inside {
             answers,

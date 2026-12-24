@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `v5.channel.k8s.io` streaming proxy for CRI exec / attach / port-forward.
 //!
 //! Once [`super::conn::WsConnection`] has upgraded the connection to the

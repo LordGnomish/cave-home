@@ -163,6 +163,9 @@ pub struct Event {
     pub(super) texts: Arc<Texts>,
     /// Which one of its series it is.
     recurrence_id: Option<String>,
+    /// Whether that is written in its texts. It is not for those behind the first
+    /// one of a change.
+    is_changed_one: bool,
 }
 
 impl Event {
@@ -193,6 +196,7 @@ impl Event {
     #[must_use]
     pub fn recurrence_id(&self) -> Option<&str> {
         let own = self.texts.recurrence_id.as_deref();
+        let own = own.filter(|_| self.is_changed_one);
         own.or(self.recurrence_id.as_deref())
     }
 
@@ -317,11 +321,7 @@ impl Series {
             let start = instead.first.at(moved(instead.first.wall(), later));
             let takes = instead.lasts.takes(&instead.first, clock);
             let mut event = instead.at(&start, start.second(clock), takes, id, clock);
-            if later != 0 {
-                let mut texts = (*event.texts).clone();
-                texts.recurrence_id = None;
-                event.texts = Arc::new(texts);
-            }
+            event.is_changed_one = later == 0;
             Some(event)
         };
         let is_asked = |event: &Event| {
@@ -392,6 +392,7 @@ impl Series {
             end: shown(clock, takes.end(start, begins, clock)),
             all_day: is_day,
             texts: self.texts.clone(),
+            is_changed_one: true,
             recurrence_id: id.map(|wall| {
                 let form = if self.first.is_day() {
                     "%Y%m%d"

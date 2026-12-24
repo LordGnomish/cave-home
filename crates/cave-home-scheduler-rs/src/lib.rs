@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `cave-home-scheduler-rs` — line-by-line Phase 2 port of the
 //! Kubernetes scheduler (`pkg/scheduler/`).
 //!

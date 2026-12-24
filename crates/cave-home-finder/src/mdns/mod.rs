@@ -130,20 +130,23 @@ impl Listener {
     }
 
     /// Something arrived from the network `link`. What is broken is left out.
-    pub fn hear(&mut self, link: u32, from: IpAddr, bytes: &[u8], now: Instant) {
+    /// Says whether what is known is another than before; that something was
+    /// heard once more is no difference.
+    pub fn hear(&mut self, link: u32, from: IpAddr, bytes: &[u8], now: Instant) -> bool {
         let Some(link) = self.links.get_mut(&link) else {
-            return;
+            return false;
         };
         if link.has_sent(bytes, now) {
-            return;
+            return false;
         }
         match Message::read(bytes) {
             Ok(message) if message.is_answer => {
-                link.learn(&self.wanted, from, message, now, &mut self.random);
+                return link.learn(&self.wanted, from, message, now, &mut self.random);
             }
             Ok(message) => link.overhear(&self.wanted, &message, now),
             Err(why) => tracing::debug!(%from, %why, "a message that cannot be read"),
         }
+        false
     }
 
     /// What to send now, each with its network. It also forgets what is over.

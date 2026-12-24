@@ -5,15 +5,16 @@
 # phase of this crate).
 #
 # Port method: a behavioural reimplementation. What Valetudo says and
-# understands was read in its source, release 2026.12.0, and what a robot vacuum
-# is in a home in that of Home Assistant, release 2026.5.2; both are Apache-2.0.
+# understands was read in its source, and what a robot vacuum is in a home in
+# that of Home Assistant; both are Apache-2.0. The releases stand below in
+# `upstream_release`, and nowhere else in this crate.
 # Nothing is transcribed line by line. The robots in the tests are our own, and
 # no real robot was at hand.
 
 [crate]
 name             = "cave-home-vacuum"
 upstream_repo    = "Hypfer/Valetudo + home-assistant/core (vacuum)"
-upstream_release = "Valetudo 2026.12.0 (9769b5dcdbc633c6cf452a5e8ad75be845a0cdbc) + Home Assistant 2026.5.2"
+upstream_release = "Valetudo 2026.12.0 (9769b5dcdbc633c6cf452a5e8ad75be845a0cdbc) + Home Assistant 2026.12.3"
 port_method      = "behavioural reimplementation (read in the source of the releases above; not line-by-line)"
 upstream_license = "Apache-2.0"
 adr              = "ADR-017, ADR-035"
@@ -22,7 +23,8 @@ spec_sources     = [
     "Hypfer/Valetudo, backend/lib/{core/capabilities,entities} — what a robot can do, its state and its map",
     "Hypfer/Valetudo, backend/lib/mqtt — its topics on a broker, and which state of Home Assistant each of its words stands for",
     "Hypfer/Valetudo, backend/lib/robots/*/*ValetudoRobot.js — the messages of its errors",
-    "home-assistant/core 2026.5.2, homeassistant/components/vacuum/{__init__,const}.py, services.yaml — states, features, attributes, services",
+    "home-assistant/core, homeassistant/components/vacuum/{__init__,const,entity,services,websocket,trigger,condition,intent,llm}.py, services.yaml — states, features, attributes, services, and what is not here",
+    "home-assistant/core, homeassistant/components/{sensor,binary_sensor}/const.py — the kinds of the sensors and their units",
     "https://homieiot.github.io/specification/spec-core-v4_0_0/ — the form of the topics",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home",
     "docs/CHARTER.md §6.3, docs/ui-language.md (words for the household)",
@@ -32,10 +34,10 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 23 entries under [[mapped]], 17 under
+# Counted, not estimated: 23 entries under [[mapped]], 18 under
 # [[unmapped]]. The scope is what these two lists say.
-fill_ratio          = 0.57
-fill_ratio_basis    = "23 [[mapped]] of 40 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.56
+fill_ratio_basis    = "23 [[mapped]] of 41 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of an upstream
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00
@@ -157,9 +159,14 @@ priority = "won't-do"
 note     = "The rooms are in the attribute `rooms`."
 
 [[unmapped]]
-area     = "HA vacuum triggers and conditions by name (`vacuum.docked`, `vacuum.is_cleaning`)"
+area     = "HA vacuum triggers and conditions by name (`vacuum.returned_to_dock`, `vacuum.is_cleaning`)"
 priority = "later"
 note     = "cave-home-automation has no triggers by the kind of a device yet. A rule goes by the state."
+
+[[unmapped]]
+area     = "HA vacuum sentences and tools for an assistant (start, return, clean an area)"
+priority = "later"
+note     = "For cave-home-voice. The services that they call are here."
 
 [[unmapped]]
 area     = "Valetudo SpeakerVolumeControlCapability, SpeakerTestCapability, KeyLockCapability"

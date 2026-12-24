@@ -29,6 +29,9 @@ pub const REPORT: usize = 256 * 1024;
 /// The most there can be before the answer itself.
 const HEAD: usize = 16 * 1024;
 
+/// So much is read from a connection at once, and kept for it as long as it lasts.
+const READ_AT_ONCE: usize = 4 * 1024;
+
 /// Why there is no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoAnswer {
@@ -166,11 +169,10 @@ pub struct Line(WebSocketStream<TcpStream>);
 impl Line {
     /// Connect to the strip at `address`.
     pub async fn open(address: Address, within: Duration) -> Option<Box<Self>> {
-        let config = WebSocketConfig {
-            max_message_size: Some(REPORT),
-            max_frame_size: Some(REPORT),
-            ..WebSocketConfig::default()
-        };
+        let config = WebSocketConfig::default()
+            .read_buffer_size(READ_AT_ONCE)
+            .max_message_size(Some(REPORT))
+            .max_frame_size(Some(REPORT));
         let connecting = async {
             let stream = connect(&address).await.ok()?;
             let url = format!("ws://{}/ws", address.authority());
@@ -193,7 +195,7 @@ impl Line {
 
     /// Ask the strip how it is. Returns whether the question has gone out.
     pub async fn ask(&mut self, within: Duration) -> bool {
-        let question = Message::Text(r#"{"v":true}"#.to_owned());
+        let question = Message::Text(r#"{"v":true}"#.into());
         matches!(timeout(within, self.0.send(question)).await, Ok(Ok(())))
     }
 }

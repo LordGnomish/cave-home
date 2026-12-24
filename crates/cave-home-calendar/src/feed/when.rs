@@ -153,7 +153,8 @@ pub fn when(text: &str, whose: &Whose) -> Option<When> {
     Some(When::Time(day.to_datetime(time), whose))
 }
 
-/// `P1D`, `PT1H30M`, `P2W`: days, and seconds that have passed.
+/// `P1D`, `PT1H30M`, `P2W`: days, and seconds that have passed. Some leave out
+/// the `T`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Length {
     pub days: i64,
@@ -183,12 +184,17 @@ pub fn length(text: &str) -> Option<Length> {
         let place = rest.find(|letter: char| !letter.is_ascii_digit())?;
         let count: i64 = rest.get(..place)?.parse().ok()?;
         let (unit, behind) = rest.get(place..)?.split_at_checked(1)?;
-        let (part, unit) = match (is_time, unit) {
-            (false, "W") => (&mut length.days, 7),
-            (false, "D") => (&mut length.days, 1),
-            (true, "H") => (&mut length.seconds, 3600),
-            (true, "M") => (&mut length.seconds, 60),
-            (true, "S") => (&mut length.seconds, 1),
+        // Days are in front of hours.
+        if is_time && matches!(unit, "W" | "D") {
+            return None;
+        }
+        is_time = !matches!(unit, "W" | "D");
+        let (part, unit) = match unit {
+            "W" => (&mut length.days, 7),
+            "D" => (&mut length.days, 1),
+            "H" => (&mut length.seconds, 3600),
+            "M" => (&mut length.seconds, 60),
+            "S" => (&mut length.seconds, 1),
             _ => return None,
         };
         *part = part.checked_add(count.checked_mul(unit)?.checked_mul(sign)?)?;

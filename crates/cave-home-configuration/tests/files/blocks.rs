@@ -281,6 +281,22 @@ fn places_have_an_order() -> TestResult {
     Ok(())
 }
 
+/// A key or a password can stand at the wrong place, or without the quotes it
+/// needs. The message says where, and not what.
+#[test]
+fn what_may_be_a_password_is_not_repeated() -> TestResult {
+    for text in [
+        "- host: 192.0.2.1\n  QUFBQU7x=: 1\n",
+        "- host: 192.0.2.1\n  QUFBQU7x: 1\n",
+        "- QUFBQU7x\n",
+    ] {
+        let (_, problems, _) = strips(text)?;
+        assert!(problems.starts_with("x.yaml, line "), "{problems}");
+        assert!(!problems.contains("QUFB"), "{problems}");
+    }
+    Ok(())
+}
+
 /// As it is copied from a browser, say.
 #[test]
 fn what_is_more_than_an_address_is_told_as_a_text() -> TestResult {

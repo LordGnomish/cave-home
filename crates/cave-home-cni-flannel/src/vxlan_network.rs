@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of flannel (Apache-2.0): copyright 2015-2024 flannel authors
 //! VXLAN subnet-event handling — port of
 //! `pkg/backend/vxlan/vxlan_network.go::handleSubnetEvents`.
 //!

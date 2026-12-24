@@ -58,6 +58,71 @@ fn how_long_an_event_takes() -> TestResult {
     Ok(())
 }
 
+/// Forms that no calendar should have and that some have all the same.
+#[test]
+fn days_times_and_lengths_that_are_mixed_up() -> TestResult {
+    for (lines, expected) in [
+        // It begins on a day and ends at a time: that day counts too.
+        (
+            "DTSTART;VALUE=DATE:20270105\nDTEND;TZID=America/New_York:20270108T235959",
+            "2027-01-05 2027-01-09 ",
+        ),
+        (
+            "DTSTART:20270105\nDTEND:20270105T090000Z",
+            "2027-01-05 2027-01-06 ",
+        ),
+        // But not when it has only begun.
+        (
+            "DTSTART:20270105\nDTEND:20270108T000000",
+            "2027-01-05 2027-01-08 ",
+        ),
+        (
+            "DTSTART:20270105\nDTEND:20270105T000000",
+            "2027-01-05 2027-01-06 ",
+        ),
+        // It begins at a time and ends on a day: until that day begins there,
+        // and on the same day until that one is over.
+        (
+            "DTSTART;TZID=Europe/Berlin:20270105T090000\nDTEND;VALUE=DATE:20270107",
+            "2027-01-05T11:00:00+03:00 2027-01-07T02:00:00+03:00 ",
+        ),
+        (
+            "DTSTART;TZID=Europe/Berlin:20270105T090000\nDTEND;VALUE=DATE:20270105",
+            "2027-01-05T11:00:00+03:00 2027-01-06T02:00:00+03:00 ",
+        ),
+        // Without the `T` in the middle.
+        (
+            "DTSTART:20270105T090000\nDURATION:P1H30M",
+            "2027-01-05T09:00:00+03:00 2027-01-05T10:30:00+03:00 ",
+        ),
+        (
+            "DTSTART:20270105T090000\nDURATION:P1D2H",
+            "2027-01-05T09:00:00+03:00 2027-01-06T11:00:00+03:00 ",
+        ),
+        // A day is a day, also with a time behind it.
+        (
+            "DTSTART;VALUE=DATE:20270105T000000",
+            "2027-01-05 2027-01-06 ",
+        ),
+        (
+            "DTSTART;VALUE=date:20270105T090000Z\nDTEND;VALUE=DATE:20270107T000000",
+            "2027-01-05 2027-01-07 ",
+        ),
+        (
+            "DTSTART:20270104\nRRULE:FREQ=DAILY\nEXDATE;VALUE=DATE:20270104T090000",
+            "2027-01-05 2027-01-06 ",
+        ),
+    ] {
+        assert_eq!(line(&one(lines)?), expected, "{lines}");
+    }
+    for wrong in ["P1HT1M", "P1H1D", "PT1D", "P1M1H1D", "PT"] {
+        let event = format!("BEGIN:VEVENT\nDTSTART:20270105T090000\nDURATION:{wrong}\nEND:VEVENT");
+        let read = Calendar::read(text(&event).as_bytes())?;
+        assert_eq!(read.problems.len(), 1, "{wrong}");
+    }
+    Ok(())
+}
+
 /// A long line goes on in the next one, which begins with a space or a tab, and
 /// can be broken in the middle of a letter.
 #[test]

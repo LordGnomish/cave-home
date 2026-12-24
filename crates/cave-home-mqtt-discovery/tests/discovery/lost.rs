@@ -54,7 +54,7 @@ async fn what_was_lost_is_asked_for_once_more() -> TestResult {
         names
             .iter()
             .take(5)
-            .all(|name| hub.state(&format!("light.{name}")).as_deref() == Some("on"))
+            .all(|name| hub.state(&format!("light.hall_{name}")).as_deref() == Some("on"))
     })
     .await?;
     hub.stop().await

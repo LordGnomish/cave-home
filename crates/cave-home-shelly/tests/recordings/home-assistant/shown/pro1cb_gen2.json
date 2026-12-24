@@ -1,0 +1,113 @@
+{
+ "cb:0-cb": {
+  "state": "on",
+  "attributes": {
+   "friendly_name": "Test name"
+  }
+ },
+ "cb:0-cb_output": {
+  "state": "on",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Output"
+  }
+ },
+ "cb:0-cb_safety": {
+  "state": "on",
+  "attributes": {
+   "device_class": "lock",
+   "friendly_name": "Test name Safety switch"
+  }
+ },
+ "cb:0-cb_source": {
+  "state": "init",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Test name Last command source"
+  }
+ },
+ "cloud-cloud": {
+  "state": "off",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "2.0.0-beta3",
+   "latest_version": "2.0.0-beta3",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "2.0.0-beta3",
+   "latest_version": "2.0.0-beta3",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-26T16:02:42+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "voltmeter:0-voltmeter": {
+  "state": "222.33",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Test name Voltmeter",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-52",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}

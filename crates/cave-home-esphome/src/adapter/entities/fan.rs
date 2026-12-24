@@ -80,8 +80,6 @@ pub fn shown(
 
 pub fn message(listed: &ListEntitiesFanResponse, command: &Fan) -> Result<Message, ControlError> {
     let command = match command {
-        // The mode goes with the switch: Home Assistant 2026.5.2 looks at it
-        // and does not pass it on.
         Fan::On { speed, preset } => {
             let on = match speed {
                 Some(speed) => at(listed, *speed)?,

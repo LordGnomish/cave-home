@@ -158,6 +158,9 @@ impl Scale {
     }
 }
 
+/// The unit of the home.
+pub const CELSIUS: &str = "°C";
+
 /// How a device counts degrees. The home counts in Celsius.
 #[derive(Clone, Copy)]
 pub struct Degrees {

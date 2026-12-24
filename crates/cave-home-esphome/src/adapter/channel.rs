@@ -10,7 +10,7 @@
 //! two bytes each, and its body.
 //!
 //! The order of the frames, the prologue and what a device answers are those
-//! of `aioesphomeapi` 44.24.1 (MIT, `_frame_helper/noise.py`).
+//! of `aioesphomeapi` (MIT, `_frame_helper/noise.py`).
 
 use super::key::Key;
 use super::trouble::Trouble;

@@ -163,6 +163,8 @@ pub struct ApsFrame {
 
 /// `sl_zigbee_aps_option_t`.
 pub mod aps_option {
+    /// Encrypt it with the key that the hub shares with the receiver.
+    pub const ENCRYPTION: u16 = 0x0020;
     /// Repeat the message until its receiver has confirmed it.
     pub const RETRY: u16 = 0x0040;
     pub const ENABLE_ROUTE_DISCOVERY: u16 = 0x0100;

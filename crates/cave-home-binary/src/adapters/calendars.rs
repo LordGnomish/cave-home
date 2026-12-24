@@ -32,7 +32,8 @@ impl Adapter for Calendars {
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<CalendarsConfig> {
         let read = |section: &Section<'_>| Some(calendars(section));
         let calendars = reading.section("calendar", read);
-        if calendars.is_none() && reading.is_in_doubt("calendar") {
+        let is_in_doubt = reading.is_in_doubt("calendar") || reading.has_nearly("calendar");
+        if calendars.is_none() && is_in_doubt {
             return None;
         }
         // A home without them forgets those that it had.
@@ -224,6 +225,19 @@ calendar of the choir:
             let (settings, told) = read(text)?;
             let none = Some(CalendarsConfig::default());
             assert_eq!((settings, told), (none, Vec::new()), "{text}");
+        }
+        Ok(())
+    }
+
+    /// Whoever has only slipped in the name of the section does not want the home
+    /// to forget its calendars.
+    #[test]
+    fn a_slip_in_the_name_of_the_section() -> TestResult {
+        for text in [
+            "calender:\n  - {name: Bins, file: a.ics}\n",
+            "calendars: []\n",
+        ] {
+            assert_eq!(read(text)?.0, None, "{text}");
         }
         Ok(())
     }

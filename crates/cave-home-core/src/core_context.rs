@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of the `homeassistant.core.HomeAssistant` god-object.
 //!
 //! Reduced to the handles every integration is given: the event bus, the state

@@ -325,7 +325,7 @@ fn orange(color_mode: i32) -> LightCommandRequest {
 }
 
 // The commands in the tests below are those of `async_turn_on` and
-// `async_turn_off` in Home Assistant 2026.5.2, called with the same values.
+// `async_turn_off` in Home Assistant, called with the same values.
 
 #[tokio::test]
 async fn a_light_takes_the_color_it_is_asked_for() -> TestResult {

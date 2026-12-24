@@ -194,6 +194,27 @@ async fn a_bell_rings() -> TestResult {
         });
         assert_eq!(hub.attributes(id), expected);
     }
+    // Somebody rings and rings. Each time counts for the rules.
+    let mut changes = 0;
+    let (count, mut counted) = tokio::sync::mpsc::unbounded_channel();
+    let ring = move |_: &cave_home_hub::Event| {
+        let _ = count.send(());
+    };
+    let bus = hub.home.bus();
+    let _listening = bus.async_listen_dyn("state_changed", std::sync::Arc::new(ring));
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        node.says(&EventResponse {
+            key: 1,
+            event_type: "hold".into(),
+            device_id: 0,
+        });
+    }
+    while changes < 20 {
+        crate::support::within("a ring", counted.recv()).await?;
+        changes += 1;
+    }
+    last = hub.state(id).ok_or("no state")?;
     let (mut setup, address) = node.unplug().await?;
     // Such a device does not tell what was.
     setup.states.clear();
@@ -240,6 +261,9 @@ async fn new_software_for_a_device() -> TestResult {
         ("1.10", "1.10.0", "off"),
         ("1.10", "v1.10", "off"),
         ("blue", "green", "on"),
+        // The same version, made from other files.
+        ("2025.11.5_c51f7548", "2025.11.5_d00dfeed", "off"),
+        ("2025.11.5_c51f7548", "2025.12.0_a0000000", "on"),
     ] {
         node.says(&is(current, latest));
         let what = format!("{current} and {latest}");
@@ -302,7 +326,7 @@ async fn hot_water() -> TestResult {
         "away_mode": "on", "current_temperature": 48.2, "max_temp": 65.0, "min_temp": 30.0,
         "operation_list": ["off", "eco", "heat_pump"], "operation_mode": "heat_pump",
         "supported_features": 15, "target_temp_high": null, "target_temp_low": null,
-        "target_temp_step": 0.5, "temperature": 55.0,
+        "target_temp_step": 0.5, "temperature": 55.0, "temperature_unit": "°C",
     });
     assert_eq!(hub.attributes(id), expected);
     node.says(&WaterHeaterStateResponse {
@@ -313,6 +337,11 @@ async fn hot_water() -> TestResult {
     });
     hub.until_it_is(id, "off").await?;
     assert_eq!(hub.attributes(id)["away_mode"], json!("off"));
+    node.says(&WaterHeaterStateResponse {
+        missing_state: true,
+        ..is
+    });
+    hub.until_it_is(id, "unknown").await?;
     hub.stop().await
 }
 
@@ -661,6 +690,15 @@ async fn hot_water_is_set() -> TestResult {
         ],
     )
     .await?;
+    // One that counts in Kelvin.
+    let boiler = ListEntitiesWaterHeaterResponse {
+        min_temperature: 303.15,
+        max_temperature: 338.15,
+        temperature_unit: 2,
+        ..boiler
+    };
+    let warm = vec![(set, json!({ "temperature": 55.5 }))];
+    are_told(&boiler, &is, warm, &[expected(2, 0, 328.65, 0)]).await?;
     // The device knows it, and this one does not have it.
     let gas = vec![(set, json!({ "temperature": 50, "operation_mode": "gas" }))];
     let call = told::<WaterHeaterCommandRequest>(&boiler, &is, gas).await;

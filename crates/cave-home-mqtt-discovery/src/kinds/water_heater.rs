@@ -2,7 +2,7 @@
 //! A device that heats water (`components/mqtt/water_heater.py`,
 //! `components/water_heater/__init__.py`).
 
-use super::part::{self, Degrees, Part, Power};
+use super::part::{self, CELSIUS, Degrees, Part, Power};
 use super::{Around, Kind, Look, NOTHING, Told};
 use crate::fields::{Fields, Problem};
 use crate::template::Said;
@@ -154,6 +154,7 @@ impl Kind for WaterHeater {
             .with("temperature", shown(self.target))
             .with("target_temp_high", Json::Null)
             .with("target_temp_low", Json::Null)
+            .with("temperature_unit", CELSIUS)
             .with("supported_features", features);
         if !is_there(MODE) {
             return look;

@@ -14,6 +14,7 @@ use cave_home_knx::{GroupService, GroupTelegram, IndividualAddress, Payload};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,6 +29,18 @@ pub const HUB: &str = "1.1.250";
 pub const DEVICE: &str = "1.1.7";
 /// How long the interface waits for an ack, as the specification says.
 const ACK: Duration = Duration::from_secs(1);
+
+/// Tells the addresses of the interfaces in one program apart.
+static NUMBER: AtomicU8 = AtomicU8::new(1);
+
+/// An address of this computer that no other interface has. A hub asks for its interface
+/// also when that is gone, and nobody else may answer then. With one address for all of
+/// them the interface of another test can have got its port.
+fn own_address() -> Ipv4Addr {
+    let [.., high, low] = std::process::id().to_be_bytes();
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    Ipv4Addr::new(127, high | 0x80, low, number)
+}
 
 /// What a test can have the interface do. The numbers count down.
 #[derive(Debug, Default, Clone)]
@@ -134,8 +147,7 @@ const fn v4(address: SocketAddr) -> Result<SocketAddrV4, &'static str> {
 
 impl Interface {
     pub async fn start(transport: Transport) -> Result<Self, TestError> {
-        let any = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
-        Self::start_at(transport, any).await
+        Self::start_at(transport, SocketAddrV4::new(own_address(), 0)).await
     }
 
     /// An interface at the same address as one before.
@@ -146,7 +158,7 @@ impl Interface {
                 if let Ok(sockets) = Self::bind(transport, address).await {
                     return sockets;
                 }
-                // Another test has it for the moment, over TCP perhaps.
+                // The one before is not quite gone yet, or a hub speaks from this port.
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
@@ -228,11 +240,27 @@ impl Interface {
 
     /// The same for whoever has the address `source`.
     pub fn says_as(&self, source: &str, address: &str, value: Payload) -> Result<(), TestError> {
+        self.tells(source, address, GroupService::Write, value)
+    }
+
+    /// Somebody has asked for the value of the group `address`, and a device
+    /// answers.
+    pub fn answers(&self, address: &str, value: Payload) -> Result<(), TestError> {
+        self.tells(DEVICE, address, GroupService::Response, value)
+    }
+
+    fn tells(
+        &self,
+        source: &str,
+        address: &str,
+        service: GroupService,
+        payload: Payload,
+    ) -> Result<(), TestError> {
         let telegram = GroupTelegram {
             source: IndividualAddress::parse(source)?,
             destination: group(address)?,
-            service: GroupService::Write,
-            payload: value,
+            service,
+            payload,
         };
         self.shared.bus().tell(telegram);
         self.shared.work.notify_one();

@@ -76,7 +76,7 @@ mod tests {
     use super::is_given_up;
     use crate::limits::{
         LARGEST_FORM, LARGEST_HEAD, SESSIONS, STREAMS, TIME_FOR_A_DEVICE, TIME_FOR_A_FORM,
-        TIME_FOR_A_HEAD, TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WAITING_DEVICES,
+        TIME_FOR_A_HEAD, TIME_FOR_A_MOTOR, TIME_FOR_AN_ANSWER, TIME_TO_HEAR, WAITING_DEVICES,
     };
     use crate::sessions::{Cookie, Id};
     use crate::streams::Stream;
@@ -318,6 +318,26 @@ mod tests {
         let answer = until(browser, "</html>").await?;
         assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
         assert_eq!(begun.elapsed(), TIME_FOR_A_DEVICE);
+        Ok(())
+    }
+
+    /// A bolt may take longer than an answer has to leave the hub. Nothing of the
+    /// answer is on its way until then, so the browser still gets it.
+    #[tokio::test(start_paused = true)]
+    async fn a_lock_has_forty_seconds() -> TestResult {
+        const { assert!(TIME_FOR_A_MOTOR.as_secs() > TIME_FOR_AN_ANSWER.as_secs()) };
+        let hub = Hub::new()?;
+        let cookie = hub.signed_in()?;
+        let id = hub.add_silent("lock", "Door", "unlocked")?;
+        let body = format!("entity={id}&action=lock&token={}", cookie.form_token());
+        let head = head_of_a_form("/action", &cookie, body.len());
+        let mut connection = hub.connect(ROOM);
+        let browser = &mut connection.browser;
+        browser.write_all((head + &body).as_bytes()).await?;
+        let begun = Instant::now();
+        let answer = until(browser, "</html>").await?;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert_eq!(begun.elapsed(), TIME_FOR_A_MOTOR);
         Ok(())
     }
 

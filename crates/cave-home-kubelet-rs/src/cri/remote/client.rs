@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! [`RemoteCriClient`] — the gRPC implementation of [`CriClient`].
 //!
 //! Line-by-line analogue of `k8s.io/kubernetes/pkg/kubelet/cri/remote`

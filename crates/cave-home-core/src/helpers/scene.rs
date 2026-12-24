@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.components.homeassistant.scene`.
 //!
 //! A scene is a named snapshot of target entity states. Activating it writes

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `opensprinkler:`: the controller of a garden, or several of them. What stands
-//! there is in `docs/devices/opensprinkler.md`. Home Assistant 2026.5.2 has no
+//! there is in `docs/devices/opensprinkler.md`. Home Assistant has no
 //! section of this name.
 
 use super::{Adapter, NotNow, With};

@@ -16,6 +16,7 @@
 //! | 1.x  | 1 bit   | boolean — switch / up-down / open-close            |
 //! | 2.x  | 2 bit   | 1-bit value with a priority/control flag           |
 //! | 3.x  | 4 bit   | dimming / blind control — direction + step code    |
+//! | 4.x  | 1 byte  | one character (ASCII / latin-1)                    |
 //! | 5.x  | 1 byte  | unsigned — scaling 0..=100 %, angle 0..=360°, raw  |
 //! | 6.x  | 1 byte  | signed (two's complement)                          |
 //! | 7.x  | 2 byte  | unsigned 16-bit                                     |
@@ -30,6 +31,7 @@
 //! | 20.x | 1 byte  | modes of heating and cooling                       |
 //! | 29.x | 8 byte  | signed 64-bit                                      |
 //! | 232.x| 3 byte  | red, green and blue                                |
+//! | 234.x| 2 byte  | two letters for a language or a region             |
 //! | 242.x| 6 byte  | point of the CIE 1931 color space and brightness   |
 //! | 251.x| 6 byte  | red, green, blue and white                         |
 
@@ -198,6 +200,25 @@ pub mod dpt3 {
 }
 
 // ---------------------------------------------------------------------------
+// DPT 4.x — one character.
+// ---------------------------------------------------------------------------
+
+/// DPT 4.x — one character, in ASCII (4.001) or Latin-1 (4.002).
+pub mod dpt4 {
+    use super::{Result, expect_len};
+
+    /// `None` for the byte that is zero: it stands for no character. ASCII is a
+    /// part of Latin-1.
+    ///
+    /// # Errors
+    /// There is not one byte.
+    pub fn decode(bytes: &[u8]) -> Result<Option<char>> {
+        expect_len(bytes, 1, "DPT 4")?;
+        Ok(Some(char::from(bytes[0])).filter(|character| *character != '\0'))
+    }
+}
+
+// ---------------------------------------------------------------------------
 // DPT 5.x — 1-byte unsigned.
 // ---------------------------------------------------------------------------
 
@@ -345,16 +366,17 @@ pub mod dpt8 {
 /// ```
 ///
 /// The encoded value is `value = 0.01 * M * 2^E`, where `M` is the signed
-/// 12-bit quantity formed by the sign bit and the 11 mantissa bits. The full
-/// representable range is roughly `-671088.64 ..= 670760.96`.
+/// 12-bit quantity formed by the sign bit and the 11 mantissa bits, so it is
+/// between `-671088.64` and `670433.28`. One step further would be `7FFF`, which
+/// says that there is no value.
 pub mod dpt9 {
     use super::{Result, conv, expect_len};
 
     /// The smallest value DPT 9 can represent.
     pub const MIN: f64 = -671_088.64;
     /// The largest value DPT 9 can represent.
-    pub const MAX: f64 = 670_760.96;
-    /// How a device writes that it has no value. As a number it is [`MAX`].
+    pub const MAX: f64 = 670_433.28;
+    /// How a device writes that it has no value, in all types of this kind.
     pub const INVALID: [u8; 2] = [0x7f, 0xff];
 
     /// Encode an `f64` to the 2-byte KNX float.
@@ -405,9 +427,13 @@ pub mod dpt9 {
     /// Decode a 2-byte KNX float to an `f64`.
     ///
     /// # Errors
-    /// Returns a conversion error if the payload is not exactly 2 bytes.
+    /// Returns a conversion error if the payload is not exactly 2 bytes, or
+    /// [`INVALID`].
     pub fn decode(bytes: &[u8]) -> Result<f64> {
         expect_len(bytes, 2, "KNX 2-byte float")?;
+        if bytes == INVALID {
+            return Err(conv("KNX 2-byte float: this says that there is no value"));
+        }
         let word = u16::from_be_bytes([bytes[0], bytes[1]]);
         let exponent = i32::from((word >> 11) & 0x0F);
         // Sign-extend the 12-bit (sign + 11) mantissa into an i32.
@@ -709,13 +735,14 @@ pub mod dpt16 {
     }
 
     /// Decode a 14-byte payload as Latin-1 (DPT 16.001), in which every byte
-    /// is a character. ASCII (16.000) is a part of it.
+    /// is a character, except for those that are zero. ASCII (16.000) is a part
+    /// of it.
     ///
     /// # Errors
     /// Returns a conversion error if the payload is not exactly 14 bytes.
     pub fn decode_latin1(bytes: &[u8]) -> Result<String> {
         super::expect_len(bytes, LEN, "string")?;
-        let text = bytes.iter().take_while(|byte| **byte != 0);
+        let text = bytes.iter().filter(|byte| **byte != 0);
         Ok(text.map(|byte| char::from(*byte)).collect())
     }
 }
@@ -990,7 +1017,7 @@ pub mod dpt29 {
 }
 
 // ---------------------------------------------------------------------------
-// DPT 232.x, 242.x and 251.x — colors.
+// DPT 232.x, 242.x and 251.x — colors, and 234.x between them.
 // ---------------------------------------------------------------------------
 
 /// DPT 232.600: red, green and blue.
@@ -1007,6 +1034,25 @@ pub mod dpt232 {
     pub fn decode(bytes: &[u8]) -> Result<[u8; 3]> {
         expect_len(bytes, 3, "DPT 232")?;
         Ok([bytes[0], bytes[1], bytes[2]])
+    }
+}
+
+/// DPT 234.x — two letters for a language (234.001) or a region (234.002).
+pub mod dpt234 {
+    use super::{Result, conv, expect_len};
+
+    /// The letters, as small ones: `de`. Whether a device sends small or large
+    /// ones makes no difference.
+    ///
+    /// # Errors
+    /// There are not two letters.
+    pub fn decode(bytes: &[u8]) -> Result<String> {
+        expect_len(bytes, 2, "DPT 234")?;
+        if !bytes.iter().all(u8::is_ascii_alphabetic) {
+            return Err(conv("DPT 234: these are not two letters"));
+        }
+        let letters = bytes.iter().map(u8::to_ascii_lowercase);
+        Ok(letters.map(char::from).collect())
     }
 }
 

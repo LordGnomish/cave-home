@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of metrics-server (Apache-2.0): copyright 2018-2021 The Kubernetes Authors
 //! The `metrics.k8s.io/v1beta1` resource-metrics objects and the aggregated
 //! `APIService` registration.
 //!

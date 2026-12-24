@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of flannel (Apache-2.0): copyright 2015-2024 flannel authors
 //! The `subnet.env` contract — port of `pkg/subnet/subnet.go::WriteSubnetFile`.
 //!
 //! `subnet.env` is the hand-off between the flannel daemon and the per-pod CNI

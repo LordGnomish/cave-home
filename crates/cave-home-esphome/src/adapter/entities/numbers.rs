@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aioesphomeapi (MIT): copyright 2018 Otto Winter
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Numbers as Home Assistant has them in its states and attributes, down to
 //! the last digit: automations compare them as text.
 //!
 //! Ported from `fix_float_single_double_conversion` in `util.py` of
-//! `aioesphomeapi` 44.24.1 (MIT) and `Entity._stringify_state` in
-//! `helpers/entity.py` of Home Assistant 2026.5.2 (Apache-2.0).
+//! `aioesphomeapi` (MIT) and `Entity._stringify_state` in
+//! `helpers/entity.py` of Home Assistant (Apache-2.0).
 
 use serde_json::{Value, json};
 
@@ -91,7 +93,7 @@ mod tests {
     use super::{finite, meant, round_to, text, whole};
 
     /// The texts are those that Python writes for these numbers with the code
-    /// of `aioesphomeapi` 44.24.1 and `f"{value:.15}"`.
+    /// of `aioesphomeapi` and `f"{value:.15}"`.
     #[test]
     fn a_number_is_written_as_the_device_meant_it() {
         for (sent, expected) in [

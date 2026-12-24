@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! cave-home-automation — the heart of cave-home.
 //!
 //! This crate is a line-by-line port of the

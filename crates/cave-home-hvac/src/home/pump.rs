@@ -6,16 +6,19 @@
 //! ([`Pump::learn`]), asks it what to write next ([`Pump::next_write`]) and
 //! says what became of that ([`Pump::written`]). Nothing in here waits.
 
-use super::entities::{About, Drawer, History, PLATFORM, Shown, Thing, remember, wishes};
+use super::entities::{
+    About, Drawer, History, PLATFORM, Shown, Thing, Warmer, remember, warmer, wishes,
+};
 use super::extra::{self, ExtraHeat, Raised, Record, Records, seconds};
 use super::looks::in_language;
 use super::orders::{Answer, MoreHeat, NotDone, Order, Way, Wish};
-use super::point::{Point, Readings, Value, complete, value};
+use super::point::{Point, Readings, Value, What, complete, value};
 use super::{LOG, MostWrites, Pace};
 use crate::Lang;
+use cave_home_hub::command::Climate;
 use cave_home_hub::{Command, Home, OwnEntity, Refused};
 use serde_json::json;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,6 +57,22 @@ enum For {
     /// One value of the way back.
     WayBack(Point),
 }
+
+/// Whose share of what it can be told something is of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Share {
+    /// A circuit that is off goes on.
+    OnAgain,
+    /// One gets warmer.
+    MoreDegrees,
+    /// Whatever else a person or a rule wants.
+    People,
+    /// Extra heat, and its way back.
+    ExtraHeat,
+}
+
+/// Which commands count for a share, and how many of all it can have.
+type Rule = (fn(Share) -> bool, fn(u32) -> u32);
 
 struct Job {
     writes: VecDeque<Write>,
@@ -109,9 +128,14 @@ pub struct Pump {
     /// Since when it is there without a break.
     there_since: Instant,
     /// When it was told something, for a day.
-    writes: VecDeque<Instant>,
-    /// Whether the log says that it was told too much.
-    is_said_enough: bool,
+    writes: VecDeque<(Instant, Share)>,
+    /// When it was to be told too much last.
+    enough: Option<Instant>,
+    /// What it was told and has not done, as far as the home knows. It may have
+    /// done it all the same, until it says how that is.
+    doubtful: BTreeSet<Point>,
+    /// What extra heat is to raise and has not raised yet.
+    untouched: BTreeSet<Point>,
     /// When to try once more to have `record` in the file, if it is not.
     save_from: Option<Instant>,
 }
@@ -137,7 +161,9 @@ impl Pump {
             going_back: Waiting::new(),
             there_since: Instant::now(),
             writes: VecDeque::new(),
-            is_said_enough: false,
+            enough: None,
+            doubtful: BTreeSet::new(),
+            untouched: BTreeSet::new(),
             save_from: None,
         }
     }
@@ -149,6 +175,16 @@ impl Pump {
     /// What it has said last about `point`.
     pub fn says(&self, point: Point) -> Option<&Value> {
         value(&self.readings, point)
+    }
+
+    /// The device has said something about `point` just now.
+    pub fn is_said(&mut self, point: Point) {
+        self.doubtful.remove(&point);
+    }
+
+    /// The device has said something about everything just now.
+    pub fn all_is_said(&mut self) {
+        self.doubtful.clear();
     }
 
     /// The device says `readings`, and nothing else.
@@ -169,7 +205,7 @@ impl Pump {
             });
             is_old && now < taken.until
         });
-        remember(&mut self.history, &self.readings);
+        remember(&mut self.history, &self.readings, now);
         if !std::mem::replace(&mut self.is_there, true) {
             self.there_since = now;
         }
@@ -185,6 +221,7 @@ impl Pump {
         self.is_there = false;
         // Somebody may set it at the device meanwhile.
         self.taken.clear();
+        self.doubtful.clear();
         for job in std::mem::take(&mut self.jobs) {
             self.end(job, &Err(why.clone()));
         }
@@ -221,11 +258,14 @@ impl Pump {
                 self.enough_heat(answer);
                 return;
             }
-            (thing, Wish::Command(command)) => {
-                wishes(&self.as_it_will_be(), &self.history, thing, &command)
-                    .map(|wishes| self.job(wishes, now))
-                    .map_err(NotDone::from)
-            }
+            (thing, Wish::Command(command)) => wishes(
+                &self.without_doubt(&command),
+                &self.history,
+                thing,
+                &command,
+            )
+            .map(|wishes| self.job(wishes, now))
+            .map_err(NotDone::from),
             (_, Wish::MoreHeat(_)) => Err(NotDone::CannotDoThat),
         };
         match begun {
@@ -303,6 +343,9 @@ impl Pump {
     /// Whether `point` is `wanted` already, by what the device has taken last or
     /// says.
     fn is_so(&self, point: Point, wanted: &Value) -> bool {
+        if self.doubtful.contains(&point) {
+            return false;
+        }
         let taken = self.taken.get(&point).map(|taken| &taken.value);
         let now = taken.or_else(|| self.says(point));
         now.is_some_and(|now| now.is_as_good_as(wanted))
@@ -320,6 +363,20 @@ impl Pump {
         readings
     }
 
+    /// The same for `command`, without what is not known for certain: how a
+    /// circuit runs, and in which programme if that is what is wanted.
+    fn without_doubt(&self, command: &Command) -> Readings {
+        let is_a_preset = matches!(command, Command::Climate(Climate::Preset(_)));
+        let mut readings = self.as_it_will_be();
+        for point in &self.doubtful {
+            let counts = point.what == What::Mode || (point.what == What::Program && is_a_preset);
+            if let Some(reading) = readings.get_mut(point).filter(|_| counts) {
+                reading.value = None;
+            }
+        }
+        readings
+    }
+
     /// The seconds since 1970, by the clock of the home.
     fn time(&self) -> i64 {
         self.place.home.clock().now().unix_timestamp()
@@ -331,11 +388,22 @@ impl Pump {
         let usually = Duration::from_secs(u64::from(usual.minutes) * 60);
         let lasts = seconds(wish.lasts.unwrap_or(usually));
         let is_quiet = self.jobs.is_empty() && self.current.is_none();
+        // It may say that it is warm still while that is being set back.
+        let goes_back = |point: Point| {
+            let current = self.current.as_ref();
+            current.is_some_and(|job| matches!(job.why, For::WayBack(back) if back == point))
+        };
         let missing = raised
             .iter()
-            .filter(|raised| !self.is_so(raised.point, &raised.to));
+            .filter(|raised| goes_back(raised.point) || !self.is_so(raised.point, &raised.to));
         let missing = missing.count();
-        self.spare_its_memory(now, missing)?;
+        self.spare_its_memory(now, missing, Share::ExtraHeat)?;
+        let is_new = |point: &Point| {
+            let mut before = self.record.iter().flat_map(|record| &record.raised);
+            before.all(|before| before.point != *point)
+        };
+        let points = raised.iter().map(|raised| raised.point);
+        let new: Vec<Point> = points.filter(is_new).collect();
         self.save(Some(Record {
             until: self.time().saturating_add(lasts),
             lasts,
@@ -346,6 +414,7 @@ impl Pump {
                        changed nothing";
             NotDone::Unsuitable(why.to_owned())
         })?;
+        self.untouched.extend(new);
         // What is on its way back is wanted warm once more. If that is being
         // written just now, it is not the end of the new wish. An earlier wish
         // that waits is in the new one.
@@ -380,34 +449,59 @@ impl Pump {
         }))
     }
 
-    /// See whether it can be told `more` things now.
+    /// See whether it can be told `more` things now, of this `share`.
+    ///
+    /// Extra heat has half of all, so that the sun leaves something for people.
+    /// People have what is left but the last tenth: that is for a circuit that
+    /// somebody switches on again or makes warmer. Nobody stays in the cold because
+    /// it was made colder once too often. Of that tenth the last half is for a
+    /// circuit that is off or cold and is not any more, however many steps somebody
+    /// takes to a warmer room.
     ///
     /// # Errors
     /// It was told so much that its memory is to be spared.
-    fn spare_its_memory(&mut self, now: Instant, more: usize) -> Result<(), NotDone> {
-        while self.writes.front().is_some_and(|first| now >= *first + DAY) {
+    fn spare_its_memory(&mut self, now: Instant, more: usize, share: Share) -> Result<(), NotDone> {
+        while self
+            .writes
+            .front()
+            .is_some_and(|(first, _)| now >= *first + DAY)
+        {
             self.writes.pop_front();
         }
+        let is_extra = |of: Share| of == Share::ExtraHeat;
+        let nine_tenths = |most: u32| most - most / 10;
+        let rules: &[Rule] = match share {
+            Share::OnAgain => &[(|of| of != Share::ExtraHeat, |most| most)],
+            Share::MoreDegrees => &[(
+                |of| of != Share::ExtraHeat,
+                |most| most - (most / 10).div_ceil(2),
+            )],
+            Share::People => &[(|_| true, nine_tenths)],
+            Share::ExtraHeat => &[(|_| true, nine_tenths), (is_extra, |most| most / 2)],
+        };
         let MostWrites {
             in_an_hour,
             in_a_day,
         } = self.place.most_writes;
-        let closed = [(HOUR, in_an_hour), (DAY, in_a_day)];
-        let closed = closed.into_iter().filter_map(|(length, most)| {
-            let most = usize::try_from(most).unwrap_or(usize::MAX);
-            let lately = self.writes.iter().filter(|then| now < **then + length);
-            let lately: Vec<&Instant> = lately.collect();
+        let limits = [(HOUR, in_an_hour), (DAY, in_a_day)].into_iter();
+        let limits = limits.flat_map(|limit| rules.iter().map(move |rule| (limit, rule)));
+        let closed = limits.filter_map(|((length, most), (counts, part))| {
+            let most = usize::try_from(part(most)).unwrap_or(usize::MAX);
+            let lately = self.writes.iter().filter(|(_, share)| counts(*share));
+            let lately = lately.map(|(then, _)| then);
+            let lately: Vec<&Instant> = lately.filter(|then| now < **then + length).collect();
             let too_many = (lately.len() + more).checked_sub(most.saturating_add(1))?;
             // When so many of them are long enough ago.
             let last = lately.get(too_many).or_else(|| lately.last());
             Some(last.map_or(now, |then| **then) + length)
         });
         let Some(until) = closed.max().filter(|_| more > 0) else {
-            self.is_said_enough = false;
             return Ok(());
         };
         let hour = self.place.hour_in(until.duration_since(now));
-        if !std::mem::replace(&mut self.is_said_enough, true) {
+        // Once, as long as it goes on.
+        let last = self.enough.replace(now);
+        if last.is_none_or(|last| now >= last + HOUR) {
             tracing::warn!(
                 target: LOG,
                 "{} was set so often that your home spares its memory until {hour} — look for a \
@@ -421,11 +515,12 @@ impl Pump {
     /// Go back to the usual warmth now. `answer` is given when the device is
     /// there.
     fn enough_heat(&mut self, answer: oneshot::Sender<Answer>) {
-        if let Some(mut record) = self.record.clone() {
-            record.until = self.time();
-            self.remember(Some(record));
-        }
+        self.end_extra_heat();
         // What has not been raised yet is not to be.
+        let current = self.current.as_mut();
+        if let Some(job) = current.filter(|job| matches!(job.why, For::MoreHeat(_))) {
+            job.writes.truncate(1);
+        }
         let jobs = std::mem::take(&mut self.jobs).into_iter();
         let (raising, others): (Vec<Job>, Vec<Job>) =
             jobs.partition(|job| matches!(job.why, For::MoreHeat(_)));
@@ -436,6 +531,18 @@ impl Pump {
         self.going_back.push(answer);
         self.back_from = None;
         self.mind_the_way_back();
+    }
+
+    /// Have what has been raised go back from now on, and nothing else.
+    fn end_extra_heat(&mut self) {
+        let untouched = std::mem::take(&mut self.untouched);
+        if let Some(mut record) = self.record.clone() {
+            record.until = self.time();
+            record
+                .raised
+                .retain(|raised| !untouched.contains(&raised.point));
+            self.remember((!record.raised.is_empty()).then_some(record));
+        }
     }
 
     /// Tell those who wait for the way back what became of it.
@@ -481,6 +588,19 @@ impl Pump {
             .filter(|raised| is_late || self.says(raised.point).is_some())
             .cloned()
             .collect()
+    }
+
+    /// Whether something is warmer than usual, for a while.
+    pub const fn has_extra_heat(&self) -> bool {
+        self.record.is_some()
+    }
+
+    /// Whether extra heat is over and has not gone back yet.
+    pub fn is_to_go_back(&self) -> bool {
+        let record = self.record.as_ref();
+        let is_out = |job: &Job| matches!(job.why, For::WayBack(_));
+        record.is_some_and(|record| self.time() >= record.until)
+            && !self.jobs.iter().chain(&self.current).any(is_out)
     }
 
     /// Begin the way back when the time is over, and end it when nothing is
@@ -559,15 +679,29 @@ impl Pump {
                 self.jobs.insert(place, job);
                 return None;
             }
+            let write = job.writes.front().cloned();
+            let mut share = Share::ExtraHeat;
             if matches!(job.why, For::Somebody(_)) {
-                if let Err(why) = self.spare_its_memory(now, 1) {
+                let warmer = write.as_ref().and_then(|write| {
+                    let is_doubtful = self.doubtful.contains(&write.point);
+                    let readings = self.as_it_will_be();
+                    warmer(&readings, write.point, &write.value, is_doubtful)
+                });
+                share = match warmer {
+                    Some(Warmer::OnAgain) => Share::OnAgain,
+                    Some(Warmer::MoreDegrees) => Share::MoreDegrees,
+                    None => Share::People,
+                };
+                if let Err(why) = self.spare_its_memory(now, 1, share) {
                     self.end(job, &Err(why));
                     continue;
                 }
             }
-            let write = job.writes.front().cloned();
+            if let Some(write) = &write {
+                self.untouched.remove(&write.point);
+            }
             self.last_write = Some(now);
-            self.writes.push_back(now);
+            self.writes.push_back((now, share));
             self.current = Some(job);
             return write;
         }
@@ -579,6 +713,14 @@ impl Pump {
             return;
         };
         let write = job.writes.pop_front();
+        if let Some(write) = &write {
+            // The device has never heard of what it cannot do.
+            if answer.is_ok() || matches!(answer, Err(NotDone::CannotDoThat)) {
+                self.doubtful.remove(&write.point);
+            } else {
+                self.doubtful.insert(write.point);
+            }
+        }
         if let (Ok(()), Some(Write { point, value })) = (answer, write) {
             let mut before = Vec::from_iter(self.says(point).cloned());
             if let Some(earlier) = self.taken.remove(&point) {
@@ -609,10 +751,7 @@ impl Pump {
             For::MoreHeat(waiting) => {
                 if answer.is_err() {
                     // What has been raised goes back.
-                    if let Some(mut record) = self.record.clone() {
-                        record.until = self.time();
-                        self.remember(Some(record));
-                    }
+                    self.end_extra_heat();
                 }
                 waiting
             }
@@ -840,7 +979,8 @@ mod tests {
     use super::super::{LOG, MostWrites, Pace};
     use super::{Place, Pump};
     use crate::Lang;
-    use cave_home_hub::{Command, Home, HomeConfig};
+    use cave_home_hub::command::{Climate, HvacMode, Temperature};
+    use cave_home_hub::{Command, ControlError, Home, HomeConfig};
     use std::error::Error;
     use std::path::PathBuf;
     use tokio::sync::{mpsc, oneshot};
@@ -1233,6 +1373,462 @@ mod tests {
         let due = pump.next_job().ok_or("nothing to do")?;
         drop(answered);
         assert_eq!(pump.next_write(due), None);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    fn minutes(minutes: u64) -> std::time::Duration {
+        std::time::Duration::from_secs(minutes * 60)
+    }
+
+    /// A circuit that says `mode` and takes these, beside the hot water.
+    fn heating(mode: &str) -> Readings {
+        let words = ["standby", "heating", "cooling"].map(str::to_owned);
+        let mode = Reading {
+            value: Some(Value::Text(mode.to_owned())),
+            takes: Some(Takes::Words(words.to_vec())),
+        };
+        let mut readings = warm();
+        readings.insert(What::Mode.of(0), mode);
+        readings
+    }
+
+    /// The answer, and what was written.
+    type Done = (Result<(), NotDone>, Vec<Value>);
+
+    /// Have `command` done at `thing`, by a heat pump that takes all of it. The
+    /// answer and what was written.
+    fn done(
+        pump: &mut Pump,
+        now: Instant,
+        thing: Thing,
+        command: Command,
+    ) -> Result<Done, Box<dyn Error>> {
+        let (order, mut answered) = order(thing, command);
+        pump.take(order, now);
+        let mut written = Vec::new();
+        for seconds in [40, 50, 60] {
+            let Some(write) = pump.next_write(now + std::time::Duration::from_secs(seconds)) else {
+                break;
+            };
+            written.push(write.value.clone());
+            let mut readings = pump.readings.clone();
+            if let Some(reading) = readings.get_mut(&write.point) {
+                reading.value = Some(write.value);
+            }
+            pump.written(&Ok(()));
+            pump.learn(readings)?;
+        }
+        Ok((answered.try_recv()?, written))
+    }
+
+    /// Somebody cooks, and the sun is there again before the water is set back.
+    #[tokio::test]
+    async fn what_is_wished_during_the_way_back_counts_as_well() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("hob")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        assert!(
+            done(&mut pump, now, Thing::ExtraHeat, Command::ON)?
+                .0
+                .is_ok()
+        );
+        let mut writes = 1;
+        for _ in 0..360 {
+            now += std::time::Duration::from_secs(20);
+            let (off, _off) = order(Thing::ExtraHeat, Command::OFF);
+            pump.take(off, now);
+            let back = pump.next_write(now);
+            let (on, _on) = order(Thing::ExtraHeat, Command::ON);
+            pump.take(on, now);
+            if back.is_some() {
+                writes += 1;
+                pump.written(&Ok(()));
+                pump.learn(with(47.0))?;
+            }
+            if pump
+                .next_write(now + std::time::Duration::from_secs(10))
+                .is_some()
+            {
+                writes += 1;
+                pump.written(&Ok(()));
+                pump.learn(with(52.0))?;
+            }
+        }
+        assert!((10..=62).contains(&writes), "{writes}");
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A window that is opened and closed all day long.
+    #[tokio::test]
+    async fn a_circuit_can_always_be_switched_on_again() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("window")?;
+        let mut now = Instant::now();
+        pump.learn(heating("heating"))?;
+        let circuit = Thing::Heating(0);
+        // An odd number of them, so that the last one is an off.
+        let water = Thing::One(water_point());
+        let (_, written) = done(&mut pump, now, water, Command::Number(48.0))?;
+        let (mut writes, mut refused) = (written.len(), 0);
+        for _ in 0..300 {
+            now += minutes(2);
+            let off = Command::Climate(Climate::Off);
+            let (answer, written) = done(&mut pump, now, circuit, off)?;
+            writes += written.len();
+            refused += usize::from(answer.is_err());
+            now += minutes(2);
+            let on = Command::Climate(Climate::On(None));
+            let (answer, written) = done(&mut pump, now, circuit, on)?;
+            writes += written.len();
+            assert_eq!(answer, Ok(()));
+            let says = pump.says(What::Mode.of(0)).and_then(Value::text);
+            assert_eq!(says, Some("heating"));
+        }
+        assert!(refused > 100, "{refused}");
+        assert!(writes <= 100, "{writes}");
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// It does not take it. That is tried a few times, and not for ever.
+    #[tokio::test]
+    async fn on_again_has_an_end_as_well() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("stubborn")?;
+        let mut now = Instant::now();
+        pump.learn(heating("standby"))?;
+        let mut writes = 0;
+        for _ in 0..300 {
+            now += minutes(1);
+            let on = Command::Climate(Climate::On(None));
+            let (order, _answered) = order(Thing::Heating(0), on);
+            pump.take(order, now);
+            if pump.next_write(now).is_some() {
+                writes += 1;
+                pump.written(&Err(NotDone::NotTaken));
+            }
+        }
+        assert!((90..=100).contains(&writes), "{writes}");
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// The heat pump is there: "cannot be reached" would send somebody to it.
+    #[test]
+    fn whoever_is_refused_is_told_why_and_nothing_else() {
+        let why = ControlError::from(NotDone::Enough("18:00".to_owned()));
+        assert!(matches!(&why, ControlError::Unsuitable(_)), "{why:?}");
+        assert!(why.to_string().contains("until 18:00"), "{why}");
+    }
+
+    /// Fifty clouds before the evening.
+    #[tokio::test]
+    async fn extra_heat_leaves_room_for_people() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("room")?;
+        let mut now = Instant::now();
+        pump.learn(warm())?;
+        for _ in 0..50 {
+            now += minutes(3);
+            let _ = done(&mut pump, now, Thing::ExtraHeat, Command::ON)?;
+            now += minutes(3);
+            assert_eq!(
+                done(&mut pump, now, Thing::ExtraHeat, Command::OFF)?.0,
+                Ok(())
+            );
+        }
+        let water = Thing::One(What::HotWaterTarget.of(0));
+        for degrees in 0..20 {
+            now += minutes(5);
+            let wish = Command::Number(30.0 + f64::from(degrees));
+            assert_eq!(done(&mut pump, now, water, wish)?.0, Ok(()));
+        }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cooling_of_the_summer_is_over_in_autumn() -> Result<(), Box<dyn Error>> {
+        for (days, word) in [(1, "cooling"), (8, "heating")] {
+            let (mut pump, folder) = pump(&format!("autumn-{days}"))?;
+            pump.learn(heating("cooling"))?;
+            pump.learn(heating("standby"))?;
+            tokio::time::advance(minutes(days * 24 * 60)).await;
+            pump.learn(heating("standby"))?;
+            let on = Command::Climate(Climate::On(None));
+            let (_, written) = done(&mut pump, Instant::now(), Thing::Heating(0), on)?;
+            assert_eq!(written, [Value::Text(word.to_owned())]);
+            std::fs::remove_dir_all(folder)?;
+        }
+        Ok(())
+    }
+
+    /// Nobody knows whether the last command has arrived.
+    #[tokio::test]
+    async fn after_an_error_it_is_said_once_more() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("once-more-47")?;
+        let now = Instant::now();
+        pump.learn(warm())?;
+        let water = Thing::One(What::HotWaterTarget.of(0));
+        let (up, _up) = order(water, Command::Number(58.0));
+        pump.take(up, now);
+        assert!(pump.next_write(now + minutes(1)).is_some());
+        pump.written(&Err(NotDone::NotTaken));
+        let (_, written) = done(&mut pump, now + minutes(2), water, Command::Number(47.0))?;
+        assert_eq!(written, [Value::Number(47.0)]);
+        // It says so now.
+        pump.is_said(water_point());
+        let (_, written) = done(&mut pump, now + minutes(4), water, Command::Number(47.0))?;
+        assert_eq!(written, []);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// The heating may be off by now, although it says that it is on.
+    #[tokio::test]
+    async fn a_circuit_that_has_not_answered_is_told_to_be_on() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("maybe-off")?;
+        let now = Instant::now();
+        pump.learn(heating("heating"))?;
+        let circuit = Thing::Heating(0);
+        let (off, _off) = order(circuit, Command::Climate(Climate::Off));
+        pump.take(off, now);
+        assert!(pump.next_write(now).is_some());
+        pump.written(&Err(NotDone::NotTaken));
+        let on = Command::Climate(Climate::On(None));
+        let (answer, written) = done(&mut pump, now + minutes(1), circuit, on)?;
+        assert_eq!(answer, Ok(()));
+        assert_eq!(written, [Value::Text("heating".to_owned())]);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    const fn water_point() -> super::Point {
+        What::HotWaterTarget.of(0)
+    }
+
+    /// Some makers need longer than others for what they have been told.
+    #[tokio::test(start_paused = true)]
+    async fn a_maker_that_is_very_late_does_not_cost_the_way_back() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("very-late")?;
+        let mut now = Instant::now();
+        pump.learn(with(50.0))?;
+        for (to, says) in [(55.0, 55.0), (58.0, 55.0)] {
+            let wish = MoreHeat {
+                hot_water: Some(to),
+                ..MoreHeat::default()
+            };
+            assert_eq!(
+                switched(&mut pump, &mut now, Wish::MoreHeat(wish), says)?,
+                [to]
+            );
+        }
+        tokio::time::advance(minutes(10)).await;
+        pump.learn(with(55.0))?;
+        pump.learn(with(58.0))?;
+        now += minutes(10);
+        let off = Wish::Command(Command::OFF);
+        assert_eq!(switched(&mut pump, &mut now, off, 50.0)?, [50.0]);
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// The cloud is there before the rooms have been raised.
+    #[tokio::test]
+    async fn what_has_not_been_raised_yet_is_left_alone() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("half")?;
+        let mut now = Instant::now();
+        let mut readings = warm();
+        let mut rooms = with(21.0);
+        if let Some(room) = rooms.remove(&water_point()) {
+            readings.insert(What::NormalTemperature.of(0), room);
+        }
+        pump.learn(readings)?;
+        let (mut on, mut on_answered) = order(Thing::ExtraHeat, Command::ON);
+        on.wish = Wish::MoreHeat(MoreHeat {
+            hot_water: Some(55.0),
+            rooms_by: Some(1.0),
+            ..MoreHeat::default()
+        });
+        pump.take(on, now);
+        let first = pump.next_write(now).ok_or("nothing")?;
+        assert_eq!(first.point, water_point());
+        let (off, mut off_answered) = order(Thing::ExtraHeat, Command::OFF);
+        pump.take(off, now);
+        pump.written(&Ok(()));
+        pump.mind_the_way_back();
+        let mut written = Vec::new();
+        for _ in 0..4 {
+            now += minutes(1);
+            written.extend(pump.next_write(now));
+            pump.written(&Ok(()));
+            pump.mind_the_way_back();
+        }
+        let back = super::Write {
+            point: water_point(),
+            value: Value::Number(47.0),
+        };
+        assert_eq!(written, [back]);
+        assert_eq!(on_answered.try_recv()?, Ok(()));
+        assert_eq!(off_answered.try_recv()?, Ok(()));
+        assert!(pump.record.is_none());
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A circuit that heats, with its programmes and how warm they are.
+    fn rooms() -> Readings {
+        // How warm it is with `eco` it does not say.
+        let words = ["normal", "reduced", "eco"].map(str::to_owned);
+        let program = Reading {
+            value: Some(Value::Text("normal".to_owned())),
+            takes: Some(Takes::Words(words.to_vec())),
+        };
+        let degrees = |degrees: f64| with(degrees).into_values().next().unwrap_or_default();
+        let mut readings = heating("heating");
+        readings.insert(What::Program.of(0), program);
+        readings.insert(What::NormalTemperature.of(0), degrees(21.0));
+        readings.insert(What::ReducedTemperature.of(0), degrees(16.0));
+        readings
+    }
+
+    /// Somebody who is cold in the evening does not hear that it was changed too
+    /// often in the morning, however it was made colder.
+    #[tokio::test]
+    async fn the_rooms_can_always_be_made_warmer_again() -> Result<(), Box<dyn Error>> {
+        let temperature = |to: f64| {
+            Command::Climate(Climate::Temperature {
+                to: Temperature::To(to),
+                mode: None,
+            })
+        };
+        let preset = |name: &str| Command::Climate(Climate::Preset(name.to_owned()));
+        let mode = |mode: HvacMode| Command::Climate(Climate::Mode(mode));
+        for (name, colder, warmer) in [
+            ("degrees", temperature(10.0), temperature(21.0)),
+            ("preset", preset("sleep"), preset("home")),
+            ("preset without degrees", preset("eco"), preset("home")),
+            ("mode", mode(HvacMode::Cool), mode(HvacMode::Auto)),
+        ] {
+            let (mut pump, folder) = pump(&format!("warmer-{name}"))?;
+            let mut now = Instant::now();
+            pump.learn(rooms())?;
+            let water = Thing::One(water_point());
+            let (_, written) = done(&mut pump, now, water, Command::Number(48.0))?;
+            let (mut writes, mut refused) = (written.len(), 0);
+            for _ in 0..200 {
+                now += minutes(2);
+                let (answer, written) = done(&mut pump, now, Thing::Heating(0), colder.clone())?;
+                writes += written.len();
+                refused += usize::from(answer.is_err());
+                now += minutes(2);
+                let (answer, written) = done(&mut pump, now, Thing::Heating(0), warmer.clone())?;
+                writes += written.len();
+                assert_eq!(answer, Ok(()), "{name}");
+            }
+            assert!(refused > 50, "{name}: {refused}");
+            assert!(writes <= 100, "{name}: {writes}");
+            std::fs::remove_dir_all(folder)?;
+        }
+        Ok(())
+    }
+
+    /// Warmer and warmer, step by step: that is not to cost another circuit its way
+    /// back from off.
+    #[tokio::test]
+    async fn steps_to_a_warmer_room_leave_something_for_on_again() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("steps")?;
+        let mut now = Instant::now();
+        let mut readings = rooms();
+        for (point, reading) in heating("heating") {
+            if point.what == What::Mode {
+                readings.insert(What::Mode.of(1), reading);
+            }
+        }
+        pump.learn(readings)?;
+        for step in 0..89 {
+            now += minutes(4);
+            let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+            let water = Thing::One(water_point());
+            assert_eq!(done(&mut pump, now, water, Command::Number(to))?.0, Ok(()));
+        }
+        now += minutes(4);
+        let off = Command::Climate(Climate::Off);
+        assert_eq!(done(&mut pump, now, Thing::Heating(1), off)?.0, Ok(()));
+        for step in 1..20 {
+            now += minutes(4);
+            let to = Temperature::To(21.0 + f64::from(step));
+            let warmer = Command::Climate(Climate::Temperature { to, mode: None });
+            let (answer, _) = done(&mut pump, now, Thing::Heating(0), warmer)?;
+            assert!(step > 1 || answer.is_ok());
+        }
+        now += minutes(4);
+        let on = Command::Climate(Climate::On(None));
+        assert_eq!(done(&mut pump, now, Thing::Heating(1), on)?.0, Ok(()));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Step by step, and then at once: that is possible after any number of steps.
+    #[tokio::test]
+    async fn after_small_steps_it_can_be_warm_at_once() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("small-steps")?;
+        let mut now = Instant::now();
+        pump.learn(rooms())?;
+        let degrees = |to: f64| {
+            let to = Temperature::To(to);
+            Command::Climate(Climate::Temperature { to, mode: None })
+        };
+        let mut set = |thing: Thing, command: Command| {
+            now += minutes(4);
+            done(&mut pump, now, thing, command).map(|(answer, _)| answer.is_ok())
+        };
+        for step in 0..89 {
+            let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+            assert!(set(Thing::One(water_point()), Command::Number(to))?);
+        }
+        let room = Thing::Heating(0);
+        for (to, is_done) in [
+            (10.0, true),
+            (11.0, true),
+            (12.0, true),
+            (13.0, true),
+            (14.0, true),
+            (15.0, true),
+            (16.0, false),
+            (21.0, true),
+            // Colder is for tomorrow.
+            (10.0, false),
+        ] {
+            assert_eq!(set(room, degrees(to))?, is_done, "{to}");
+        }
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Whether it is colder now is not known. It is to be warm in any case.
+    #[tokio::test]
+    async fn after_an_error_there_is_room_as_well() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("doubt")?;
+        let mut now = Instant::now();
+        pump.learn(rooms())?;
+        for step in 0..89 {
+            now += minutes(4);
+            let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+            let water = Thing::One(water_point());
+            assert_eq!(done(&mut pump, now, water, Command::Number(to))?.0, Ok(()));
+        }
+        now += minutes(4);
+        let temperature = |to: f64| {
+            let to = Temperature::To(to);
+            Command::Climate(Climate::Temperature { to, mode: None })
+        };
+        let (colder, _answer) = order(Thing::Heating(0), temperature(10.0));
+        pump.take(colder, now);
+        assert!(pump.next_write(now + minutes(1)).is_some());
+        pump.written(&Err(NotDone::NotTaken));
+        now += minutes(4);
+        let (answer, written) = done(&mut pump, now, Thing::Heating(0), temperature(21.0))?;
+        assert_eq!((answer, written), (Ok(()), vec![Value::Number(21.0)]));
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }

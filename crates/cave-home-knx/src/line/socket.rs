@@ -31,7 +31,7 @@ pub struct Link {
 
 enum Talk {
     Tunnel(Box<Tunnel>),
-    Routing(Routing),
+    Routing(Box<Routing>),
 }
 
 enum Socket {
@@ -160,7 +160,7 @@ impl Link {
                         hears_all: true,
                         buffer: vec![0; DATAGRAM],
                     },
-                    talk: Talk::Routing(routing),
+                    talk: Talk::Routing(Box::new(routing)),
                 }
             }
         };

@@ -1155,7 +1155,7 @@ mod tests {
             let (stream, _) = listener.accept().await.ok()?;
             let mut line = tokio_tungstenite::accept_async(stream).await.ok()?;
             for _ in 0..100 {
-                line.feed(Text("{}".to_owned())).await.ok()?;
+                line.feed(Text("{}".into())).await.ok()?;
             }
             line.flush().await.ok()?;
             Some(line)

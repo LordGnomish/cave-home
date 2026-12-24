@@ -3,8 +3,8 @@
 //!
 //! The hub connects to each device, asks who it is and what it can do, and
 //! from then on hears of every change and tells the device what the home wants
-//! of it. How a device becomes entities is as in Home Assistant 2026.5.2
-//! (`components/esphome`), how the two speak as in `aioesphomeapi` 44.24.1.
+//! of it. How a device becomes entities is as in Home Assistant
+//! (`components/esphome`), how the two speak as in `aioesphomeapi`.
 //!
 //! ```no_run
 //! use cave_home_esphome::adapter::{DeviceConfig, Esphome};
@@ -40,13 +40,14 @@
 //!
 //! Only the device says how it is. A command changes nothing until the device
 //! says what it has done; a button is the exception, whose state is when it was
-//! pressed last. Everything else a hub does at the device is seen here as well,
-//! because the device tells all who are connected.
+//! pressed last. Something that changes all the time is shown once a second.
+//! Everything else a hub does at the device is seen here as well, because the
+//! device tells all who are connected.
 //!
 //! A device that is gone is `unavailable`. A device that sleeps most of the
-//! time and has said that it goes to sleep keeps its states. The hub does not
-//! remember that a device sleeps, so after a start of the hub such a device is
-//! `unavailable` until it has been awake once.
+//! time and has said that it goes to sleep keeps its states. After a start of the
+//! hub such a device is `unavailable` until it has been awake once: how it was is
+//! not remembered, only that it sleeps ([`Esphome::start_in`]).
 //!
 //! The state of a text that is a password is `unknown`, because a state is on
 //! the page and in the history.
@@ -56,7 +57,10 @@
 //! A device with a key is spoken to with that key and never without: a device
 //! at that address that wants to go on in the clear is left alone. So is
 //! another device than the one that has been there before, by its MAC address,
-//! until the hub starts again.
+//! until the hub starts again, or longer if the hub remembers it
+//! ([`Esphome::start_in`]). Two devices of this home can swap their
+//! addresses, though, unless their settings name them or have a password for
+//! them. A password goes out when the device has said who it is.
 //!
 //! After 20 seconds of quiet a device is asked whether it is there, and 90
 //! seconds later it is given up. After an attempt that failed the hub waits 2,
@@ -75,6 +79,7 @@
 //! time. The rest is in `parity.manifest.toml`.
 
 mod channel;
+mod claims;
 mod device;
 mod entities;
 mod key;
@@ -85,14 +90,17 @@ mod session;
 mod trouble;
 
 pub use channel::LONGEST_MESSAGE;
+pub use claims::FILE_NAME;
 pub use key::{Key, NoKey, Password};
 pub use mac::{MacAddress, NoMacAddress};
 pub use session::MAX_THINGS;
 
 use cave_home_hub::Home;
-use device::{Claims, Device, Network};
+use claims::Claims;
+use device::{Device, Network};
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::runtime::Handle;
@@ -121,8 +129,18 @@ pub struct DeviceConfig {
     /// device with another name is left alone.
     pub name: Option<String>,
     /// If this is set, every other device is left alone. Without it the device
-    /// that answers first is the one, until the hub starts again.
+    /// that answers first is the one, until the hub starts again, or longer if
+    /// the hub remembers it ([`Esphome::start_in`]).
     pub mac: Option<MacAddress>,
+    /// The MAC address of the device that this one stands in for, because that
+    /// one is broken say. Its entities keep their ids, their names and their
+    /// rooms for as long as this is set. It counts only together with
+    /// [`mac`](Self::mac), so that no other device is taken for it.
+    pub replaces: Option<MacAddress>,
+    /// Whether its locks are in the home. They have not been tried with what a
+    /// real one says (ADR-016), so somebody has to ask for them. As long as nobody
+    /// has said anything, those stay that the home has from before.
+    pub locks: Option<bool>,
 }
 
 impl DeviceConfig {
@@ -135,7 +153,14 @@ impl DeviceConfig {
             password: None,
             name: None,
             mac: None,
+            replaces: None,
+            locks: None,
         }
+    }
+
+    /// The device that this one stands in for, if it is known which one this is.
+    fn stands_in_for(&self) -> Option<MacAddress> {
+        self.mac.and(self.replaces)
     }
 }
 
@@ -170,7 +195,29 @@ impl Esphome {
     ///
     /// # Errors
     /// See [`StartError`]. Nothing has been started then.
-    pub fn start(mut devices: Vec<DeviceConfig>, home: Home) -> Result<Self, StartError> {
+    pub fn start(devices: Vec<DeviceConfig>, home: Home) -> Result<Self, StartError> {
+        Self::begin(devices, home, None)
+    }
+
+    /// The same, and remember in `folder` which device was reached where, and
+    /// whether it had a key ([`FILE_NAME`]). Another device at one of the
+    /// addresses is none that belongs there then, also after a start.
+    ///
+    /// # Errors
+    /// Those of [`start`](Self::start).
+    pub fn start_in(
+        folder: &Path,
+        devices: Vec<DeviceConfig>,
+        home: Home,
+    ) -> Result<Self, StartError> {
+        Self::begin(devices, home, Some(folder))
+    }
+
+    fn begin(
+        mut devices: Vec<DeviceConfig>,
+        home: Home,
+        folder: Option<&Path>,
+    ) -> Result<Self, StartError> {
         let runtime = Handle::try_current().map_err(|_| StartError::NoRuntime)?;
         let mut places = BTreeSet::new();
         for device in &mut devices {
@@ -183,7 +230,7 @@ impl Esphome {
             }
         }
         let (stop, stopped) = watch::channel(());
-        let claims = Arc::new(Claims::default());
+        let claims = Arc::new(Claims::of(&devices, folder));
         let devices = devices.into_iter().enumerate();
         let devices = devices.map(move |(number, config)| {
             let network = Network {

@@ -73,6 +73,7 @@ impl Drop for Scratch {
 pub fn at(node: &Node) -> DeviceConfig {
     let mut config = DeviceConfig::new(node.address.ip().to_string());
     config.port = node.address.port();
+    config.locks = Some(true);
     config
 }
 
@@ -95,6 +96,18 @@ impl Hub {
             data_dir: scratch.0.clone(),
         })?;
         let adapter = Esphome::start(devices, home.clone())?;
+        Ok(Self {
+            home,
+            adapter: Some(adapter),
+        })
+    }
+
+    /// The same, with an adapter that remembers its devices.
+    pub fn start_again(scratch: &Scratch, devices: Vec<DeviceConfig>) -> Result<Self, TestError> {
+        let home = Home::start(HomeConfig {
+            data_dir: scratch.0.clone(),
+        })?;
+        let adapter = Esphome::start_in(&scratch.0, devices, home.clone())?;
         Ok(Self {
             home,
             adapter: Some(adapter),

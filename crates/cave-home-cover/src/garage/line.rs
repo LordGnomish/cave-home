@@ -3,7 +3,7 @@
 
 use super::GarageConfig;
 use crate::http::{self, NoAnswer};
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use serde_json::Value;
 use std::fmt;
 use std::time::Duration;
@@ -70,18 +70,24 @@ impl Line {
 
     /// How everything is. It needs no key.
     pub async fn state(&self) -> Result<Value, Failed> {
-        self.exchange("jc", &[]).await
+        self.exchange(self.http.get(self.url("jc"))).await
     }
 
-    /// Have the door do `order`.
-    pub async fn give(&self, order: Order) -> Result<(), Failed> {
+    /// Have the door do `order`, which goes `in_body` if the device knows that,
+    /// and in the address if it does not.
+    pub async fn give(&self, order: Order, in_body: bool) -> Result<(), Failed> {
         let word = match order {
             Order::Open => "open",
             Order::Close => "close",
         };
-        let said = self
-            .exchange("cc", &[("dkey", self.key.0.as_str()), (word, "1")])
-            .await?;
+        let fields = [("dkey", self.key.0.as_str()), (word, "1")];
+        let url = self.url("cc");
+        let question = if in_body {
+            self.http.post(url).form(&fields)
+        } else {
+            self.http.get(url).query(&fields)
+        };
+        let said = self.exchange(question).await?;
         match said["result"].as_i64() {
             Some(1) => Ok(()),
             Some(number) => Err(Failed::Refused(number)),
@@ -89,8 +95,11 @@ impl Line {
         }
     }
 
-    async fn exchange(&self, path: &str, fields: &[(&str, &str)]) -> Result<Value, Failed> {
-        let question = self.http.get(format!("{}/{path}", self.base)).query(fields);
+    fn url(&self, path: &str) -> String {
+        format!("{}/{path}", self.base)
+    }
+
+    async fn exchange(&self, question: RequestBuilder) -> Result<Value, Failed> {
         let answer = http::ask(question, self.within, MOST).await;
         let answer = answer.map_err(|why| match why {
             NoAnswer::Silence(why) => Failed::Silence(why),

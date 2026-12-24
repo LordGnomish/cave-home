@@ -10,6 +10,8 @@
 [crate]
 name             = "cave-home-water"
 upstream_repo    = "none: the API documentation of OpenSprinkler, and home-assistant/core for how a valve looks in a home"
+# The newest of both on 2026-12-24. No other file names the release that counts.
+upstream_release = "home-assistant/core 2026.12.3, OpenSprinkler API documentation 2.2.1(7)"
 port_method      = "clean-room (OpenSprinkler) + spec-based (decision engine) + first-party (leak/flow detection)"
 upstream_license = "Apache-2.0"
 spec_sources     = [

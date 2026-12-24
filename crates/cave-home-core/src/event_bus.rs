@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.core.EventBus`.
 //!
 //! Two listener flavours: `listen(event_type)` keeps firing until

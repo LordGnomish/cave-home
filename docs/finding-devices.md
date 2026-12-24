@@ -42,6 +42,9 @@ How to have it look in one network only, or not at all, stands in
 | Sticks for Zigbee, Thread and Z-Wave | Your hub sees them at its USB ports. [Zigbee](devices/zigbee.md) says what to do with one. |
 | Sonos, Chromecast, AirPlay, printers, the router | They are noticed, and your hub does nothing with them. |
 
+Your home can take in more than it finds, such as robot vacuums, inverters and the
+watering of the garden: [this table](devices/README.md) says what to write for them.
+
 A device that is switched on introduces itself, and is in the list a few
 seconds later. If you unplug one, it stays in the list for up to 75 minutes,
 because it could not say goodbye.

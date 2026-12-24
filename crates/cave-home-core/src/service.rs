@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of the *registry* portion of `homeassistant.core.ServiceRegistry`
 //! (plus `ServiceCall` and the `Service` descriptor).
 //!

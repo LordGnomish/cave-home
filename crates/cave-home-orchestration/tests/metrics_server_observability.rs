@@ -5,8 +5,7 @@
 //!
 //! metrics-server self-instruments: scrape duration, a scrape success/failure
 //! counter, and storage size. This module names those series and folds a live
-//! [`Scraper`] + [`Storage`] into a single [`MetricsSnapshot`] the observability
-//! track (`observability/panels/metrics-server.json`) renders.
+//! [`Scraper`] + [`Storage`] into a single [`MetricsSnapshot`].
 
 use cave_home_orchestration::metrics_server::observability::{MetricsSnapshot, metric_names};
 use cave_home_orchestration::metrics_server::scraper::{

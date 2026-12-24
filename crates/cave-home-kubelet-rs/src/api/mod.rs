@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Kubernetes API type subset.
 //!
 //! Hand-port of the relevant pieces of `k8s.io/api/core/v1/types.go` from

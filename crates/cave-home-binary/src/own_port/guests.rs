@@ -74,6 +74,11 @@ impl Guests {
         Some(self.count(counts, address, amount))
     }
 
+    /// How much an address can have.
+    pub const fn most(&self) -> usize {
+        self.most
+    }
+
     /// Whether [`Self::take`] would get `amount` for `address` now.
     pub fn have(&self, address: IpAddr, amount: usize) -> bool {
         self.is_room(&self.counts(), address, amount.min(self.most))

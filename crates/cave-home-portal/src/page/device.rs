@@ -7,7 +7,8 @@
 //! a step further, and another one that sends where the slider is. The script
 //! hides that one and sends by itself.
 
-use super::{ANY_DIRECTION, Pages, Section, hidden, looks, shown};
+use super::question::Place;
+use super::{ANY_DIRECTION, MOVES, Pages, Section, hidden, looks, shown};
 use crate::area::{Area, Domain, Entity};
 use crate::control::{self, Choice, Control, Moves, Part};
 use crate::html::{Attribute, Markup};
@@ -15,6 +16,7 @@ use crate::icon;
 use crate::label::{Lang, Phrase};
 use crate::moment::Moment;
 use crate::palette::Colour;
+use crate::player;
 use crate::serving::{Address, field};
 use crate::viewmodel::{self, ActionKind, EntityState};
 use crate::words::{self, Words};
@@ -55,6 +57,8 @@ pub(super) struct Forms<'a> {
     address: String,
     device: &'a str,
     token: &'a str,
+    /// Whether the device has a motor.
+    moves: bool,
 }
 
 impl Forms<'_> {
@@ -67,6 +71,9 @@ impl Forms<'_> {
         content: impl FnOnce(&mut Markup),
     ) {
         let mut all = vec![("method", "post"), ("action", &*self.address)];
+        if self.moves {
+            all.push(MOVES);
+        }
         all.extend_from_slice(attributes);
         markup.element("form", &all, |form| {
             hidden(form, field::ENTITY, self.device);
@@ -78,22 +85,28 @@ impl Forms<'_> {
 }
 
 /// A slider with a button at each end.
-struct Slider {
+pub(super) struct Slider {
     /// The word for it in a form, and its id.
-    word: &'static str,
-    label: Words,
+    pub word: &'static str,
+    pub label: Words,
     /// Where it begins. All of them end at 100.
-    least: u8,
-    now: Option<u8>,
+    pub least: u8,
+    pub now: Option<u8>,
     /// What it stands for now, in words.
-    says: Option<String>,
-    buttons: [Words; 2],
-    /// What the buttons move it to, `None` where nobody knows from where.
-    steps: [Option<u8>; 2],
+    pub says: Option<String>,
+    pub buttons: [Words; 2],
+    /// How far a button moves it, and to where, `None` where nobody knows from
+    /// where.
+    pub step: u8,
+    pub steps: [Option<u8>; 2],
     /// What its ends mean, if that is not nothing and all.
-    ends: Option<[Words; 2]>,
-    follows: bool,
+    pub ends: Option<[Words; 2]>,
+    /// Whether the device hears of every place on the way of a finger.
+    pub follows: bool,
 }
+
+/// How far a button moves most sliders.
+const TEN: u8 = 10;
 
 impl Pages<'_> {
     /// The page of one device.
@@ -171,6 +184,7 @@ impl Pages<'_> {
             address: format!("{}#{HERE}", address.forms()),
             device: &device.id,
             token: self.form_token,
+            moves: device.domain.has_a_motor(),
         };
         let tile = viewmodel::tile(device, state, self.lang);
         markup.element("div", &[("class", "panel")], |panel| {
@@ -183,6 +197,11 @@ impl Pages<'_> {
                     about.text_in("h1", &[("id", NAME), ANY_DIRECTION], name);
                     self.status(about, device, state, &tile);
                     self.facts(about, state, &controls);
+                    if device.domain == Domain::MediaPlayer {
+                        for what in player::plays(state) {
+                            about.text_in("p", &[("class", "facts"), ANY_DIRECTION], what);
+                        }
+                    }
                     if let Some(changed) = changed {
                         let said = words::LAST_CHANGE.text(self.lang);
                         let said = said.replace("{}", &changed.text(self.lang));
@@ -192,7 +211,12 @@ impl Pages<'_> {
                 let asks = |kind| viewmodel::asks_first(device.domain, state, kind);
                 if let Some(Control::Move(part @ Part::Cover, moves)) = controls.first() {
                     if asks(ActionKind::Open) {
-                        self.moves_of_a_door(div, &forms, device, *moves);
+                        let place = if controls.contains(&Control::ALittle) {
+                            Place::PageOfOneThatStops
+                        } else {
+                            Place::Page
+                        };
+                        self.moves_of_a_door(div, &forms, device, *moves, place);
                     } else {
                         self.moves(div, &forms, *part, *moves);
                     }
@@ -201,9 +225,14 @@ impl Pages<'_> {
                     // The button of its tile does not know what it can do.
                     return;
                 }
-                for one in tile.actions.iter().map(|action| action.kind) {
+                let buttons = match controls.first() {
+                    Some(Control::Player(buttons)) => &**buttons,
+                    _ => &[],
+                };
+                let on_its_tile = tile.actions.iter().map(|action| action.kind);
+                for one in on_its_tile.filter(|kind| !buttons.contains(kind)) {
                     if asks(one) {
-                        self.question(div, device, one, &forms.address, true);
+                        self.question(div, device, one, &forms.address, Place::Page);
                         continue;
                     }
                     forms.form(div, &[], one.word(), |form| {
@@ -211,6 +240,7 @@ impl Pages<'_> {
                         form.text_in("button", &button, one.caption(self.lang));
                     });
                 }
+                self.buttons_of_a_player(div, &forms, buttons);
             });
             for control in &controls {
                 self.control(panel, &forms, control, &controls);
@@ -220,12 +250,13 @@ impl Pages<'_> {
 
     /// How bright a light is and in which colour, or how far a blind is open.
     fn facts(&self, about: &mut Markup, state: &EntityState, controls: &[Control]) {
-        let percent = |now: u8| in_percent(self.lang).replace("{}", &now.to_string());
+        let percent = |now| self.percent(now);
         let mut spot = None;
         let mut facts = Vec::new();
         for control in controls {
             match control {
                 Control::Brightness(Some(now @ 1..))
+                | Control::Speed(Some(now @ 1..))
                 | Control::Position(Part::Cover, Some(now @ 1..=99)) => facts.push(percent(*now)),
                 Control::White(Some(_)) => {
                     let kelvin = state.number("color_temp_kelvin").map(control::white);
@@ -258,38 +289,16 @@ impl Pages<'_> {
 
     /// Something that can be set. `all` are the controls it is one of.
     fn control(&self, panel: &mut Markup, forms: &Forms<'_>, control: &Control, all: &[Control]) {
-        let percent = |now: u8| in_percent(self.lang).replace("{}", &now.to_string());
         let buttons_of = |of: Part| {
             all.iter().find_map(|control| match control {
                 Control::Move(part, moves) if *part == of => Some(*moves),
                 _ => None,
             })
         };
-        let near = |now: Option<u8>, least: u8| {
-            now.map_or([None; 2], |now| control::steps(now, least).map(Some))
-        };
         match control {
             Control::Brightness(now) => {
-                let off = Phrase::Off.text(self.lang);
-                let slider = Slider {
-                    word: control::BRIGHTNESS,
-                    label: words::BRIGHTNESS,
-                    least: 1,
-                    now: *now,
-                    says: now.map(|now| match now {
-                        0 => off.to_owned(),
-                        now => percent(now),
-                    }),
-                    buttons: [words::DARKER, words::BRIGHTER],
-                    // A light that is off can still become brighter.
-                    steps: match now {
-                        Some(0) => [None, Some(10)],
-                        now => near(*now, 1),
-                    },
-                    ends: None,
-                    follows: true,
-                };
-                self.slider(panel, forms, &slider, None);
+                let slider = self.above_off(*now);
+                self.slider(panel, forms, &slider, |_| {});
             }
             Control::White(now) => {
                 let slider = Slider {
@@ -299,31 +308,16 @@ impl Pages<'_> {
                     now: *now,
                     says: None,
                     buttons: [words::WARMER, words::COLDER],
-                    steps: near(*now, 0),
+                    step: TEN,
+                    steps: control::steps(*now, 0, TEN),
                     ends: Some([words::WARM, words::COLD]),
                     follows: true,
                 };
-                self.slider(panel, forms, &slider, None);
+                self.slider(panel, forms, &slider, |_| {});
             }
             Control::Position(part, now) => {
-                let slider = Slider {
-                    word: part.position(),
-                    label: match part {
-                        Part::Cover => words::HOW_FAR_OPEN,
-                        Part::Slats => words::SLATS,
-                    },
-                    least: 0,
-                    now: *now,
-                    says: now.map(percent),
-                    buttons: [words::CLOSE_A_LITTLE, words::OPEN_A_LITTLE],
-                    steps: near(*now, 0),
-                    ends: None,
-                    // A motor that gets a new end three times a second would
-                    // start anew each time.
-                    follows: false,
-                };
                 let moves = buttons_of(*part).filter(|_| *part == Part::Slats);
-                self.slider(panel, forms, &slider, moves);
+                self.how_far(panel, forms, *part, *now, moves);
             }
             Control::Move(Part::Slats, moves) => {
                 // With a slider they are below that.
@@ -335,8 +329,21 @@ impl Pages<'_> {
                     });
                 }
             }
-            // It is with the name of the device.
-            Control::Move(Part::Cover, _) => {}
+            Control::Speed(now) => {
+                let slider = Slider {
+                    word: control::SPEED,
+                    label: words::FAN_SPEED,
+                    buttons: [words::SLOWER, words::FASTER],
+                    // A motor takes its time for every new speed.
+                    follows: false,
+                    ..self.above_off(*now)
+                };
+                self.slider(panel, forms, &slider, |_| {});
+            }
+            Control::Speeds { now, all } => self.speeds(panel, forms, *now, all),
+            // They are with the name of the device.
+            Control::Move(Part::Cover, _) | Control::ALittle | Control::Player(_) => {}
+            Control::Volume(volume) => self.volume(panel, forms, *volume),
             Control::Colour(now) => {
                 let has_whites = all.iter().any(|one| matches!(one, Control::White(_)));
                 self.colours(panel, forms, *now, !has_whites);
@@ -361,12 +368,124 @@ impl Pages<'_> {
         }
     }
 
+    /// The slider of a light. It begins above "Off", which is another button.
+    fn above_off(&self, now: Option<u8>) -> Slider {
+        let off = Phrase::Off.text(self.lang);
+        Slider {
+            word: control::BRIGHTNESS,
+            label: words::BRIGHTNESS,
+            least: 1,
+            now,
+            says: now.map(|now| match now {
+                0 => off.to_owned(),
+                now => self.percent(now),
+            }),
+            buttons: [words::DARKER, words::BRIGHTER],
+            step: TEN,
+            // What is off can still be told to be more than that.
+            steps: match now {
+                Some(0) => [None, Some(TEN)],
+                now => control::steps(now, 1, TEN),
+            },
+            ends: None,
+            follows: true,
+        }
+    }
+
+    /// Every speed of a fan with a few of them, `all` in percent. Up to three have
+    /// a word, and more a number. Up to five are a button each, and more a list.
+    fn speeds(&self, panel: &mut Markup, forms: &Forms<'_>, now: Option<u8>, all: &[u8]) {
+        const LABEL: &str = "speeds";
+        let name = |number: usize| match (all.len(), number) {
+            (2 | 3, 1) => words::LOW.text(self.lang).to_owned(),
+            (3, 2) => words::MEDIUM.text(self.lang).to_owned(),
+            (2, 2) | (3, 3) => words::HIGH.text(self.lang).to_owned(),
+            (_, number) => number.to_string(),
+        };
+        let speeds = (1..).zip(all);
+        let speeds = speeds.map(|(number, percent)| (*percent, percent.to_string(), name(number)));
+        let speeds: Vec<_> = speeds.collect();
+        if all.len() > 5 {
+            let choices = speeds.iter().map(|(_, value, name)| (&**value, &**name));
+            let now = now.map(|now| now.to_string());
+            let texts = [words::FAN_SPEED, words::CHOOSE];
+            let word = control::SPEED;
+            self.list(panel, forms, word, texts, now.as_deref(), choices.collect());
+            return;
+        }
+        let attributes = [
+            ("class", "control"),
+            ("role", "group"),
+            ("aria-labelledby", LABEL),
+        ];
+        panel.element("div", &attributes, |group| {
+            let label = [("class", "label"), ("id", LABEL)];
+            group.text_in("p", &label, self.says(words::FAN_SPEED));
+            group.element("div", &[("class", "moves")], |row| {
+                for (percent, value, name) in &speeds {
+                    forms.form(row, &[], control::SPEED, |form| {
+                        hidden(form, field::VALUE, value);
+                        let is_now = now == Some(*percent);
+                        let pressed = if is_now { "true" } else { "false" };
+                        let button = [("type", "submit"), ("aria-pressed", pressed)];
+                        form.text_in("button", &button, name);
+                    });
+                }
+            });
+        });
+    }
+
+    /// The slider for how far something is open, and below it its `moves` if they
+    /// are nowhere else.
+    fn how_far(
+        &self,
+        panel: &mut Markup,
+        forms: &Forms<'_>,
+        part: Part,
+        now: Option<u8>,
+        moves: Option<Moves>,
+    ) {
+        let slider = Slider {
+            word: part.position(),
+            label: match part {
+                Part::Cover => words::HOW_FAR_OPEN,
+                Part::Slats => words::SLATS,
+            },
+            least: 0,
+            now,
+            says: now.map(|now| self.percent(now)),
+            buttons: [words::CLOSE_A_LITTLE, words::OPEN_A_LITTLE],
+            step: TEN,
+            steps: control::steps(now, 0, TEN),
+            ends: None,
+            // A motor that gets a new end three times a second would start anew
+            // each time.
+            follows: false,
+        };
+        self.slider(panel, forms, &slider, |below| {
+            if let Some(moves) = moves {
+                self.moves(below, forms, part, moves);
+            }
+        });
+    }
+
     const fn says(&self, words: Words) -> &'static str {
         words.text(self.lang)
     }
 
-    /// A slider, and below it the buttons for the same, if there are any.
-    fn slider(&self, panel: &mut Markup, forms: &Forms<'_>, slider: &Slider, moves: Option<Moves>) {
+    /// A number in percent, the way a language writes it.
+    pub(super) fn percent(&self, now: u8) -> String {
+        in_percent(self.lang).replace("{}", &now.to_string())
+    }
+
+    /// A slider, and `below` it what else there is for the same.
+    pub(super) fn slider(
+        &self,
+        panel: &mut Markup,
+        forms: &Forms<'_>,
+        slider: &Slider,
+        below: impl FnOnce(&mut Markup),
+    ) {
         let mut attributes = vec![("class", "control")];
         if slider.ends.is_none() {
             attributes.push(("data-says", in_percent(self.lang)));
@@ -409,11 +528,13 @@ impl Pages<'_> {
                     if slider.follows {
                         input.push(FOLLOWS);
                     }
-                    if slider.now.is_none() && slider.says.is_none() {
-                        input.push(("data-unknown", "yes"));
-                    }
                     if let Some(says) = &slider.says {
                         input.push(("aria-valuetext", says));
+                    } else if slider.now.is_none() {
+                        // The handle stands somewhere. Where that is says
+                        // nothing about the device.
+                        input.push(("data-unknown", "yes"));
+                        input.push(("aria-valuetext", self.says(words::UNKNOWN)));
                     }
                     form.void("input", &input);
                     self.set(form, slider.label);
@@ -427,9 +548,7 @@ impl Pages<'_> {
                     }
                 });
             }
-            if let Some(moves) = moves {
-                self.moves(control, forms, Part::Slats, moves);
-            }
+            below(control);
         });
     }
 
@@ -438,8 +557,8 @@ impl Pages<'_> {
         let to = slider.steps[end];
         let value = to.or(slider.now).unwrap_or_default().max(slider.least);
         let value = value.to_string();
-        let by = ["-10", "10"][end];
-        let attributes = [("class", "step"), ("data-step", by)];
+        let by = format!("{}{}", ["-", ""][end], slider.step);
+        let attributes = [("class", "step"), ("data-step", &*by)];
         forms.form(row, &attributes, slider.word, |form| {
             hidden(form, field::VALUE, &value);
             let mut button = vec![("type", "submit")];
@@ -502,14 +621,21 @@ impl Pages<'_> {
 
     /// The same for what people come in by. The question is below the others:
     /// whoever wants to stop it finds that button where it was.
-    fn moves_of_a_door(&self, markup: &mut Markup, forms: &Forms<'_>, door: &Entity, moves: Moves) {
+    fn moves_of_a_door(
+        &self,
+        markup: &mut Markup,
+        forms: &Forms<'_>,
+        door: &Entity,
+        moves: Moves,
+        place: Place,
+    ) {
         let others = Moves {
             open: None,
             ..moves
         };
         self.moves(markup, forms, Part::Cover, others);
         if moves.open == Some(true) {
-            self.question(markup, door, ActionKind::Open, &forms.address, true);
+            self.question(markup, door, ActionKind::Open, &forms.address, place);
         } else {
             let open = Moves {
                 stop: None,
@@ -573,6 +699,7 @@ impl Pages<'_> {
             Choice::Mode => words::MODE,
             Choice::Programme => words::PROGRAMME,
             Choice::FanSpeed => words::FAN_SPEED,
+            Choice::Source => words::SOURCE,
         };
         let says = |name| of.says(name, self.lang).unwrap_or(name);
         let all = all.iter().map(|name| (&**name, says(name))).collect();

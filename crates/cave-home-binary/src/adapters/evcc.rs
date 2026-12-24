@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `evcc:`: a running evcc, with its wallboxes and meters. evcc is no part of
-//! Home Assistant 2026.5.2; `host` and `port` are named as in its other parts.
+//! Home Assistant; `host` and `port` are named as in its other parts.
 
 use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};

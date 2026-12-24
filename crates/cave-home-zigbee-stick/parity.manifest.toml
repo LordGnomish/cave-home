@@ -13,18 +13,19 @@ spec_sources     = [
     "EZSP Reference Guide 8.2.0, UG100 and UG101 (Silicon Labs)",
     "Zigbee Specification R23, 05-3474-23 (CSA, public PDF)",
     "Zigbee Cluster Library Specification revision 8, 07-5123-08 (CSA, public PDF)",
+    "zigpy/zha 2.5.2 (Apache-2.0), tests/data/devices: what devices have told that people have",
 ]
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 3 entries under [[mapped]], 1 under [[unmapped]].
-fill_ratio          = 0.75
-fill_ratio_basis    = "3 [[mapped]] of 4 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 4 entries under [[mapped]], 1 under [[unmapped]].
+fill_ratio          = 0.80
+fill_ratio_basis    = "4 [[mapped]] of 5 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # it is itself for tests: those of cave-home-zigbee and cave-home-binary
 adr_justified_ratio = 1.00  # the [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.75 / (0.75 + (1-0.75)*(1-1.00))
+honest_ratio        = 1.00  # 0.80 / (0.80 + (1-0.80)*(1-1.00))
 
 [[mapped]]
 spec = "UG101: the other end of the serial link, on a line that loses, doubles and damages frames if a test wants that"
@@ -37,6 +38,10 @@ ours = "src/stick.rs"
 [[mapped]]
 spec = "Zigbee R23, 2.4 and ZCL 8: lamps, plugs, buttons and sensors that say what they are and how they are"
 ours = "src/devices.rs"
+
+[[mapped]]
+spec = "Five locks of five makers and a sensor with the cluster of a lock: endpoints, clusters and values as they were captured from real devices"
+ours = "src/captured.rs"
 
 [[unmapped]]
 name     = "Checked against a real stick"

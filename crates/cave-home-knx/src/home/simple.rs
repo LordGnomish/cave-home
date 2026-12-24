@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Things with one value: switches, sensors and scenes
-//! (`components/knx/{switch,sensor,binary_sensor,scene}.py`, release 2026.5.2).
+//! (`components/knx/{switch,sensor,binary_sensor,scene}.py`).
 
-use super::point::{Heard, Point, Say, bit, byte, say_bit, say_byte};
-use super::thing::{Answer, Refusal, Thing, Wish, attributes, on_or_off};
-use crate::dpt::dpt17;
-use crate::installation::{Groups, Sync};
+use super::point::{Content, Heard, Point, Say, bit, byte, say_bit, say_byte};
+use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes, on_or_off};
+use crate::dpt::{dpt17, dpt18};
+use crate::installation::Groups;
 use crate::value::{Reading, ValueType};
 use crate::{GroupAddress, GroupService, GroupTelegram, IndividualAddress};
 use cave_home_hub::{Attributes, Clock};
@@ -46,20 +46,18 @@ impl Thing for Switch {
         self.value.groups().collect()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
-        self.value.question(Sync::DEFAULT).into_iter().collect()
+    fn questions(&self) -> Vec<GroupAddress> {
+        self.value.state().into_iter().collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, is_own: bool, _now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, voice: Voice, _now: Instant) -> Heard {
         let mut heard = self.value.hear(telegram);
-        let asked = telegram.service == GroupService::Read && self.answers && !is_own;
+        let asked = telegram.service == GroupService::Read && self.answers && !voice.is_own();
         if let (true, Some(to), Some(value)) = (asked, self.value.target(), self.value.value) {
             if to.raw() == telegram.destination.raw() {
                 heard.say.push(Say {
-                    to,
                     service: GroupService::Response,
-                    value: say_bit(value),
-                    counts: false,
+                    ..Say::write(to, say_bit(value))
                 });
             }
         }
@@ -82,7 +80,7 @@ impl Thing for Switch {
         Ok(vec![Say::write(to, say_bit(is_on != self.invert))])
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.value.value = None;
     }
 }
@@ -92,23 +90,16 @@ impl Thing for Switch {
 pub struct Sensor {
     from: Groups,
     kind: ValueType,
-    sync: Sync,
     /// What does not change: its unit and its classes.
     words: Attributes,
     value: Option<(Reading, IndividualAddress)>,
 }
 
 impl Sensor {
-    pub fn new(
-        from: Groups,
-        kind: ValueType,
-        sync: Sync,
-        words: [(&str, Option<String>); 3],
-    ) -> Self {
+    pub fn new(from: Groups, kind: ValueType, words: [(&str, Option<String>); 3]) -> Self {
         Self {
             from,
             kind,
-            sync,
             words: attributes(words.map(|(name, word)| (name, word.map(Value::from)))),
             value: None,
         }
@@ -120,15 +111,11 @@ impl Thing for Sensor {
         self.from.0.clone()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
-        self.from
-            .first()
-            .map(|group| (group, self.sync))
-            .into_iter()
-            .collect()
+    fn questions(&self) -> Vec<GroupAddress> {
+        self.from.first().into_iter().collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, _now: Instant) -> Heard {
         let mut heard = Heard::default();
         if telegram.service != GroupService::Read {
             if let Ok(value) = self.kind.read(&telegram.payload) {
@@ -154,7 +141,7 @@ impl Thing for Sensor {
         (Some(value.to_string()), shown)
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.value = None;
     }
 }
@@ -163,7 +150,6 @@ pub struct BinarySensor {
     /// As it is on the bus.
     value: Point<bool>,
     invert: bool,
-    sync: Sync,
     /// It is off again after this time: it only tells that something begins.
     reset_after: Option<Duration>,
     reset_at: Option<Instant>,
@@ -175,14 +161,12 @@ impl BinarySensor {
     pub fn new(
         state: Groups,
         invert: bool,
-        sync: Sync,
         reset_after: Option<Duration>,
         device_class: Option<&'static str>,
     ) -> Self {
         Self {
             value: Point::heard(state, bit),
             invert,
-            sync,
             reset_after,
             reset_at: None,
             device_class,
@@ -200,11 +184,11 @@ impl Thing for BinarySensor {
         self.value.groups().collect()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
-        self.value.question(self.sync).into_iter().collect()
+    fn questions(&self) -> Vec<GroupAddress> {
+        self.value.state().into_iter().collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, now: Instant) -> Heard {
         let heard = self.value.hear(telegram);
         if heard.news() {
             self.source = Some(telegram.source);
@@ -232,7 +216,7 @@ impl Thing for BinarySensor {
         Vec::new()
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.value.value = None;
         self.reset_at = None;
         self.source = None;
@@ -264,23 +248,21 @@ impl Thing for Scene {
         self.to.0.clone()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
+    fn questions(&self) -> Vec<GroupAddress> {
         Vec::new()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, _now: Instant) -> Heard {
         let mut heard = Heard::default();
         if telegram.service == GroupService::Read {
             return heard;
         }
-        match byte(&telegram.payload) {
-            // With the upper bits set the devices are to learn the scene.
-            Some(called) if dpt17::decode(&[called]) == Ok(self.number) => {
-                self.called = Some(self.clock.now().to_offset(UtcOffset::UTC));
-                heard.is_news = true;
-            }
-            Some(_) => {}
-            None => heard.is_unfit = true,
+        let said = byte(&telegram.payload).and_then(|byte| dpt18::decode(&[byte]).ok());
+        heard.is_unfit = said.is_none();
+        // To have the devices learn the scene is not to call it.
+        if said.is_some_and(|said| !said.learn && said.number == self.number) {
+            self.called = Some(self.clock.now().to_offset(UtcOffset::UTC));
+            heard.is_news = true;
         }
         heard
     }
@@ -298,11 +280,11 @@ impl Thing for Scene {
         let number = dpt17::encode(self.number).map_err(|_| Refusal::NotSupported)?;
         let to = self.to.first().ok_or(Refusal::NotSupported)?;
         match wish {
-            Wish::Activate => Ok(vec![Say::each(to, say_byte(number))]),
+            Wish::Activate => Ok(vec![Say::some(Content::Each, to, say_byte(number))]),
             _ => Err(Refusal::NotSupported),
         }
     }
 
     /// When it was called is no less true without the bus.
-    fn forget(&mut self) {}
+    fn forget(&mut self, _now: Instant) {}
 }

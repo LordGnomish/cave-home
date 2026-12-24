@@ -79,6 +79,65 @@ type Row = (
     Option<&'static str>,
 );
 
+/// What blows and what plays. Both can be asked for what they have said.
+fn fans_and_players() -> Vec<Row> {
+    vec![
+        (
+            "fan",
+            "on",
+            json!({ "supported_features": 49, "percentage": 66 }),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        (
+            "fan",
+            "off",
+            json!({ "supported_features": 48 }),
+            Some("Off"),
+            Some("turn_on"),
+        ),
+        ("fan", "off", json!({}), Some("Off"), None),
+        (
+            "media_player",
+            "playing",
+            json!({ "supported_features": 384 }),
+            Some("Playing"),
+            Some("turn_off"),
+        ),
+        (
+            "media_player",
+            "paused",
+            json!({ "supported_features": 256 }),
+            Some("Paused"),
+            Some("turn_off"),
+        ),
+        // A loudspeaker that is always on.
+        (
+            "media_player",
+            "playing",
+            json!({ "supported_features": 16385 }),
+            Some("Playing"),
+            Some("pause"),
+        ),
+        (
+            "media_player",
+            "idle",
+            json!({ "supported_features": 16385 }),
+            Some("On"),
+            Some("play"),
+        ),
+        // It has not said that it can be switched on, or anything at all.
+        (
+            "media_player",
+            "off",
+            json!({ "supported_features": 256 }),
+            Some("Off"),
+            None,
+        ),
+        ("media_player", "playing", json!({}), Some("Playing"), None),
+    ]
+}
+
 /// The devices that can be asked for something.
 fn reports() -> Vec<Row> {
     let nothing = || json!({});
@@ -134,30 +193,7 @@ fn reports() -> Vec<Row> {
         ("lock", "locking", nothing(), Some("Locking"), None),
         // Two buttons; this is the first one.
         ("lock", "jammed", nothing(), Some("Jammed"), Some("lock")),
-        (
-            "media_player",
-            "playing",
-            json!({ "supported_features": 384 }),
-            Some("On"),
-            Some("turn_off"),
-        ),
-        (
-            "media_player",
-            "paused",
-            json!({ "supported_features": 256 }),
-            Some("On"),
-            Some("turn_off"),
-        ),
-        // It has not said that it can be switched on, or the gate that it can
-        // be closed.
-        (
-            "media_player",
-            "off",
-            json!({ "supported_features": 256 }),
-            Some("Off"),
-            None,
-        ),
-        ("media_player", "playing", nothing(), Some("On"), None),
+        // This gate has not said that it can be closed.
         (
             "cover",
             "open",
@@ -245,12 +281,13 @@ fn measured() -> Vec<Row> {
     ]
 }
 
-/// What a sensor reports with a unit, a state class or neither, and what its
-/// tile says.
+/// What a sensor reports with a unit, a state class, a class or none of them, and
+/// what its tile says.
 fn sensors() -> Vec<Row> {
     let row = |state, attributes, says| ("sensor", state, attributes, Some(says), None);
     let unit = |unit: &str| json!({ "unit_of_measurement": unit });
     let measured = || json!({ "state_class": "measurement" });
+    let class = |class: &str| json!({ "device_class": class });
     let nothing = || json!({});
     vec![
         row("61.96", unit("%"), "62 %"),
@@ -258,8 +295,16 @@ fn sensors() -> Vec<Row> {
         row("0.045", unit("kWh"), "0.045 kWh"),
         row("1E3", measured(), "1000"),
         // Not everything in digits is a number: the version of a program, the
-        // number of a key. It is one with a unit or a state class (Home
-        // Assistant, frontend, `isNumericFromAttributes`).
+        // number of a key. It is one with a unit, a state class or a class of
+        // numbers (Home Assistant, frontend, `computeStateDisplay`).
+        row("7.20", class("ph"), "7.2"),
+        row("0042", class("aqi"), "42"),
+        row("20.0", class("temperature"), "20"),
+        row("nan", class("temperature"), "Not responding"),
+        row("2026", class("date"), "2026"),
+        row("14.10", class("enum"), "14.10"),
+        row("20261224", class("timestamp"), "20261224"),
+        row("007", class("uptime"), "007"),
         row("14.10", nothing(), "14.10"),
         row("0004123456", nothing(), "0004123456"),
         row("-4.25", nothing(), "-4.25"),
@@ -281,6 +326,7 @@ async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut rows = reports();
+    rows.extend(fans_and_players());
     rows.extend(measured());
     rows.extend(sensors());
     let mut ids = Vec::new();

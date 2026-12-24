@@ -151,7 +151,7 @@ async fn round(broker: &Listeners, announced: u32) -> TestResult {
     let tcp = TcpStream::connect(broker.ws).await?;
     let url = format!("ws://{}/mqtt", broker.ws);
     let (mut ws, _response) = tokio_tungstenite::client_async(url, tcp).await?;
-    ws.send(Message::Binary(opening)).await?;
+    ws.send(Message::Binary(opening.into())).await?;
     ws.close(None).await?;
     while let Some(Ok(_)) = timeout(WAIT, ws.next()).await? {}
 

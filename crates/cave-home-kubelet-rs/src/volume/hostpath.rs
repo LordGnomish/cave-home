@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `HostPathPlugin`.
 //!
 //! Hand-port of `pkg/volume/hostpath/host_path.go::checkType` (v1.36.1).

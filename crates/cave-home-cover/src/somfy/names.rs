@@ -72,6 +72,24 @@ impl Names {
         }
     }
 
+    /// Forget the names of those of `devices` that have another one now, while
+    /// another device has theirs. Returns these names, each with what the device
+    /// is called now.
+    pub fn let_go(&mut self, devices: &[Device]) -> Vec<(String, String)> {
+        let mut gone = Vec::new();
+        for device in devices {
+            let is_of_another = |name: &String| {
+                let mut devices = devices.iter();
+                *name != device.label && devices.any(|one| one.label == *name)
+            };
+            if self.known.get(&device.url).is_some_and(is_of_another) {
+                let name = self.known.remove(&device.url).unwrap_or_default();
+                gone.push((name, device.label.clone()));
+            }
+        }
+        gone
+    }
+
     /// The name that each device had last, by its address.
     pub const fn known(&self) -> &BTreeMap<String, String> {
         &self.known
@@ -125,6 +143,7 @@ mod tests {
         let wish = |name: &str| Wish {
             name: Some(format!("The {name}")),
             class: Some(DeviceClass::Awning),
+            ..Wish::default()
         };
         names
             .iter()

@@ -160,7 +160,7 @@ fn report(id: &str, state: &str) -> Report {
         entity_id: id.into(),
         steady: 0,
         state: Some(state.into()),
-        is_password: None,
+        is_password: false,
         description: Arc::default(),
         parts: Vec::new(),
     }

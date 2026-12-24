@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of the state-access surface of `homeassistant.helpers.template`.
 //!
 //! HA renders templates with Jinja2 and injects a handful of globals that read

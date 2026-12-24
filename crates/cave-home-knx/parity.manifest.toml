@@ -6,44 +6,50 @@
 #
 # Port method: a behavioural reimplementation. Which entities there are, what
 # they show and what the fields of the file mean was read in the integration
-# `knx` of Home Assistant 2026.5.2 (Apache-2.0); the rules of the connection, the
-# datapoint types and what a device makes of a telegram in xknx 3.15.0 (MIT),
-# the release that integration uses, whose comments quote the public KNX
-# specification. Nothing is transcribed line by line. The names, numbers, units
-# and limits of the datapoint types are taken over as facts.
+# `knx` of Home Assistant (Apache-2.0); the rules of the connection, the datapoint
+# types and what a device makes of a telegram in xknx (MIT), the release that
+# integration uses, whose comments quote the public KNX specification. Nothing is
+# transcribed line by line. The names, numbers, units and limits of the datapoint
+# types are taken over as facts.
+#
+# The releases stand in `upstream_release` below, and in no other file. When they
+# were raised on 2026-12-24, both programs were run in them and asked the same as
+# this crate: 277 scenes with the real integration on a bus of the test, 28573
+# files, 4263442 values of all types, 150926 ways to write a type, 600000 frames
+# and 30000 sequences of calls for a pause. What differs is named below.
 #
 # KNXd (GPL-3.0) was NOT read, in no mirror (Charter §6.1 / ADR-002), and neither
 # was the KNX dissector of Wireshark.
 #
 # No real interface and no real bus has been connected yet. The tests run against
-# an interface written for them on 127.0.0.1.
+# an interface written for them on the same computer.
 
 [crate]
 name             = "cave-home-knx"
 upstream_repo    = "home-assistant/core (integration knx), XKNX/xknx, public KNX specification; KNXd (GPL-3.0) NOT read"
-upstream_release = "home-assistant/core 2026.5.2, xknx 3.15.0"
+upstream_release = "home-assistant/core 2026.12.3, xknx 4.1.1"
 port_method      = "behavioural reimplementation (read in the source of the releases above; not line-by-line)"
 upstream_license = "Apache-2.0 (Home Assistant), MIT (xknx)"
 adr              = "ADR-002, ADR-007, ADR-011, ADR-035"
 spec_sources     = [
     "KNX specification 3/6/3 (cEMI), 3/8/1 to 3/8/5 (KNXnet/IP overview, core, device management, tunnelling, routing) and 3/2/6 (KNX IP), as far as xknx quotes them; the documents themselves were not at hand",
     "KNX Standard — Datapoint Types",
-    "XKNX/xknx 3.15.0, xknx/{knxip,cemi,io,core,dpt,devices,remote_value,telegram}",
-    "home-assistant/core 2026.5.2, homeassistant/components/knx/{schema,validation,const,dpt,entity,light,switch,cover,climate,sensor,binary_sensor,scene}.py",
-    "home-assistant/core 2026.5.2, homeassistant/components/{cover,climate,scene}/__init__.py and const.py — states and attributes",
+    "XKNX/xknx, xknx/{knxip,cemi,io,core,dpt,devices,remote_value,telegram}",
+    "home-assistant/core, homeassistant/components/knx/{schema,validation,const,dpt,entity,light,switch,cover,climate,sensor,binary_sensor,scene}.py",
+    "home-assistant/core, homeassistant/components/{cover,climate,scene}/entity.py and const.py — states and attributes",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
 ]
-ported_at        = "2026-12-23"
+ported_at        = "2026-12-24"
 linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 32 entries under [[mapped]], 20 under [[unmapped]].
-fill_ratio          = 0.62
-fill_ratio_basis    = "32 [[mapped]] of 52 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 33 entries under [[mapped]], 22 under [[unmapped]].
+fill_ratio          = 0.60
+fill_ratio_basis    = "33 [[mapped]] of 55 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant or xknx
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
+honest_ratio        = 1.00  # 0.60 / (0.60 + (1-0.60)*(1-1.00))
 
 # ---- mapped: the codec -------------------------------------------------------
 
@@ -54,6 +60,10 @@ ours = "src/address.rs"
 [[mapped]]
 spec = "DPT 1.x, 2.x, 3.x — one bit, one bit with control, dimming and blind control"
 ours = "src/dpt.rs::{dpt1,dpt2,dpt3}"
+
+[[mapped]]
+spec = "DPT 4.x — one character, ASCII and Latin-1; DPT 234.x — two letters for a language or a region"
+ours = "src/dpt.rs::{dpt4,dpt234}"
 
 [[mapped]]
 spec = "DPT 5.x, 6.x, 7.x, 8.x — one and two bytes, unsigned and signed"
@@ -88,7 +98,7 @@ spec = "DPT 232.600, 242.600, 251.600 — colors"
 ours = "src/dpt.rs::{dpt232,dpt242,dpt251}"
 
 [[mapped]]
-upstream = "xknx/dpt/*.py (value_type, unit, limits) and homeassistant/components/knx/dpt.py (device and state classes) — the 169 types a sensor can have"
+upstream = "xknx/dpt/*.py (value_type, unit, limits) and homeassistant/components/knx/dpt.py (device and state classes) — the 174 types a sensor can have"
 ours     = "src/value/"
 
 [[mapped]]
@@ -101,7 +111,7 @@ ours     = "src/cemi.rs. Everything else is recognised and passed over"
 
 [[mapped]]
 upstream = "xknx/knxip/*.py — search, description, connect, connection state, disconnect, tunnelling, routing"
-ours     = "src/knxip.rs"
+ours     = "src/knxip.rs. A family of services, a medium or a status that nobody knows yet does not make a frame broken; in xknx it does"
 
 [[mapped]]
 spec = "Plain EN/DE/TR action descriptions (light/blinds/temperature, ADR-007 / Charter §6.3)"
@@ -118,7 +128,7 @@ upstream = "xknx/io/tunnel.py::TCPTunnel"
 ours     = "src/line/{tunnel,socket}.rs"
 
 [[mapped]]
-upstream = "xknx/io/tunnel.py::_Tunnel — heartbeat every 60 s with three repeats, disconnect from both sides, reconnecting"
+upstream = "xknx/io/tunnel.py::_Tunnel — heartbeat every 30 s with three repeats, disconnect from both sides, reconnecting"
 ours     = "src/line/{tunnel,mod}.rs. The pauses grow from 1 s to 60 s; xknx always waits 3 s"
 
 [[mapped]]
@@ -137,7 +147,7 @@ ours     = "src/line/find.rs. The search goes out through the network card the s
 
 [[mapped]]
 upstream = "homeassistant/components/knx/schema.py and validation.py — the fields of light, switch, cover, climate, sensor, binary_sensor, scene"
-ours     = "src/installation/. Every thing needs a name; two things of a kind with one address are an error"
+ours     = "src/installation/. Every thing needs a name, or its device; two things of a kind with one address are an error"
 
 [[mapped]]
 upstream = "xknx/core/{state_updater,value_reader}.py — init, expire, every; two questions at a time, 2 s for an answer"
@@ -157,23 +167,23 @@ ours     = "src/home/light.rs. A dimmer without a state address is on when it wa
 
 [[mapped]]
 upstream = "homeassistant/components/knx/light.py, xknx/devices/light.py — colors (RGB, RGBW, xyY, hue and saturation, a dimmer for each) and whites (in kelvin or as a part)"
-ours     = "src/home/{light,color}.rs. Whether a lamp is colored or white follows the bus, not only the hub; a color or a white switches on a lamp that is off"
+ours     = "src/home/{light,color}.rs. Whether a lamp is colored or white follows the bus, not only the hub; a color or a white switches on a lamp that is off; a lamp with a point for its color (xyY) and an address for its brightness is told that there and not together with the point"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/switch.py — invert, respond_to_read"
-ours     = "src/home/simple.rs::Switch"
+ours     = "src/home/simple.rs::Switch, src/home/house.rs. One answer is enough for all who ask before it is on the bus"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/cover.py, xknx/devices/{cover,travelcalculator}.py — position, tilt, stop, and the position worked out from the time"
-ours     = "src/home/{cover,travel}.rs. A blind that the hub stops is stopped by the position it tells, a stop that does not get through is said up to three times, and with a position state it is asked where it is when it should be there; xknx does none of that"
+ours     = "src/home/{cover,travel}.rs. A blind that the hub stops is stopped by the position it tells, a stop goes before everything that waits and is said up to three times, the way to a place is chosen when it is its turn, an older command for all blinds does not count for one that was wanted elsewhere since, a break of the connection is made good, and with a position state it is asked where it is when it should be there. The place is counted exactly, is not known before the blind has been at an end, is assumed after a break of the connection, but for a garage, a gate or a door, and is not changed by an answer at the address for up and down. xknx does none of that"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/climate.py, xknx/devices/{climate,climate_mode}.py — temperatures, setpoint shift, modes, on and off, what the valve does, humidity"
-ours     = "src/home/climate.rs. A mode nobody has told is unknown, not heat and standby. A shift is counted from a temperature and a shift of the same time, and one that is too large is refused; xknx counts from what came last and cuts it"
+ours     = "src/home/climate.rs. A mode nobody has told is unknown, not heat and standby. A shift is counted from a temperature and a shift of the same time, whichever the thermostat tells first, and one that is too large is refused; xknx counts from what came last and cuts it"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/{sensor,binary_sensor}.py — value, unit, classes, source, reset_after"
-ours     = "src/home/simple.rs::{Sensor,BinarySensor}. A binary sensor that has said nothing is unknown, not off"
+ours     = "src/home/simple.rs::{Sensor,BinarySensor}. A binary sensor that has said nothing is unknown, not off, and a sensor that says that it has no value is unknown and does not keep the old one. A type for ASCII shows other letters as in Latin-1"
 
 [[mapped]]
 upstream = "homeassistant/components/knx/scene.py — call a scene, and when it was called last"
@@ -217,9 +227,24 @@ priority = "phase-1b"
 note     = "ADR-035: a state that is reported again is no change in the home, so a rule does not hear the second press."
 
 [[unmapped]]
-area     = "The last state after a restart (RestoreEntity)"
+area     = "The last state after a restart (RestoreEntity): where a blind was, and whether a switch was on"
 priority = "phase-1b"
 note     = "ADR-035: the home keeps no states. What has no state address is unknown until somebody speaks."
+
+[[unmapped]]
+area     = "unique_id, device and default_entity_id in the file"
+priority = "phase-1b"
+note     = "ADR-035: a home cannot give a thing another id without losing its name and its room, and an adapter cannot say what its entity id is to be. A note says that the thing works without them."
+
+[[unmapped]]
+area     = "Having the devices learn a scene (the service knx.save_scene)"
+priority = "phase-1b"
+note     = "ADR-035: services of its own are for a later item. That somebody else has them learn it is heard, and is no call."
+
+[[unmapped]]
+area     = "A sensor in degrees Fahrenheit in the unit of the home"
+priority = "phase-1b"
+note     = "ADR-035: no adapter converts units yet. The sensor shows what the bus says, with its unit."
 
 [[unmapped]]
 area     = "Whether a unit fits the device class of a sensor (validate_sensor_attributes)"
@@ -250,11 +275,6 @@ note     = "ADR-011: the file is the one place for now."
 area     = "Entities that are gone from the file"
 priority = "phase-1b"
 note     = "ADR-035: they stay in the home as unavailable with their names and rooms, as in Home Assistant, and nobody can remove them in the Portal yet."
-
-[[unmapped]]
-area     = "Starting it in `cave-home run`, with the address of the interface as a setting"
-priority = "phase-1b"
-note     = "ADR-035: the next item."
 
 [[unmapped]]
 area     = "Choosing the interface automatically, and a tunnel with an address of its own (tunnel_endpoint_ia)"
@@ -308,5 +328,18 @@ designed_for = "The things in the home end to end, a bus that is slow, large or 
 ours         = "tests/house/{devices,colors,covers,thermostats,trouble,rules,log}.rs"
 
 [[spec_test]]
+designed_for = "Every blind ends where somebody wanted it last: 400 days with two blinds and a cover for both that are drawn by lot, on a bus that is slow, loses stops and breaks"
+ours         = "src/home/tests/courses.rs"
+
+[[spec_test]]
 designed_for = "Plain words without jargon (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon, tests/house/line.rs::ways_and_troubles_are_told_in_plain_words"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[recording]]
+of       = "Ten telegrams from a bus: temperatures, light, percent, a text, a switch"
+upstream = "home-assistant/core 2026.12.3, tests/components/knx/fixtures/telegrams_history.json (Apache-2.0)"
+compared = "the value and the unit that Home Assistant has kept with each telegram"
+ours     = "tests/recorded.rs, tests/recordings/home-assistant/README.md"
+note     = "The values, not the frames around them: those were not recorded. `project.json` there is a project of ETS as xknxproject reads it, and this home reads none. No recording of an interface that opens a tunnel is known under a licence that fits."

@@ -20,6 +20,9 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
+/// So much is read from a connection at once, and kept for it as long as it lasts.
+const READ_AT_ONCE: usize = 4 * 1024;
+
 /// How the hub calls itself. A device tells of changes whoever has asked it
 /// something under a name.
 const HUB: &str = "cave-home";
@@ -63,11 +66,10 @@ pub struct Line {
 }
 
 fn limits() -> WebSocketConfig {
-    WebSocketConfig {
-        max_message_size: Some(MOST),
-        max_frame_size: Some(MOST),
-        ..WebSocketConfig::default()
-    }
+    WebSocketConfig::default()
+        .read_buffer_size(READ_AT_ONCE)
+        .max_message_size(Some(MOST))
+        .max_frame_size(Some(MOST))
 }
 
 impl Line {
@@ -139,7 +141,7 @@ impl Line {
         if let Some(auth) = auth {
             call["auth"] = auth;
         }
-        let sending = self.stream.send(Message::Text(call.to_string()));
+        let sending = self.stream.send(Message::Text(call.to_string().into()));
         matches!(timeout(within, sending).await, Ok(Ok(()))).then_some(self.calls)
     }
 }

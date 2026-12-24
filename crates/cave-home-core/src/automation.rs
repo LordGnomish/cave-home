@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of the automation core: `homeassistant.components.automation` plus the
 //! `helpers.trigger` / `helpers.condition` / `helpers.script` machinery it
 //! drives, reduced to its synchronous decision logic.

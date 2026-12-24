@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of flannel (Apache-2.0): copyright 2015-2024 flannel authors
 //! The durable subnet-lease store — port of `pkg/subnet/etcd` + `subnet.go`
 //! key handling, driven over cave-home's kine (the K3s etcd).
 //!
