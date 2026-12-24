@@ -137,6 +137,10 @@ pub struct DeviceConfig {
     /// rooms for as long as this is set. It counts only together with
     /// [`mac`](Self::mac), so that no other device is taken for it.
     pub replaces: Option<MacAddress>,
+    /// Whether its locks are in the home. They have not been tried with what a
+    /// real one says (ADR-016), so somebody has to ask for them. As long as nobody
+    /// has said anything, those stay that the home has from before.
+    pub locks: Option<bool>,
 }
 
 impl DeviceConfig {
@@ -150,6 +154,7 @@ impl DeviceConfig {
             name: None,
             mac: None,
             replaces: None,
+            locks: None,
         }
     }
 

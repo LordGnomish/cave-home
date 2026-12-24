@@ -39,6 +39,10 @@ const NO_MAC: &str = "needs a MAC address such as `00:00:5E:00:53:21`";
 const WHO_REPLACES: &str =
     "`replaces` needs the MAC address of the new device next to it, behind `mac`";
 
+/// What `check-config` says to somebody who wants the locks.
+const LOCKS_ARE_NEW: &str = "locks with ESPHome have not been tried with a real one yet; try \
+                             yours at an open door before you rely on it";
+
 const WHERE_THE_KEY_STANDS: &str = "`encryption` needs the key of the device below it: `encryption: {key: !secret key_of_the_lamp}`";
 
 impl Adapter for Esphome {
@@ -140,6 +144,10 @@ fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
         section.found.problem(&field.place, WHO_REPLACES);
     }
     let replaces = replaces.and_then(address_of_a_device);
+    let locks = block.take("locks", Node::to_bool);
+    if let Some(field) = block.field("locks").filter(|_| locks == Some(true)) {
+        section.found.note(&field.place, LOCKS_ARE_NEW);
+    }
     block.finish();
     let mut device = DeviceConfig::new(host?);
     if let Some(port) = port.and_then(|port| u16::try_from(port).ok()) {
@@ -151,6 +159,7 @@ fn device(node: &Node, section: &Section<'_>) -> Option<DeviceConfig> {
         name,
         mac,
         replaces,
+        locks,
         ..device
     })
 }
@@ -326,6 +335,27 @@ mod tests {
         ] {
             assert!(!is_an_address(host), "{host}");
         }
+    }
+
+    /// They have not been tried with a real one, and somebody who wants them reads
+    /// that.
+    #[test]
+    fn locks_are_there_when_somebody_asks_for_them() -> TestResult {
+        let note = format!("line 2: {LOCKS_ARE_NEW}");
+        for (more, expected, said) in [
+            ("", None, None),
+            (", locks: false", Some(false), None),
+            (", locks: true", Some(true), Some(note)),
+        ] {
+            let (settings, told) = read(&format!("\n  - {{host: a{more}}}"))?;
+            let settings = settings.ok_or("no device")?;
+            assert_eq!(settings.first().map(|device| device.locks), Some(expected));
+            assert_eq!(told, Vec::from_iter(said), "{more}");
+        }
+        let (settings, told) = read("\n  - {host: a, locks: front}")?;
+        assert_eq!(settings, None);
+        assert_eq!(told.len(), 1, "{told:?}");
+        Ok(())
     }
 
     /// Somebody has copied half of it, or written it in the wrong place. It is

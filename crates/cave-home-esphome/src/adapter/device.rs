@@ -137,11 +137,11 @@ impl<D: Dial> Device<D> {
         let known = mac.and_then(|mac| claims.known(mac));
         Self {
             mac,
+            place: Place::new(home, line.clone(), config.locks),
             config,
             dial,
             number,
             claims,
-            place: Place::new(home, line.clone()),
             line,
             sleeps: known.is_some_and(|known| known.sleeps),
             failed: 0,
