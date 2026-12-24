@@ -382,6 +382,20 @@ mod tests {
     }
 
     #[test]
+    fn a_monitor_for_the_air_has_a_section_with_its_address() {
+        let mut monitor = Found {
+            unique_id: "02005eaa0009".to_owned(),
+            ..found(Kind::AirMonitor, &["[2001:db8::1]:80", "192.0.2.50:80"])
+        };
+        let step = |monitor: &Found| Notice::of(monitor, Language::English, "").step;
+        let expected = "airgradient 02005eaa0009: {host: 192.0.2.50}";
+        assert_eq!(step(&monitor), Step::Line(expected.to_owned()));
+        monitor.place = found(Kind::AirMonitor, &["192.0.2.50:8080"]).place;
+        let expected = "airgradient 02005eaa0009: {host: 192.0.2.50, port: 8080}";
+        assert_eq!(step(&monitor), Step::Line(expected.to_owned()));
+    }
+
+    #[test]
     fn a_stick_with_another_radio_cannot_be_taken_in_yet() {
         for kind in [Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick] {
             let mut stick = Found {

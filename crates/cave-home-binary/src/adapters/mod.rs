@@ -455,7 +455,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 29] = [
+    const FINDS: [(&str, &[Kind]); 30] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -472,6 +472,7 @@ mod tests {
         ("your light strips", &[Kind::Wled]),
         ("your OpenSprinkler", &[]),
         ("your weather station", &[]),
+        ("your monitors for the air", &[Kind::AirMonitor]),
         (
             "your inverters and meters with SunSpec",
             &[Kind::SolarInverter],
