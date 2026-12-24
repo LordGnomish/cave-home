@@ -113,7 +113,13 @@ impl Keeper {
             // One that does not answer may be away. That is to be known before the
             // next one waits for it.
             let is_sure = !self.is_unsure && self.lost == 0;
-            if let Some(Waiting { order, answer }) = is_sure.then(|| self.orders.next()).flatten() {
+            let next = if is_sure {
+                self.orders.next()
+            } else {
+                // Nobody waits for a look who wants all water to end.
+                self.orders.next_stop()
+            };
+            if let Some(Waiting { order, answer }) = next {
                 let done = self.carry_out(order).await;
                 // Whoever has asked may be gone.
                 let _ = answer.send(done);
@@ -124,11 +130,27 @@ impl Keeper {
                 () = self.orders.news() => {}
                 () = sleep_until(self.next) => match self.look().await {
                     Ok(()) => self.is_there(),
-                    Err(End::Trouble(trouble)) => self.has(trouble)?,
+                    // A stop that came meanwhile is said before the controller is
+                    // given up. If it is heard, that was too early.
+                    Err(End::Trouble(trouble)) => {
+                        if !self.has_stopped().await {
+                            self.has(trouble)?;
+                        }
+                    }
                     Err(End::Stopped(why)) => return Err(why),
                 },
             }
         }
+    }
+
+    /// Whether somebody wanted everything to stop, and the controller has done it.
+    async fn has_stopped(&mut self) -> bool {
+        let Some(Waiting { order, answer }) = self.orders.next_stop() else {
+            return false;
+        };
+        let done = self.carry_out(order).await;
+        let _ = answer.send(done);
+        done.is_ok()
     }
 
     async fn ask(&self, path: &str, fields: &str) -> Result<Value, NoAnswer> {
@@ -438,16 +460,49 @@ impl Keeper {
     /// Close `station`. A controller refuses that for one that neither runs nor
     /// waits (documented from firmware 2.2.1(6) on), and then it is closed, which
     /// is all that anybody wants.
+    ///
+    /// Another station can hold it open. Then a stop is refused as well, or ends
+    /// only its own run, and the other one is closed.
     async fn close(&self, station: usize) -> Answer {
-        let done = self.stop("/cm", &format!("sid={station}&en=0")).await;
-        if !matches!(done, Err(NotDone::NotTaken | NotDone::NotPermitted)) {
+        let done = self.say_close(station).await;
+        let is_refused = is_refused(done);
+        let mut stations = self.known.iter().flat_map(|known| &known.stations);
+        let has_leaders = stations.any(|station| station.is_leader);
+        let is_to_be_seen = is_refused || (done.is_ok() && has_leaders);
+        if !is_to_be_seen {
             return done;
         }
-        let is_closed = self
-            .now(station)
-            .await
-            .is_some_and(|now| !now.is_open(station) && now.run(station).is_none());
+        let Some(now) = self.now(station).await else {
+            return done.and(Err(NotDone::MayRun));
+        };
+        if now.is_open(station) && now.is_held(station) {
+            return self.close_leaders(station).await;
+        }
+        let is_closed = !now.is_open(station) && now.run(station).is_none();
         if is_closed { Ok(()) } else { done }
+    }
+
+    async fn say_close(&self, station: usize) -> Answer {
+        self.stop("/cm", &format!("sid={station}&en=0")).await
+    }
+
+    /// Close every station that opens `station` with it.
+    async fn close_leaders(&self, station: usize) -> Answer {
+        let said = self.ask("/je", "").await;
+        let leaders = said.map(|said| said::leaders_of(&said, station));
+        let leaders = leaders.unwrap_or_default();
+        if leaders.is_empty() {
+            return Err(NotDone::Together);
+        }
+        let mut all = Ok(());
+        for leader in leaders {
+            let done = self.say_close(leader).await;
+            // One that does not run holds nothing open.
+            if !is_refused(done) {
+                all = all.and(done);
+            }
+        }
+        all
     }
 
     /// How it is with `station` at this moment.
@@ -487,7 +542,11 @@ impl Keeper {
         let fields = format!("sid={station}&en=1&t={seconds}{place}");
         for _ in 0..TRIES {
             if runs {
-                self.close(station).await?;
+                // Only its own run: others may hold it open, and go on.
+                let done = self.say_close(station).await;
+                if !is_refused(done) {
+                    done?;
+                }
             }
             match self.water("/cm", &fields).await {
                 // Somebody else was faster, or it takes a moment to close.
@@ -518,12 +577,25 @@ impl Keeper {
         done
     }
 
-    /// Start a programme now, by the weather if it is set up like that.
+    /// Start a programme now, by the weather and by its sensor if it is set up like that.
     async fn start(&self, key: &ProgramKey) -> Answer {
         let (index, program) = self.find(key).await?;
-        let fields = format!("pid={index}&uwt={}", u8::from(program.by_weather));
+        let known = self.known.as_ref();
+        let has_sensors = known.is_some_and(|known| known.options.is_from(221, 5));
+        let sensor = if has_sensors && program.by_sensor {
+            "&usa=1"
+        } else {
+            ""
+        };
+        let weather = u8::from(program.by_weather);
+        let fields = format!("pid={index}&uwt={weather}{sensor}");
         self.water("/mp", &fields).await
     }
+}
+
+/// Whether the controller has heard it and does not do it.
+const fn is_refused(done: Answer) -> bool {
+    matches!(done, Err(NotDone::NotTaken | NotDone::NotPermitted))
 }
 
 /// What the answer `said` to a command means. Without one it is `silence`.

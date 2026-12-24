@@ -74,6 +74,9 @@ A station may have to wait for its turn while others run. Its valve is closed
 then, `waiting` is true, and it opens later by itself. Close the valve or stop
 everything if you do not want that any more.
 
+If the controller opens several stations together through one of them, closing any
+that is open closes that one, and with it all that it holds open.
+
 A station that is switched off in the controller is not there. One for a pump
 only shows how it is: the controller starts the pump with the others. If you give
 a programme another name in the controller, it is a new one in your home, and your

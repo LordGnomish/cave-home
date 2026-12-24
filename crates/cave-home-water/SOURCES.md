@@ -17,6 +17,7 @@ as pages, and no link from them into the source was followed.
 | Page | What was taken from it |
 |---|---|
 | [Firmware 2.2.1(7)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_7_api/) | The commands and answers that are used: `/jc`, `/jo`, `/jn`, `/jp`, `/jl`, `/cm`, `/cv`, `/cp`, `/mp`, `/pq`; four masters and sensors; the turns of the meter in the log |
+| [Firmware 2.2.1(6)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_6_api/) and [2.2.1(5)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_5_api/), read on 2026-12-24 | Stations that open others with them (`stn_bnd`, `bap`, `/je`); that a stop for a station that neither runs nor waits is answered with 17; programmes that go by a sensor (`usa`) |
 | [Firmware 2.2.1(4)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_4_api/) | The same for an older one |
 | [Firmware 2.2.0(1)](https://raysfiles.com/os_compiled_firmware/docs/2.2.0/OSAPI2.2.0(1).pdf) | What is new since 2.1.9: groups, the pause; that a time in the controller is the time on the wall there |
 | [Firmware 2.2.1(1)](https://raysfiles.com/os_compiled_firmware/docs/2.2.1/OSAPI2.2.1_1.pdf) and [2.2.1(0)](https://raysfiles.com/os_compiled_firmware/docs/2.2.1/OSAPI2.2.1(0).pdf), read on 2026-12-24 | That a pause can be set to a time from 2.2.1(1) on |
@@ -33,9 +34,6 @@ as pages, and no link from them into the source was followed.
   for 2.2.1(7) calls it the first of the numbers, and so the record is read as
   `[turns, "fl", seconds, time]`. If that is wrong for a version, the water used
   today is wrong there.
-- What `/cm` answers to a stop for a station that neither runs nor waits. The part
-  about MQTT of 2.2.1(7) says that it is refused, and `/cm` has 17 for a station
-  without a place in the queue. After 17 or 48 the home looks how it is.
 - That the times in `/jl`, `lrun` and `rdst` go by the same clock as `devt`.
 - A mark for a programme that stays the same. There is none, so it is known by
   its name.

@@ -665,10 +665,9 @@ async fn a_program_starts_by_its_sensor() -> TestResult {
     ] {
         let garden = Controller::with(|garden| {
             garden.options["fwm"] = json!(minor);
-            let program = garden.programs[0].as_array_mut();
-            program
-                .into_iter()
-                .for_each(|program| program.push(json!({ "flag": flag, "uuid": 5 })));
+            if let Some(program) = garden.programs[0].as_array_mut() {
+                program.push(json!({ "flag": flag, "uuid": 5 }));
+            }
         })
         .await?;
         let hub = Hub::with(&garden)?;
