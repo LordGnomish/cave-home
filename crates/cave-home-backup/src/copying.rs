@@ -51,6 +51,8 @@ pub struct Copying<'a> {
     made: Timestamp,
     /// What belongs to the copy up to now.
     items: BTreeMap<PathBuf, Item>,
+    /// The links that lead nowhere.
+    left_out: Vec<PathBuf>,
 }
 
 impl Copying<'_> {
@@ -121,6 +123,11 @@ impl Copying<'_> {
         self.items.remove(path);
     }
 
+    /// Say what is not in the copy although it belongs to the home.
+    pub(crate) fn leave_out(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.left_out.extend(paths);
+    }
+
     /// Add the file `source` as it is now. The answer says whether what was
     /// read is what it was at one moment. If it is not, the file has to be
     /// added again.
@@ -174,6 +181,13 @@ impl Copying<'_> {
         );
         Ok(Ok(sum))
     }
+}
+
+/// The names of what is not in the copy, in their order.
+fn left_out(paths: &mut Vec<PathBuf>) -> Vec<String> {
+    paths.sort();
+    let names = paths.drain(..);
+    names.map(|path| path.display().to_string()).collect()
 }
 
 /// A SHA-256 sum.
@@ -324,6 +338,7 @@ impl Order<'_> {
                 scratch: self.scratch,
                 made: self.made,
                 items: BTreeMap::new(),
+                left_out: Vec::new(),
             };
             copying.about(HEAD, &head)?;
             parts(&mut copying)?;
@@ -332,6 +347,7 @@ impl Order<'_> {
                 home: head.home,
                 made: self.made,
                 items: std::mem::take(&mut copying.items).into_values().collect(),
+                left_out: left_out(&mut copying.left_out),
             };
             copying.about(LIST, &contents)?;
             copying.archive.into_inner().map_err(failed)?;

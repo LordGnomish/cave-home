@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The copies of one home.
 
-use crate::contents::About;
+use crate::contents::{About, Contents};
 use crate::copying::{Copying, Order, Part, hex};
 use crate::folder::Files;
 use crate::held::Held;
@@ -32,6 +32,52 @@ pub struct Backup {
     without: Vec<PathBuf>,
     clock: Clock,
     is_over: Arc<AtomicBool>,
+}
+
+/// A place, or a key, that is chosen and does not count yet. Nothing has been
+/// changed, and nothing is if this is dropped.
+#[must_use = "a choice counts when it is saved"]
+pub struct Choice<'a> {
+    backup: &'a Backup,
+    /// What counted when the choice began.
+    before: Option<Settings>,
+    settings: Settings,
+    /// The place, if it is chosen.
+    place: Option<Place>,
+    chosen: Chosen,
+}
+
+impl Choice<'_> {
+    /// What is chosen, with the new key if there is one.
+    #[must_use]
+    pub const fn chosen(&self) -> &Chosen {
+        &self.chosen
+    }
+
+    /// Of which day the new key is, for the paper.
+    #[must_use]
+    pub fn key_day(&self) -> Option<String> {
+        let made = self.settings.key_made?;
+        Some(self.backup.day(made))
+    }
+
+    /// Have it count from now on.
+    ///
+    /// # Errors
+    /// It does not count, and a new key is of no use: it cannot be saved, a copy
+    /// is being made ([`BackupError::Busy`]), or somebody else has chosen
+    /// meanwhile, which is the same error.
+    pub fn save(self) -> Result<Chosen, BackupError> {
+        let _lock = self.backup.lock()?;
+        if Settings::load(&self.backup.data_dir)? != self.before {
+            return Err(BackupError::Busy);
+        }
+        if let Some(place) = &self.place {
+            place.mark(&self.settings.home)?;
+        }
+        self.settings.save(&self.backup.data_dir)?;
+        Ok(self.chosen)
+    }
 }
 
 /// A place that was chosen.
@@ -107,15 +153,24 @@ impl Backup {
         &self.data_dir
     }
 
-    /// Have the copies go to `folder` from now on. The first time a key is made
-    /// up for them.
+    /// Have the copies go to `folder` from now on, and save that at once.
+    ///
+    /// # Errors
+    /// Those of [`choosing`](Self::choosing) and [`Choice::save`].
+    pub fn choose(&self, folder: &Path) -> Result<Chosen, BackupError> {
+        self.choosing(folder)?.save()
+    }
+
+    /// Get ready to have the copies go to `folder`. The first time a key is made
+    /// up for them. It counts once the choice is [saved](Choice::save), which is
+    /// to be done when a person has seen the key.
     ///
     /// The folder has to exist: one that is made up would be on the disk of the
     /// hub if the stick is not plugged in.
     ///
     /// # Errors
-    /// It cannot be the place, and what was chosen before is as it was.
-    pub fn choose(&self, folder: &Path) -> Result<Chosen, BackupError> {
+    /// It cannot be the place.
+    pub fn choosing(&self, folder: &Path) -> Result<Choice<'_>, BackupError> {
         let home = self.home()?;
         let before = Settings::load(&self.data_dir)?;
         let folder = match fs::canonicalize(folder) {
@@ -130,14 +185,15 @@ impl Backup {
         if folder.starts_with(&home) {
             return Err(BackupError::InsideHome { folder });
         }
-        let (settings, key) = before.map_or_else(
+        let (settings, key) = before.clone().map_or_else(
             || {
                 let key = RecoveryKey::make();
                 let lock = key.lock().to_string();
                 // Made from random numbers, it is one itself.
                 let mut number = hex(&Sha256::digest(&lock).into());
                 number.truncate(16);
-                (Settings::new(number, folder.clone(), lock), Some(key))
+                let settings = Settings::new(number, folder.clone(), lock, self.now());
+                (settings, Some(key))
             },
             |before| {
                 let folder = folder.clone();
@@ -147,11 +203,16 @@ impl Backup {
         let place = Place::choose(&folder, &settings.home, &self.data_dir)?;
         let failed = |reason| BackupError::writing(&folder, reason);
         let is_on_the_same_disk = place.is_on_the_disk_of(&home).map_err(failed)?;
-        settings.save(&self.data_dir)?;
-        Ok(Chosen {
-            key,
-            folder,
-            is_on_the_same_disk,
+        Ok(Choice {
+            backup: self,
+            before,
+            settings,
+            place: Some(place),
+            chosen: Chosen {
+                key,
+                folder,
+                is_on_the_same_disk,
+            },
         })
     }
 
@@ -185,18 +246,57 @@ impl Backup {
         Settings { keep, ..settings }.save(&self.data_dir)
     }
 
-    /// Make up another key, for the copies from now on. The ones there are
-    /// still need the one before. It has to be shown to a person now: it is
-    /// kept nowhere.
+    /// Make up another key, for the copies from now on, and save that at once.
+    /// The ones there are still need the one before. It has to be shown to a
+    /// person now: it is kept nowhere.
     ///
     /// # Errors
-    /// Nobody has chosen a place yet, or it cannot be saved.
+    /// Those of [`changing_key`](Self::changing_key) and [`Choice::save`].
     pub fn new_key(&self) -> Result<RecoveryKey, BackupError> {
-        let settings = self.settings()?;
+        let chosen = self.changing_key()?.save()?;
+        chosen.key.ok_or(BackupError::NoPlaceChosen)
+    }
+
+    /// Get ready to have another key. It counts once the choice is
+    /// [saved](Choice::save), which is to be done when a person has seen it.
+    ///
+    /// # Errors
+    /// Nobody has chosen a place yet.
+    pub fn changing_key(&self) -> Result<Choice<'_>, BackupError> {
+        let before = self.settings()?;
         let new = RecoveryKey::make();
-        let key = new.lock().to_string();
-        Settings { key, ..settings }.save(&self.data_dir)?;
-        Ok(new)
+        let settings = Settings {
+            key: new.lock().to_string(),
+            key_made: Some(self.now()),
+            ..before.clone()
+        };
+        Ok(Choice {
+            backup: self,
+            chosen: Chosen {
+                key: Some(new),
+                folder: before.folder.clone(),
+                is_on_the_same_disk: false,
+            },
+            before: Some(before),
+            settings,
+            place: None,
+        })
+    }
+
+    /// Of which day the key is that opens new copies, for a person who looks for
+    /// the right paper. `None` if there is none, or nobody knows.
+    ///
+    /// # Errors
+    /// The file that says so cannot be used.
+    pub fn key_day(&self) -> Result<Option<String>, BackupError> {
+        let settings = Settings::load(&self.data_dir)?;
+        let made = settings.and_then(|settings| settings.key_made);
+        Ok(made.map(|made| self.day(made)))
+    }
+
+    fn day(&self, time: Timestamp) -> String {
+        let date = self.zone().to_datetime(time).date();
+        date.strftime("%-d %B %Y").to_string()
     }
 
     /// How the copies are doing.
@@ -205,6 +305,16 @@ impl Backup {
     /// The file that says so cannot be used.
     pub fn status(&self) -> Result<Status, BackupError> {
         Status::load(&self.data_dir)
+    }
+
+    /// Whether the last good copy is still where it was put. A stick may have
+    /// gone, or somebody has removed the file.
+    ///
+    /// # Errors
+    /// What is known about the copies cannot be read.
+    pub fn last_is_there(&self) -> Result<bool, BackupError> {
+        let last = self.status()?.last_good;
+        Ok(last.is_some_and(|last| last.folder.join(last.name).is_file()))
     }
 
     /// Have a copy that is being made come to its end, and make no other. It is
@@ -287,7 +397,7 @@ impl Backup {
             scratch: &scratch.0,
         };
         let copy = place.begin()?;
-        let bytes = self.write(&order, &copy, &once)?;
+        let (contents, bytes) = self.write(&order, &copy, &once)?;
         drop(scratch);
         let failed = |reason| BackupError::writing(&settings.folder, reason);
         let made = Made {
@@ -295,6 +405,7 @@ impl Backup {
             name: copy.finish(made).map_err(failed)?,
             folder: settings.folder.clone(),
             bytes,
+            left_out: contents.left_out,
         };
         // A copy that is one too many is no reason to call this one bad.
         if let Err(error) = self.tidy(&place, settings.keep, made.made) {
@@ -303,13 +414,14 @@ impl Backup {
         Ok(made)
     }
 
-    /// Write the copy, and read again what the disk has of it. Returns its size.
+    /// Write the copy, and read again what the disk has of it. Returns what is in
+    /// it, and its size.
     fn write(
         &self,
         order: &Order<'_>,
         copy: &Unfinished<'_>,
         once: &RecoveryKey,
-    ) -> Result<u64, BackupError> {
+    ) -> Result<(Contents, u64), BackupError> {
         let failed = |reason| BackupError::writing(order.place, reason);
         let not_stopped = |error| {
             if self.is_over.load(Ordering::Relaxed) {
@@ -347,7 +459,7 @@ impl Backup {
             &mut Nowhere,
         );
         if found.is_ok_and(|found| found == contents) {
-            Ok(bytes)
+            Ok((contents, bytes))
         } else {
             Err(not_stopped(BackupError::NotAsWritten {
                 folder: order.place.to_owned(),

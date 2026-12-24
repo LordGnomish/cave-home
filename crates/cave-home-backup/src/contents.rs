@@ -57,6 +57,10 @@ pub struct Contents {
     pub made: Timestamp,
     /// The files and folders, each folder before what is in it.
     pub items: Vec<Item>,
+    /// What of the home is not in it, because a link led to something that was
+    /// not there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 impl Contents {
@@ -64,6 +68,12 @@ impl Contents {
     #[must_use]
     pub fn when(&self) -> String {
         when(self.made)
+    }
+
+    /// What is not in it, as a sentence, if there is something.
+    #[must_use]
+    pub fn warning(&self) -> Option<String> {
+        warning(&self.left_out)
     }
 
     /// How many files there are.
@@ -77,6 +87,25 @@ impl Contents {
     pub fn bytes(&self) -> u64 {
         self.items.iter().map(|item| item.bytes).sum()
     }
+}
+
+/// What the family has to do about a copy without `left_out`.
+pub fn warning(left_out: &[String]) -> Option<String> {
+    let mut names: Vec<String> = left_out.iter().map(|name| format!("`{name}`")).collect();
+    let last = names.pop()?;
+    let (names, is, lead) = if names.is_empty() {
+        (last, "is", "it leads")
+    } else {
+        (
+            format!("{} and {last}", names.join(", ")),
+            "are",
+            "they lead",
+        )
+    };
+    Some(format!(
+        "{names} {is} not in this copy of your home, because {lead} to a place that is not there \
+         — connect the disk that is missing, or delete the link"
+    ))
 }
 
 /// `time` for a person in the time zone of this computer.

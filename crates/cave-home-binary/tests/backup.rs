@@ -279,6 +279,52 @@ fn a_copy_without_everything_says_so() -> TestResult {
     Ok(())
 }
 
+/// Nobody types sixty letters to hear something that was clear before.
+#[test]
+fn the_key_is_asked_for_last() -> TestResult {
+    let family = Family::new()?;
+    let stick = family.at("stick");
+    let words = ["backup", &stick.to_string_lossy(), "--print-key"];
+    done(&family.say(&words, "home", "")?)?;
+    let copy = family.copy()?;
+    let rules = family.at("home/automations.yaml");
+    let rules = rules.to_string_lossy();
+    for (words, expected) in [
+        (
+            &["restore", "/nowhere.age", "--replace"][..],
+            "/nowhere.age",
+        ),
+        (&["restore", &rules, "--replace"], "not a copy"),
+        (&["restore", &copy], "--replace"),
+        (&["backup", "check", "/nowhere.age"], "/nowhere.age"),
+        (&["backup", "check", &rules], "not a copy"),
+    ] {
+        let error = refused(&family.say(words, "home", "")?)?;
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("Type the key"), "{error}");
+    }
+    let running = Running::at(&family.at("home"))?;
+    let error = refused(&family.say(&["restore", &copy, "--replace"], "home", "")?)?;
+    assert!(error.contains("stop it first"), "{error}");
+    assert!(!error.contains("Type the key"), "{error}");
+    drop(running);
+    Ok(())
+}
+
+#[test]
+fn a_last_copy_that_is_gone_is_noticed() -> TestResult {
+    let family = Family::new()?;
+    let stick = family.at("stick");
+    let words = ["backup", &stick.to_string_lossy(), "--print-key"];
+    done(&family.say(&words, "home", "")?)?;
+    let status = || done(&family.say(&["backup", "status"], "home", "")?);
+    assert!(!status()?.contains("not there now"));
+    fs::remove_file(family.copy()?)?;
+    let said = status()?;
+    assert!(said.contains("It is not there now"), "{said}");
+    Ok(())
+}
+
 #[test]
 fn a_command_that_cannot_do_its_work_says_what_to_do() -> TestResult {
     let family = Family::new()?;

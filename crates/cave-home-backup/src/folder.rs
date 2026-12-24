@@ -68,12 +68,20 @@ pub struct Files<'a> {
 /// What is in a folder, by its path in the data folder.
 type Found = BTreeMap<PathBuf, Stamp>;
 
+/// What a look at a folder has seen.
+#[derive(Default)]
+struct Seen {
+    found: Found,
+    /// The links in it that lead nowhere.
+    nowhere: Vec<PathBuf>,
+}
+
 impl Files<'_> {
     pub fn copy(&self, into: &mut Copying<'_>) -> Result<(), BackupError> {
         // The files that are in no folder, and each folder with all that is in
         // it, are copied one after the other.
         let mut groups = vec![Group::Loose];
-        for (path, stamp) in self.children(Path::new(""))? {
+        for (path, stamp) in self.children(Path::new(""))?.found {
             if stamp.is_folder {
                 groups.push(Group::Folder(path));
             }
@@ -87,7 +95,7 @@ impl Files<'_> {
         let mut copied: BTreeMap<PathBuf, Option<Stamp>> = BTreeMap::new();
         let mut last: Vec<PathBuf> = Vec::new();
         for round in 0.. {
-            let found = self.look(group)?;
+            let Seen { found, nowhere } = self.look(group)?;
             let before = copied.len();
             copied.retain(|path, _| {
                 let is_there = found.contains_key(path);
@@ -104,11 +112,13 @@ impl Files<'_> {
             let other: Vec<_> = found.iter().filter(is_other).collect();
             let paths: Vec<_> = other.iter().map(|(path, _)| path.as_path()).collect();
             if round > 0 && fits(has_gone, &paths, &last) {
+                into.leave_out(nowhere);
                 return Ok(());
             }
             let has_to_fit = group.has_to_fit(&found);
             if round >= if has_to_fit { MOST_ROUNDS } else { ROUNDS } {
                 if !has_to_fit {
+                    into.leave_out(nowhere);
                     return Ok(());
                 }
                 let path = other.first().map(|(path, _)| (*path).clone());
@@ -164,20 +174,20 @@ impl Files<'_> {
         })
     }
 
-    fn look(&self, group: &Group) -> Result<Found, BackupError> {
+    fn look(&self, group: &Group) -> Result<Seen, BackupError> {
         match group {
             Group::Loose => {
-                let mut files = self.children(Path::new(""))?;
-                files.retain(|_, stamp| !stamp.is_folder);
-                Ok(files)
+                let mut seen = self.children(Path::new(""))?;
+                seen.found.retain(|_, stamp| !stamp.is_folder);
+                Ok(seen)
             }
             Group::Folder(path) => {
-                let mut found = Found::new();
+                let mut seen = Seen::default();
                 let root = fs::metadata(self.root);
                 let root = root.map_err(|reason| unreadable(Path::new(""), reason))?;
                 let mut above = vec![(root.dev(), root.ino())];
-                self.below(path, &mut above, &mut found)?;
-                Ok(found)
+                self.below(path, &mut above, &mut seen)?;
+                Ok(seen)
             }
         }
     }
@@ -188,7 +198,7 @@ impl Files<'_> {
         &self,
         path: &Path,
         above: &mut Vec<(u64, u64)>,
-        found: &mut Found,
+        seen: &mut Seen,
     ) -> Result<(), BackupError> {
         let whole = self.root.join(path);
         let about = match fs::metadata(&whole) {
@@ -201,13 +211,15 @@ impl Files<'_> {
         if above.contains(&this) || is_cache(&whole) {
             return Ok(());
         }
-        found.insert(path.to_owned(), Stamp::of(&about));
+        seen.found.insert(path.to_owned(), Stamp::of(&about));
         above.push(this);
-        for (path, stamp) in self.children(path)? {
+        let children = self.children(path)?;
+        seen.nowhere.extend(children.nowhere);
+        for (path, stamp) in children.found {
             if stamp.is_folder {
-                self.below(&path, above, found)?;
+                self.below(&path, above, seen)?;
             } else {
-                found.insert(path, stamp);
+                seen.found.insert(path, stamp);
             }
         }
         above.pop();
@@ -215,13 +227,13 @@ impl Files<'_> {
     }
 
     /// The files and folders right in the folder `path` that belong in a copy.
-    /// Links are followed; one that leads nowhere is left out, like everything
-    /// that is no file and no folder.
-    fn children(&self, path: &Path) -> Result<Found, BackupError> {
-        let mut found = Found::new();
+    /// Links are followed; one that leads nowhere is left out and remembered.
+    /// Everything that is no file and no folder is not needed.
+    fn children(&self, path: &Path) -> Result<Seen, BackupError> {
+        let mut seen = Seen::default();
         let entries = match fs::read_dir(self.root.join(path)) {
             Ok(entries) => entries,
-            Err(error) if is_gone(&error) && path != Path::new("") => return Ok(found),
+            Err(error) if is_gone(&error) && path != Path::new("") => return Ok(seen),
             Err(reason) => return Err(unreadable(path, reason)),
         };
         for entry in entries {
@@ -232,14 +244,20 @@ impl Files<'_> {
             }
             let about = match fs::metadata(entry.path()) {
                 Ok(about) => about,
-                Err(error) if is_gone(&error) => continue,
+                Err(error) if is_gone(&error) => {
+                    // The link itself is still there.
+                    if fs::symlink_metadata(entry.path()).is_ok_and(|link| link.is_symlink()) {
+                        seen.nowhere.push(name);
+                    }
+                    continue;
+                }
                 Err(reason) => return Err(unreadable(&name, reason)),
             };
             if about.is_file() || about.is_dir() {
-                found.insert(name, Stamp::of(&about));
+                seen.found.insert(name, Stamp::of(&about));
             }
         }
-        Ok(found)
+        Ok(seen)
     }
 
     fn is_left_out(&self, path: &Path) -> bool {

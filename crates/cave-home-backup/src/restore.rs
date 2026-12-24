@@ -16,7 +16,7 @@
 use crate::contents::{Contents, Item};
 use crate::held::Held;
 use crate::key::RecoveryKey;
-use crate::reading::{Failed, Sink, open, read};
+use crate::reading::{Failed, Sink, look_at, open, read};
 use crate::settings::LOCK;
 use crate::{BackupError, owner};
 use cave_home_hub::{DataFolder, HomeError};
@@ -81,17 +81,29 @@ impl Note {
     }
 }
 
-impl Restore<'_> {
-    /// Restore the home: all of it, or nothing.
-    ///
-    /// # Errors
-    /// There is nothing new in the data folder then, and what was there is as it
-    /// was.
-    pub fn run(&self) -> Result<Restored, BackupError> {
-        let input = open(self.file)?;
+/// Look whether the copy `file` could be restored to `data_dir`, before anybody
+/// is asked for its key. Nothing is changed.
+///
+/// # Errors
+/// Those of [`Restore::run`] that need no key.
+pub fn may_restore(file: &Path, data_dir: &Path, replace: bool) -> Result<(), BackupError> {
+    look_at(file)?;
+    To { data_dir, replace }.target().map(drop)
+}
+
+/// Where a home is to be restored.
+#[derive(Clone, Copy)]
+struct To<'a> {
+    data_dir: &'a Path,
+    replace: bool,
+}
+
+impl To<'_> {
+    /// The data folder, held for this program if it is there, and whether there
+    /// is nothing in it.
+    fn target(self) -> Result<(Target, Option<Hold>, bool), BackupError> {
         let target = Target::find(self.data_dir).map_err(|error| self.failed(error))?;
-        // Held to the end: no home starts meanwhile, and none is copied.
-        let _held = match &target.about {
+        let held = match &target.about {
             Some(_) => Some(self.hold(&target)?),
             None => None,
         };
@@ -100,6 +112,61 @@ impl Restore<'_> {
             return Err(BackupError::NotEmpty {
                 folder: self.data_dir.to_owned(),
             });
+        }
+        Ok((target, held, is_empty))
+    }
+
+    fn failed(self, reason: io::Error) -> BackupError {
+        // What the kernel says about a folder on which a disk is mounted.
+        if reason.kind() == ErrorKind::ResourceBusy || reason.kind() == ErrorKind::CrossesDevices {
+            return BackupError::OwnDisk {
+                folder: self.data_dir.to_owned(),
+            };
+        }
+        BackupError::restoring(self.data_dir, reason)
+    }
+
+    fn hold(self, target: &Target) -> Result<Hold, BackupError> {
+        let folder = DataFolder::take(&target.path).map_err(|error| match error {
+            HomeError::InUse { .. } => BackupError::Running {
+                folder: self.data_dir.to_owned(),
+            },
+            error => self.failed(io::Error::other(error)),
+        })?;
+        let copying = match File::open(target.path.join(LOCK)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok((folder, None)),
+            Err(error) => return Err(self.failed(error)),
+        };
+        let copying = Held::new(copying).map_err(|error| self.failed(error))?;
+        let copying = copying.ok_or(BackupError::Busy)?;
+        Ok((folder, Some(copying)))
+    }
+}
+
+impl Restore<'_> {
+    const fn to(&self) -> To<'_> {
+        To {
+            data_dir: self.data_dir,
+            replace: self.replace,
+        }
+    }
+
+    fn failed(&self, reason: io::Error) -> BackupError {
+        self.to().failed(reason)
+    }
+
+    /// Restore the home: all of it, or nothing.
+    ///
+    /// # Errors
+    /// There is nothing new in the data folder then, and what was there is as it
+    /// was.
+    pub fn run(&self) -> Result<Restored, BackupError> {
+        let input = open(self.file)?;
+        // Held to the end: no home starts meanwhile, and none is copied.
+        let (target, _held, is_empty) = self.to().target()?;
+        if target.about.is_none() {
+            fs::create_dir_all(&target.parent).map_err(|error| self.failed(error))?;
         }
         let workshop = Workshop::open(&target).map_err(|error| match error.kind() {
             ErrorKind::WouldBlock => BackupError::Busy,
@@ -130,33 +197,6 @@ impl Restore<'_> {
         }
     }
 
-    fn failed(&self, reason: io::Error) -> BackupError {
-        // What the kernel says about a folder on which a disk is mounted.
-        if reason.kind() == ErrorKind::ResourceBusy || reason.kind() == ErrorKind::CrossesDevices {
-            return BackupError::OwnDisk {
-                folder: self.data_dir.to_owned(),
-            };
-        }
-        BackupError::restoring(self.data_dir, reason)
-    }
-
-    fn hold(&self, target: &Target) -> Result<(DataFolder, Option<Held>), BackupError> {
-        let folder = DataFolder::take(&target.path).map_err(|error| match error {
-            HomeError::InUse { .. } => BackupError::Running {
-                folder: self.data_dir.to_owned(),
-            },
-            error => self.failed(io::Error::other(error)),
-        })?;
-        let copying = match File::open(target.path.join(LOCK)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok((folder, None)),
-            Err(error) => return Err(self.failed(error)),
-        };
-        let copying = Held::new(copying).map_err(|error| self.failed(error))?;
-        let copying = copying.ok_or(BackupError::Busy)?;
-        Ok((folder, Some(copying)))
-    }
-
     /// Unpack the copy in the workshop, and have it on the disk in full.
     fn unpack(
         &self,
@@ -179,6 +219,9 @@ impl Restore<'_> {
         Ok(contents)
     }
 }
+
+/// No home starts in the folder and none is copied for as long as this is there.
+type Hold = (DataFolder, Option<Held>);
 
 /// The data folder, where it really is: a link to it stays.
 struct Target {
@@ -207,10 +250,11 @@ impl Target {
             return Err(ErrorKind::ResourceBusy.into());
         };
         let name = name.to_owned();
-        if about.is_none() {
-            fs::create_dir_all(parent)?;
-        }
-        let parent = fs::canonicalize(parent)?;
+        let parent = match fs::canonicalize(parent) {
+            // It is made when the home is restored.
+            Err(error) if error.kind() == ErrorKind::NotFound => parent.to_owned(),
+            parent => parent?,
+        };
         if let Some(about) = &about {
             if about.dev() != fs::metadata(&parent)?.dev() {
                 return Err(ErrorKind::ResourceBusy.into());

@@ -298,9 +298,10 @@ fn files_of_the_first_version_are_read() -> TestResult {
         if let Some(fields) = now.as_object_mut() {
             fields.remove("key_made");
         }
-        if let Some(made) = now["last_good"].as_object_mut() {
-            made.remove("left_out");
-        }
+        let made = now
+            .get_mut("last_good")
+            .and_then(|made| made.as_object_mut());
+        made.map(|made| made.remove("left_out"));
         write(&file, now.to_string())?;
     }
     assert_eq!(backup.key_day()?, None);

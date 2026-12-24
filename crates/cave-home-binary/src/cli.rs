@@ -74,6 +74,8 @@ pub enum Command {
     /// named.
     Backup {
         dest: Option<String>,
+        /// Show a new key although nobody seems to be there to see it.
+        print_key: bool,
         flags: Box<ConfigLayer>,
     },
     /// See whether the copy `file` is whole.
@@ -82,7 +84,10 @@ pub enum Command {
         flags: Box<ConfigLayer>,
     },
     /// Make up another key for the copies from now on.
-    BackupNewKey { flags: Box<ConfigLayer> },
+    BackupNewKey {
+        print_key: bool,
+        flags: Box<ConfigLayer>,
+    },
     /// Say how the copies are doing.
     BackupStatus { flags: Box<ConfigLayer> },
     /// Restore the home from the copy `src`, in the place of one that is there
@@ -529,7 +534,7 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
         CopiesParse::Help(help) => return Ok(help),
         CopiesParse::Words(copies) => copies,
     };
-    let (mut words, flags) = (copies.words.into_iter(), copies.flags);
+    let (mut words, flags, print_key) = (copies.words.into_iter(), copies.flags, copies.option);
     let dest = words.next();
     let command = match dest.as_deref() {
         Some("check") => Command::BackupCheck {
@@ -538,9 +543,13 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
                 .ok_or(ParseError::MissingArgument("copy to check"))?,
             flags,
         },
-        Some("new-key") => Command::BackupNewKey { flags },
+        Some("new-key") => Command::BackupNewKey { print_key, flags },
         Some("status") => Command::BackupStatus { flags },
-        _ => Command::Backup { dest, flags },
+        _ => Command::Backup {
+            dest,
+            print_key,
+            flags,
+        },
     };
     words.next().map_or(Ok(command), |extra| {
         Err(ParseError::UnexpectedArgument(extra))
@@ -561,7 +570,7 @@ fn parse_restore(rest: &[String]) -> Result<Command, ParseError> {
     }
     Ok(Command::Restore {
         src,
-        replace: copies.replace,
+        replace: copies.option,
         flags: copies.flags,
     })
 }
@@ -574,16 +583,17 @@ enum CopiesParse {
 
 struct Copies {
     words: Vec<String>,
-    replace: bool,
+    /// `--replace`, or `--print-key`.
+    option: bool,
     flags: Box<ConfigLayer>,
 }
 
-/// `--data-dir`, which is that of `run`, `--replace` for `restore`, and the
-/// words between them.
+/// `--data-dir`, which is that of `run`, `--replace` for `restore`, `--print-key`
+/// for `backup`, and the words between them.
 fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseError> {
     let mut copies = Copies {
         words: Vec::new(),
-        replace: false,
+        option: false,
         flags: Box::new(ConfigLayer::empty(Layer::Flags)),
     };
     let mut it = rest.iter();
@@ -595,7 +605,8 @@ fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseErro
                 }));
             }
             "--data-dir" => copies.flags.data_dir = Some(take(&mut it, arg)?),
-            "--replace" if command == "restore" => copies.replace = true,
+            "--replace" if command == "restore" => copies.option = true,
+            "--print-key" if command == "backup" => copies.option = true,
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
@@ -808,6 +819,8 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   and twelve months stay.
 
   Options:
+    --print-key          show a new key also where no person seems to read it,
+                         in a script for example
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 ";
@@ -1465,6 +1478,7 @@ mod tests {
             parse(&argv(&["backup"]))?,
             Command::Backup {
                 dest: None,
+                print_key: false,
                 flags: flags()
             }
         );
@@ -1472,6 +1486,7 @@ mod tests {
             parse(&argv(&["backup", "/tmp/b"]))?,
             Command::Backup {
                 dest: Some("/tmp/b".to_string()),
+                print_key: false,
                 flags: flags()
             }
         );
@@ -1516,10 +1531,14 @@ mod tests {
                 flags: flags.clone(),
             }
         );
-        let new_key = Command::BackupNewKey {
+        let new_key = |print_key| Command::BackupNewKey {
+            print_key,
             flags: flags.clone(),
         };
-        assert_eq!(with(&["backup", "new-key"])?, new_key);
+        assert_eq!(with(&["backup", "new-key"])?, new_key(false));
+        assert_eq!(with(&["backup", "new-key", "--print-key"])?, new_key(true));
+        let unknown = ParseError::UnknownFlag("--print-key".to_string());
+        assert_eq!(with(&["restore", "a", "--print-key"]), Err(unknown));
         assert_eq!(
             with(&["backup", "status"])?,
             Command::BackupStatus { flags }

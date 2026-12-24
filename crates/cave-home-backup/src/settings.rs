@@ -6,7 +6,7 @@
 //! key. [`STATUS`] says how the last ones went. It is about this disk, and in
 //! no copy.
 
-use crate::contents::when;
+use crate::contents::{warning, when};
 use crate::keep::Keep;
 use crate::{BackupError, owner};
 use jiff::Timestamp;
@@ -26,8 +26,9 @@ pub const LOCK: &str = ".backup.lock";
 /// The folder for what the parts need while they copy.
 pub const SCRATCH: &str = ".backup-scratch";
 
-/// The version of both files.
-const VERSION: u64 = 1;
+/// The version of both files. The first one did not say of which day the key is,
+/// nor what a copy lacks. It is still read.
+const VERSION: u64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,16 +40,20 @@ pub struct Settings {
     pub folder: PathBuf,
     /// The half of the key that locks.
     pub key: String,
+    /// When the key was made up, if that is known.
+    #[serde(default)]
+    pub key_made: Option<Timestamp>,
     pub keep: Keep,
 }
 
 impl Settings {
-    pub fn new(home: String, folder: PathBuf, key: String) -> Self {
+    pub fn new(home: String, folder: PathBuf, key: String, made: Timestamp) -> Self {
         Self {
             version: VERSION,
             home,
             folder,
             key,
+            key_made: Some(made),
             keep: Keep::default(),
         }
     }
@@ -59,7 +64,12 @@ impl Settings {
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<(), BackupError> {
-        save(data_dir, SETTINGS, self)
+        let version = VERSION;
+        let this = Self {
+            version,
+            ..self.clone()
+        };
+        save(data_dir, SETTINGS, &this)
     }
 }
 
@@ -83,6 +93,10 @@ pub struct Made {
     pub folder: PathBuf,
     /// How large its file is.
     pub bytes: u64,
+    /// What of the home is not in it, because a link leads to something that is
+    /// not there.
+    #[serde(default)]
+    pub left_out: Vec<String>,
 }
 
 impl Made {
@@ -90,6 +104,12 @@ impl Made {
     #[must_use]
     pub fn when(&self) -> String {
         when(self.made)
+    }
+
+    /// What the family has to do about it, if something is not in it.
+    #[must_use]
+    pub fn warning(&self) -> Option<String> {
+        warning(&self.left_out)
     }
 }
 
@@ -150,7 +170,7 @@ fn load<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, BackupError> {
     // The version first: a newer one may have fields nobody here knows.
     let found: serde_json::Value = serde_json::from_slice(&content).unwrap_or_default();
     match found.get("version").and_then(serde_json::Value::as_u64) {
-        Some(VERSION) => {}
+        Some(1..=VERSION) => {}
         Some(newer) if newer > VERSION => return Err(BackupError::NewerSettings { path }),
         _ => return Err(BackupError::DamagedSettings { path }),
     }

@@ -60,13 +60,13 @@ mod restore;
 mod settings;
 mod steady;
 
-pub use backup::{Backup, Chosen};
+pub use backup::{Backup, Choice, Chosen};
 pub use contents::{About, Contents, Item};
 pub use copying::{Copying, Part};
 pub use error::BackupError;
 pub use keep::Keep;
 pub use key::RecoveryKey;
 pub use nightly::{Nightly, NightlySettings, State};
-pub use reading::check;
-pub use restore::{Restore, Restored};
+pub use reading::{check, look_at};
+pub use restore::{Restore, Restored, may_restore};
 pub use settings::{Made, Problem, Status};

@@ -66,7 +66,8 @@ impl Place {
         }
     }
 
-    /// Have the folder at `path` belong to the home with the number `home`.
+    /// The folder at `path`, if it can belong to the home with the number
+    /// `home`. Nothing is written yet.
     pub fn choose(path: &Path, home: &str, data_dir: &Path) -> Result<Self, BackupError> {
         let place = Self::folder(path, data_dir)?;
         match place.whose()? {
@@ -78,11 +79,17 @@ impl Place {
                     folder: path.to_owned(),
                 });
             }
-            _ => place
-                .write_remark(home)
-                .map_err(|error| place.failed(error))?,
+            _ => {}
         }
         Ok(place)
+    }
+
+    /// Have it belong to the home with the number `home` from now on.
+    pub fn mark(&self, home: &str) -> Result<(), BackupError> {
+        match self.whose()? {
+            Whose::Home(found) if found == home => Ok(()),
+            _ => self.write_remark(home).map_err(|error| self.failed(error)),
+        }
     }
 
     fn folder(path: &Path, data_dir: &Path) -> Result<Self, BackupError> {
