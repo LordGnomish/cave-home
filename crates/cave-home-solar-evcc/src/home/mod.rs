@@ -74,8 +74,11 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
+
+/// So much is read from a connection at once, and kept for it as long as it lasts.
+const READ_AT_ONCE: usize = 4 * 1024;
 
 const LOG: &str = "cave_home_solar_evcc";
 
@@ -221,11 +224,10 @@ impl Listener {
     /// Connect to the WebSocket.
     async fn open(&self) -> Option<Line> {
         let address = &self.config.address;
-        let config = WebSocketConfig {
-            max_message_size: Some(REPORT),
-            max_frame_size: Some(REPORT),
-            ..WebSocketConfig::default()
-        };
+        let config = WebSocketConfig::default()
+            .read_buffer_size(READ_AT_ONCE)
+            .max_message_size(Some(REPORT))
+            .max_frame_size(Some(REPORT));
         let opening = async {
             let stream = http::connect(address).await.ok()?;
             let url = format!("ws://{address}/ws");
@@ -274,7 +276,7 @@ impl Listener {
                 }
                 () = sleep_until(quiet) => {
                     // Nothing to say, or gone without a word.
-                    let ping = line.send(Message::Ping(Vec::new()));
+                    let ping = line.send(Message::Ping(Bytes::new()));
                     if is_asked || !matches!(timeout(answer, ping).await, Ok(Ok(()))) {
                         return Ok(has_spoken);
                     }

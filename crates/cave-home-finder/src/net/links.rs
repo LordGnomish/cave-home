@@ -120,6 +120,7 @@ mod tests {
             index: Some(2),
             oper_status: if_addrs::IfOperStatus::Up,
             is_p2p: false,
+            mac_addr: None,
         }
     }
 

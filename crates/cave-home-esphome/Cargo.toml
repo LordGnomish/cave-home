@@ -53,7 +53,7 @@ prost = "0.14"
 # The running home.
 cave-home-hub = { path = "../cave-home-hub", optional = true }
 # The key of a device is written in base64.
-base64      = { version = "0.22", optional = true }
+base64      = { version = "0.23", optional = true }
 # Points in time that a device tells, as Home Assistant writes them.
 chrono      = { version = "0.4", default-features = false, features = ["alloc", "clock"], optional = true }
 parking_lot = { version = "0.12", optional = true }

@@ -327,7 +327,7 @@ fn write_ascii(value: &Json, depth: Option<usize>, text: &mut String) {
 /// One of `count` places by chance, `None` if there is none.
 fn chance(count: usize) -> Option<usize> {
     let count = u128::try_from(count).ok()?;
-    let place = ulid::Ulid::new().random().checked_rem(count)?;
+    let place = ulid::Ulid::generate().random().checked_rem(count)?;
     usize::try_from(place).ok()
 }
 
@@ -335,6 +335,8 @@ fn search_for(pattern: &str, ignores_case: bool) -> Result<Regex, Error> {
     RegexBuilder::new(pattern)
         .case_insensitive(ignores_case)
         .backtrack_limit(LONGEST_SEARCH)
+        // What a group has found, once more: Python compares the small letters.
+        .backref_fold(Some(|sign| sign.to_lowercase().next().unwrap_or(sign)))
         .build()
         // The pattern can be what an entity says, and the reason repeats it.
         .map_err(|_| error("this pattern cannot be searched for"))
@@ -348,7 +350,7 @@ fn given_up(reason: &fancy_regex::Error) -> Error {
 /// those of its groups.
 fn findall(value: &Value, given: &Given) -> Result<Vec<Value>, Error> {
     let regex = pattern(given)?;
-    let found = |part: Captures<'_>| {
+    let found = |part: Captures<'_, str>| {
         let group = |place: usize| {
             part.get(place)
                 .map_or("", |group| group.as_str())
@@ -361,7 +363,7 @@ fn findall(value: &Value, given: &Given) -> Result<Vec<Value>, Error> {
         }
     };
     let text = value.to_string();
-    let all = regex.captures_iter(&text);
+    let all = regex.captures_iter(text.as_str());
     all.map(|part| part.map(found).map_err(|reason| given_up(&reason)))
         .collect()
 }
@@ -409,7 +411,7 @@ fn register_searches(env: &mut Environment<'static>) {
             .unwrap_or_default();
         let text = value.to_string();
         let (mut replaced, mut copied) = (String::new(), 0);
-        for part in regex.captures_iter(&text) {
+        for part in regex.captures_iter(text.as_str()) {
             let part = part.map_err(|reason| given_up(&reason))?;
             let Some(whole) = part.get(0) else { continue };
             replaced.push_str(&text[copied..whole.start()]);
@@ -436,7 +438,7 @@ fn register_searches(env: &mut Environment<'static>) {
 }
 
 /// `with` as Python fills it in: `\1` and `\g<name>` are the groups.
-fn filled_in(with: &str, part: &Captures<'_>) -> Result<String, Error> {
+fn filled_in(with: &str, part: &Captures<'_, str>) -> Result<String, Error> {
     let no_group = || error("there is no such group in what is put in its place");
     let mut text = String::new();
     let mut signs = with.chars().peekable();
@@ -481,4 +483,26 @@ fn filled_in(with: &str, part: &Captures<'_>) -> Result<String, Error> {
 /// Whether `value` can be calculated with.
 pub fn is_number(value: &Value) -> bool {
     real(value).is_some_and(f64::is_finite)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `re.search` of Python 3.13 gives with `re.IGNORECASE`.
+    #[test]
+    fn what_a_group_has_found_is_compared_as_python_does() -> Result<(), Box<dyn std::error::Error>>
+    {
+        for (text, is_found) in [
+            ("aA", true),
+            ("k\u{212a}", true),
+            ("\u{df}\u{1e9e}", true),
+            ("s\u{17f}", false),
+            ("\u{3c3}\u{3c2}", false),
+        ] {
+            let found = search_for(r"(.)\1", true)?.is_match(text)?;
+            assert_eq!(found, is_found, "{text}");
+        }
+        Ok(())
+    }
 }
