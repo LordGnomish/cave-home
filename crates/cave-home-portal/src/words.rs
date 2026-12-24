@@ -1487,6 +1487,14 @@ pub const TOGETHER: Words = Words {
     tr: "Toplam",
 };
 
+/// The home has not known its meters from the beginning of the time. `{}` is an hour
+/// or a day.
+pub const COUNTED_SINCE: Words = Words {
+    en: "Counted since: {}",
+    de: "Gezählt seit: {}",
+    tr: "Sayım başlangıcı: {}",
+};
+
 /// A part of the home that nobody knows about. `{}` is a list of parts.
 pub const NOT_KNOWN: Words = Words {
     en: "Not known: {}",
@@ -1762,6 +1770,7 @@ pub const ALL: &[Words] = &[
     ALL_NUMBERS,
     TIME,
     TOGETHER,
+    COUNTED_SINCE,
     NOT_KNOWN,
     NO_USE,
     NOTHING_YET,

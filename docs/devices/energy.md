@@ -72,7 +72,8 @@ column for each hour or each day says where it came from, sun, battery or grid.
 The numbers are the ones you would see in Home Assistant with the same meters.
 
 It needs the counters, `energy` and `energy_from` and `energy_to`, and a home that
-[remembers](history.md) them. A part without a counter is named there, and without
+[remembers](history.md) them. If it began to do so within the week or the month, the page says since when. A part
+without a counter is named there, and without
 the grid, the roof or the battery nobody can say what your home has used.
 
 ## The washing machine runs on sun

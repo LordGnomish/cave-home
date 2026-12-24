@@ -334,6 +334,7 @@ fn energies(time: Time) -> Energies {
         to_grid: Some(0.4 * used),
         from_battery: Some(sum(|column| column.battery)),
         to_battery: Some(1.1 * sum(|column| column.battery)),
+        since: None,
         missing: Vec::new(),
         columns,
     }

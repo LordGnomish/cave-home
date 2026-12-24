@@ -109,6 +109,9 @@ pub struct Energies {
     pub to_grid: Option<f64>,
     pub from_battery: Option<f64>,
     pub to_battery: Option<f64>,
+    /// The hour or the day from which on the meters are known, if that is not the
+    /// first one of the time.
+    pub since: Option<When>,
     /// The parts the home has, and of which nothing is known.
     pub missing: Vec<Part>,
     /// Every hour or day of the time in its order, those to come as well.
@@ -178,6 +181,10 @@ impl Pages<'_> {
                     return;
                 }
                 self.what_was_used(main, energies);
+                if let Some(since) = energies.since {
+                    let since = says(words::COUNTED_SINCE).replace("{}", &self.when(since));
+                    main.text_in("p", &[("class", "nothing")], &since);
+                }
                 self.what_is_missing(main, &energies.missing);
                 self.amounts(main, energies);
                 if energies.used.is_some() {

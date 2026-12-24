@@ -38,7 +38,9 @@ impl EnergySource for Energies {
             let zone = zone.unwrap_or_else(Zone::utc);
             let answer = self.memory.ask(move |history| {
                 let measured = measured(history, &house, &parts, (now, &zone));
-                energies(&Report::of(&house, &measured), &parts)
+                let mut energies = energies(&Report::of(&house, &measured), &parts);
+                energies.since = since(history, &measured, &parts, &zone);
+                energies
             });
             answer.await.ok()
         })
@@ -126,6 +128,28 @@ fn measured(
     measured
 }
 
+/// How far back somebody looks whether a counter was known before.
+const LONG_BEFORE: i64 = 32 * 24 * 60 * 60 * 1000;
+
+/// The first of `parts` in which every counter in `measured` is known, if that is
+/// not the first of all: the home has begun to remember one of them within that
+/// time. One that only was away when the time began has gone on counting.
+fn since(history: &History, measured: &Measured, parts: &[Stretch], zone: &Zone) -> Option<When> {
+    let from = parts.first()?.start;
+    let is_late = |(id, rows): &(&String, i64)| {
+        *rows > from && {
+            let before = history.statistics(&[id], from - LONG_BEFORE, from, Period::Day, zone);
+            before.iter().all(|(_, days)| days.is_empty())
+        }
+    };
+    let firsts = measured
+        .iter()
+        .filter_map(|(id, rows)| Some((id, *rows.first_key_value()?.0)));
+    let (_, latest) = firsts.filter(is_late).max_by_key(|(_, first)| *first)?;
+    let part = parts.iter().find(|part| part.start == latest)?;
+    Some(part.when)
+}
+
 /// `report` as the page has it, with a column for each of `parts`.
 fn energies(report: &Report, parts: &[Stretch]) -> page::Energies {
     let known = |part: Part, amount: f64| report.has(part).then(|| amount.max(0.0));
@@ -158,6 +182,7 @@ fn energies(report: &Report, parts: &[Stretch]) -> page::Energies {
         to_grid: known(Part::Grid, flows.to_grid).filter(|_| can_give),
         from_battery: known(Part::Battery, flows.from_battery),
         to_battery: known(Part::Battery, flows.to_battery),
+        since: None,
         missing: missing.collect(),
         columns: parts.iter().map(column).collect(),
     }
@@ -285,7 +310,7 @@ mod tests {
         };
         let memory = Memory::default();
         let source = Energies::new(memory.clone(), clock(zone, now)?);
-        memory.counts_with(Some(house));
+        memory.counts_with(Some(house.clone()));
         assert!(!source.is_there(), "nobody remembers anything");
         assert_eq!(source.energies(Time::Today).await, None);
         memory.is_now(Some(history));
@@ -310,6 +335,31 @@ mod tests {
             is(week.columns.first().map(|monday| monday.sun), 23.5),
             "{week:?}"
         );
+        // The home has remembered since the first of June, a Monday.
+        assert_eq!((today.since, week.since), (None, None));
+        let later = datetime!(2026-06-02 03:10 +5:30) - Duration::days(1);
+        let source = Energies::new(memory.clone(), clock(zone, later)?);
+        assert_eq!(
+            source.energies(Time::Today).await.ok_or("nothing")?.since,
+            None
+        );
+        let from_then = move |history: &History| {
+            let hours = |from: i64, many: i64| -> Vec<Stretch> {
+                let hour = |hour: i64| Stretch {
+                    start: from + hour * 3_600_000,
+                    end: from + (hour + 1) * 3_600_000,
+                    when: When::Hour(u8::try_from(hour).unwrap_or(u8::MAX)),
+                };
+                (0..many).map(hour).collect()
+            };
+            let zone = Zone::named("Asia/Kolkata").unwrap_or_else(Zone::utc);
+            let begin = millis(datetime!(2026-05-31 22:00 +5:30));
+            let parts = hours(begin, 6);
+            let now = datetime!(2026-06-01 03:10 +5:30);
+            let measured = measured(history, &house, &parts, (now, &zone));
+            since(history, &measured, &parts, &zone)
+        };
+        assert_eq!(memory.ask(from_then).await?, Some(When::Hour(2)));
         memory.counts_with(None);
         assert!(!source.is_there());
         Ok(())

@@ -294,6 +294,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … opens the numbers behind the picture | Tüm sayılar | All numbers | Alle Zahlen |
 | … above the hours or the days there | Ne zaman | When | Wann |
 | … above the sums there | Toplam | Together | Zusammen |
+| … the home has known its meters only since then; `{}` is an hour or a day | Sayım başlangıcı: {} | Counted since: {} | Gezählt seit: {} |
 | … a part has no meter, or the home has not heard of it; `{}` is a list | Bilinmiyor: {} | Not known: {} | Nicht bekannt: {} |
 | … what follows from it | Bu bilinmeden evinin ne kadar kullandığı söylenemez. | Without that, nobody can say how much your home has used. | Ohne das kann niemand sagen, wie viel dein Zuhause verbraucht hat. |
 | … nothing is known about that time | Bu zaman hakkında henüz bir şey bilinmiyor. Bir saat sonra yeniden bak. | Nothing is known about this time yet. Look again in an hour. | Über diese Zeit ist noch nichts bekannt. Sieh in einer Stunde noch einmal nach. |
