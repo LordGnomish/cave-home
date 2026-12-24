@@ -24,7 +24,9 @@ that is written in ten years, with a key that was written on paper today.
 1. **A copy is the whole home in one file**: everything in the data folder, the
    history, the sign-ins and the paired devices too. Left out are the program,
    what can be made again, unfinished files, and what is about this disk only.
-   `/etc/default/cave-home` is outside of the folder and not in it.
+   `/etc/default/cave-home` is outside of the folder. The copy has it as
+   `start-options.txt`, and of that only the options come back: the file is
+   root's, and what a home has written is not to say more there.
 2. **A public form that opens without cave-home.** It is a `tar` archive in the
    `age` format (<https://age-encryption.org/v1>). At the beginning it says of
    which form and version it is and when it was made, then comes `home/`, and
@@ -44,8 +46,9 @@ that is written in ten years, with a key that was written on paper today.
    days, four weeks and twelve months.
 7. **Bringing back is all or nothing.** The new home is put together and
    checked next to its place, and the two change places in one step. A home
-   that is there is kept aside. A copy from a newer program is refused, one
-   from an older program is read: for what is in it the promise of ADR-041
+   that is there is kept aside. A copy from a newer program is refused before
+   anything is touched, also when only the time in the version of its package is
+   later; one from an older program is read: for what is in it the promise of ADR-041
    holds.
 8. **By itself, every night**, at a minute between 3:10 and 4:50, once somebody
    has said where the copies go.

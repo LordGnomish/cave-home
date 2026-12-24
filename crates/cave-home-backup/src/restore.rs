@@ -11,7 +11,8 @@
 //!
 //! A folder [`workshop`] next to the data folder. If its note says that the
 //! folders have changed places, the home from before is in it. The next attempt
-//! puts that aside, and removes everything else.
+//! puts that aside, and removes everything else, and so does the next start of the
+//! home ([`clear_up`]).
 
 use crate::BackupError;
 use crate::backup::open_itself;
@@ -27,6 +28,7 @@ use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::fmt;
 use std::fs::{self, DirBuilder, File, FileTimes, OpenOptions, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
@@ -59,6 +61,55 @@ pub struct Restored {
     pub kept_aside: Option<PathBuf>,
     /// What did not work after the new home was in its place, as a sentence.
     pub warning: Option<String>,
+    /// What an attempt before this one had left, if there was one.
+    pub cleared: Option<Cleared>,
+}
+
+/// What an attempt to restore a home had left that was interrupted, and that is
+/// cleared up now. It says so as a sentence without its end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cleared {
+    /// Where the home is now that the attempt has replaced, if it came so far.
+    pub kept_aside: Option<PathBuf>,
+}
+
+impl fmt::Display for Cleared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.kept_aside {
+            None => f.write_str(
+                "an attempt to put your home back from a copy was interrupted, and the half that \
+                 it has left is deleted",
+            ),
+            Some(aside) => write!(
+                f,
+                "an attempt to put your home back from a copy was interrupted when it was done: \
+                 the home that was there before is in `{}` — delete it when everything works",
+                aside.display()
+            ),
+        }
+    }
+}
+
+/// Clear up what an interrupted attempt to restore the home in `data_dir` has left
+/// next to it: half a new home is deleted, and the one from before is put aside. A
+/// home does this when it starts.
+///
+/// # Errors
+/// [`BackupError::Busy`]: somebody restores the home at this moment.
+/// [`BackupError::NotOurs`]: another user has done it, root for example. And what
+/// the disk says.
+pub fn clear_up(data_dir: &Path) -> Result<Option<Cleared>, BackupError> {
+    let to = To {
+        data_dir,
+        replace: false,
+    };
+    let target = Target::find(data_dir).map_err(|error| to.failed(error))?;
+    if fs::symlink_metadata(workshop(&target)).is_err() {
+        return Ok(None);
+    }
+    let workshop = Workshop::open(&target, to)?;
+    workshop.close().map_err(|error| to.failed(error))?;
+    Ok(workshop.cleared)
 }
 
 /// The folder in the workshop with the new home, and with the old one once
@@ -171,9 +222,9 @@ impl Restore<'_> {
         let (target, _held, is_empty) = self.to().target()?;
         // Before the first change. A stick that fails here is asked once more below,
         // where its own error is said.
-        match may_read(self.file, self.key, self.program) {
-            Err(error @ (BackupError::Newer { .. } | BackupError::WrongKey)) => return Err(error),
-            _ => {}
+        let may = may_read(self.file, self.key, self.program);
+        if let Err(error @ (BackupError::Newer { .. } | BackupError::WrongKey)) = may {
+            return Err(error);
         }
         if target.about.is_none() {
             fs::create_dir_all(&target.parent).map_err(|error| self.failed(error))?;
@@ -218,6 +269,7 @@ impl Restore<'_> {
             folder: target.path,
             kept_aside,
             warning,
+            cleared: workshop.cleared,
         })
     }
 
@@ -320,6 +372,8 @@ impl Target {
 struct Workshop {
     path: PathBuf,
     rename: Rename,
+    /// What an attempt before has left.
+    cleared: Option<Cleared>,
     /// Open and locked: one attempt at a time.
     _folder: Held,
 }
@@ -340,10 +394,11 @@ impl Workshop {
         let not_ours = || BackupError::NotOurs {
             folder: path.clone(),
         };
-        match DirBuilder::new().mode(0o700).create(&path) {
-            Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(failed(error)),
-            _ => {}
-        }
+        let was_there = match DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => false,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => true,
+            Err(error) => return Err(failed(error)),
+        };
         let itself = |path: &Path| fs::symlink_metadata(path).map_err(failed);
         if !itself(&path)?.is_dir() {
             return Err(not_ours());
@@ -365,12 +420,14 @@ impl Workshop {
         if (now.dev(), now.ino()) != (about.dev(), about.ino()) {
             return Err(BackupError::Busy);
         }
-        let workshop = Self {
+        let mut workshop = Self {
             path,
             rename,
+            cleared: None,
             _folder: folder,
         };
-        workshop.settle(target).map_err(failed)?;
+        let kept_aside = workshop.settle(target).map_err(failed)?;
+        workshop.cleared = was_there.then_some(Cleared { kept_aside });
         Ok(workshop)
     }
 

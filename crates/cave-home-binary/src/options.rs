@@ -142,6 +142,34 @@ pub fn words_in(text: &str) -> Vec<String> {
     parted(&options)
 }
 
+/// The line of the file that gives the service these `words`, the other way round
+/// than [`words_in`].
+#[must_use]
+pub fn line_for(words: &[String]) -> String {
+    let is_plain = |c: char| c.is_alphanumeric() || "/._-:=,".contains(c);
+    let mut options = String::new();
+    for word in words {
+        if !options.is_empty() {
+            options.push(' ');
+        }
+        if !word.is_empty() && word.chars().all(is_plain) {
+            options.push_str(word);
+        } else {
+            let word = word.replace('\\', r"\\").replace('"', "\\\"");
+            options.extend(["\"", &word, "\""]);
+        }
+    }
+    let mut line = format!("{NAME}=\"");
+    for c in options.chars() {
+        if matches!(c, '"' | '\\' | '`' | '$') {
+            line.push('\\');
+        }
+        line.push(c);
+    }
+    line.push_str("\"\n");
+    line
+}
+
 type Letters<'a> = Peekable<Chars<'a>>;
 
 fn rest_of_line(left: &mut Letters<'_>) {

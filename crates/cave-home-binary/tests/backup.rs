@@ -422,9 +422,9 @@ fn what_an_interrupted_restore_has_left_goes_with_the_next_start() -> TestResult
     fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
     let running = Running::at(&family.at("home"))?;
     assert!(!left.exists());
-    let said = running.said.join("\n");
-    assert!(said.contains("was interrupted"), "{said}");
-    in_plain_words(&said);
+    let mut said = running.said.iter();
+    let said = said.find(|line| line.contains("was interrupted"));
+    in_plain_words(said.ok_or("nothing was said")?);
     drop(running);
     // And with the next copy, for a home that may not touch it.
     fs::create_dir_all(left.join("home"))?;

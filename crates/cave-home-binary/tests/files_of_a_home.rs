@@ -18,7 +18,7 @@ use std::process::{Command, Output, Stdio};
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// What is in the data folder and comes back.
-const COMES_BACK: [&str; 47] = [
+const COMES_BACK: [&str; 46] = [
     "automations.last-good.yaml",
     "automations.yaml",
     "backup.json",
@@ -60,7 +60,6 @@ const COMES_BACK: [&str; 47] = [
     "secrets.yaml",
     "solar-forecast.json",
     "somfy.json",
-    "start-options.txt",
     "unifi.json",
     "weather-kept.json",
     "what-devices-can-do.json",
@@ -68,11 +67,16 @@ const COMES_BACK: [&str; 47] = [
     "zigbee-network.json",
 ];
 
-/// What the sources name as well, and why it is in no copy.
-const DOES_NOT: [(&str, &str); 7] = [
+/// What the sources name as well, and why it is not such a file.
+const DOES_NOT: [(&str, &str); 9] = [
     ("about.json", "the beginning of a copy"),
     ("contents.json", "the end of a copy"),
     ("ready.json", "next to the home, while it is restored"),
+    ("ready.unfinished", "the same, written in part"),
+    (
+        "start-options.txt",
+        "only in a copy: /etc/default/cave-home, for which `start_options` has tests",
+    ),
     ("about-these-copies.txt", "in the folder with the copies"),
     ("backup-status.json", "about the copies of this disk"),
     ("orders.sock", "a door to the home that runs, and no file"),
@@ -125,6 +129,9 @@ fn names_in_the_sources() -> TestResult<BTreeMap<String, PathBuf>> {
 /// The name of a file in a line such as `pub const FILE_NAME: &str = "helpers.json";`.
 fn name_in(line: &str) -> Option<&str> {
     let (is, value) = line.split_once("str = \"")?;
+    if is.trim_start().starts_with("//") {
+        return None;
+    }
     let name = value.split('"').next()?;
     let is_a_file = Path::new(name)
         .extension()

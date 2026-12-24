@@ -81,12 +81,12 @@ they are.
 
 Everything in the folder of your home, `/var/lib/cave-home`: rooms and names,
 your rules, the sign-ins, the bridges and devices you have paired, the history,
-and where the copies go.
+and where the copies go. The options your home starts with, in the file
+`/etc/default/cave-home`, are in it too, and count again when you put the home
+back. What else you have written into that file is not taken over.
 
 Not in it are the program itself, what can be made again, and whatever you keep
-in other places on the hub. One of these is `/etc/default/cave-home`, with the
-options your home starts with: if you have changed that file, write down what is
-in it.
+in other places on the hub.
 
 A link in that folder is followed: the copy has what it leads to, and after you
 put the home back it is an ordinary folder. If a link leads to a disk that is not
@@ -121,7 +121,8 @@ and nothing deletes it, not even `apt purge`: do that yourself when everything
 works.
 
 All of the home comes back, or nothing: if the power fails in the middle, say the
-same command again.
+same command again. What the first attempt has left is cleared up then, or when
+you make the next copy, and the command says so.
 
 On a few disks, those of some other computers among them, the copy cannot be put
 in the place of a home that is there. The command says so, and how to move that

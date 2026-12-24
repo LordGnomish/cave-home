@@ -25,6 +25,7 @@ use crate::config::ConfigLayer;
 use crate::configuration::{
     DeviceSettings, HomeSettings, PageSettings, Reading, Settings, Unencrypted,
 };
+use crate::copies;
 use crate::encryption::Encryption;
 use crate::log::{hide, log_line};
 use crate::memory::Memory;
@@ -190,6 +191,9 @@ impl PreparedHousehold {
             }
             None => None,
         };
+        if let Some(left) = folder.and_then(|folder| copies::clear_up(folder.path())) {
+            say(left);
+        }
         // Then nothing stops the start any more but what a person has to decide.
         if let Some((config, _)) = &devices {
             aside::damaged_sign_in::<sign_in::Devices>(&config.data_dir, &mut say);
