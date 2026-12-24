@@ -57,5 +57,10 @@ if [ "$1" = configure ] && [ -f /etc/systemd/system/cave-home.service ]; then
     fi
     echo "  sudo systemctl daemon-reload"
     echo "  sudo systemctl reenable cave-home"
-    echo "  sudo systemctl restart cave-home"
+    echo "  sudo systemctl stop cave-home"
+    # With a user that systemd makes up, a newer systemd (that of Debian 14) has
+    # the files belong to nobody, and goes on with that as long as the folder
+    # does. The unit of the package sees to what is in it.
+    echo "  sudo chown cave-home: /var/lib/cave-home/."
+    echo "  sudo systemctl start cave-home"
 fi
