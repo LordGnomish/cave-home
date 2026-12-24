@@ -88,14 +88,14 @@ impl Reader<'_> {
         })
     }
 
-    /// The same for all calendars in `target`. A time is one before the event
-    /// here unless the trigger says something else.
+    /// The same for all calendars in `target`. Rules from before release 2026.12
+    /// have the direction of the offset in a field of its own, `offset_type`.
     pub(super) fn calendar_event_trigger(
         &mut self,
         given: &Given<'_>,
         name: &str,
     ) -> Read<Watched> {
-        const TYPES: [&str; 2] = ["before", "after"];
+        const TYPES: [&str; 2] = ["after", "before"];
         let aim = self.target_of(given, calendars());
         let options = given.get("options").map(Spot::from);
         let options = options.filter(|spot| !matches!(spot.node.value, Value::Nothing));
@@ -104,9 +104,9 @@ impl Reader<'_> {
                 return Err(self.wrong(spot, Expected::Fields));
             }
             let options = self.given(spot.node, &OPTIONS);
-            let is_after = self.second_of(&options, "offset_type", &TYPES);
+            let is_before = self.second_of(&options, "offset_type", &TYPES);
             let offset = self.calendar_offset(&options);
-            Ok(if is_after? { offset? } else { -offset? })
+            Ok(if is_before? { -offset? } else { offset? })
         });
         let (aim, offset) = (aim?, offset?);
         self.spend(given.at, aim.entity_ids.len())?;

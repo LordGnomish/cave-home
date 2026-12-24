@@ -8,7 +8,8 @@
 
 use jiff::Timestamp;
 use jiff::civil::DateTime;
-use jiff::tz::{AmbiguousOffset, TimeZone, TimeZoneDatabase};
+use jiff::tz::{AmbiguousOffset, TimeZone, TimeZoneDatabase, reset_system_time_zone_cache};
+use std::sync::OnceLock;
 use thiserror::Error;
 use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
@@ -17,13 +18,16 @@ use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 #[error("there is no time zone `{0}`; a name looks like `Europe/Istanbul`")]
 pub struct UnknownZone(pub String);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Zone(TimeZone);
 
 impl Zone {
-    /// That of this computer: what `TZ` says, or `/etc/localtime`.
-    pub fn system() -> Self {
-        Self(TimeZone::try_system().unwrap_or(TimeZone::UTC))
+    /// That of this computer as it is now: what `TZ` says, or
+    /// `/etc/localtime`. `None` if neither says it.
+    pub fn system() -> Option<Self> {
+        // `jiff` keeps for some minutes what it has read.
+        reset_system_time_zone_cache();
+        TimeZone::try_system().ok().map(Self)
     }
 
     pub const fn utc() -> Self {
@@ -94,5 +98,40 @@ impl Zone {
         let moment = Timestamp::from_second(moment.unix_timestamp()).ok()?;
         let turn = self.0.following(moment).next()?;
         OffsetDateTime::from_unix_timestamp(turn.timestamp().as_second()).ok()
+    }
+}
+
+/// The time zones that a clock has gone by, the latest one last. A clock gets
+/// another one a few times in its life at most, and none is taken away, so that
+/// whoever has asked for the name of one can go on reading it.
+#[derive(Debug)]
+pub(super) struct Zones {
+    zone: Zone,
+    next: OnceLock<Box<Self>>,
+}
+
+impl Zones {
+    pub const fn new(zone: Zone) -> Self {
+        Self {
+            zone,
+            next: OnceLock::new(),
+        }
+    }
+
+    pub fn latest(&self) -> &Zone {
+        &self.last().zone
+    }
+
+    /// Go by `zone` from now on. Of two that come at the same moment one counts.
+    pub fn add(&self, zone: Zone) {
+        let _ = self.last().next.set(Box::new(Self::new(zone)));
+    }
+
+    fn last(&self) -> &Self {
+        let mut last = self;
+        while let Some(next) = last.next.get() {
+            last = next;
+        }
+        last
     }
 }

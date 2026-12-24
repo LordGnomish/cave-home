@@ -5,26 +5,41 @@
 //! it looks in the home and what to tell the device. It knows nothing of the
 //! broker or the home, and it hears the time instead of asking for it.
 
+pub mod alarm;
 pub mod binary_sensor;
 pub mod button;
 pub mod climate;
 pub mod cover;
 pub mod event;
+pub mod fan;
+pub mod humidifier;
 pub mod light;
 pub mod lock;
 pub mod number;
+mod part;
 pub mod select;
 pub mod sensor;
+pub mod siren;
 pub mod switch;
+pub mod text;
+pub mod trigger;
+pub mod update;
+pub mod vacuum;
+pub mod valve;
+pub mod water_heater;
 
 use crate::fields::{Fields, Problem};
 use crate::template::{NoResult, Said, Template, Variables};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::Attributes;
 use minijinja::Value;
+use regex::{Regex, RegexBuilder};
 use serde_json::Value as Json;
 use std::time::Instant;
 use time::OffsetDateTime;
+
+/// The most bytes of a word that a device says of itself. No state is longer.
+pub const LONGEST: usize = 255;
 
 /// The word a device says for a state it does not know.
 pub const NOTHING: &str = "None";
@@ -196,6 +211,66 @@ fn is_assumed(fields: Fields<'_>, state_topic: Option<&String>) -> Result<bool, 
     Ok(fields.is("optimistic", false)? || state_topic.is_none())
 }
 
+/// The most bytes the search for something takes, whatever a device wants it to
+/// look like.
+const MAX_PATTERN: usize = 64 * 1024;
+
+/// The most bytes of the words for it. Reading them takes the longer the more
+/// there are.
+const LONGEST_FORM: usize = 1024;
+
+/// How something has to look, in the words of the device. The search for it is
+/// made ready each time it is used: it takes much more than the words, and is
+/// seldom needed.
+#[derive(Clone)]
+struct Form(String);
+
+impl Form {
+    /// The form in the field `name`, if there is one.
+    fn read(fields: Fields<'_>, name: &'static str) -> Result<Option<Self>, Problem> {
+        let Some(given) = fields.get(name) else {
+            return Ok(None);
+        };
+        let form = given.as_str().filter(|form| form.len() <= LONGEST_FORM);
+        let form = form.map(|form| Self(form.to_owned()));
+        let form = form.filter(|form| form.search().is_some());
+        form.map(Some).ok_or(Problem::Value(name))
+    }
+
+    /// Whether `text` looks like it from its beginning, as Python's `match` has
+    /// it.
+    fn fits(&self, text: &str) -> bool {
+        self.search().is_some_and(|search| search.is_match(text))
+    }
+
+    /// `None` if nobody can read it.
+    fn search(&self) -> Option<Regex> {
+        RegexBuilder::new(&format!("^(?:{})", self.0))
+            .size_limit(MAX_PATTERN)
+            .build()
+            .ok()
+    }
+}
+
+/// The names in the field `names`, which go with the topic `topic` and not one
+/// without the other. The word for none of them, given with its field, is not
+/// among them.
+fn named_with(
+    fields: Fields<'_>,
+    names: &'static str,
+    topic: &'static str,
+    (field, nothing): (&'static str, &String),
+) -> Result<Vec<String>, Problem> {
+    if fields.has(names) != fields.has(topic) {
+        return Err(Problem::NotTogether(topic, names));
+    }
+    let given = fields.texts(names)?.unwrap_or_default();
+    if given.contains(nothing) {
+        return Err(Problem::NotTogether(names, field));
+    }
+    Ok(given)
+}
+
 /// A thing of one of the kinds.
 #[derive(Clone)]
 pub enum Thing {
@@ -203,13 +278,23 @@ pub enum Thing {
     Light(light::Light),
     BinarySensor(binary_sensor::BinarySensor),
     Sensor(sensor::Sensor),
-    Cover(cover::Cover),
+    Cover(Box<cover::Cover>),
     Lock(lock::Lock),
     Climate(Box<climate::Climate>),
     Button(button::Button),
     Number(number::Number),
     Select(select::Select),
     Event(event::Event),
+    Trigger(trigger::Trigger),
+    Fan(Box<fan::Fan>),
+    Valve(valve::Valve),
+    Siren(Box<siren::Siren>),
+    Vacuum(vacuum::Vacuum),
+    Humidifier(Box<humidifier::Humidifier>),
+    WaterHeater(Box<water_heater::WaterHeater>),
+    Alarm(alarm::Alarm),
+    Text(text::Text),
+    Update(update::Update),
 }
 
 /// The same for every kind.
@@ -227,6 +312,16 @@ macro_rules! each {
             Self::Number($kind) => $what,
             Self::Select($kind) => $what,
             Self::Event($kind) => $what,
+            Self::Trigger($kind) => $what,
+            Self::Fan($kind) => $what,
+            Self::Valve($kind) => $what,
+            Self::Siren($kind) => $what,
+            Self::Vacuum($kind) => $what,
+            Self::Humidifier($kind) => $what,
+            Self::WaterHeater($kind) => $what,
+            Self::Alarm($kind) => $what,
+            Self::Text($kind) => $what,
+            Self::Update($kind) => $what,
         }
     };
 }
@@ -238,13 +333,23 @@ impl Thing {
             "light" => Self::Light(Kind::read(fields)?),
             "binary_sensor" => Self::BinarySensor(Kind::read(fields)?),
             "sensor" => Self::Sensor(Kind::read(fields)?),
-            "cover" => Self::Cover(Kind::read(fields)?),
+            "cover" => Self::Cover(Box::new(Kind::read(fields)?)),
             "lock" => Self::Lock(Kind::read(fields)?),
             "climate" => Self::Climate(Box::new(Kind::read(fields)?)),
             "button" => Self::Button(Kind::read(fields)?),
             "number" => Self::Number(Kind::read(fields)?),
             "select" => Self::Select(Kind::read(fields)?),
             "event" => Self::Event(Kind::read(fields)?),
+            "device_automation" => Self::Trigger(Kind::read(fields)?),
+            "fan" => Self::Fan(Box::new(Kind::read(fields)?)),
+            "valve" => Self::Valve(Kind::read(fields)?),
+            "siren" => Self::Siren(Box::new(Kind::read(fields)?)),
+            "vacuum" => Self::Vacuum(Kind::read(fields)?),
+            "humidifier" => Self::Humidifier(Box::new(Kind::read(fields)?)),
+            "water_heater" => Self::WaterHeater(Box::new(Kind::read(fields)?)),
+            "alarm_control_panel" => Self::Alarm(Kind::read(fields)?),
+            "text" => Self::Text(Kind::read(fields)?),
+            "update" => Self::Update(Kind::read(fields)?),
             _ => return Err(Problem::Kind),
         })
     }
@@ -263,6 +368,15 @@ impl Thing {
             "button" => "MQTT Button",
             "number" => "MQTT Number",
             "select" => "MQTT Select",
+            "fan" => "MQTT Fan",
+            "valve" => "MQTT Valve",
+            "siren" => "MQTT Siren",
+            "vacuum" => "MQTT State Vacuum",
+            "humidifier" => "MQTT Humidifier",
+            "water_heater" => "MQTT Water Heater",
+            "alarm_control_panel" => "MQTT Alarm",
+            "text" => "MQTT Text",
+            "update" => "MQTT Update",
             _ => "MQTT Event",
         }
     }
@@ -277,7 +391,16 @@ impl Thing {
             Self::Number(_) => number::Number::OWN_ATTRIBUTES,
             Self::Select(_) => select::Select::OWN_ATTRIBUTES,
             Self::Event(_) => event::Event::OWN_ATTRIBUTES,
-            Self::Switch(_) | Self::BinarySensor(_) | Self::Button(_) => &[],
+            Self::Trigger(_) => trigger::Trigger::OWN_ATTRIBUTES,
+            Self::Fan(_) => fan::Fan::OWN_ATTRIBUTES,
+            Self::Valve(_) => valve::Valve::OWN_ATTRIBUTES,
+            Self::Siren(_) => siren::Siren::OWN_ATTRIBUTES,
+            Self::Vacuum(_) => vacuum::Vacuum::OWN_ATTRIBUTES,
+            Self::Humidifier(_) => humidifier::Humidifier::OWN_ATTRIBUTES,
+            Self::WaterHeater(_) => water_heater::WaterHeater::OWN_ATTRIBUTES,
+            Self::Alarm(_) => alarm::Alarm::OWN_ATTRIBUTES,
+            Self::Text(_) => text::Text::OWN_ATTRIBUTES,
+            Self::Switch(_) | Self::BinarySensor(_) | Self::Button(_) | Self::Update(_) => &[],
         }
     }
 
@@ -321,6 +444,16 @@ impl Thing {
             (Self::Number(now), Self::Number(before)) => now.take_over(before),
             (Self::Select(now), Self::Select(before)) => now.take_over(before),
             (Self::Event(now), Self::Event(before)) => now.take_over(before),
+            (Self::Trigger(now), Self::Trigger(before)) => now.take_over(before),
+            (Self::Fan(now), Self::Fan(before)) => now.take_over(before),
+            (Self::Valve(now), Self::Valve(before)) => now.take_over(before),
+            (Self::Siren(now), Self::Siren(before)) => now.take_over(before),
+            (Self::Vacuum(now), Self::Vacuum(before)) => now.take_over(before),
+            (Self::Humidifier(now), Self::Humidifier(before)) => now.take_over(before),
+            (Self::WaterHeater(now), Self::WaterHeater(before)) => now.take_over(before),
+            (Self::Alarm(now), Self::Alarm(before)) => now.take_over(before),
+            (Self::Text(now), Self::Text(before)) => now.take_over(before),
+            (Self::Update(now), Self::Update(before)) => now.take_over(before),
             // A button has nothing to remember, and the kind of a thing is a
             // part of its topic.
             _ => {}

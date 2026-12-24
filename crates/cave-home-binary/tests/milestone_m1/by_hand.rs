@@ -53,10 +53,14 @@ async fn a_home_that_somebody_runs_as_root_leaves_no_file_of_root_behind() -> Te
         assert_eq!(owner(file.path())?, expected, "{file:?}");
         names.push(file.file_name().to_string_lossy().into_owned());
     }
+    for file in fs::read_dir(folder.path().join("certificates"))? {
+        assert_eq!(owner(file?.path())?, expected);
+    }
     names.sort();
     let all = [
         "automations.last-good.yaml",
         "automations.yaml",
+        "certificates",
         "device-sign-in.txt",
         "names-and-rooms.json",
         "portal-sessions.json",

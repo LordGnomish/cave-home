@@ -5,6 +5,23 @@
 **Accepted** — 2026-05-15, founder wholesale approval (Charter v6
 expansion).
 
+**Note** — 2026-12-24, autopilot, pending founder ratification. What is
+built is not in every point what the sentences below say. They stay as they
+are; on main (`0d40697f6`) it is this:
+
+- Of the three upstreams one is there. `cave-home-notify` has the interface that
+  the ntfy app needs, written anew from the documentation of ntfy and, where it
+  is silent, after its source (2.39.0, taken under Apache-2.0; #68, #83, #97,
+  #117, #133). It is no port of the server line by line (ADR-047).
+- gotify and Apprise are not there and were not opened. Apprise is BSD-2-Clause,
+  not MIT.
+- Messages also go to another ntfy server, to a web address, and by e-mail.
+- An iPhone is woken only by a server that Apple knows; for the ntfy app that is
+  `ntfy.sh`. `upstream-base-url` in `notifications.yaml` asks that server to do
+  it. It is off unless the household writes it. The people behind `ntfy.sh` then
+  learn that there is a message, and not what it says. Whether that agrees with
+  "no third-party push relay" (Charter §3) is for the founder to say.
+
 ## Context
 
 cave-home needs a self-hosted notification surface that hits the

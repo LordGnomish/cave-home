@@ -22,7 +22,7 @@ use cave_home_unifi_access::{
     AccessEvent, AccessOutcome, DenyReason, Direction, DoorId, DoorPosition, LockState,
 };
 
-use crate::error::UnifiError;
+use crate::error::{UnifiError, reason};
 
 /// The `{ code, msg, data }` envelope every Access response carries.
 #[derive(Debug, Clone, Deserialize)]
@@ -44,16 +44,24 @@ impl<T> AccessEnvelope<T> {
     /// [`UnifiError::Http`] (status 0 — application-level) on a non-`SUCCESS`
     /// code or a missing `data`.
     pub fn into_data(self) -> crate::Result<T> {
+        // The token is refused with a code of its own (API reference, 2.4).
+        let is_signed_out = matches!(
+            self.code.as_str(),
+            "CODE_AUTH_FAILED" | "CODE_ACCESS_TOKEN_INVALID" | "CODE_UNAUTHORIZED"
+        );
         if self.code == "SUCCESS" {
             self.data
                 .ok_or_else(|| UnifiError::Decode("Access response had no data".into()))
+        } else if is_signed_out {
+            let message = self.msg.unwrap_or(self.code);
+            Err(UnifiError::Unauthorized(reason(&message)))
         } else {
+            let message = self
+                .msg
+                .unwrap_or_else(|| format!("Access code {}", self.code));
             Err(UnifiError::Http {
                 status: 0,
-                message: self
-                    .msg
-                    .unwrap_or_else(|| format!("Access code {}", self.code)),
-                body: String::new(),
+                message: reason(&message),
             })
         }
     }
@@ -80,6 +88,16 @@ pub struct WireDoor {
     /// Whether the door is bound to (served by) a reachable hub.
     #[serde(default)]
     pub is_bind_hub: Option<bool>,
+}
+
+/// A reader or a hub, and the door it belongs to (`GET /devices`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WireAccessDevice {
+    /// The id that the messages of the console name it by.
+    pub id: String,
+    /// The id of the door.
+    #[serde(default)]
+    pub location_id: String,
 }
 
 /// The cave-home-shaped live door status (the authoritative lock reading).
@@ -193,6 +211,86 @@ impl From<WireVisitor> for Visitor {
     }
 }
 
+/// The answer to a command: nobody needs what is in `data`, and an answer
+/// without any is one as well (API reference, 2.3).
+///
+/// # Errors
+/// [`UnifiError::Http`] (status 0 — application-level) on a non-`SUCCESS`
+/// code.
+pub fn acknowledged(answer: AccessEnvelope<serde_json::Value>) -> crate::Result<()> {
+    let data = answer.data.or(Some(serde_json::Value::Null));
+    AccessEnvelope { data, ..answer }.into_data().map(|_| ())
+}
+
+/// The system log (`POST /system/logs`, API reference 9.2).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireLogs {
+    #[serde(default)]
+    pub hits: Vec<WireLog>,
+}
+
+/// One entry of the system log.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireLog {
+    #[serde(default, rename = "_source")]
+    pub source: WireLogSource,
+}
+
+/// What an entry of the system log says: who did what with what.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireLogSource {
+    #[serde(default)]
+    pub actor: WireLogPart,
+    #[serde(default)]
+    pub event: WireLogEvent,
+    #[serde(default)]
+    pub target: Vec<WireLogPart>,
+}
+
+/// Somebody or something in an entry of the system log.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireLogPart {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub display_name: String,
+}
+
+/// What has happened, in an entry of the system log.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WireLogEvent {
+    /// `ACCESS` or `BLOCKED`.
+    #[serde(default)]
+    pub result: String,
+    /// Milliseconds since 1970.
+    #[serde(default)]
+    pub published: u64,
+}
+
+impl WireLog {
+    /// The same as a flat row. The door is one of the targets, and whether
+    /// somebody came or went is another one (API reference 9.1.1).
+    #[must_use]
+    pub fn into_row(self) -> WireAccessLog {
+        let WireLogSource {
+            actor,
+            event,
+            target,
+        } = self.source;
+        let door = target.iter().find(|part| part.kind == "door");
+        let way = target.iter().find(|part| part.id == "door_entry_method");
+        WireAccessLog {
+            actor: Some(actor.display_name),
+            door_id: door.map(|door| door.id.clone()),
+            result: Some(event.result),
+            direction: way.map(|way| way.display_name.clone()),
+            timestamp: Some(event.published / 1000),
+        }
+    }
+}
+
 /// An access-log row (`POST /system/logs`).
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct WireAccessLog {
@@ -254,10 +352,15 @@ impl WireAccessLog {
 /// The classified kind of a real-time Access notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotificationKind {
-    /// An intercom / doorbell call started at a door (`access.remote_view*`).
+    /// An intercom / doorbell call started at a door (`access.remote_view`).
     IntercomCall,
-    /// A doorbell button press (`access.dps_change` ring, hub bell).
+    /// The call is over (`access.remote_view.change`).
+    CallEnded,
+    /// A doorbell button press (`access.hw.door_bell`).
     DoorbellRing,
+    /// The door was opened or closed, as its sensor says (`dps`: door position
+    /// sensor).
+    DoorPosition,
     /// Someone was granted access.
     AccessGranted,
     /// Someone was denied access.
@@ -277,6 +380,8 @@ pub struct AccessNotification {
     pub door_name: Option<String>,
     /// The actor name carried in the payload, if any.
     pub actor: Option<String>,
+    /// Whether somebody was let in, if it says so.
+    pub granted: Option<bool>,
 }
 
 impl AccessNotification {
@@ -286,7 +391,7 @@ impl AccessNotification {
     /// [`UnifiError::Decode`] if the frame is not the expected JSON object.
     pub fn parse(frame: &str) -> crate::Result<Self> {
         let v: serde_json::Value = serde_json::from_str(frame)
-            .map_err(|e| UnifiError::Decode(format!("access notification: {e}")))?;
+            .map_err(|error| UnifiError::unreadable("a message of Access", &error))?;
         let event = v
             .get("event")
             .and_then(serde_json::Value::as_str)
@@ -301,13 +406,21 @@ impl AccessNotification {
             .map(ToString::to_string);
         let actor = data
             .get("actor")
-            .and_then(|a| a.get("name").or(Some(a)))
+            // An entry of the system log (API reference 9.1.1).
+            .or_else(|| data.get("_source").and_then(|log| log.get("actor")))
+            .or_else(|| data.get("metadata").and_then(|entry| entry.get("actor")))
+            .and_then(|a| a.get("display_name").or_else(|| a.get("name")).or(Some(a)))
             .and_then(serde_json::Value::as_str)
             .map(ToString::to_string);
+        let result = data
+            .pointer("/_source/event/result")
+            .or_else(|| data.get("result"))
+            .and_then(serde_json::Value::as_str);
         Ok(Self {
             event,
             door_name,
             actor,
+            granted: result.map(|result| result == "ACCESS"),
         })
     }
 
@@ -315,11 +428,17 @@ impl AccessNotification {
     #[must_use]
     pub fn kind(&self) -> NotificationKind {
         let e = self.event.as_str();
-        if e.contains("remote_view") || e.contains("intercom") {
+        if e == "access.remote_view.change" {
+            NotificationKind::CallEnded
+        } else if e.contains("remote_view") || e.contains("intercom") {
             NotificationKind::IntercomCall
-        } else if e.contains("dps_change") || e.contains("doorbell") || e.contains("ring") {
+        } else if e.contains("dps") {
+            NotificationKind::DoorPosition
+        } else if e.contains("doorbell") || e.contains("door_bell") {
             NotificationKind::DoorbellRing
-        } else if e.contains("access.logs.add") || e.contains("access.granted") {
+        } else if e.starts_with("access.logs.") && self.granted == Some(false) {
+            NotificationKind::AccessDenied
+        } else if e.starts_with("access.logs.") || e.contains("access.granted") {
             NotificationKind::AccessGranted
         } else if e.contains("denied") || e.contains("blocked") {
             NotificationKind::AccessDenied
@@ -437,10 +556,19 @@ mod tests {
             event: e.to_string(),
             door_name: None,
             actor: None,
+            granted: None,
         };
         assert_eq!(
             mk("access.dps_change").kind(),
+            NotificationKind::DoorPosition
+        );
+        assert_eq!(
+            mk("access.hw.door_bell").kind(),
             NotificationKind::DoorbellRing
+        );
+        assert_eq!(
+            mk("access.remote_view.change").kind(),
+            NotificationKind::CallEnded
         );
         assert_eq!(
             mk("access.logs.add").kind(),
@@ -452,6 +580,28 @@ mod tests {
             NotificationKind::DeviceUpdate
         );
         assert_eq!(mk("something.else").kind(), NotificationKind::Other);
+    }
+
+    #[test]
+    fn somebody_who_was_not_let_in_was_not_let_in() -> crate::Result<()> {
+        for (result, kind) in [
+            ("ACCESS", NotificationKind::AccessGranted),
+            ("BLOCKED", NotificationKind::AccessDenied),
+        ] {
+            let source = serde_json::json!({
+                "actor": {"display_name": "Mira"}, "event": {"result": result}});
+            let log = serde_json::json!({
+                "event": "access.logs.add", "data": {"_source": source}});
+            let insight = serde_json::json!({
+                "event": "access.logs.insights.add",
+                "data": {"result": result, "metadata": {"actor": {"display_name": "Mira"}}}});
+            for message in [log, insight] {
+                let note = AccessNotification::parse(&message.to_string())?;
+                assert_eq!(note.kind(), kind, "{message}");
+                assert_eq!(note.actor.as_deref(), Some("Mira"), "{message}");
+            }
+        }
+        Ok(())
     }
 
     #[test]

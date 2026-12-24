@@ -46,6 +46,17 @@ pub trait Places: Send + Sync {
     fn areas(&self) -> Vec<Area>;
     fn devices(&self) -> Vec<Device>;
     fn entities(&self) -> Vec<Entity>;
+
+    /// One device by its id. A home that can find it without a look at all of
+    /// them says how: this is asked at each change of an entity.
+    fn device(&self, id: &str) -> Option<Device> {
+        self.devices().into_iter().find(|device| device.id == id)
+    }
+
+    /// One entity by its id, for which the same holds.
+    fn entity(&self, id: &str) -> Option<Entity> {
+        self.entities().into_iter().find(|e| e.entity_id == id)
+    }
 }
 
 /// One look at all of them.

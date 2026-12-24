@@ -2,7 +2,7 @@
 """Asks the `ical` package, which Home Assistant reads calendars with, what is
 in random calendars.
 
-    pip install ical==13.2.2
+    pip install ical==14.3.1
     python3 tests/tools/calendars.py 200 1 > tests/feed/calendars.txt
 
 The first number is how many calendars there are, the second begins the row of

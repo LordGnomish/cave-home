@@ -246,3 +246,34 @@ fn more_than_a_home_can_follow() -> TestResult {
     );
     Ok(())
 }
+
+/// Every half hour between three and four, by a rule for minutes, is followed as
+/// far as one for days.
+#[test]
+fn a_rule_by_the_minute_in_one_hour() -> TestResult {
+    let event = "BEGIN:VEVENT\nDTSTART:20260101T030000\n\
+                 RRULE:FREQ=MINUTELY;BYHOUR=3;BYMINUTE=0,30\nEND:VEVENT";
+    let calendar = calendar(event)?;
+    let (from, to) = (
+        datetime!(2027-01-01 0:00 UTC),
+        datetime!(2027-05-01 0:00 UTC),
+    );
+    let events = calendar.events(&clock("UTC")?, from, to, 1000);
+    assert_eq!(events.len(), 120 * 2);
+    Ok(())
+}
+
+/// The hours of a rule say nothing about which part of a whole day is asked for,
+/// and two of them do not make two days of it.
+#[test]
+fn a_whole_day_with_a_rule_by_the_hour() -> TestResult {
+    let event = "BEGIN:VEVENT\nSUMMARY:a\nDTSTART:20270101\nRRULE:FREQ=HOURLY;BYHOUR=8,20\n\
+                 END:VEVENT";
+    let (from, to) = (
+        datetime!(2027-01-05 1:00 UTC),
+        datetime!(2027-01-05 2:00 UTC),
+    );
+    let found = shown(&calendar(event)?, "UTC", from, to)?;
+    assert_eq!(found, ["2027-01-05 2027-01-06 a"]);
+    Ok(())
+}

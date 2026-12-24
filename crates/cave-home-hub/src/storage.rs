@@ -68,6 +68,9 @@
 //! owner only from the first moment, brought to the disk, and only then given
 //! its real name in the place of the one before. So it is there in full at
 //! every moment, also when the power fails in between.
+//!
+//! A home reads it when it starts and never again. If somebody else has changed it
+//! since, that is put aside before the home writes, and the log says so.
 
 use crate::removed::Removed;
 use crate::{DataFolder, HomeError};
@@ -80,6 +83,9 @@ use std::path::{Path, PathBuf};
 
 /// The name of the file in the data folder.
 pub const FILE_NAME: &str = "names-and-rooms.json";
+
+/// What somebody has written into [`FILE_NAME`] while a home was running.
+const BY_HAND: &str = "names-and-rooms.changed-by-hand.json";
 
 /// The latest version of [`FILE_NAME`]. This program reads the ones before it as
 /// well.
@@ -177,9 +183,14 @@ pub struct HomeFile {
     path: PathBuf,
     /// What the file says, as far as this program knows.
     says: Stored,
+    /// The same as it stands in there. `None` if there was no file.
+    content: Option<Vec<u8>>,
     /// Whether it has to be written whatever it says: other users may read it,
     /// or a write has ended in an error and may have changed it all the same.
     is_due: bool,
+    /// Whether what somebody else has written into it could be put aside, until
+    /// that is said.
+    kept: Option<io::Result<()>>,
 }
 
 impl HomeFile {
@@ -191,12 +202,17 @@ impl HomeFile {
     pub fn open(folder: DataFolder) -> Result<(Self, Stored), HomeError> {
         let path = folder.path().join(FILE_NAME);
         let nothing = Stored::new(Vec::new(), Vec::new(), Vec::new(), Removed::default());
-        let (stored, is_open) = read(&path)?.unwrap_or((nothing, false));
+        let (stored, content, is_open) = match read(&path)? {
+            Some((stored, content, is_open)) => (stored, Some(content), is_open),
+            None => (nothing, None, false),
+        };
         let file = Self {
             folder,
             path,
             says: stored.clone(),
+            content,
             is_due: is_open,
+            kept: None,
         };
         file.try_folder().map_err(|reason| HomeError::Folder {
             folder: file.folder.path().to_owned(),
@@ -216,6 +232,7 @@ impl HomeFile {
     pub fn damaged(&self) -> HomeError {
         HomeError::Damaged {
             path: self.path.clone(),
+            line: None,
         }
     }
 
@@ -236,7 +253,9 @@ impl HomeFile {
     pub fn save(&mut self, stored: Stored) -> io::Result<()> {
         if self.is_due || self.says != stored {
             self.is_due = true;
+            self.keep_what_is_new();
             self.write(&stored)?;
+            self.say_what_is_kept();
             self.says = stored;
             self.is_due = false;
         }
@@ -250,8 +269,55 @@ impl HomeFile {
         fs::remove_file(unfinished)
     }
 
-    fn write(&self, stored: &Stored) -> io::Result<()> {
-        write_whole(&self.folder, FILE_NAME, serde_json::to_vec_pretty(stored)?)
+    /// Put aside what somebody else has written into the file.
+    fn keep_what_is_new(&mut self) {
+        // Something that is no file, a named pipe say, might be read for ever.
+        let is_file = fs::metadata(&self.path).is_ok_and(|found| found.is_file());
+        let there = is_file.then(|| fs::read(&self.path)).and_then(Result::ok);
+        let Some(new) = there.filter(|there| Some(there) != self.content.as_ref()) else {
+            return;
+        };
+        let kept = write_whole(&self.folder, BY_HAND, &new);
+        // After an error it may be there all the same.
+        let is_there = fs::read(self.aside()).is_ok_and(|there| there == new);
+        self.kept = Some(if is_there { Ok(()) } else { kept });
+    }
+
+    /// Where that is.
+    fn aside(&self) -> PathBuf {
+        self.folder.path().join(BY_HAND)
+    }
+
+    /// Have the log say it, now that the file has been written over.
+    fn say_what_is_kept(&mut self) {
+        let (path, aside) = (self.path.display(), self.aside());
+        let aside = aside.display();
+        match self.kept.take() {
+            None => {}
+            Some(Ok(())) => tracing::warn!(
+                target: "cave_home_hub",
+                "somebody has changed `{path}` while your home was running, and it goes by what \
+                 it knew before: that file is `{aside}` now — change names and rooms on the page \
+                 of your home, or stop your home first"
+            ),
+            Some(Err(error)) => tracing::warn!(
+                target: "cave_home_hub",
+                "somebody has changed `{path}` while your home was running, and it goes by what \
+                 it knew before: what was new in that file is lost, because `{aside}` cannot be \
+                 written ({error})"
+            ),
+        }
+    }
+
+    fn write(&mut self, stored: &Stored) -> io::Result<()> {
+        let mut content = serde_json::to_vec_pretty(stored)?;
+        content.push(b'\n');
+        let written = write_whole(&self.folder, FILE_NAME, &content);
+        // After an error it may be there all the same.
+        if written.is_ok() || fs::read(&self.path).is_ok_and(|there| there == content) {
+            self.content = Some(content);
+        }
+        written
     }
 }
 
@@ -260,12 +326,11 @@ impl HomeFile {
 ///
 /// # Errors
 /// It could not be written. The one of before is there in most cases.
-pub fn write_whole(folder: &DataFolder, name: &str, mut content: Vec<u8>) -> io::Result<()> {
-    content.push(b'\n');
+pub fn write_whole(folder: &DataFolder, name: &str, content: &[u8]) -> io::Result<()> {
     let unfinished = unfinished(folder, name);
     let mut file = create_anew(&unfinished)?;
     let written = file
-        .write_all(&content)
+        .write_all(content)
         .and_then(|()| file.sync_all())
         .and_then(|()| fs::rename(&unfinished, folder.path().join(name)));
     if let Err(error) = written {
@@ -291,9 +356,9 @@ fn create_anew(path: &Path) -> io::Result<File> {
     cave_home_files::create(path)
 }
 
-/// What the file at `path` holds, and whether it has permissions for other
-/// users. `None` if there is no such file.
-fn read(path: &Path) -> Result<Option<(Stored, bool)>, HomeError> {
+/// What the file at `path` holds, the same as it stands in there, and whether it
+/// has permissions for other users. `None` if there is no such file.
+fn read(path: &Path) -> Result<Option<(Stored, Vec<u8>, bool)>, HomeError> {
     let unreadable = |reason| HomeError::Unreadable {
         path: path.to_owned(),
         reason,
@@ -304,6 +369,7 @@ fn read(path: &Path) -> Result<Option<(Stored, bool)>, HomeError> {
         Ok(found) if !found.is_file() => {
             return Err(HomeError::Damaged {
                 path: path.to_owned(),
+                line: None,
             });
         }
         Ok(found) => found.permissions().mode() & 0o077 != 0,
@@ -311,7 +377,7 @@ fn read(path: &Path) -> Result<Option<(Stored, bool)>, HomeError> {
         Err(error) => return Err(unreadable(error)),
     };
     let content = fs::read(path).map_err(unreadable)?;
-    Ok(Some((parse(path, &content)?, is_open)))
+    Ok(Some((parse(path, &content)?, content, is_open)))
 }
 
 /// What `content` says, which was read from `path`.
@@ -322,11 +388,14 @@ fn parse(path: &Path, content: &[u8]) -> Result<Stored, HomeError> {
         version: u64,
     }
     let path = || path.to_owned();
-    let damaged = |_| HomeError::Damaged { path: path() };
+    let damaged = |error: serde_json::Error| HomeError::damaged(path(), content, &error);
     let header: Header = serde_json::from_slice(content).map_err(damaged)?;
     match header.version {
         // There has been none before the first.
-        0 => Err(HomeError::Damaged { path: path() }),
+        0 => Err(HomeError::Damaged {
+            path: path(),
+            line: None,
+        }),
         1..=FILE_VERSION => serde_json::from_slice(content).map_err(damaged),
         _ => Err(HomeError::Newer { path: path() }),
     }
@@ -334,8 +403,9 @@ fn parse(path: &Path, content: &[u8]) -> Result<Stored, HomeError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{FILE_NAME, HomeFile, Removed, Stored, StoredRoom};
+    use super::{BY_HAND, FILE_NAME, HomeFile, Removed, Stored, StoredRoom};
     use crate::DataFolder;
+    use crate::testing::Log;
     use std::error::Error;
     use std::fs;
 
@@ -364,6 +434,55 @@ mod tests {
         file.folder = whole;
         file.save(with_room("Hall"))?;
         assert!(fs::read_to_string(path.join(FILE_NAME))?.contains("Hall"));
+        fs::remove_dir_all(&path)?;
+        Ok(())
+    }
+
+    /// Somebody writes into the file while the home runs, and the disk has a bad
+    /// moment. The log says what has become of it when it is so, and once.
+    #[test]
+    fn what_somebody_has_written_is_kept_over_an_error() -> Result<(), Box<dyn Error>> {
+        let name = format!("cave-home-hub-storage-kept-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&path);
+        let (mut file, _) = HomeFile::open(DataFolder::take(path.as_path())?)?;
+        file.save(with_room("Hall"))?;
+        let log = Log::default();
+        let _listening = tracing::subscriber::set_default(log.clone());
+        let (names, aside) = (path.join(FILE_NAME), path.join(BY_HAND));
+
+        fs::write(&names, "somebody's")?;
+        let whole = std::mem::replace(&mut file.folder, DataFolder::that_keeps_nothing(&path)?);
+        assert!(file.save(with_room("Corridor")).is_err());
+        assert_eq!(log.said(), [""; 0]);
+        file.folder = whole;
+        for room in ["Corridor", "Stairs"] {
+            file.save(with_room(room))?;
+            assert_eq!(fs::read_to_string(&aside)?, "somebody's");
+            let said = log.said();
+            assert_eq!(said.len(), 1, "{said:?}");
+            let says = format!("that file is `{}` now", aside.display());
+            assert!(said[0].contains(&says), "{said:?}");
+        }
+
+        // Something is in the place where it would be kept. The home does not wait
+        // for that.
+        fs::remove_file(&aside)?;
+        fs::create_dir(&aside)?;
+        fs::write(&names, "somebody's")?;
+        file.save(with_room("Attic"))?;
+        assert!(fs::read_to_string(&names)?.contains("Attic"));
+        let said = log.said();
+        assert_eq!(said.len(), 2, "{said:?}");
+        let says = format!("is lost, because `{}` cannot be written", aside.display());
+        assert!(said[1].contains(&says), "{said:?}");
+
+        // Nobody has written anything into this, and to read it would take for ever.
+        fs::remove_file(&names)?;
+        nix::unistd::mkfifo(&names, nix::sys::stat::Mode::S_IRWXU)?;
+        file.save(with_room("Cellar"))?;
+        assert!(fs::read_to_string(&names)?.contains("Cellar"));
+        assert_eq!(log.said().len(), 2);
         fs::remove_dir_all(&path)?;
         Ok(())
     }

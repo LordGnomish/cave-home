@@ -66,6 +66,16 @@ pub const EVENTS: &str = "/events";
 /// The page for signing in, and where its form goes.
 pub const SIGN_IN: &str = "/sign-in";
 
+/// The page about the encrypted connection ([`crate::trust`]). Anybody can open it.
+pub const TRUST: &str = "/certificate";
+
+/// The file that is loaded there: the certificate of the authority of the home, with
+/// the type [`TRUST_FILE_TYPE`].
+pub const TRUST_FILE: &str = "/certificate/cave-home.crt";
+
+/// By this a phone knows what to do with it.
+pub const TRUST_FILE_TYPE: &str = "application/x-x509-ca-cert";
+
 /// The page for signing out, and where its forms go.
 pub const SIGN_OUT: &str = "/sign-out";
 

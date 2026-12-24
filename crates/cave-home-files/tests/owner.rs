@@ -114,3 +114,13 @@ fn a_new_folder_belongs_to_whoever_the_one_above_belongs_to() -> TestResult {
     assert!(create_folder(&file.join("below")).is_err());
     Ok(())
 }
+
+/// There are places where no folder can be made, and where the system says that
+/// something above is missing although everything is there (proc(5)).
+#[test]
+fn a_place_where_no_folder_can_be_is_an_error() {
+    for path in ["/proc/cave-home-data", "/proc/cave-home-data/home"] {
+        let created = create_folder(Path::new(path)).map_err(|error| error.kind());
+        assert_eq!(created, Err(ErrorKind::NotFound), "{path}");
+    }
+}

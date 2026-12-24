@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `siren.turn_on` with a `tone`, a `duration` in seconds and a `volume_level`
-//! from 0 to 1, `turn_off` and `toggle` (`components/siren/__init__.py`).
+//! from 0 to 1, `turn_off` and `toggle` (`components/siren/services.py`).
 //!
 //! What a siren has not said it can do is left out. A tone it does not have is
 //! an error.

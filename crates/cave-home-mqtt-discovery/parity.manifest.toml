@@ -24,9 +24,10 @@ upstream_license = "Apache-2.0"
 adr              = "ADR-002, ADR-007, ADR-035"
 spec_sources     = [
     "home-assistant/core 2026.5.2, homeassistant/components/mqtt/{discovery,abbreviations,schemas,entity,models,util,const,config}.py — announcements, devices, availability, attributes, templates",
-    "home-assistant/core 2026.5.2, homeassistant/components/mqtt/{switch,binary_sensor,sensor,cover,lock,climate,button,number,select,event}.py and light/*.py — the kinds",
-    "home-assistant/core 2026.5.2, homeassistant/components/{switch,light,binary_sensor,sensor,cover,lock,climate,button,number,select,event}/ — states, attributes, classes and services",
+    "home-assistant/core 2026.5.2, homeassistant/components/mqtt/{switch,binary_sensor,sensor,cover,lock,climate,button,number,select,event,fan,valve,siren,vacuum,humidifier,water_heater,alarm_control_panel,text,update,device_trigger,trigger}.py and light/*.py — the kinds",
+    "home-assistant/core 2026.5.2, homeassistant/components/{switch,light,binary_sensor,sensor,cover,lock,climate,button,number,select,event,fan,valve,siren,vacuum,humidifier,water_heater,alarm_control_panel,text,update}/ — states, attributes, classes and services",
     "home-assistant/core 2026.5.2, homeassistant/util/color.py, homeassistant/helpers/{config_validation,template}, homeassistant/helpers/device_registry.py",
+    "ludeeus/awesomeversion 25.8.0 (MIT) — which of two versions is newer",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
     "docs/ui-language.md, docs/CHARTER.md §6.3 (words for the household)",
 ]
@@ -35,13 +36,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 21 entries under [[mapped]], 18 under [[unmapped]].
+# Counted, not estimated: 31 entries under [[mapped]], 14 under [[unmapped]].
 # The scope is what these two lists say.
-fill_ratio          = 0.54
-fill_ratio_basis    = "21 [[mapped]] of 39 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.69
+fill_ratio_basis    = "31 [[mapped]] of 45 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.54 / (0.54 + (1-0.54)*(1-1.00))
+honest_ratio        = 1.00  # 0.69 / (0.69 + (1-0.69)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -126,45 +127,65 @@ upstream = "event.py — kinds of events with attributes; an event the broker ha
 ours     = "src/kinds/event.rs"
 
 [[mapped]]
-upstream = "components/{light,switch,cover,lock,climate,button,number,select}/__init__.py — what the services of the home want of a thing"
+upstream = "fan.py, util/percentage.py — speeds in a range of the device, presets, turning from side to side, direction"
+ours     = "src/kinds/fan.rs, src/kinds/part.rs. A speed of 0 is off, as the services of the home have it"
+
+[[mapped]]
+upstream = "valve.py — open, close and stop, or a position in a range of the device; both in one message"
+ours     = "src/kinds/valve.rs"
+
+[[mapped]]
+upstream = "siren.py — tones, duration and volume, in JSON or a template"
+ours     = "src/kinds/siren.rs. One that is announced once more sounds on; Home Assistant forgets that it does"
+
+[[mapped]]
+upstream = "vacuum.py — states, functions and the speed of the fan"
+ours     = "src/kinds/vacuum.rs. What it cannot do is an error for whoever asks; Home Assistant says nothing"
+
+[[mapped]]
+upstream = "humidifier.py — on and off, the humidity to be reached and that of the air, modes, what it does now"
+ours     = "src/kinds/humidifier.rs"
+
+[[mapped]]
+upstream = "water_heater.py — modes, temperature, power"
+ours     = "src/kinds/water_heater.rs. A temperature the device does not take is an error, as the services of the home have it"
+
+[[mapped]]
+upstream = "alarm_control_panel.py — states, the ways to arm it that the home has, disarm, trigger; codes that are compared here or by the device"
+ours     = "src/kinds/alarm.rs. A code that is not right is an error for whoever typed it; Home Assistant says nothing"
+
+[[mapped]]
+upstream = "text.py — length, pattern and mode"
+ours     = "src/kinds/text.rs"
+
+[[mapped]]
+upstream = "update.py, components/update/__init__.py — versions, what is new, how far it is, and beginning it; which version is newer as awesomeversion 25.8.0 (MIT) has it"
+ours     = "src/kinds/update.rs, src/version.rs"
+
+[[mapped]]
+upstream = "device_trigger.py, trigger.py — what sets off a rule: the message, its template, the device with type and subtype"
+ours     = "src/kinds/trigger.rs. In the home it is an event with a time, because rules cannot wait for a trigger of a device yet and every other button is an event, too"
+
+[[mapped]]
+upstream = "components/{light,switch,cover,lock,climate,button,number,select,fan,valve,siren,vacuum,humidifier,water_heater,alarm_control_panel,text,update}/__init__.py — what the services of the home want of a thing"
 ours     = "src/control.rs::Outlet. The services themselves are in cave-home-hub"
 
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "Starting it with the hub"
+area     = "Dates, times, scenes and lawn mowers (date.py, datetime.py, time.py, scene.py, lawn_mower.py)"
 priority = "phase-1b"
-note     = "cave-home run does not start this adapter yet."
+note     = "The home has services for them. The announcement is named in the log."
 
 [[unmapped]]
-area     = "device_automation (device_trigger.py): buttons of a remote control as triggers"
+area     = "`trigger: device` in a rule, for a trigger that a device has announced"
 priority = "phase-1b"
-note     = "The home has no triggers that belong to a device. The announcement is named in the log. `event` does the same with an entity."
+note     = "It belongs to cave-home-automation. Until then a rule waits for the event of the button."
 
 [[unmapped]]
-area     = "Fans, humidifiers, valves, water heaters (fan.py, humidifier.py, valve.py, water_heater.py)"
-priority = "phase-1b"
-note     = "Not reached in the first step, which has the kinds a home has most of. The announcement is named in the log."
-
-[[unmapped]]
-area     = "Alarm panels and sirens (alarm_control_panel.py, siren.py)"
-priority = "phase-1b"
-note     = "As above."
-
-[[unmapped]]
-area     = "Texts, dates, times and scenes (text.py, date.py, datetime.py, time.py, scene.py)"
-priority = "phase-1b"
-note     = "As above."
-
-[[unmapped]]
-area     = "Updates of the devices' own programs (update.py)"
-priority = "phase-1b"
-note     = "As above."
-
-[[unmapped]]
-area     = "Vacuum cleaners and lawn mowers (vacuum.py, lawn_mower.py)"
+area     = "Rooms that a vacuum cleaner knows (`clean_segments_command_topic`) and commands of its own (`send_command`); the sixth way to arm an alarm; versions nobody wants (`skip`)"
 priority = "phase-2"
-note     = "As above."
+note     = "The home has no services for them. The device is shown with everything else."
 
 [[unmapped]]
 area     = "Pictures (camera.py, image.py), `encoding` other than utf-8"
@@ -224,12 +245,16 @@ note     = "What cannot be shown is in the log."
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "305 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for six steps that are listed with the reason in src/devices/tests.rs"
+designed_for = "426 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-one steps that are listed with the reason in src/devices/tests.rs"
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]
 designed_for = "467 templates with a message and 500 colors with the results of Home Assistant; templates that are too long or take too many steps"
 ours         = "tests/data/{templates,colors}.json, src/template/tests.rs, src/colors.rs"
+
+[[spec_test]]
+designed_for = "98 versions next to each other, and 25 triggers with messages, with the answers of Home Assistant"
+ours         = "tests/data/{versions,triggers}.json, src/version.rs, src/devices/tests.rs"
 
 [[spec_test]]
 designed_for = "A lamp that introduces itself, changes, moves, goes and comes back; the last will"
@@ -252,7 +277,7 @@ designed_for = "Ten thousand announcements of one device; a home that is full; h
 ours         = "tests/discovery/limits.rs, tests/discovery/log.rs"
 
 [[spec_test]]
-designed_for = "A Tasmota device that both adapters know"
+designed_for = "A device that two adapters know: with Tasmota, Valetudo, ESPHome or OpenDTU"
 ours         = "tests/discovery/native.rs"
 
 [[spec_test]]

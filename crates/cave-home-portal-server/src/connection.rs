@@ -2,16 +2,15 @@
 //! One connection of a browser, from its first request to its last answer.
 
 use crate::answer;
+use crate::door::{Door, Peer};
 use crate::guests::Room;
 use crate::limits::{LARGEST_HEAD, TIME_FOR_A_HEAD};
 use crate::patience::Patient;
 use crate::portal::Ending;
-use crate::site::Site;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
-use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,26 +29,21 @@ pub async fn is_given_up(stream: &TcpStream) -> bool {
     matches!(state, Ok(Ok(state)) if state.is_read_closed())
 }
 
-/// Answer the requests that come from `address` over `stream` until the
+/// Answer the requests that come from `peer` over `stream` until the
 /// browser closes it, takes too long, or the Portal is `closing`. A request
 /// that is being answered then is answered to the end.
 ///
 /// While there is no `room` for anybody else the connection ends with its next
 /// answer, and whoever waits has its place. The browser opens another one when
 /// it needs it, and may have to wait then.
-pub async fn serve<T>(
-    stream: T,
-    address: IpAddr,
-    site: Arc<Site>,
-    room: Arc<Room>,
-    mut closing: Ending,
-) where
+pub async fn serve<T>(stream: T, peer: Peer, door: Arc<Door>, room: Arc<Room>, mut closing: Ending)
+where
     T: AsyncRead + AsyncWrite + Unpin,
 {
     let answers = service_fn(move |request| {
-        let (site, room) = (site.clone(), room.clone());
+        let (door, room) = (door.clone(), room.clone());
         async move {
-            let mut answer = site.answer(address, request).await;
+            let mut answer = door.answer(peer, request).await;
             if room.is_full() {
                 answer = answer::last(answer);
             }

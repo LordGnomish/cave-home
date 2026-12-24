@@ -6,7 +6,10 @@
 //! cave-home-backup says what a copy is, and what can go wrong with one.
 
 use crate::version::BuildInfo;
-use cave_home_backup::{About, Backup, BackupError, RecoveryKey, Restore, check as check_copy};
+use cave_home_backup::{
+    About, Backup, BackupError, Choice, Chosen, Keep, RecoveryKey, Restore, check as check_copy,
+    look_at, may_restore,
+};
 use std::fmt::Write as _;
 use std::io::{BufRead, ErrorKind, Write};
 use std::path::Path;
@@ -28,46 +31,84 @@ fn sentence(error: &BackupError) -> String {
     if reason == Some(ErrorKind::PermissionDenied) {
         return format!("{error}; it may be enough to put `sudo` in front of this command");
     }
-    error.to_string()
+    // The name of a file can have signs in it that do something to a screen.
+    error.to_string().replace(char::is_control, "\u{fffd}")
+}
+
+/// Where a new key is shown.
+pub struct Screen<'a> {
+    pub out: &'a mut dyn Write,
+    /// Whether a person sees it: it is a terminal, or somebody has said so.
+    pub is_seen: bool,
+}
+
+impl Screen<'_> {
+    /// Say `said` and the new key of `choice`, and have it count only then.
+    fn show(&mut self, said: &str, choice: Choice<'_>) -> Result<Chosen, String> {
+        let is_new = choice.chosen().key.is_some();
+        if is_new && !self.is_seen {
+            return Err(
+                "nobody would see the new key here, and without it no copy can be opened — say \
+                 this command in a terminal, or add `--print-key`; nothing was changed"
+                    .to_owned(),
+            );
+        }
+        let key = choice.chosen().key.as_ref();
+        let key = key.map_or_else(String::new, |key| to_write_down(key, choice.key_day()));
+        let shown = writeln!(self.out, "{said}{key}").and_then(|()| self.out.flush());
+        shown.map_err(|error| {
+            format!("nothing was changed, because nobody can read this ({error})")
+        })?;
+        choice.save().map_err(|error| {
+            let error = sentence(&error);
+            if is_new {
+                format!("{error}; the key above opens nothing, so throw the paper away")
+            } else {
+                error
+            }
+        })
+    }
 }
 
 /// `cave-home backup [folder]`: make a copy, in `folder` from now on if one is
-/// named. A new key is said to `out` before the copy is made: that may take
-/// long, or fail.
+/// named. A new key is shown before the copy is made: that may take long, or
+/// fail.
 ///
 /// # Errors
 /// There is no new copy, as a sentence for the person at the hub.
-pub fn make(data_dir: &Path, home: &str, folder: Option<&str>, out: &mut dyn Write) -> Said {
+pub fn make(data_dir: &Path, home: &str, folder: Option<&str>, mut screen: Screen<'_>) -> Said {
     let backup = backup_of(data_dir, home);
     let failed = |error: BackupError| sentence(&error);
     if let Some(folder) = folder {
-        let chosen = backup.choose(Path::new(folder)).map_err(failed)?;
+        let choice = backup.choosing(Path::new(folder)).map_err(failed)?;
         let mut said = format!(
             "The copies of your home go to {} from now on.\n",
-            chosen.folder.display()
+            choice.chosen().folder.display()
         );
-        if chosen.is_on_the_same_disk {
+        if choice.chosen().is_on_the_same_disk {
             said.push_str(
                 "\nThis folder is on the same disk as your home. If that breaks, both are gone: \
                  is the stick plugged in, and is this its folder?\n",
             );
         }
-        if let Some(key) = &chosen.key {
-            said.push_str(&to_write_down(key));
-        }
-        writeln!(out, "{said}").map_err(|error| error.to_string())?;
+        screen.show(&said, choice)?;
     }
     let made = backup.make().map_err(failed)?;
+    let what = made.warning().map_or_else(
+        || "There is a new copy of your home, and it is whole".to_owned(),
+        |warning| format!("{warning}.\nThere is a new copy of everything else"),
+    );
     Ok(format!(
-        "There is a new copy of your home, and it is whole: {} ({}).",
+        "{what}: {} ({}).",
         made.folder.join(&made.name).display(),
         size(made.bytes)
     ))
 }
 
-fn to_write_down(key: &RecoveryKey) -> String {
+fn to_write_down(key: &RecoveryKey, day: Option<String>) -> String {
+    let day = day.map_or_else(String::new, |day| format!(", with the day, {day}"));
     format!(
-        "\nWrite this key down on paper, and keep it where you keep your passport:\n\n    \
+        "\nWrite this key down on paper{day}, and keep it where you keep your passport:\n\n    \
          {}\n\nNo copy can be opened without it, and it is shown only now. Your hub does not \
          keep it. The blanks do not matter.\n",
         key.to_write_down()
@@ -78,14 +119,49 @@ fn to_write_down(key: &RecoveryKey) -> String {
 ///
 /// # Errors
 /// There is no new key, as a sentence for the person at the hub.
-pub fn new_key(data_dir: &Path, home: &str) -> Said {
-    let key = backup_of(data_dir, home).new_key();
-    let key = key.map_err(|error| sentence(&error))?;
-    Ok(format!(
-        "Your home has a new key for its copies from now on.\n{}\nKeep the old paper as well: \
-         the older copies still need the older key.",
-        to_write_down(&key)
-    ))
+pub fn new_key(data_dir: &Path, home: &str, mut screen: Screen<'_>) -> Said {
+    let backup = backup_of(data_dir, home);
+    let choice = backup.changing_key().map_err(|error| sentence(&error))?;
+    screen.show("This is the new key for the copies of your home.\n", choice)?;
+    Ok(
+        "It is for all copies from now on. Keep the old paper as well: the older copies still \
+         need the older key."
+            .to_owned(),
+    )
+}
+
+/// `cave-home backup keep <days> <weeks> <months>`.
+///
+/// # Errors
+/// It is as it was, as a sentence for the person at the hub.
+pub fn keep(data_dir: &Path, home: &str, [daily, weekly, monthly]: [u16; 3]) -> Said {
+    let keep = Keep {
+        daily,
+        weekly,
+        monthly,
+    };
+    let gone = backup_of(data_dir, home).keep(keep);
+    let gone = gone.map_err(|error| sentence(&error))?;
+    let mut said = format!("{} from now on.", kept(keep));
+    if !gone.is_empty() {
+        let _ = write!(
+            said,
+            "\nThese were too many and are gone: {}.",
+            gone.join(", ")
+        );
+    }
+    Ok(said)
+}
+
+/// How many copies are kept, as a sentence without its end.
+fn kept(keep: Keep) -> String {
+    let some = |many: u16, one: &str| format!("{many} {one}{}", if many == 1 { "" } else { "s" });
+    format!(
+        "The last copy of each of {}, {} and {} is kept, and all of the last two days",
+        some(keep.daily, "day"),
+        some(keep.weekly, "week"),
+        some(keep.monthly, "month")
+    )
 }
 
 /// `cave-home backup status`.
@@ -99,22 +175,44 @@ pub fn status(data_dir: &Path, home: &str) -> Said {
         return Ok(BackupError::NoPlaceChosen.to_string());
     };
     let status = backup.status().map_err(failed)?;
+    let is_there = backup.last_is_there().map_err(failed)?;
     let mut said = format!("The copies of your home go to {}.\n", place.display());
     said.push_str(&status.last_good.map_or_else(
         || "There is no copy yet.".to_owned(),
         |made| {
-            format!(
+            let mut said = format!(
                 "The last good copy is of {} ({}): {}",
                 made.when(),
                 size(made.bytes),
                 made.folder.join(&made.name).display()
-            )
+            );
+            if !is_there {
+                said.push_str(
+                    "\nIt is not there now: plug the stick in, or connect the drive again. If it \
+                     is there and the copy is gone, make a new one with `cave-home backup`.",
+                );
+            }
+            if let Some(warning) = made.warning() {
+                // Writing to a text does not fail.
+                let _ = write!(said, "\n{warning}.");
+            }
+            said
         },
     ));
+    if let Some(keep) = backup.kept().map_err(failed)? {
+        let _ = write!(said, "\n{}.", kept(keep));
+    }
     if let Some(problem) = status.problem {
         said.push_str("\nThe last attempt after that did not work: ");
         said.push_str(&problem.what);
     }
+    let day = backup.key_day().map_err(failed)?;
+    let day = day.map_or_else(String::new, |day| format!(" It is of {day}."));
+    let _ = write!(
+        said,
+        "\nOnly the key on your paper opens the copies.{day} If you have no such paper, \
+         `cave-home backup new-key` shows you a new key for the copies from then on."
+    );
     Ok(said)
 }
 
@@ -124,12 +222,15 @@ pub fn status(data_dir: &Path, home: &str) -> Said {
 /// # Errors
 /// It is not, as a sentence for the person at the hub.
 pub fn check(file: &str, typed: &mut dyn BufRead) -> Said {
+    look_at(Path::new(file)).map_err(|error| sentence(&error))?;
     let key = ask_for_key(typed)?;
     let contents = check_copy(Path::new(file), &key, BuildInfo::current().version);
     let contents = contents.map_err(|error| sentence(&error))?;
+    let lacks = contents.warning();
+    let lacks = lacks.map_or_else(String::new, |warning| format!("\n{warning}."));
     Ok(format!(
         "This copy is whole, and your key opens it: `{}` as it was on {}, with {} files ({}). \
-         Nothing was changed.",
+         Nothing was changed.{lacks}",
         contents.home,
         contents.when(),
         contents.files(),
@@ -143,6 +244,9 @@ pub fn check(file: &str, typed: &mut dyn BufRead) -> Said {
 /// # Errors
 /// Everything is as it was, as a sentence for the person at the hub.
 pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRead) -> Said {
+    // Nobody types sixty letters to hear then that the home still runs.
+    let may = may_restore(Path::new(file), data_dir, replace);
+    may.map_err(|error| sentence(&error))?;
     let key = ask_for_key(typed)?;
     let restore = Restore {
         file: Path::new(file),
@@ -160,6 +264,9 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
         restored.contents.files(),
         size(restored.contents.bytes())
     );
+    if let Some(lacks) = restored.contents.lacks() {
+        let _ = write!(said, "\n{lacks}.");
+    }
     if let Some(aside) = restored.kept_aside {
         let aside = aside.display();
         // Writing to a text does not fail.
@@ -167,6 +274,9 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
             said,
             "\nThe home that was there before is in {aside}. Delete it when everything works."
         );
+    }
+    if let Some(warning) = restored.warning {
+        let _ = write!(said, "\nYour home is all right, but {warning}.");
     }
     Ok(said)
 }

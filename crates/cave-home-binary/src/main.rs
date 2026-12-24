@@ -10,12 +10,13 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
+use cave_home_binary::certificate;
 use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
@@ -27,6 +28,7 @@ use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
 use cave_home_binary::pairing::{self, Person};
+use cave_home_binary::phones;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -90,6 +92,10 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::CheckConfig { flags } => check_config(flags),
+        Command::Certificate { language, flags } => match the_home(flags) {
+            Ok(cfg) => say(certificate::explain(&cfg, *language)),
+            Err(code) => code,
+        },
         Command::Found { wanted, flags } => match resolve(Some(flags)) {
             Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
             Err(code) => code,
@@ -100,13 +106,10 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
             Err(code) => code,
         },
-        Command::Order { to, words, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => {
-                let folder = Path::new(&cfg.data_dir);
-                say(orders::give(folder, to, words, |line| println!("{line}")))
-            }
-            Err(code) => code,
-        },
+        Command::UnifiPhones { flags } => unifi_phones(flags),
+        Command::Order { to, words, flags } => in_the_folder(flags, |folder| {
+            say(orders::give(folder, to, words, |line| println!("{line}")))
+        }),
         Command::OrderAfterAsking { to, words, flags } => {
             in_the_folder(flags, |folder| order_after_asking(folder, to, words))
         }
@@ -116,14 +119,12 @@ fn dispatch(command: &Command) -> ExitCode {
             what,
             flags,
         } => in_the_folder(flags, |folder| order_after_typing(folder, to, words, what)),
-        Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
-            Err(code) => code,
-        },
-        Command::HistoryRename { from, to, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => say(memory::rename(Path::new(&cfg.data_dir), from, to)),
-            Err(code) => code,
-        },
+        Command::HistoryRemove { id, flags } => {
+            in_the_folder(flags, |folder| say(memory::remove(folder, id)))
+        }
+        Command::HistoryRename { from, to, flags } => {
+            in_the_folder(flags, |folder| say(memory::rename(folder, from, to)))
+        }
         // The following surfaces are modelled in the pure-logic core but not
         // yet wired to a *running* home (they need a client to the live
         // apiserver rather than an in-process call).
@@ -141,13 +142,20 @@ fn dispatch(command: &Command) -> ExitCode {
         ),
         Command::Backup { flags, .. }
         | Command::BackupCheck { flags, .. }
-        | Command::BackupNewKey { flags }
+        | Command::BackupNewKey { flags, .. }
+        | Command::BackupKeep { flags, .. }
         | Command::BackupStatus { flags }
         | Command::Restore { flags, .. } => match resolve(Some(flags)) {
             Ok(cfg) => say(about_copies(command, &cfg)),
             Err(code) => code,
         },
     }
+}
+
+/// Where a new key is shown: a person sees it on a terminal, or `is_wanted`.
+fn screen(out: &mut io::Stdout, is_wanted: bool) -> copies::Screen<'_> {
+    let is_seen = is_wanted || out.is_terminal();
+    copies::Screen { out, is_seen }
 }
 
 /// Do what `command` says about the Hue bridges of the home with its data in
@@ -177,12 +185,23 @@ fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
     let (data_dir, home) = (Path::new(&cfg.data_dir), &cfg.node_name);
     match command {
         Command::BackupCheck { file, .. } => copies::check(file, &mut io::stdin().lock()),
-        Command::BackupNewKey { .. } => copies::new_key(data_dir, home),
+        Command::BackupKeep { keep, .. } => copies::keep(data_dir, home, *keep),
+        Command::BackupNewKey { print_key, .. } => {
+            copies::new_key(data_dir, home, screen(&mut io::stdout(), *print_key))
+        }
         Command::Restore { src, replace, .. } => {
             copies::restore(data_dir, src, *replace, &mut io::stdin().lock())
         }
-        Command::Backup { dest, .. } => {
-            copies::make(data_dir, home, dest.as_deref(), &mut io::stdout())
+        Command::Backup {
+            dest, print_key, ..
+        } => {
+            let mut out = io::stdout();
+            copies::make(
+                data_dir,
+                home,
+                dest.as_deref(),
+                screen(&mut out, *print_key),
+            )
         }
         _ => copies::status(data_dir, home),
     }
@@ -234,6 +253,15 @@ fn of_the_household() -> Result<Config, ExitCode> {
     Config::from_layers(&[ConfigLayer::defaults(), flags]).map_err(|error| failed(&error))
 }
 
+/// The home that `flags` mean: that of the service, unless they name another one.
+fn the_home(flags: &ConfigLayer) -> Result<Config, ExitCode> {
+    if flags.data_dir.is_none() {
+        of_the_household()
+    } else {
+        resolve(Some(flags))
+    }
+}
+
 /// Resolve the layered config. File and environment layers are empty here (the
 /// loaders are Phase 1b); CLI flags are merged on top of the built-in defaults.
 fn resolve(flags: Option<&ConfigLayer>) -> Result<Config, ExitCode> {
@@ -261,20 +289,23 @@ fn boot(role: ServeRole, cfg: &Config) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match role {
+    let begins = match role {
         // Also what `run` prints: nothing about roles for the household.
-        ServeRole::Server => println!("Starting your home (Ctrl-C to stop)…"),
-        ServeRole::Agent | ServeRole::Etcd => println!(
+        ServeRole::Server => "Starting your home (Ctrl-C to stop)…".to_owned(),
+        ServeRole::Agent | ServeRole::Etcd => format!(
             "Starting your home as an {} node (Ctrl-C to stop)…",
             role.as_str()
         ),
-    }
+    };
+    // Where there is no room for it, as in a file on a full disk, this line is
+    // lost like those of the log, and the home starts.
+    let _ = writeln!(io::stdout(), "{begins}");
     let ended = runtime.block_on(server::run(RuntimeConfig::for_role(role, cfg)));
     log::close();
     match ended {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cave-home: {e}");
+            let _ = writeln!(io::stderr(), "cave-home: {e}");
             ExitCode::FAILURE
         }
     }
@@ -305,23 +336,14 @@ fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> 
     }
 }
 
-/// The line that somebody types when they have read `question`, and nothing if
-/// there is nobody.
-fn line_after(question: &str) -> String {
-    print!("{question}");
-    let _ = io::stdout().flush();
-    let mut answer = String::new();
-    let _ = io::stdin().read_line(&mut answer);
-    answer
-}
-
 /// Give the home an order that ends with what a person types, which is `what`.
 fn order_after_typing(folder: &Path, to: &str, words: &[String], what: &str) -> ExitCode {
     // Nobody types something for a home that is not there.
     if let Err(why) = orders::is_there(folder) {
         return say(Err(why));
     }
-    let typed = line_after(&format!("Type {what}: ")).trim().to_owned();
+    let typed = ask(&format!("Type {what}:")).unwrap_or_default();
+    let typed = typed.trim().to_owned();
     let words = [words, &[typed]].concat();
     say(orders::give(folder, to, &words, |line| println!("{line}")))
 }
@@ -334,11 +356,24 @@ fn order_after_asking(folder: &Path, to: &str, words: &[String]) -> ExitCode {
         Ok(said) => println!("{said}"),
         Err(why) => return say(Err(why)),
     }
-    if !cli::agrees(&line_after("Go on? Type `yes` or `no`: ")) {
+    let answer = ask("Go on? Type `yes` or `no`:").unwrap_or_default();
+    if !cli::agrees(&answer) {
         return say(Err("Nothing has been changed.".to_owned()));
     }
     let agreed = [words, &[cli::AGREED.to_owned()]].concat();
     say(give(&agreed))
+}
+
+/// Ask the `UniFi` console of the home which phones there are.
+fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    match tokio::runtime::Runtime::new() {
+        Ok(runtime) => say(runtime.block_on(phones::list(Path::new(&cfg.data_dir)))),
+        Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
+    }
 }
 
 /// Print what a command has found out. What a person has to do something about

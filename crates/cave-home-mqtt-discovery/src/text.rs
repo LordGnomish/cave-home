@@ -118,6 +118,9 @@ pub fn read_float(text: &str) -> Option<f64> {
 
 /// `value` without what is behind the point, `None` if that is too large.
 pub fn whole(value: f64) -> Option<i64> {
+    if value.abs() >= 1e19 {
+        return None;
+    }
     // The digits are exact, however large it is. There is no -0.
     format!("{:.0}", value.trunc() + 0.0).parse().ok()
 }
@@ -125,12 +128,32 @@ pub fn whole(value: f64) -> Option<i64> {
 /// `value` with `digits` behind the point, as Python rounds: what is written
 /// there is the number nearest to the real value, the even one of two.
 pub fn rounded(value: f64, digits: usize) -> f64 {
+    // From 2^52 on there is nothing behind the point.
+    if value.abs() >= 4_503_599_627_370_496.0 {
+        return value;
+    }
     format!("{value:.digits$}").parse().unwrap_or(value)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// There is nothing behind the point of a number that large.
+    #[test]
+    fn a_large_number_is_as_round_as_it_can_be() {
+        for (number, digits) in [
+            (4_503_599_627_370_497.0, 0),
+            (-1e308, 15),
+            (f64::INFINITY, 2),
+        ] {
+            assert_eq!(rounded(number, digits).to_bits(), f64::to_bits(number));
+        }
+        assert_eq!(whole(9e18), Some(9_000_000_000_000_000_000));
+        assert_eq!(whole(1e19), None);
+        assert_eq!(whole(-1e300), None);
+        assert_eq!(whole(f64::NAN), None);
+    }
 
     #[test]
     fn numbers_are_written_as_python_writes_them() {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `switch.turn_on`, `turn_off` and `toggle` (`components/switch/__init__.py`).
+//! `switch.turn_on`, `turn_off` and `toggle` (`components/switch/services.py`).
 
 use super::{Kind, always, plain};
 use crate::Command;

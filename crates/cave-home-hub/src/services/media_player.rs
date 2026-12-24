@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `media_player`: televisions, radios and loudspeakers
-//! (`components/media_player/__init__.py`).
+//! (`components/media_player/services.py`).
 //!
 //! | service | takes |
 //! |---|---|
@@ -42,8 +42,7 @@ pub const MEDIA_PLAYER: Kind = Kind {
         plain("turn_off", &[TURN_OFF], |_| Ok(player(MediaPlayer::Off))),
         plain("toggle", &[TURN_ON | TURN_OFF], |_| {
             Ok(Box::new(|device| {
-                let is_off = device.is("off") || device.is("standby");
-                let command = if is_off {
+                let command = if device.is("off") {
                     MediaPlayer::On
                 } else {
                     MediaPlayer::Off
@@ -160,7 +159,7 @@ pub const MEDIA_PLAYER: Kind = Kind {
             takes: &[&["group_members"]],
             needs: &[GROUPING],
             read: |fields| {
-                let others = entity_ids(fields.need("group_members")?.value())?;
+                let others = entity_ids(fields.need("group_members")?.value(), "be for")?;
                 Ok(player(MediaPlayer::Join(others)))
             },
         },

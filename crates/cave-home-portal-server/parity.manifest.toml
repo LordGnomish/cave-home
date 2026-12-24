@@ -59,7 +59,7 @@ spec = "An end for whatever a browser can take, each with its reason: connection
 ours = "src/limits.rs, src/{guests,connection,patience,form,socket}.rs"
 
 [[mapped]]
-spec = "One sign-in for the people of the home, made at the first start; compared in a time that does not depend on it; what the keyboard of a phone adds makes no difference"
+spec = "One sign-in for the people of the home, made at the first start or chosen by them; compared in a time that does not depend on it; what the keyboard of a phone adds makes no difference"
 ours = "src/sign_in.rs::{People,is_right}, on cave-home-sign-in"
 
 [[mapped]]

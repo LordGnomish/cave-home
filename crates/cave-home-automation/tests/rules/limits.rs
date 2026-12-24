@@ -3,8 +3,11 @@
 //! at the moment this happens, and not again for as long as it stays so
 //! (described at <https://www.home-assistant.io/docs/automation/trigger/>).
 
+use std::time::{Duration, Instant};
+
 use cave_home_automation::automation::{Action, Trigger};
 
+use crate::forms::read;
 use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
 
 fn warmer_than(entity_id: &str, above: f64) -> Trigger {
@@ -185,24 +188,79 @@ async fn a_wait_for_a_value_waits_until_it_crosses_the_limit() -> TestResult {
     Ok(())
 }
 
-/// A file of the largest size has thousands of rules, and the home follows
-/// them all. Adding one does not look through the others.
+/// A trigger that does not listen to what the others do.
+fn seven() -> Trigger {
+    Trigger::Time { at: "07:00".into() }
+}
+
+/// A file of the largest size has thousands of rules. Adding one does not look
+/// through the others, so it takes as long as in a home with few of them.
 #[tokio::test(start_paused = true)]
 async fn thousands_of_rules_are_added_one_by_one() -> TestResult {
-    const MANY: usize = 5_000;
+    const MANY: usize = 4_000;
+    const BATCH: usize = 200;
     let mut home = Home::with(&[])?.with_entities();
-    let began = std::time::Instant::now();
+    let mut count = 0;
+    let mut add = |home: &mut Home, rules: usize| -> Result<Duration, Box<dyn std::error::Error>> {
+        let began = Instant::now();
+        for _ in 0..rules {
+            count += 1;
+            let name = format!("many {count}");
+            home.add(rule(&name, vec![seven()], vec![], vec![]))?;
+        }
+        Ok(began.elapsed())
+    };
+    // The quickest of several: something else may have the computer meanwhile.
+    let mut quickest = |home: &mut Home| -> Result<Duration, Box<dyn std::error::Error>> {
+        let mut best = Duration::MAX;
+        for _ in 0..5 {
+            best = best.min(add(home, BATCH)?);
+        }
+        Ok(best)
+    };
+    let few = quickest(&mut home)?;
     for number in 0..MANY {
-        let name = format!("many {number}");
-        home.add(rule(
-            &name,
-            vec![becomes_on("binary_sensor.a")],
-            vec![],
-            vec![],
-        ))?;
+        let name = format!("others {number}");
+        home.add(rule(&name, vec![seven()], vec![], vec![]))?;
     }
-    let took = began.elapsed();
-    assert_eq!(home.states.all(Some("automation")).len(), MANY);
-    assert!(took.as_secs() < 20, "{took:?}");
+    let many = quickest(&mut home)?;
+    assert_eq!(home.states.all(Some("automation")).len(), MANY + 10 * BATCH);
+    assert!(many < 4 * few, "{few:?}, then {many:?}");
+    Ok(())
+}
+
+/// A device may say the largest number there is, for "without an end". That is
+/// longer than a rule can wait, in a text and in a number, and is told.
+#[tokio::test(start_paused = true)]
+async fn a_wait_has_a_longest_time() -> TestResult {
+    for steps in [
+        "[{ delay: \"{{ states('sensor.x') | int }}\" }, { action: test.go }]",
+        "[{ delay: { hours: \"{{ states('sensor.x') }}\" } }, { action: test.go }]",
+        "[{ wait_template: \"{{ false }}\", timeout: \"{{ states('sensor.x') | int }}\" }, { action: \
+         test.go }]",
+    ] {
+        for number in [
+            "9223372036854775807",
+            "18446744073709551615",
+            "68719477",
+            "1e300",
+        ] {
+            let mut home = Home::with(&["test.go"])?;
+            home.set("sensor.x", number)?;
+            let text = format!(
+                "- id: a\n  triggers: {{ trigger: state, entity_id: light.a }}\n  actions: {steps}\n- id: \
+                 b\n  triggers: {{ trigger: state, entity_id: light.a, to: \"on\", for: \"{{{{ \
+                 states('sensor.x') | int }}}}\" }}\n  actions: [{{ action: test.go }}]\n"
+            );
+            for rule in read(&text)?.rules {
+                home.add(rule.config)?;
+            }
+            home.set("light.a", "on")?;
+            home.wait(5).await;
+            assert_eq!(home.called().await, NOTHING, "{steps} {number}");
+            let run = home.engine.get("a").ok_or("the rule is there")?;
+            assert_eq!((run.run_count, run.error_count), (0, 1), "{steps} {number}");
+        }
+    }
     Ok(())
 }

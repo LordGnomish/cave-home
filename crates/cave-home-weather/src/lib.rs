@@ -2,7 +2,7 @@
 //! cave-home-weather — the weather at the home, and what is to come.
 //!
 //! [`Weather::start`] adds `weather.home`, with the conditions, attributes and
-//! units that it has in Home Assistant, release 2026.5.2, and the service
+//! units that it has in Home Assistant, and the service
 //! `weather.get_forecasts`, which answers with the coming hours or days. Both
 //! are there until [`Weather::stop`].
 //!
@@ -45,6 +45,12 @@
 //! until the time that an answer names, and for places outside of the north at
 //! least three hours; to say what they have already; not to come all at the
 //! same minute; and to pause when they are told. All of this is done here.
+//!
+//! **Two things are for a person to decide before a program starts this part**:
+//! MET Norway wants its terms (<https://api.met.no/doc/TermsOfService>) to be
+//! read and accepted by somebody who can do that for the project, and it wants
+//! to know from each request whom it can reach about it, which `cave-home` alone
+//! does not say.
 //!
 //! Two other sources were considered. Open-Meteo is only free for uses that earn
 //! no money, and it counts its callers by the address of their connection, which

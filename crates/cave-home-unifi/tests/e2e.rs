@@ -24,6 +24,7 @@ use cave_home_unifi::console::Console;
 use cave_home_unifi::metrics::Metrics;
 use cave_home_unifi::network::NetworkApi;
 use cave_home_unifi::protect::ProtectApi;
+use cave_home_unifi::tls::ConsoleCertificate;
 use cave_home_unifi::transport::ReqwestTransport;
 use cave_home_unifi::ws::{EventPump, MockWsConnection, WsMessage};
 
@@ -38,7 +39,7 @@ fn console_for(server: &MockServer) -> Console {
 }
 
 fn transport() -> Result<ReqwestTransport, cave_home_unifi::UnifiError> {
-    ReqwestTransport::new(Duration::from_secs(5))
+    ReqwestTransport::trusting(&ConsoleCertificate::first(), Duration::from_secs(5))
 }
 
 /// Mount the `UniFi` OS login endpoint: 200 + a `TOKEN` cookie and CSRF header.

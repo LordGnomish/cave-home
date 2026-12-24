@@ -159,8 +159,7 @@ Phase 1: in-memory only.
 
 Phase 2: persisted to the cave-home K8s-class config-store as a
 single ConfigMap-equivalent object. The Portal's `/admin/unifi/protect/seam`
-page is the editor; `cavehomectl unifi protect seam assign <camera>
-<subsystem>` is the CLI path.
+page is to be the editor. There is no command for it.
 
 ---
 

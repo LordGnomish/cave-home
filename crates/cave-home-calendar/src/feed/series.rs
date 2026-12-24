@@ -14,8 +14,7 @@ const DAY: Second = 86_400;
 
 /// How long an event takes that does not say so, or that ends before it
 /// begins. Home Assistant shows those of a local calendar for as long
-/// (`_get_calendar_event`, `components/local_calendar/calendar.py`, release
-/// 2026.5.2).
+/// (`_get_calendar_event`, `components/local_calendar/calendar.py`).
 const SHORT: Second = 30 * 60;
 
 /// How far a time on a wall can be from where it is looked for, because clocks
@@ -36,6 +35,14 @@ pub struct Texts {
     /// For the change of one in a series: which one it was.
     pub recurrence_id: Option<String>,
     pub rrule: Option<String>,
+    pub status: Option<Status>,
+}
+
+/// Whether something is certain. What is cancelled is in no calendar here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Confirmed,
+    Tentative,
 }
 
 /// How long an event takes, as it is written.
@@ -195,6 +202,16 @@ impl Event {
         self.texts.rrule.as_deref()
     }
 
+    /// Whether it is certain, if its calendar says so: `confirmed` or
+    /// `tentative`.
+    #[must_use]
+    pub fn status(&self) -> Option<&str> {
+        self.texts.status.map(|status| match status {
+            Status::Confirmed => "confirmed",
+            Status::Tentative => "tentative",
+        })
+    }
+
     /// `2027-01-05` for one of whole days, and else `2027-01-05T09:00:00+03:00`.
     #[must_use]
     pub fn start_text(&self) -> String {
@@ -322,7 +339,8 @@ impl Series {
                     Some(by.abs() + other.max(0))
                 });
                 let moved = moved.max().unwrap_or(0);
-                let far = if repeat.is_short() { NEAR } else { FAR } + moved;
+                let is_near = repeat.is_short() && !self.first.is_day();
+                let far = if is_near { NEAR } else { FAR } + moved;
                 let before = far + SHORT + takes.seconds().max(0);
                 let wall = |second| self.first.wall_at(second, clock);
                 let since = wall(asked.from.saturating_sub(before));
@@ -333,6 +351,12 @@ impl Series {
                     last = last.min(wall(until.saturating_add(far)));
                 }
                 let starts = repeat.starts(self.first.wall(), since, last, asked.effort);
+                let mut before = None;
+                // Several hours of a whole day are still one day.
+                let starts = starts.filter(|wall| {
+                    let day = wall.date();
+                    !self.first.is_day() || before.replace(day) != Some(day)
+                });
                 let starts = starts.map(|wall| self.first.at(wall));
                 let starts =
                     starts.take_while(|start| until.is_none_or(|last| start.second(clock) <= last));

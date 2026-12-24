@@ -289,7 +289,7 @@ mod tests {
     }
 
     // What Python makes of the same values with `vol.Coerce`, `cv.boolean` and
-    // `cv.time_period` was asked there, release 2026.5.2 of Home Assistant.
+    // `cv.time_period` was asked there, in Home Assistant.
 
     #[test]
     fn whole_numbers() {

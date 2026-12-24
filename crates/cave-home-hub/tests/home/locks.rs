@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `lock` (`components/lock/__init__.py` of Home Assistant
-//! 2026.5.2).
+//! The services of `lock` (`components/lock/services.py` of Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Code, Command, Lock};
 use cave_home_hub::feature::lock::OPEN;
+use cave_home_hub::{Context, Event, EventOrigin};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::mpsc::channel;
 
 fn code(code: &str) -> Code {
     Code::new(code.to_owned())
@@ -84,6 +86,46 @@ async fn a_lock_that_wants_a_code_gets_one_of_the_right_kind() -> TestResult {
     door.asks("unlock", &json!({})).await?;
     let said = door.refuses("unlock", &json!({ "code": ["1"] })).await?;
     assert!(said.contains("a text for `code`"), "{said}");
+    Ok(())
+}
+
+/// A rule, a page and whatever writes down what has happened can listen to the
+/// calls. They hear that somebody opens the door, and not with what.
+#[tokio::test]
+async fn nobody_hears_the_code_of_a_call() -> TestResult {
+    let mut door = OneDevice::new("lock")?;
+    door.says("locked", &json!({}))?;
+    let (sender, heard) = channel();
+    let listen = |kind: &str| {
+        let sender = sender.clone();
+        let listener = move |event: &Event| {
+            let _ = sender.send(event.data["service_data"].clone());
+        };
+        door.home.bus().async_listen_dyn(kind, Arc::new(listener))
+    };
+    let _listening = [listen("call_service"), listen("*")];
+    let typed = || Some(code("2580"));
+    for (mut data, hidden, expected) in [
+        (json!({ "code": "2580" }), Some("***"), typed()),
+        (json!({ "code": 2580 }), Some("***"), typed()),
+        (json!({}), None, None),
+    ] {
+        let command = door.asks("unlock", &data).await?;
+        assert_eq!(command, Command::Lock(Lock::Unlock, expected), "{data}");
+        data["entity_id"] = json!([door.id]);
+        if let Some(hidden) = hidden {
+            data["code"] = json!(hidden);
+        }
+        let said: Vec<Value> = heard.try_iter().collect();
+        assert_eq!(said, [data.clone(), data]);
+    }
+    // An event of another kind is for whoever listens to it, as it is.
+    let bell = json!({ "service_data": { "code": 7 } });
+    let (origin, context) = (EventOrigin::Local, Context::new());
+    let bell = Event::new("bell".to_owned(), bell, origin, context);
+    door.home.bus().fire(bell);
+    let said: Vec<Value> = heard.try_iter().collect();
+    assert_eq!(said, [json!({ "code": 7 })]);
     Ok(())
 }
 

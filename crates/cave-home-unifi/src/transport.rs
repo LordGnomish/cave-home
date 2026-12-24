@@ -7,10 +7,10 @@
 //! [`HttpRequest`] → [`HttpResponse`] over the [`HttpTransport`] trait and never
 //! touches a socket directly. Two implementations live here:
 //!
-//! - [`ReqwestTransport`] — the real one: a `reqwest` client over `rustls`,
-//!   built **self-signed-cert tolerant** because every UniFi OS console and
-//!   Cloud Key ships a self-signed certificate on its local management
-//!   interface. It exposes raw response headers (we need `set-cookie`).
+//! - [`ReqwestTransport`] — the real one: a `reqwest` client over `rustls`. A
+//!   console has a certificate it has made itself, so it goes by whether it is
+//!   the one it has to be ([`ConsoleCertificate`]). It exposes raw response
+//!   headers (we need `set-cookie`).
 //! - [`MockTransport`] — a fully offline, deterministic transport that replays
 //!   queued responses and records every request, so the auth flow and all
 //!   three API surfaces are unit-testable with no network.
@@ -22,8 +22,14 @@
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+use time::PrimitiveDateTime;
+use time::macros::format_description;
 
 use crate::error::{Result, UnifiError};
+use crate::tls::{ConsoleCertificate, Fingerprint};
 
 /// The HTTP verbs the UniFi local APIs use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +40,8 @@ pub enum HttpMethod {
     Post,
     /// A full update.
     Put,
+    /// An update of what is in the body, and of nothing else.
+    Patch,
     /// A removal.
     Delete,
 }
@@ -46,6 +54,7 @@ impl HttpMethod {
             Self::Get => "GET",
             Self::Post => "POST",
             Self::Put => "PUT",
+            Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
     }
@@ -55,7 +64,7 @@ impl HttpMethod {
 ///
 /// The auth layer fills in cookies / CSRF / bearer headers; the API layer fills
 /// in URL + body. The transport just executes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// The HTTP method.
     pub method: HttpMethod,
@@ -66,6 +75,19 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// The raw request body, if any (already serialized — usually JSON).
     pub body: Option<Vec<u8>>,
+}
+
+/// Without what is in the headers and the body: a key, a password.
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &names)
+            .field("body_len", &self.body.as_ref().map(Vec::len))
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -119,7 +141,7 @@ impl HttpRequest {
 
 /// A transport response: status, headers (we keep them all — `set-cookie`
 /// matters), and the raw body bytes.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpResponse {
     /// The HTTP status code.
     pub status: u16,
@@ -128,6 +150,18 @@ pub struct HttpResponse {
     pub headers: Vec<(String, String)>,
     /// The raw response body.
     pub body: Vec<u8>,
+}
+
+/// Without what is in the headers and the body.
+impl fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("headers", &names)
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 impl HttpResponse {
@@ -172,21 +206,26 @@ impl HttpResponse {
         self.header_all(name).into_iter().next()
     }
 
-    /// The body decoded as UTF-8 (lossy), capped to `max` bytes for diagnostics.
+    /// The time by the clock of the console when it answered, in seconds since
+    /// 1970. `None` if it does not say.
     #[must_use]
-    pub fn body_text_capped(&self, max: usize) -> String {
-        let end = self.body.len().min(max);
-        String::from_utf8_lossy(&self.body[..end]).into_owned()
+    pub fn date(&self) -> Option<i64> {
+        // The form that everybody has to write (RFC 9110, 5.6.7).
+        let form = format_description!(
+            "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+        );
+        let date = PrimitiveDateTime::parse(self.header_value("date")?, form).ok()?;
+        Some(date.assume_utc().unix_timestamp())
     }
 
     /// Deserialize the JSON body into `T`.
     ///
     /// # Errors
     /// Fails with [`UnifiError::Decode`] if the body is not valid JSON for `T`.
+    /// It says where, and not what is there.
     pub fn json_body<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
-        serde_json::from_slice(&self.body).map_err(|e| {
-            UnifiError::Decode(format!("{e}; body was: {}", self.body_text_capped(256)))
-        })
+        serde_json::from_slice(&self.body)
+            .map_err(|error| UnifiError::unreadable("an answer", &error))
     }
 }
 
@@ -268,13 +307,25 @@ impl HttpTransport for MockTransport {
     }
 }
 
+/// How long an answer of a console may be. The longest is everything Protect
+/// knows about its cameras, some hundred kilobytes for each.
+pub const LONGEST_ANSWER: usize = 16 * 1024 * 1024;
+
+/// How long a console may take to accept a connection.
+const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long a connection waits for the next request.
+const IDLE_LIMIT: Duration = Duration::from_secs(30);
+
 /// The real transport: a `reqwest` client over `rustls`.
 ///
-/// Built **once** and shared (it pools connections). Crucially it is configured
-/// to accept the self-signed certificate that every UniFi OS console / Cloud
-/// Key presents on its local management port — there is no public CA in the
-/// loop on a LAN appliance, and Charter §9 keeps us off the Ubiquiti cloud that
-/// would otherwise broker trust.
+/// Built **once** and shared (it pools connections). A console has a
+/// certificate it has made itself, and this talks to the one that has it and to
+/// nobody else ([`trusting`](Self::trusting)).
+///
+/// It goes to the console directly, never by way of a proxy, and follows no
+/// redirection: what says who asks is for the console only. An answer longer
+/// than [`LONGEST_ANSWER`] is an error, and what of it has come is dropped.
 pub struct ReqwestTransport {
     client: reqwest::Client,
 }
@@ -286,14 +337,22 @@ impl std::fmt::Debug for ReqwestTransport {
 }
 
 impl ReqwestTransport {
-    /// Build a transport that trusts the console's self-signed certificate and
-    /// applies a per-request timeout.
+    /// Build a transport that talks to the console with this certificate and to
+    /// nobody else, and gives up on an answer that is not there after
+    /// `timeout`.
     ///
     /// # Errors
     /// Fails if the underlying TLS backend cannot be initialised.
-    pub fn new(timeout: std::time::Duration) -> Result<Self> {
+    pub fn trusting(certificate: &Arc<ConsoleCertificate>, timeout: Duration) -> Result<Self> {
+        let tls = certificate
+            .client()
+            .map_err(|e| UnifiError::Transport(format!("tls: {e}")))?;
         let client = reqwest::Client::builder()
-            .danger_accept_invalid_certs(true)
+            .use_preconfigured_tls(tls)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CONNECT_LIMIT)
+            .pool_idle_timeout(IDLE_LIMIT)
             .timeout(timeout)
             .user_agent("cave-home-unifi/0.0")
             .build()
@@ -301,21 +360,34 @@ impl ReqwestTransport {
         Ok(Self { client })
     }
 
-    /// Build from an already-configured `reqwest` client (e.g. one that pins a
-    /// CA in a hardened deployment).
-    #[must_use]
-    pub fn from_client(client: reqwest::Client) -> Self {
-        Self { client }
-    }
-
     fn method(m: HttpMethod) -> reqwest::Method {
         match m {
             HttpMethod::Get => reqwest::Method::GET,
             HttpMethod::Post => reqwest::Method::POST,
             HttpMethod::Put => reqwest::Method::PUT,
+            HttpMethod::Patch => reqwest::Method::PATCH,
             HttpMethod::Delete => reqwest::Method::DELETE,
         }
     }
+}
+
+/// The certificate of whatever answers at `url`, for a person who has to say
+/// whether that is the console.
+///
+/// It is asked for its first page only, and not told who asks: there is no name,
+/// no password and no key in that.
+///
+/// # Errors
+/// Nobody answers there, or without a certificate.
+pub async fn certificate_at(url: &str) -> Result<Fingerprint> {
+    let certificate = ConsoleCertificate::first();
+    let transport = ReqwestTransport::trusting(&certificate, CONNECT_LIMIT)?;
+    let answer = transport.execute(HttpRequest::new(HttpMethod::Get, url));
+    let answer = answer.await;
+    // Whatever it has answered.
+    let none = || UnifiError::Transport("there is no certificate".to_owned());
+    let found = certificate.fingerprint();
+    found.ok_or_else(|| answer.err().unwrap_or_else(none))
 }
 
 #[async_trait]
@@ -330,7 +402,7 @@ impl HttpTransport for ReqwestTransport {
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
-        let resp = builder
+        let mut resp = builder
             .send()
             .await
             .map_err(|e| UnifiError::Transport(e.to_string()))?;
@@ -342,11 +414,17 @@ impl HttpTransport for ReqwestTransport {
                 headers.push((name.as_str().to_ascii_lowercase(), v.to_string()));
             }
         }
-        let body = resp
-            .bytes()
+        let mut body = Vec::new();
+        while let Some(part) = resp
+            .chunk()
             .await
             .map_err(|e| UnifiError::Transport(format!("read body: {e}")))?
-            .to_vec();
+        {
+            if body.len() + part.len() > LONGEST_ANSWER {
+                return Err(UnifiError::Decode("the answer is too long".into()));
+            }
+            body.extend_from_slice(&part);
+        }
         Ok(HttpResponse {
             status,
             headers,
@@ -364,6 +442,7 @@ mod tests {
         assert_eq!(HttpMethod::Get.as_str(), "GET");
         assert_eq!(HttpMethod::Post.as_str(), "POST");
         assert_eq!(HttpMethod::Put.as_str(), "PUT");
+        assert_eq!(HttpMethod::Patch.as_str(), "PATCH");
         assert_eq!(HttpMethod::Delete.as_str(), "DELETE");
     }
 
@@ -395,6 +474,21 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_has_the_time_of_the_console() {
+        let date = |text: &str| {
+            HttpResponse::json(200, "{}")
+                .with_header("Date", text)
+                .date()
+        };
+        // `date -u -d @1798020000` says the same.
+        assert_eq!(date("Wed, 23 Dec 2026 10:00:00 GMT"), Some(1_798_020_000));
+        for text in ["", "tomorrow", "Wed, 23 Dec 2026 10:00:00"] {
+            assert_eq!(date(text), None, "{text}");
+        }
+        assert_eq!(HttpResponse::json(200, "{}").date(), None);
+    }
+
+    #[test]
     fn response_json_body_decodes() {
         #[derive(serde::Deserialize)]
         struct D {
@@ -405,12 +499,50 @@ mod tests {
         assert_eq!(d.n, 7);
     }
 
+    /// What a console says is for the home, and an error may go to a log.
     #[test]
-    fn response_json_body_bad_json_is_decode_error_with_snippet() {
+    fn an_error_says_where_and_not_what() {
+        #[derive(Debug, serde::Deserialize)]
+        struct List {
+            #[serde(rename = "data")]
+            _data: Vec<u8>,
+        }
+        for (body, place) in [
+            (r#"{"data":{"name":"Kestrel"}}"#, "column 8"),
+            (r#"{"data":"Kestrel"}"#, "column 17"),
+            (r#"{"data":[7,"Kestrel"]}"#, "column 20"),
+            (r#"{"data":["Kestrel"#, "column 17"),
+            ("Kestrel", "column 1"),
+        ] {
+            let answer = HttpResponse::json(200, body);
+            let error = answer.json_body::<List>().err();
+            assert!(matches!(error, Some(UnifiError::Decode(_))), "{body}");
+            let printed = error.map(|error| format!("{error} {error:?}"));
+            let printed = printed.unwrap_or_default();
+            assert!(printed.contains(place), "{printed}");
+            assert!(!printed.contains("Kestrel"), "{printed}");
+        }
+    }
+
+    #[test]
+    fn what_is_printed_of_an_answer_is_how_long_it_is() {
+        let answer = HttpResponse::json(200, r#"{"name":"Kestrel"}"#)
+            .with_header("Set-Cookie", "TOKEN=the-cookie; Path=/");
+        let printed = format!("{answer:?}");
+        for part in ["200", "set-cookie", "body_len: 18"] {
+            assert!(printed.contains(part), "{printed}");
+        }
+        for content in ["Kestrel", "the-cookie", "75"] {
+            assert!(!printed.contains(content), "{printed}");
+        }
+    }
+
+    #[test]
+    fn response_json_body_bad_json_is_decode_error_without_it() {
         let resp = HttpResponse::json(200, b"not json".to_vec());
         let err = resp.json_body::<serde_json::Value>().unwrap_err();
         assert!(matches!(err, UnifiError::Decode(_)));
-        assert!(err.to_string().contains("not json"));
+        assert!(!err.to_string().contains("not json"));
     }
 
     #[tokio::test]

@@ -659,6 +659,11 @@ fn steps_that_are_wrong() {
                  hours, minutes and seconds, as in `\"00:05:00\"`",
             ),
             (
+                "action: timer.start\ndata:\n  duration: 5:00\n  start: 5:00",
+                "line 8, rule \"A\": `5:00` without quotes can be 5 hours or 5 minutes; write \
+                 hours, minutes and seconds, as in `\"00:05:00\"`",
+            ),
+            (
                 "delay: soon",
                 "line 6, rule \"A\": `delay` needs a duration such as `\"00:05:00\"` or \
                  `minutes: 5`, not `soon`",

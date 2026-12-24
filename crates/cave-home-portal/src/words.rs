@@ -19,9 +19,9 @@ use crate::label::Lang;
 /// `{}` in a text is the place for a value, a file name for example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Words {
-    en: &'static str,
-    de: &'static str,
-    tr: &'static str,
+    pub(crate) en: &'static str,
+    pub(crate) de: &'static str,
+    pub(crate) tr: &'static str,
 }
 
 impl Words {

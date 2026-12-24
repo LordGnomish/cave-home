@@ -2,7 +2,7 @@
 //! `humidifier`: `turn_on`, `turn_off`, `toggle`, `set_humidity` with a
 //! `humidity` from `min_humidity` to `max_humidity`, which are 0 and 100 for one
 //! that does not say, and `set_mode` with a `mode`
-//! (`components/humidifier/__init__.py`).
+//! (`components/humidifier/services.py`).
 
 use super::{Kind, Service, always, plain};
 use crate::Command;

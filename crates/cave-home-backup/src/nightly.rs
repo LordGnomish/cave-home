@@ -8,7 +8,7 @@
 //!   `file`, `folder`, `bytes` and `next`.
 //! - `binary_sensor.backup_problem`: `on` while something is wrong, with the
 //!   sentence for the family as `reason`. That there is no place for the copies
-//!   yet is wrong as well.
+//!   yet is wrong as well, and so is a copy that lacks something.
 //!
 //! After each copy there is an event, `backup_made` with `made`, `file`,
 //! `folder` and `bytes`, or `backup_failed` with `reason`.
@@ -266,6 +266,8 @@ impl Copies {
             Err(BackupError::Settings { path, reason })
         });
         let now = now(&self.home);
+        // The clock may have been wrong at the start: it is never longer than that.
+        self.not_before = self.not_before.min(now + signed(self.settings.not_before));
         let mut state = State {
             is_being_made: running.is_some(),
             ..State::default()
@@ -280,7 +282,8 @@ impl Copies {
                 let mut good = status.last_good.as_ref().map(|good| good.made);
                 let mut failed = status.problem.as_ref().map(|problem| problem.tried);
                 let problem = status.problem.as_ref().map(|problem| problem.what.clone());
-                state.problem = problem.or(unknown);
+                let lacks = || status.last_good.as_ref().and_then(Made::warning);
+                state.problem = problem.or(unknown).or_else(lacks);
                 match &self.last {
                     Some((at, true)) => good = good.max(Some(*at)),
                     Some((at, false)) => failed = failed.max(Some(*at)),
@@ -414,6 +417,7 @@ fn about(made: &Made) -> Attributes {
         ("file".to_owned(), json!(made.name)),
         ("folder".to_owned(), json!(made.folder.to_string_lossy())),
         ("bytes".to_owned(), json!(made.bytes)),
+        ("left_out".to_owned(), json!(made.left_out)),
     ])
 }
 

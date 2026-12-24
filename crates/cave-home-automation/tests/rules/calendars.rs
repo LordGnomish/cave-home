@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rules by what is in a calendar.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -123,7 +124,20 @@ async fn the_start_and_the_end() -> TestResult {
         ),
         (
             "trigger: calendar.event_started\ntarget: { entity_id: calendar.family }\n\
+             options: { offset: { minutes: -5 } }",
+            "09:55:00",
+            "Choir start calendar.family calendar.event_started -1 day, 23:55:00",
+        ),
+        (
+            "trigger: calendar.event_started\ntarget: { entity_id: calendar.family }\n\
              options: { offset: { minutes: 5 } }",
+            "10:05:00",
+            "Choir start calendar.family calendar.event_started 0:05:00",
+        ),
+        // Rules from before 2026.12 have the direction in a field of its own.
+        (
+            "trigger: calendar.event_started\ntarget: { entity_id: calendar.family }\n\
+             options: { offset: { minutes: 5 }, offset_type: before }",
             "09:55:00",
             "Choir start calendar.family calendar.event_started -1 day, 23:55:00",
         ),
@@ -334,6 +348,45 @@ async fn a_step_that_waits_for_an_event() -> TestResult {
     home.wait(300).await;
     assert_eq!(said(&mut home).await, ["Choir"]);
     Ok(())
+}
+
+/// Something goes wrong at the start of one event, and then in the calendar
+/// itself. The rule begins with the next event all the same.
+#[tokio::test(start_paused = true)]
+async fn what_goes_wrong_once_does_not_end_the_rule() -> TestResult {
+    let (mut home, family, _hands) = home(START)?;
+    family.has(&[("Choir", TEN, NOON), ("Lunch", TEN, NOON)]);
+    let failed = AtomicBool::new(false);
+    let listening = home.listen("automation_triggered", move |_| {
+        assert!(failed.swap(true, Ordering::SeqCst), "on purpose");
+    });
+    home.wait(3_660).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["Lunch start calendar.family calendar 0:00:00"]
+    );
+    drop(listening);
+
+    home.states.set_calendars(Some(Arc::new(Torn)));
+    home.wait(120).await;
+    family.has(&[("Tea", ELEVEN, NOON)]);
+    home.states.set_calendars(Some(Arc::new(family)));
+    home.wait(3_660).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["Tea start calendar.family calendar 0:00:00"]
+    );
+    Ok(())
+}
+
+/// A calendar in which nobody can read.
+struct Torn;
+
+impl Calendars for Torn {
+    fn events(&self, id: &str, _: OffsetDateTime, _: OffsetDateTime) -> Option<Vec<CalendarEvent>> {
+        assert!(id.is_empty(), "on purpose");
+        None
+    }
 }
 
 /// Twelve hours are twelve hours that pass, also in the nights in which the

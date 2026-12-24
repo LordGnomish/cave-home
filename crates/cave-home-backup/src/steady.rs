@@ -68,14 +68,19 @@ impl Stamp {
     /// Whether another change would have given it other times, if they are
     /// asked for at `now` or later.
     fn is_settled(&self, now: SystemTime) -> bool {
-        let is_past = |(seconds, nanos): (i64, i64)| {
+        let is_away = |(seconds, nanos): (i64, i64)| {
             let (Ok(seconds), Ok(nanos)) = (u64::try_from(seconds), u32::try_from(nanos)) else {
                 return false;
             };
             let time = UNIX_EPOCH + Duration::new(seconds, nanos);
-            now.duration_since(time).is_ok_and(|past| past > SETTLED)
+            // One from the future is that of a clock that was wrong. A change now
+            // would give the file the time of now.
+            let away = now
+                .duration_since(time)
+                .unwrap_or_else(|ahead| ahead.duration());
+            away > SETTLED
         };
-        is_past(self.changed) && is_past(self.touched)
+        is_away(self.changed) && is_away(self.touched)
     }
 }
 

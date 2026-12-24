@@ -14,6 +14,7 @@
 [crate]
 name             = "cave-home-tasmota"
 upstream_repo    = "arendst/Tasmota (GPL-3.0, source NOT read)"
+upstream_release = "16.1.0 (its documentation as it was on 2026-12-20)"
 upstream_license = "GPL-3.0"
 port_method      = "clean-room"
 adr              = "ADR-036"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `fan` (`components/fan/__init__.py` and `util/percentage.py`
-//! of Home Assistant 2026.5.2).
+//! The services of `fan` (`components/fan/services.py` and `util/percentage.py`
+//! of Home Assistant).
 
 use crate::support::{OneDevice, TestError, TestResult, add, call, room};
 use cave_home_hub::command::{Command, Direction, Fan, Percent};

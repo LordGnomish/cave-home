@@ -95,11 +95,15 @@ async fn keep(watch: Weak<Watch>, mut course: Course) {
         let since = course.since;
         // A calendar can have much in it. Everything else in the home goes on
         // while it is searched.
-        let asked = spawn_blocking(move || (starts(&watch, since, now + LOOK), watch));
-        let Ok((starts, watch)) = asked.await else {
+        let asked = spawn_blocking(move || {
+            let mut found = None;
+            watch.safely(|| found = Some(starts(&watch, since, now + LOOK)));
+            (found, watch)
+        });
+        let Ok((found, watch)) = asked.await else {
             return;
         };
-        let pause = course.hear(&watch, now, starts);
+        let pause = found.map_or(LOOK, |starts| course.hear(&watch, now, starts));
         // Counted from the look at the clock, and not from now.
         let next = watch.around.sm.clock().sleep_until(course.running + pause);
         drop(watch);
@@ -193,7 +197,7 @@ impl Course {
             }
             let (_, entity_id, event) = &key;
             let fire = || watch.begins(entity_id, event);
-            watch.around.bus.in_turn(&mut { fire });
+            watch.safely(|| watch.around.bus.in_turn(&mut { fire }));
             self.begun.push(key);
         }
         pause

@@ -15,6 +15,7 @@ mod lamps;
 mod log;
 mod names;
 mod network;
+mod recorded;
 #[path = "../common/relay.rs"]
 mod relay;
 mod store;

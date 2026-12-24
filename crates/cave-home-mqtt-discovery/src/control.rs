@@ -151,21 +151,29 @@ fn wanted(command: Command) -> Result<Wish, ControlError> {
             }
             Climate::Humidity(percent) => Wish::Humidity(percent.get()),
             Climate::Preset(mode) => Wish::Preset(mode),
-            Climate::FanMode(mode) => Wish::Fan(mode),
+            Climate::FanMode(mode) => Wish::FanMode(mode),
             Climate::SwingMode(mode) => Wish::Swing(mode),
             Climate::SwingHorizontalMode(mode) => Wish::SwingHorizontal(mode),
         },
-        Command::Lock(lock, code) => {
-            let code = code.map(|code| code.as_str().to_owned());
-            match lock {
-                Lock::Lock => Wish::Lock { code },
-                Lock::Unlock => Wish::Unlock { code },
-                Lock::Open => Wish::Unlatch { code },
-            }
-        }
+        Command::Lock(lock, code) => match lock {
+            Lock::Lock => Wish::Lock { code },
+            Lock::Unlock => Wish::Unlock { code },
+            Lock::Open => Wish::Unlatch { code },
+        },
         Command::Press => Wish::Press,
         Command::Select(option) => Wish::Choose(option),
         Command::Number(value) => Wish::Value(value),
+        Command::Fan(fan) => Wish::Fan(fan),
+        Command::Valve(valve) => Wish::Valve(valve),
+        Command::Siren(siren) => Wish::Siren(siren),
+        Command::Vacuum(vacuum) => Wish::Vacuum(vacuum),
+        Command::Humidifier(humidifier) => Wish::Humidifier(humidifier),
+        Command::WaterHeater(heater) => Wish::WaterHeater(heater),
+        Command::Alarm(alarm, code) => Wish::Alarm { alarm, code },
+        Command::Text(text) => Wish::Text(text),
+        // No announcement says that it takes any other version, or that it
+        // keeps what is there first.
+        Command::Install(install) if install.version.is_none() && !install.backup => Wish::Install,
         _ => return Err(ControlError::NotSupported),
     })
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `valve.open_valve`, `close_valve`, `stop_valve`, `set_valve_position` with a
 //! `position` from 0 (closed) to 100, and `toggle`
-//! (`components/valve/__init__.py`).
+//! (`components/valve/services.py`).
 //!
 //! A toggle opens a valve that is closed. Home Assistant closes one that knows
 //! positions and has never said that it moves once more.

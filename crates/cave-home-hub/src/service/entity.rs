@@ -20,7 +20,7 @@ pub struct Entity {
     pub unique_id: String,
     pub state: State,
     /// Whether it last moved down (`_cover_is_last_toggle_direction_open`,
-    /// `components/cover/__init__.py`).
+    /// `components/cover/entity.py`).
     pub(crate) was_closing: bool,
 }
 

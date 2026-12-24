@@ -4,11 +4,11 @@
 //!
 //! The attributes of a light are those of Home Assistant
 //! (`capability_attributes` and `state_attributes`,
-//! `components/light/__init__.py`), as its integration for these devices fills
-//! them in (`components/tasmota/light.py`), release 2026.5.2. A value that is
-//! not known is `null` there and here, and so are all values of a light that
-//! is off. `rgb_color`, `xy_color` and the color of a white, which Home
-//! Assistant works out from the others, are not here.
+//! `components/light/entity.py`), as its integration for these devices fills
+//! them in (`components/tasmota/light.py`). A value that is not known is `null`
+//! there and here, and so are all values of a light that is off. `rgb_color`,
+//! `xy_color` and the color of a white, which Home Assistant works out from the
+//! others, are not here.
 
 use cave_home_hub::{Attributes, DeviceEntry, DeviceInfo, NewEntity, color};
 use cave_home_tasmota::{Color, Device, Light, LightKind, MacAddress, Output};

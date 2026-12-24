@@ -19,8 +19,8 @@ the rules you write. [What works today](../README.md#status) is in the README.
   Raspberry Pi, a keyboard and a mouse. Later it needs only its power supply.
 
 You need no account anywhere. Once cave-home is installed, it works without
-the internet. Its page is not encrypted yet: keep it inside your own network,
-and do not open it to the internet in your router.
+the internet. Keep its page inside your own network, and do not open it to the
+internet in your router.
 
 ## Prepare the card
 
@@ -86,6 +86,21 @@ The phone stays signed in until somebody chooses *Sign out* at the end of the
 page: here, or everywhere if a phone is lost. On the page is everything your home
 knows; at the beginning that is nothing.
 
+## Protect the page
+
+Without this step the page works as well, but everybody in your Wi-Fi can read
+what your phone and your home say to each other, the password for example. It is
+worth a quarter of an hour if guests or many devices use your Wi-Fi. This line
+says what to do on each phone, tablet and computer, once. With `--language de` or
+`--language tr` behind it, it says so in German or Turkish.
+
+```sh
+sudo cave-home certificate
+```
+
+[Encrypted connections](devices/https.md) has the rest: what it protects against,
+a name in the internet, and lamps that encrypt their connection.
+
 ## Add the first lamp
 
 A lamp, a plug or a switch with Tasmota has a page of its own. Open that,
@@ -125,6 +140,9 @@ Most routers have a setting that always gives a computer the same address.
   port. [Zigbee](devices/zigbee.md) says how the first lamp joins.
 - How your home is started, with another port for example, stands in
   `/etc/default/cave-home`, which explains itself.
+- The passwords stand in the two files you have seen above. You can put one of
+  your own into each of them: 15 characters at least, and the file says what
+  else to think of.
 
 These lines open the rules, and how your home is started. Write what you want to change, press Ctrl and
 O and then Enter to save it, and Ctrl and X to leave.
@@ -138,8 +156,9 @@ sudo nano /etc/default/cave-home
 ```
 
 The first of these lines shows what your devices are called in a rule. The
-second looks for mistakes in all three files. After a change in one of them,
-the third line starts your home again.
+second looks for mistakes in the rules, in `configuration.yaml`, in the two
+files with the passwords and in how your home is started. After a change in any
+of these files, the third line starts your home again.
 
 ```sh
 sudo cave-home devices
@@ -160,10 +179,19 @@ home is away for a few seconds. Your devices, your rules, your settings
 and the passwords stay as they are. The old file may stay in the
 folder Downloads.
 
+If you go back to an older file, put back the
+[copy of your home](#save-your-home) from that time as well. A newer cave-home
+may write the names and rooms of your home, `names-and-rooms.json`, in a way
+that an older one does not read. That one then does not start, and says so.
+
 ## Save your home
 
-Everything your home knows is in one folder. These lines put a copy of it into
-one file, `cave-home-backup.tar.gz`, in your own folder. Your home stands still
+The usual way is a USB stick and one command. The home keeps running, each copy
+is locked, and one more command brings the home back on a new card:
+[A copy of your home](backup.md) says how.
+
+Everything your home knows is in one folder. If you have no stick at hand, these
+lines put a copy of it into one file that is not locked, `cave-home-backup.tar.gz`, in your own folder. Your home stands still
 for that moment.
 
 ```sh
@@ -175,7 +203,7 @@ sudo systemctl start cave-home
 
 Copy the file to a USB stick or another computer: on the card alone it is lost
 together with the card. Keep it to yourself, because your passwords
-are in it. The settings in `/etc/default/cave-home` are not in it.
+are in it, and the key that your phones trust. The settings in `/etc/default/cave-home` are not in it.
 
 ## Bring it back
 
@@ -209,6 +237,10 @@ sudo apt remove cave-home
 
 This also deletes your home: the devices, the rules, the settings and the
 passwords. Nothing brings them back except a copy you have saved.
+
+If you have ever put a copy in the place of a home, the home from before is still
+next to it, with its passwords: `ls -d /var/lib/cave-home.before-*` shows it, and
+it is up to you to delete it.
 
 ```sh
 sudo apt purge cave-home
@@ -263,6 +295,12 @@ sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.ta
   in the file `/etc/default/cave-home`: `CAVE_HOME_OPTIONS="--portal-port 8124"`
   for the page, for example. Then start your home again with
   `sudo systemctl restart cave-home`.
+- **The browser warns about the page**: its address begins with `https://`, and
+  this phone does not trust your home yet. [Protect the page](#protect-the-page)
+  says what to do. If all phones warn that have not done so before, the log says
+  why.
+- **The page asks for the password again after you have protected it**: that is
+  right, once on each phone.
 - **It does not say `active`, or the page does not open**: the last lines of
   the log say why. After a change of the settings, `sudo cave-home
   check-config` looks for a slip in them.

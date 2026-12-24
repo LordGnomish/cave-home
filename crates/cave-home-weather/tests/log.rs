@@ -196,7 +196,7 @@ async fn no_line_says_the_place() -> TestResult {
              (500) — your home does not know the weather yet, and tries again later",
             "there is no new forecast at the moment: the weather service does not want to be asked \
              by your home — your home does not know the weather yet, and tries again later",
-            "there is a new forecast again",
+            "the weather service answers again",
             "the weather service will soon stop answering your home — there may be a newer version \
              of cave-home that it answers",
             "there is no new forecast at the moment: the weather service cannot be reached — your \

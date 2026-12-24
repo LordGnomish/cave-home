@@ -2,7 +2,7 @@
 //! Entities, as the adapter of a device family adds them, and their states.
 
 use crate::support::{Scratch, TestResult, attributes, device, entity, notes};
-use cave_home_hub::{Attributes, Event, NewEntity, OwnEntity, Refused};
+use cave_home_hub::{Attributes, DeviceInfo, Event, NewEntity, OwnEntity, Refused};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
@@ -79,8 +79,7 @@ fn a_report_says_that_the_device_is_there() -> TestResult {
     Ok(())
 }
 
-/// More than 255 characters: `StateMachine.async_set_internal`, `core.py`,
-/// release 2026.5.2.
+/// More than 255 characters: `StateMachine.async_set_internal`, `core.py`.
 #[test]
 fn a_state_that_is_too_long_is_unknown() -> TestResult {
     let scratch = Scratch::new()?;
@@ -155,8 +154,7 @@ fn entities_are_told_apart_by_platform_domain_and_unique_id() -> TestResult {
 
 /// As in Home Assistant: the id is the name in small ASCII letters, whatever
 /// alphabet the name is in (`util/__init__.py`, `slugify`), and without a name
-/// it comes from the platform and the unique id (`helpers/entity_registry.py`,
-/// release 2026.5.2).
+/// it comes from the platform and the unique id (`helpers/entity_registry.py`).
 #[test]
 fn every_name_gives_an_id_and_so_does_none() -> TestResult {
     let scratch = Scratch::new()?;
@@ -215,6 +213,57 @@ fn the_entities_of_one_device_share_it() -> TestResult {
     for id in [&left, &right] {
         let entry = home.entities().get(id).ok_or("not registered")?;
         assert_eq!(entry.device_id.as_ref(), Some(&devices[0].id));
+    }
+    Ok(())
+}
+
+/// Two adapters know the same device, each by its address in the network, and
+/// that can be written in many ways (`format_mac`, `helpers/device_registry.py`).
+#[test]
+fn an_address_is_one_however_an_adapter_writes_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let at = |kind: &str, address: &str| DeviceInfo {
+        connections: vec![(kind.to_owned(), address.to_owned())],
+        ..DeviceInfo::default()
+    };
+    let add = |number: usize, info: DeviceInfo| -> Result<Option<String>, Refused> {
+        let mut one = entity("sensor", &number.to_string(), "Power");
+        one.device = Some(info);
+        let id = home.add_entity(one, None)?;
+        Ok(home.entities().get(&id).and_then(|entity| entity.device_id))
+    };
+    let first = add(0, at("mac", "00:00:5e:00:53:01"))?;
+    for (number, address) in [
+        "00:00:5E:00:53:01",
+        "00-00-5e-00-53-01",
+        "0000.5E00.5301",
+        "00005E005301",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(add(number + 1, at("mac", address))?, first, "{address}");
+    }
+    let known = home.devices().list();
+    let known: Vec<_> = known.iter().map(|one| &one.connections).collect();
+    let one = ("mac".to_owned(), "00:00:5e:00:53:01".to_owned());
+    assert_eq!(known, [&[one].into()]);
+    // One that nobody writes like this is compared as it is, and so is what is no
+    // such address, or one of another kind.
+    for (number, (kind, address)) in [
+        ("mac", "00:00-5E:00-53:01"),
+        ("mac", "00:00-5e:00-53:01"),
+        ("mac", "00:00:5E:00:53"),
+        ("mac", "0000-5E00-5301"),
+        ("zigbee", "00005E005301"),
+        ("zigbee", "00005e005301"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add(number + 10, at(kind, address))?;
+        assert_eq!(home.devices().list().len(), number + 2, "{address}");
     }
     Ok(())
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The service `calendar.get_events`.
 
-use crate::support::{Rig, TestError, TestResult, text, until};
+use crate::rules::Heard;
+use crate::support::{Rig, TestError, TestResult, minutes, text, until};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use time::macros::datetime;
@@ -172,6 +173,53 @@ async fn nobody_answers_after_the_stop() -> TestResult {
     })
     .await?;
     assert!(ask(&rig, json!({ "duration": 5 })).await.is_err());
+    rig.stop().await?;
+    Ok(())
+}
+
+/// Whether something is certain. What is cancelled is not there at all.
+#[tokio::test]
+async fn how_certain_an_event_is() -> TestResult {
+    let mut lines = String::new();
+    let kinds = [
+        "",
+        "STATUS:CONFIRMED",
+        "STATUS:Tentative",
+        "STATUS:CANCELLED",
+        "STATUS:maybe",
+    ];
+    for (day, status) in (6..).zip(kinds) {
+        let event =
+            format!("BEGIN:VEVENT\nSUMMARY:a\nDTSTART:202701{day:02}\n{status}\nEND:VEVENT\n");
+        lines += &event;
+    }
+    let rules = "
+- triggers: { trigger: calendar, entity_id: calendar.family }
+  mode: queued
+  actions: { event: heard, event_data: { status: \"{{ trigger.calendar_event.status | default('none') }}\" } }
+";
+    let start = datetime!(2027-01-05 5:00 UTC);
+    let rig = Rig::with_file(start, "UTC", &text(&lines), rules).await?;
+    let events = ask(&rig, json!({ "duration": { "days": 30 } })).await?;
+    let events = events.as_array().ok_or("no events")?;
+    let status: Vec<&Value> = events.iter().map(|event| &event["status"]).collect();
+    let none = &Value::Null;
+    assert_eq!(
+        status,
+        [none, &json!("confirmed"), &json!("tentative"), none]
+    );
+    // A day passes when the rule has heard of the one before it, however long that takes.
+    let heard = Heard::new(&rig, "heard");
+    for count in [1, 2, 3, 3, 4] {
+        rig.hands.pass(minutes(24 * 60));
+        until(|| heard.all().len() >= count).await?;
+    }
+    let status: Vec<_> = heard
+        .all()
+        .iter()
+        .map(|data| data["status"].clone())
+        .collect();
+    assert_eq!(status, ["none", "confirmed", "tentative", "none"]);
     rig.stop().await?;
     Ok(())
 }

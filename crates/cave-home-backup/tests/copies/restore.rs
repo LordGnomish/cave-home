@@ -60,6 +60,7 @@ fn an_old_home_that_an_interrupted_attempt_has_left_is_put_aside() -> TestResult
         let left = scratch.path().join(".home.restoring");
         write(&left.join("home/names-and-rooms.json"), "from before")?;
         write(&left.join("ready.json"), note)?;
+        fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
         let refused = order(&scratch.home(), &file, &key, true).run()?;
         assert!(refused.kept_aside.is_some());
         assert!(!left.exists());
@@ -76,6 +77,59 @@ fn an_old_home_that_an_interrupted_attempt_has_left_is_put_aside() -> TestResult
     Ok(())
 }
 
+/// Once the new home is in its place it is there, whatever comes after that. The
+/// name for the old one is too long for the disk here.
+#[test]
+fn a_home_that_is_in_its_place_is_restored() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let to = scratch.path().join("h".repeat(240));
+    write(&to.join("names-and-rooms.json"), "before")?;
+    let old = tree(&to)?;
+    let restored = order(&to, &file, &key, true).run()?;
+    assert_eq!(tree(&to)?, home_tree(&scratch.home())?);
+    assert_eq!(tree(&restored.kept_aside.ok_or("nothing was kept")?)?, old);
+    assert!(restored.warning.is_some());
+    Ok(())
+}
+
+/// In a folder where everybody may write, somebody else may have been first.
+#[test]
+fn a_folder_of_somebody_else_is_not_worked_in() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let to = scratch.path().join("new");
+    let workshop = scratch.path().join(".new.restoring");
+    let refused = |what: &str| -> TestResult {
+        let error = order(&to, &file, &key, false).run().err();
+        assert!(
+            matches!(error, Some(BackupError::NotOurs { .. })),
+            "{what}: {error:?}"
+        );
+        assert!(!to.exists(), "{what}");
+        Ok(())
+    };
+    fs::create_dir(&workshop)?;
+    fs::set_permissions(&workshop, fs::Permissions::from_mode(0o770))?;
+    refused("open to others")?;
+    fs::remove_dir(&workshop)?;
+    let elsewhere = scratch.path().join("elsewhere");
+    fs::create_dir(&elsewhere)?;
+    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700))?;
+    std::os::unix::fs::symlink(&elsewhere, &workshop)?;
+    refused("a link")?;
+    assert_eq!(names(&elsewhere)?, [""; 0]);
+    fs::remove_file(&workshop)?;
+    fs::create_dir(&workshop)?;
+    fs::set_permissions(&workshop, fs::Permissions::from_mode(0o700))?;
+    if std::os::unix::fs::chown(&workshop, Some(4711), None).is_ok() {
+        refused("of another user")?;
+    }
+    Ok(())
+}
+
 /// Two attempts at once would put their homes together in the same place.
 #[test]
 fn one_home_is_restored_at_a_time() -> TestResult {
@@ -84,6 +138,7 @@ fn one_home_is_restored_at_a_time() -> TestResult {
     let file = file_of(&backup.make()?);
     let workshop = scratch.path().join(".new.restoring");
     fs::create_dir(&workshop)?;
+    fs::set_permissions(&workshop, fs::Permissions::from_mode(0o700))?;
     // This is all that another attempt does before it begins.
     let other = fs::File::open(&workshop)?;
     rustix::fs::flock(&other, rustix::fs::FlockOperation::LockExclusive)?;
@@ -104,6 +159,7 @@ fn half_a_home_that_an_interrupted_attempt_has_left_goes() -> TestResult {
     let file = file_of(&backup.make()?);
     let left = scratch.path().join(".new.restoring");
     write(&left.join("home/names-and-rooms.json"), "half")?;
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
     restore_to(&scratch.path().join("new"), &file, &key)?;
     assert_eq!(names(scratch.path())?, ["home", "new", "stick"]);
     Ok(())

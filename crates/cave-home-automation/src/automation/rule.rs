@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context as Turn, Waker};
+use std::time::Duration;
 
 use futures::future::FutureExt;
 use minijinja::value::Value as Jinja;
@@ -29,6 +30,7 @@ use tokio::task::AbortHandle;
 
 use crate::automation::cause::Cause;
 use crate::automation::checks::Moment;
+use crate::automation::circles::{Behind, Starts, What, started_by};
 use crate::automation::engine::{Automation, AutomationConfig, EVENT_AUTOMATION_TRIGGERED};
 use crate::automation::plan::{Exceeded, Mode, Plan};
 use crate::automation::watch::{Around, Attached, Firing, Follower};
@@ -56,6 +58,8 @@ pub struct Rule {
     place: Mutex<Place>,
     /// In the mode `queued` one run at a time holds this.
     queue: tokio::sync::Mutex<()>,
+    /// How often it has started itself lately.
+    starts: Starts,
     /// What starts it, until it is taken away.
     triggers: Mutex<Vec<Attached>>,
 }
@@ -113,20 +117,76 @@ impl Follower for Rule {
         if !self.is_on() || Cause::now().has(&self.id) {
             return;
         }
-        let Some(variables) = self.variables(firing.variables) else {
+        let sm = &self.home.sm;
+        let by = started_by(&firing.variables);
+        let mut behind = Behind::of_rules(Cause::now());
+        if let Some(what) = &by {
+            behind = behind.with(&sm.switched().behind(sm, what));
+        }
+        let is_circle = behind.rules.has(&self.id);
+        behind = behind.and(&self.id, by.as_ref());
+        if let Some(what) = &by {
+            let (what, start) = ((what, is_circle), (&firing, &behind));
+            if self.starts.is_resting(sm, what, start) {
+                return;
+            }
+        }
+        self.start_by(by.filter(|_| is_circle), &firing, &behind);
+    }
+}
+
+impl Rule {
+    /// `behind` is what has led to this, and `circle` what has
+    /// started the rule, if that comes from the rule itself.
+    fn start_by(self: &Arc<Self>, circle: Option<What>, firing: &Firing, behind: &Behind) {
+        let Some(variables) = self.variables(firing.variables.clone()) else {
             return;
         };
         if !self.is_met(&variables) {
             return;
         }
+        if let Some(what) = circle {
+            let (sm, start) = (&self.home.sm, (firing, behind));
+            if let Some(until) = self.starts.begin_rest(&self.id, sm, &what, start) {
+                self.rest(what, until);
+                return;
+            }
+        }
         let context = following(firing.context.as_ref());
-        match self.begin(context, variables, None) {
+        match self.begin(context, variables, None, behind) {
             Err(No::Running) => {
                 self.say_no("the automation is still running and is not started again");
             }
             Err(No::Full) => self.say_no("the automation is running as often as it can already"),
             Ok(()) | Err(No::Beginning | No::Off) => {}
         }
+    }
+
+    /// Has what `what` says last start the rule once its rest is over.
+    fn rest(self: &Arc<Self>, what: What, until: Duration) {
+        let Ok(home) = Handle::try_current() else {
+            return;
+        };
+        let (rule, end) = (
+            Arc::downgrade(self),
+            self.home.sm.clock().sleep_until(until),
+        );
+        home.spawn(async move {
+            end.await;
+            let Some(rule) = rule.upgrade() else {
+                return;
+            };
+            rule.home.bus.in_turn(&mut || {
+                let held = match rule.starts.end_rest(&rule.home.sm, &what) {
+                    Ok(held) => held,
+                    Err(later) => return rule.rest(what.clone(), later),
+                };
+                if let Some(held) = held.filter(|_| rule.is_on()) {
+                    let start = || rule.start_by(None, &held.firing, &held.behind);
+                    held.cause.of(start);
+                }
+            });
+        });
     }
 }
 
@@ -162,6 +222,7 @@ impl Rule {
             }),
             place: Mutex::default(),
             queue: tokio::sync::Mutex::default(),
+            starts: Starts::default(),
             triggers: Mutex::default(),
         })
     }
@@ -255,12 +316,13 @@ impl Rule {
     }
 
     /// Begins a run, for somebody who waits until it is `done` also if the rule
-    /// is turned off.
+    /// is turned off. `behind` is what has led to it.
     pub fn begin(
         self: &Arc<Self>,
         context: Context,
         variables: Variables,
         done: Option<Done>,
+        behind: &Behind,
     ) -> Result<(), No> {
         let is_over = self.take_place(done.is_some())?;
         let beginner = Beginner {
@@ -270,6 +332,7 @@ impl Rule {
             is_over,
             done,
             cause: Cause::now().and(&self.id),
+            behind: behind.and(&self.id, None),
         };
         beginner.begin();
         Ok(())
@@ -355,19 +418,36 @@ impl Rule {
         let Some(entity_id) = &self.entity_id else {
             return;
         };
+        // In its turn, so that nothing changes between the look at the rule and
+        // the moment in which that is written down.
+        self.home.bus.in_turn(&mut || {
+            let Some((state, attributes)) = self.looks() else {
+                return;
+            };
+            let sm = &self.home.sm;
+            let shown = sm.async_set_internal(entity_id, state.to_owned(), attributes, false, None);
+            if let Err(error) = shown {
+                tracing::error!(target: "cave_home_automation::engine", %error);
+            }
+        });
+    }
+
+    /// The state and the attributes of its entity, `None` once it is taken
+    /// away.
+    fn looks(&self) -> Option<(&'static str, BTreeMap<String, Value>)> {
         let (is_gone, current) = {
             let place = self.place.lock();
             (place.is_gone, place.runs.len())
         };
         if is_gone {
-            return;
+            return None;
         }
-        let sm = &self.home.sm;
+        let clock = self.home.sm.clock();
         let (is_on, last_triggered) = {
             let automation = self.automation.read();
             (automation.enabled, automation.last_triggered)
         };
-        let last_triggered = last_triggered.map(|at| Stamp::utc(at, sm.clock()).iso("T"));
+        let last_triggered = last_triggered.map(|at| Stamp::utc(at, clock).iso("T"));
         let mut attributes = BTreeMap::from([
             ("id".to_owned(), json!(self.id)),
             ("friendly_name".to_owned(), json!(self.name)),
@@ -378,14 +458,7 @@ impl Rule {
         if matches!(self.plan.mode, Mode::Queued | Mode::Parallel) {
             attributes.insert("max".to_owned(), json!(self.plan.most()));
         }
-        let state = if is_on { "on" } else { "off" };
-        self.home.bus.in_turn(&mut || {
-            let shown =
-                sm.async_set_internal(entity_id, state.to_owned(), attributes.clone(), false, None);
-            if let Err(error) = shown {
-                tracing::error!(target: "cave_home_automation::engine", %error);
-            }
-        });
+        Some((if is_on { "on" } else { "off" }, attributes))
     }
 
     pub fn turn_on(&self) {
@@ -397,6 +470,7 @@ impl Rule {
     /// rule is doing ends, unless it `goes_on` with that.
     pub fn turn_off(&self, goes_on: bool) {
         self.automation.write().enabled = false;
+        self.starts.forget();
         for trigger in self.triggers.lock().iter() {
             trigger.stop_waiting();
         }
@@ -440,8 +514,10 @@ struct Beginner {
     variables: Variables,
     is_over: Arc<AtomicBool>,
     done: Option<Done>,
-    /// The rules that have led to this run, itself included.
+    /// The rules that have led to this run, itself included: for the entities
+    /// of rules, and for what the run switches.
     cause: Cause,
+    behind: Behind,
 }
 
 thread_local! {
@@ -500,6 +576,7 @@ impl Beginner {
         let rule = &self.rule;
         let mut run = Run::new(rule.home.clone(), self.context.clone(), &rule.id);
         run.is_over = self.is_over.clone();
+        run.behind = self.behind.clone();
         let is_ahead = run.is_ahead.clone();
         is_ahead.store(true, Ordering::SeqCst);
         let variables = std::mem::take(&mut self.variables);

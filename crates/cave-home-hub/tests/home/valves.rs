@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `valve` (`components/valve/__init__.py` of Home Assistant
-//! 2026.5.2).
+//! The services of `valve` (`components/valve/services.py` of Home Assistant).
 
 use crate::support::{OneDevice, TestError, TestResult};
 use cave_home_hub::command::{Command, Percent, Valve};
@@ -75,6 +74,8 @@ async fn a_toggle_turns_a_valve_the_other_way() -> TestResult {
         (both, &["closing"], Valve::Open),
         // It has stopped half way.
         (all, &["closing", "open"], Valve::Open),
+        // Also if it was closed in between, other than a cover.
+        (all, &["closing", "closed", "open"], Valve::Open),
         (all, &["opening", "open"], Valve::Close),
         (both | SET_POSITION, &["closed"], position(100)?),
         (both | SET_POSITION, &["open"], position(0)?),

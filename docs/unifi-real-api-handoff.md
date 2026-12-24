@@ -64,6 +64,9 @@ the e2e suite swaps in the real transport against `wiremock`.
 
 ## 4-track
 
+(2026-12-24: `cavehomectl` and its crate are gone, `unifi live` with them. No
+program uses this crate at the moment; its own tests do.)
+
 1. **Crate** — `cave-home-unifi` (above).
 2. **CLI** — `cave-home-cli` now depends on the crate; `main.rs` routes `unifi`
    through `run_matched` (was a no-op stub). New **`cavehomectl unifi live
@@ -84,6 +87,17 @@ CAVEHOME_UNIFI_KIND      unifios (default) | legacy
 CAVEHOME_UNIFI_SITE      site name (default: default)
 CAVEHOME_ACCESS_HOST     UniFi Access appliance host  (for `live doors`)
 CAVEHOME_ACCESS_TOKEN    UniFi Access developer API token
+```
+
+Since 2026-12-23 the command talks to the console whose certificate is known
+and to no other: the one that the home on this computer remembers in
+`unifi.json`, or the one whose fingerprint is in a variable. The first time it
+sends nothing and says what to set.
+
+```
+CAVEHOME_UNIFI_CERTIFICATE   fingerprint of the certificate of the console
+CAVEHOME_ACCESS_CERTIFICATE  the same for the port of UniFi Access
+CAVEHOME_DATA_DIR            where the home has its data (/var/lib/cave-home)
 ```
 
 ## Tests

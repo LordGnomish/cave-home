@@ -91,10 +91,8 @@ identity read fallback; the **EncryptionConfiguration** model; and the
   keyring + rotation, provider, transformer, config, status, metrics.
   127 unit tests, strict TDD (test→fail→impl→pass, paired commits),
   clippy `--lib` clean, `honest_ratio = 1.00`.
-- **cavectl** — `cave-home-cli::secrets_encryption`: `orchestration
-  secrets encryption status` + `rotate-keys`, rendering the real
-  `EncryptionStatus` view-model (not a stub). Hidden-infra surface
-  (ADR-007): not wired into the end-user command tree.
+- **CLI** — none since 2026-12-24. The two commands could not be reached
+  from any program, and they left together with `cavehomectl`.
 - **Portal** — the *data contract* for "Security > Encryption" (key
   versions, last rotation, algorithm, rotation phase) is delivered as
   `status::EncryptionStatus`. The page rendering binds in the Portal crate
@@ -130,8 +128,7 @@ identity read fallback; the **EncryptionConfiguration** model; and the
 ### Charter §6.3 / ADR-007 compliance
 
 Infrastructure, hidden from end users: no home-world vocabulary, no i18n.
-Surfaced only via the power-user `cavehomectl` path and Portal's advanced
-Security section.
+To be surfaced only in the Portal's advanced Security section.
 
 ## Alternatives considered
 

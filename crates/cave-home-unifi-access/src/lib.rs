@@ -42,12 +42,11 @@
 //! - [`label`] — the [`AccessMessage`] EN / DE / TR strings (Charter §6.3,
 //!   ADR-007).
 //!
-//! The **`UniFi` Access REST + WebSocket transport**, the **hub/reader hardware
-//! protocol**, **real cryptographic credential hashing**, the **camera/doorbell
-//! pillar tie-in** and **cave-home-core integration** are network / hardware /
-//! crypto-bound and deferred to Phase 1b — each is enumerated in
-//! `parity.manifest.toml` `[[unmapped]]` with an ADR-009 disposition. cave-home
-//! stays cloud-free: only the local Access API is targeted (Charter §9).
+//! Talking to a console and the doors as entities of the home are in
+//! `cave-home-unifi`, which takes the state of a door from the console. The
+//! **protocol of hubs and readers** and **real cryptographic credential
+//! hashing** are in no crate yet; see `parity.manifest.toml` under
+//! `[[unmapped]]`. Only the console in the house is ever asked (Charter §9).
 //!
 //! # Example
 //!

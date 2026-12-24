@@ -5,6 +5,23 @@
 **Accepted** — 2026-05-15, founder wholesale approval (Charter v6
 expansion).
 
+**Note** — 2026-12-24, autopilot, pending founder ratification. What is
+built is not in every point what the sentences below say. They stay as they
+are; on main (`0d40697f6`) it is this:
+
+- `cave-home-lock` has the states of a lock, its orders and the words for them.
+  It has no way to a device. Nuki is on its way in #104 and #149, SwitchBot is
+  not there.
+- A lock comes into the home with the part for its protocol: ESPHome, and the
+  door opener of free@home, both in `cave-home run`. MQTT discovery and Matter
+  know locks as well, and the program does not start them yet.
+- The record asks for tests against what real locks have said. The tests on main
+  use devices that were written for them. Recordings of real locks come with
+  #166.
+- `pynuki`, the library behind the integration `nuki` of Home Assistant, is
+  GPL-3.0. It is not read. What is written for Nuki stands on the maker's
+  documentation and on Home Assistant itself.
+
 ## Context
 
 Front-door / interior smart locks (Nuki, SwitchBot Lock, August,

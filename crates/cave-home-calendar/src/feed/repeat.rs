@@ -549,6 +549,11 @@ impl Starts<'_> {
             return Some(Vec::new());
         }
         if !is_met {
+            if rule.often > Often::Hourly && !is_one_of(&rule.hours, now.hour()) {
+                // And the rest of this hour.
+                let left = 3600 - seconds_of_day(now) % 3600;
+                self.round += (left - 1) / rule.seconds_of_round();
+            }
             return Some(Vec::new());
         }
         let at = rule.times(now.time(), self.effort);

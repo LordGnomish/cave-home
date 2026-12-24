@@ -21,6 +21,7 @@
 //! only place the cookie/CSRF/api-key wire details live.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use base64::Engine as _;
 use serde_json::json;
@@ -28,8 +29,12 @@ use serde_json::json;
 use crate::console::Console;
 use crate::transport::{HttpMethod, HttpRequest};
 
+/// The session cookies a console may use: that of `UniFi` OS, its newer name,
+/// and that of a legacy controller. `uiprotect` (MIT) knows the first two.
+const SESSION_COOKIES: [&str; 3] = ["TOKEN", "UOS_TOKEN", "unifises"];
+
 /// How to authenticate to a console.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Credentials {
     /// Username + password (the classic local-admin login). `remember` asks the
     /// console for a longer-lived session cookie.
@@ -43,6 +48,22 @@ pub enum Credentials {
     },
     /// A pre-issued API key sent as `X-API-KEY` (no login round-trip).
     ApiKey(String),
+}
+
+/// Without the password and the key: this ends up in logs.
+impl fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Password {
+                username, remember, ..
+            } => f
+                .debug_struct("Password")
+                .field("username", username)
+                .field("remember", remember)
+                .finish_non_exhaustive(),
+            Self::ApiKey(_) => f.debug_struct("ApiKey").finish_non_exhaustive(),
+        }
+    }
 }
 
 impl Credentials {
@@ -87,7 +108,10 @@ impl Credentials {
         let body = json!({
             "username": username,
             "password": password,
+            // A legacy controller calls it `remember`, UniFi OS `rememberMe`
+            // (aiounifi and uiprotect, both MIT). Each ignores the other.
             "remember": remember,
+            "rememberMe": remember,
             // Legacy controllers historically also accept `strict`; UniFi OS
             // ignores the extra field, so sending it is safe for both.
             "strict": true,
@@ -133,11 +157,22 @@ pub fn csrf_from_jwt(jwt: &str) -> Option<String> {
 }
 
 /// The live authentication state for a console connection.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Session {
     cookies: BTreeMap<String, String>,
     csrf: Option<String>,
     api_key: Option<String>,
+}
+
+/// Only which cookies there are and whether there is a key, not what they are.
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("cookies", &self.cookie_names())
+            .field("has_csrf", &self.csrf.is_some())
+            .field("has_api_key", &self.api_key.is_some())
+            .finish()
+    }
 }
 
 impl Session {
@@ -172,7 +207,10 @@ impl Session {
     /// cookie has been captured).
     #[must_use]
     pub fn is_authenticated(&self) -> bool {
-        self.api_key.is_some() || self.cookies.keys().any(|k| k == "TOKEN" || k == "unifises")
+        self.api_key.is_some()
+            || SESSION_COOKIES
+                .iter()
+                .any(|name| self.cookies.contains_key(*name))
     }
 
     /// Ingest the auth-bearing headers of a response: every `set-cookie`, the
@@ -186,10 +224,15 @@ impl Session {
         for (name, value) in headers {
             if name.eq_ignore_ascii_case("set-cookie") {
                 if let Some((cname, cvalue)) = parse_set_cookie(value) {
+                    // A console ends a session with an empty cookie.
+                    if cvalue.is_empty() {
+                        self.cookies.remove(&cname);
+                        continue;
+                    }
                     if cname.eq_ignore_ascii_case("csrf_token") {
                         self.csrf = Some(cvalue.clone());
                     }
-                    if cname == "TOKEN" {
+                    if cname == "TOKEN" || cname == "UOS_TOKEN" {
                         if let Some(c) = csrf_from_jwt(&cvalue) {
                             self.csrf = Some(c);
                         }
@@ -221,19 +264,26 @@ impl Session {
     /// Apply this session's auth to an outgoing request: the cookie header, the
     /// `X-CSRF-Token` header (for mutating verbs), and `X-API-KEY` if keyed.
     #[must_use]
-    pub fn authorize(&self, mut req: HttpRequest) -> HttpRequest {
-        if let Some(key) = &self.api_key {
-            req = req.header("X-API-KEY", key);
-        }
-        if let Some(cookie) = self.cookie_header() {
-            req = req.header("Cookie", cookie);
-        }
-        if let Some(csrf) = &self.csrf {
-            // The CSRF token is only meaningful for state-changing verbs, but
-            // sending it on a GET is harmless and the console ignores it.
-            req = req.header("X-CSRF-Token", csrf);
-        }
-        req
+    pub fn authorize(&self, req: HttpRequest) -> HttpRequest {
+        self.headers()
+            .into_iter()
+            .fold(req, |req, (name, value)| req.header(name, value))
+    }
+
+    /// The headers that say who asks: for a request, and for the handshake of a
+    /// WebSocket.
+    #[must_use]
+    pub fn headers(&self) -> Vec<(String, String)> {
+        // The CSRF token is only meaningful for state-changing verbs, but
+        // sending it on a GET is harmless and the console ignores it.
+        [
+            ("X-API-KEY", self.api_key.clone()),
+            ("Cookie", self.cookie_header()),
+            ("X-CSRF-Token", self.csrf.clone()),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+        .collect()
     }
 }
 
@@ -336,6 +386,56 @@ mod tests {
         assert!(cookie.contains("unifises=sess"));
         assert!(cookie.contains("csrf_token=cx"));
         assert_eq!(req.header_value("x-csrf-token"), Some("cx"));
+    }
+
+    #[test]
+    fn a_login_asks_unifi_os_for_a_longer_session_as_well() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let request = Credentials::password("hub", "secret")
+            .login_request(&Console::unifi_os("192.0.2.1"))?
+            .ok_or("no request")?;
+        let body: serde_json::Value = serde_json::from_slice(&request.body.unwrap_or_default())?;
+        assert_eq!(body["rememberMe"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn the_newer_name_of_the_session_cookie_is_known() {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(br#"{"csrfToken":"from-the-cookie"}"#);
+        let mut session = Session::new();
+        let cookie = format!("UOS_TOKEN=h.{payload}.s; Path=/; HttpOnly");
+        session.ingest_response_headers([("set-cookie", cookie.as_str())]);
+        assert!(session.is_authenticated());
+        assert_eq!(session.csrf(), Some("from-the-cookie"));
+    }
+
+    #[test]
+    fn an_empty_cookie_ends_the_session() {
+        let mut session = Session::new();
+        session.ingest_response_headers([("set-cookie", "TOKEN=h.p.s; Path=/")]);
+        assert!(session.is_authenticated());
+        session.ingest_response_headers([("set-cookie", "TOKEN=; Path=/; Max-Age=0")]);
+        assert!(!session.is_authenticated());
+        assert_eq!(session.cookie_header(), None);
+    }
+
+    #[test]
+    fn what_is_printed_has_no_secret_in_it() {
+        let mut session = Session::from_api_key("the-key");
+        session.ingest_response_headers([
+            ("set-cookie", "TOKEN=the-cookie; Path=/"),
+            ("x-csrf-token", "the-token"),
+        ]);
+        let printed = format!(
+            "{session:?} {:?} {:?}",
+            Credentials::password("hub", "the-password"),
+            Credentials::api_key("the-key")
+        );
+        for secret in ["the-key", "the-cookie", "the-token", "the-password"] {
+            assert!(!printed.contains(secret), "{printed}");
+        }
+        assert!(printed.contains("hub") && printed.contains("TOKEN"));
     }
 
     #[test]

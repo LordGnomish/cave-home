@@ -104,6 +104,16 @@ impl Living {
         Ok(names)
     }
 
+    /// Whether there is a copy on the stick that is not finished.
+    fn is_writing(&self) -> TestResult<bool> {
+        for entry in fs::read_dir(self.stick())? {
+            if entry?.file_name().to_string_lossy().ends_with(".part") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn events(&self) -> Vec<Event> {
         let events = self.events.lock();
         events.unwrap_or_else(PoisonError::into_inner).clone()
@@ -359,6 +369,46 @@ async fn a_status_that_cannot_be_kept_does_not_keep_the_home_from_copies() -> Te
     Ok(())
 }
 
+/// A copy without the history is a copy, and the family has to do something.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_that_lacks_something_is_a_problem() -> TestResult {
+    let living = Living::at(datetime!(2027-06-10 12:00 UTC))?;
+    living.choose()?;
+    let link = living.folder.join("home/history");
+    std::os::unix::fs::symlink("nowhere", &link)?;
+    let nightly = living.start()?;
+    nightly.copy_now().await?;
+    let problem = living
+        .until_state(PROBLEM, |state| state.state == "on")
+        .await?;
+    let reason = problem.attributes["reason"].as_str().ok_or("no reason")?;
+    assert!(reason.contains("`history`"), "{reason}");
+    fs::remove_file(link)?;
+    nightly.copy_now().await?;
+    living
+        .until_state(PROBLEM, |state| state.state == "off")
+        .await?;
+    nightly.stop().await;
+    Ok(())
+}
+
+/// The clock was a year ahead when the home started, and somebody sets it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clock_that_is_set_back_does_not_keep_the_home_from_copies() -> TestResult {
+    let living = Living::at(datetime!(2028-06-10 12:00 UTC))?;
+    living.choose()?;
+    let nightly = living.start()?;
+    sleep(QUIET).await;
+    living.hands.set(datetime!(2027-06-10 12:00 UTC));
+    sleep(QUIET).await;
+    assert_eq!(living.copies()?, [""; 0]);
+    living.hands.pass(Duration::from_secs(11 * 60));
+    living.until_events(1).await?;
+    assert_eq!(living.copies()?.len(), 1);
+    nightly.stop().await;
+    Ok(())
+}
+
 /// A stop does not wait for the whole copy, and leaves none that is not whole.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
@@ -369,15 +419,12 @@ async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
     large.set_len(20_000_000_000)?;
     let nightly = living.start()?;
     living.hands.pass(Duration::from_secs(11 * 60));
-    timeout(WAIT, async {
-        // The thread is faster now and then than the home that has started it.
-        while !living.stick().join("unfinished-copy.part").exists()
-            || !nightly.state().is_being_made
-        {
-            sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await?;
+    let begun = Instant::now();
+    // The thread is faster now and then than the home that has started it.
+    while !living.is_writing()? || !nightly.state().is_being_made {
+        assert!(begun.elapsed() < WAIT, "no copy is made");
+        sleep(Duration::from_millis(5)).await;
+    }
     let error = nightly.copy_now().await.err();
     assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
 
@@ -394,7 +441,7 @@ async fn a_home_that_stops_does_not_wait_for_its_copy() -> TestResult {
     assert!(reason.contains("unusually long"), "{reason}");
     timeout(WAIT, nightly.stop()).await?;
     assert_eq!(living.copies()?, [""; 0]);
-    assert!(!living.stick().join("unfinished-copy.part").exists());
+    assert!(!living.is_writing()?);
     assert!(living.events().is_empty());
     assert_eq!(living.backup.status()?.problem, None);
     Ok(())

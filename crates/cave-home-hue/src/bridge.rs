@@ -10,8 +10,7 @@
 //! 2. Calls `api.initialize()` with a timeout.
 //! 3. Catches `LinkButtonNotPressed` / Unauthorized and re-runs the
 //!    config-flow (we surface those as [`HueError::LinkButtonNotPressed`] /
-//!    [`HueError::Unauthorized`] so the Portal admin module + cavectl can
-//!    drive a re-pair UI).
+//!    [`HueError::Unauthorized`] so that whoever calls can pair again).
 //! 4. Forwards platform setup to the per-resource controllers.
 //!
 //! We model the same four steps without HA's `hass`/`ConfigEntry` types.

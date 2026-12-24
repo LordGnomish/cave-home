@@ -11,10 +11,8 @@
 //! nothing about it, and nothing that somebody has typed goes along.
 
 use crate::cookies;
-use crate::sign_in::People;
 use cave_home_portal::page::{Entry, Problem};
 use cave_home_portal::serving::HOME;
-use cave_home_sign_in::Purpose;
 use hyper::HeaderMap;
 use std::time::Duration;
 
@@ -87,10 +85,9 @@ impl Message {
             .find_map(|value| Self::all().find(|message| is(message, value)))
     }
 
-    /// What the page for signing in shows then, with the name that everybody
+    /// What the page for signing in shows then, with the `name` that everybody
     /// has. `None` if the message is for another page.
-    pub const fn entry(self) -> Option<Entry<'static>> {
-        let name = People::USER_NAME;
+    pub const fn entry(self, name: &str) -> Option<Entry<'_>> {
         Some(match self {
             Self::Wrong => Entry::Wrong { name },
             Self::WrongAgain => Entry::WrongAgain { name },
@@ -153,7 +150,7 @@ mod tests {
         // The page for signing in has words for its own and for no other.
         for message in Message::all() {
             let is_for_another_page = matches!(message, Message::Refused(_));
-            assert_eq!(message.entry().is_none(), is_for_another_page);
+            assert_eq!(message.entry("family").is_none(), is_for_another_page);
         }
         Ok(())
     }

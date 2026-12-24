@@ -53,7 +53,7 @@ The crate is **fully implemented for Phase 1 MVP scope**. The parity.manifest.to
 | Timer programming API | phase-1b | Not in Phase 1 MVP scope. |
 | KNX-IP bridge tie-in | phase-1b | Cross-crate integration; deferred to Phase 1b. |
 | cave-home-core integration | phase-1b | Integration point deferred; library is standalone. |
-| CLI runtime wiring | phase-2b | cave-home-cli scaffolds commands but defers to Phase 2b for full integration. |
+| CLI runtime wiring | phase-2b | There are no commands for it (cave-home-cli left on 2026-12-24). |
 
 ## Drift notes
 

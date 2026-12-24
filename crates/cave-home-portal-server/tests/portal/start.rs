@@ -64,17 +64,22 @@ fn a_later_start_has_the_same_sign_in() -> TestResult {
 fn a_sign_in_that_cannot_be_used_is_known_before_anything_runs() -> TestResult {
     let folder = Scratch::new()?;
     let path = folder.path().join(SIGN_IN);
-    fs::write(&path, "name: family\npassword: acde-fhjk\n")?;
+    fs::write(&path, "name: family\n")?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     let damaged = refusal(folder.path())?;
     assert!(damaged.contains("the sign-in for your family"), "{damaged}");
     assert!(damaged.contains("is damaged"), "{damaged}");
-    assert!(!damaged.contains("acde"), "{damaged}");
+
+    fs::write(&path, "name: family\npassword: acde-fhjk\n")?;
+    let short = refusal(folder.path())?;
+    assert!(short.contains("the password for your family"), "{short}");
+    assert!(short.contains("is too short"), "{short}");
+    assert!(!short.contains("acde"), "{short}");
 
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
     let open = refusal(folder.path())?;
     assert!(open.contains("other users of this computer"), "{open}");
-    for message in [damaged, open] {
+    for message in [damaged, short, open] {
         let says = besides(&path, &message);
         for word in ["http", "server", "portal is", "session", "cookie", "token"] {
             assert!(!says.contains(word), "`{word}` in: {message}");

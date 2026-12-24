@@ -34,7 +34,7 @@ pub struct Zone {
 ///
 /// Like a [`Zone`] but triggered by a thing crossing a drawn line rather than
 /// entering a region. It arms detect-types the same way; the geometry of "did
-/// the track cross the line" is the camera pillar's job (deferred, see crate
+/// the track cross the line" is the camera pillar's job (not here, see crate
 /// docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineCrossing {

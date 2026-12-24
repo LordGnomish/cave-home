@@ -4,8 +4,8 @@
 //! Whoever signs in gets a [`Cookie`] with 256 random bits, and whoever sends
 //! it is in. It is `HttpOnly`, so that a script does not see it, and
 //! `SameSite=Lax`, so that a browser does not add it to a form of another
-//! page. It is not `Secure`: a browser sends such a cookie over HTTPS only
-//! (RFC 6265, section 4.1.2.5), and the home has no HTTPS yet.
+//! page. Over HTTPS it is `Secure` as well and has another name (`crate::door`),
+//! and the id of its session is another one than on the plain page ([`Way`]).
 //!
 //! # What the hub keeps
 //!
@@ -46,7 +46,20 @@ use tokio::time::Instant;
 
 /// The name of the cookie. A browser sends the cookies of all programs on one
 /// computer to each of them, so it says whose it is.
-const NAME: &str = "cave-home-session";
+pub const NAME: &str = "cave-home-session";
+
+/// Its name over HTTPS. A browser takes a cookie with such a name from an encrypted
+/// page only, for all of the host (draft-ietf-httpbis-rfc6265bis, section 4.1.3).
+const ENCRYPTED_NAME: &str = "__Host-cave-home-session";
+
+/// How a request has come. A session belongs to the way on which it began: what was
+/// sent over a plain connection can be known to others, and is nobody over HTTPS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Way {
+    #[default]
+    Plain,
+    Encrypted,
+}
 
 /// How often a browser is given its cookie anew, so that it keeps it.
 const RENEWAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -57,7 +70,7 @@ const RENEWAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// but that a form comes from the browser the page was sent to. To sign in
 /// means to get another one that is a session.
 #[derive(Clone)]
-pub struct Cookie([u8; 32]);
+pub struct Cookie([u8; 32], Way);
 
 impl Cookie {
     /// A new one that nobody has.
@@ -65,14 +78,22 @@ impl Cookie {
     /// # Errors
     /// The operating system gave no random numbers.
     pub fn new() -> io::Result<Self> {
-        random().map(Self)
+        random().map(|digits| Self(digits, Way::Plain))
+    }
+
+    /// The same one for a session that begins on this `way`.
+    pub const fn on(self, way: Way) -> Self {
+        Self(self.0, way)
     }
 
     /// Those of a request.
     pub fn of(headers: &HeaderMap) -> Vec<Self> {
-        cookies::values(headers, NAME)
-            .filter_map(|value| hex::decode(value).map(Self))
-            .collect()
+        let names = [(NAME, Way::Plain), (ENCRYPTED_NAME, Way::Encrypted)];
+        let found = names.into_iter().flat_map(|(name, way)| {
+            let digits = cookies::values(headers, name).filter_map(hex::decode);
+            digits.map(move |digits| Self(digits, way))
+        });
+        found.collect()
     }
 
     /// The header `Set-Cookie` for somebody who has not signed in: the browser
@@ -194,6 +215,9 @@ impl Sessions {
     fn id(&self, cookie: &Cookie) -> Id {
         let mut hash = self.beginning.clone();
         hash.update(cookie.0);
+        if cookie.1 == Way::Encrypted {
+            hash.update(b"\0encrypted");
+        }
         Id(hash.finalize().into())
     }
 
@@ -320,7 +344,7 @@ fn seconds(time: SystemTime) -> u64 {
 mod tests {
     //! The clock is paused and moves when a test says so.
 
-    use super::{Cookie, Id, RENEWAL, Sessions, seconds};
+    use super::{Cookie, Id, RENEWAL, Sessions, Way, seconds};
     use crate::limits::{LONGEST_ABSENCE, SESSIONS};
     use crate::testing::{TestError, TestResult};
     use hyper::HeaderMap;
@@ -605,7 +629,7 @@ mod tests {
         // Neither the token nor the id of a session is a cookie for it.
         for text in [token, id] {
             let digits = crate::hex::decode(text.as_bytes()).ok_or("no digits")?;
-            assert!(!is_in(&sessions, &Cookie(digits)));
+            assert!(!is_in(&sessions, &Cookie(digits, Way::Plain)));
         }
         Ok(())
     }

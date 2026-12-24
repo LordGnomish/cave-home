@@ -9,8 +9,9 @@
 use crate::color::{Hsv, Rgb};
 
 /// A UI language. Charter §6.3 requires EN + DE + TR from M1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Lang {
+    #[default]
     /// English.
     En,
     /// German.

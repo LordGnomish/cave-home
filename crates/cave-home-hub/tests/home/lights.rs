@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `light.turn_on`, `turn_off` and `toggle` for lights of every kind.
 //!
-//! What Home Assistant 2026.5.2 does was not only read in
-//! `components/light/__init__.py`: the expected values of the tables are the
+//! What Home Assistant does was not only read in
+//! `components/light/helper.py`: the expected values of the tables are the
 //! answers of its functions in Python, asked on 2026-12-23, and 220,000 calls at
 //! random were compared with them on that day.
 
@@ -90,7 +90,7 @@ fn colors() -> [(&'static str, Value, [Color; 7]); 7] {
             "color_name",
             json!("orange"),
             [
-                Color::Kelvin(1825),
+                Color::Kelvin(2000),
                 Color::Hs(38.824, 100.0),
                 Color::Xy(0.562, 0.417),
                 Color::Rgb(255, 165, 0),
@@ -103,7 +103,7 @@ fn colors() -> [(&'static str, Value, [Color; 7]); 7] {
             "hs_color",
             json!([200.0, 60.5]),
             [
-                Color::Kelvin(34983),
+                Color::Kelvin(6535),
                 Color::Hs(200.0, 60.5),
                 Color::Xy(0.184, 0.263),
                 Color::Rgb(101, 204, 255),
@@ -116,7 +116,7 @@ fn colors() -> [(&'static str, Value, [Color; 7]); 7] {
             "rgb_color",
             json!([255, 136, 0]),
             [
-                Color::Kelvin(1745),
+                Color::Kelvin(2000),
                 Color::Hs(32.0, 100.0),
                 Color::Xy(0.601, 0.384),
                 Color::Rgb(255, 136, 0),
@@ -155,7 +155,7 @@ fn colors() -> [(&'static str, Value, [Color; 7]); 7] {
             "xy_color",
             json!([0.2, 0.6]),
             [
-                Color::Kelvin(8083),
+                Color::Kelvin(6535),
                 Color::Hs(131.314, 68.627),
                 Color::Xy(0.2, 0.6),
                 Color::Rgb(80, 255, 113),
@@ -279,8 +279,8 @@ async fn every_light_that_shines_in_a_way_of_its_own_can_be_dimmed() -> TestResu
 }
 
 /// The cold and the warm lamp together are as bright as the light shall be, or
-/// as it is. In Home Assistant one of them is below zero for a white the light
-/// cannot show, and a light that is off is an error.
+/// as it is. One that is off and has not said how bright it is is fully bright,
+/// and what is warmer or colder than the light can show is one lamp alone.
 #[tokio::test]
 async fn a_white_from_a_cold_and_a_warm_lamp_has_the_brightness_of_the_light() -> TestResult {
     let scratch = Scratch::new()?;
@@ -314,6 +314,37 @@ async fn a_white_from_a_cold_and_a_warm_lamp_has_the_brightness_of_the_light() -
         home.report(LAMP, state, range)?;
         call(&home, "turn_on", data.clone()).await?;
         assert_eq!(one(&mut asked)?, Command::TurnOn(expected), "{data}");
+    }
+    Ok(())
+}
+
+/// A lamp that has whites and no colours shows the white next to a colour, and none
+/// that it does not have (`_color_xy_to_temperature_kelvin`,
+/// `components/light/helper.py`). What is far from any white can come out the
+/// other way round: red is cold there.
+#[tokio::test]
+async fn a_colour_for_a_lamp_with_whites_alone_is_one_of_its_whites() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let mut asked = lamp(&home)?;
+    let mut range = look(&["color_temp"]);
+    range.extend(attributes([
+        ("min_color_temp_kelvin", json!(2700)),
+        ("max_color_temp_kelvin", json!(6000)),
+    ]));
+    home.report(LAMP, "on", range)?;
+    for (data, kelvin) in [
+        (json!({ "xy_color": [0.4, 0.39] }), 3615),
+        (json!({ "hs_color": [12, 50.5] }), 2700),
+        (json!({ "rgb_color": [255, 0, 0] }), 6000),
+        (json!({ "rgb_color": [0, 0, 255] }), 2700),
+        // The white next to these two is a division by zero, and the coldest one.
+        (json!({ "xy_color": [0.5, 0.1858] }), 6000),
+        (json!({ "xy_color": [0.332, 0.1858] }), 6000),
+    ] {
+        call(&home, "turn_on", data.clone()).await?;
+        let expected = Command::TurnOn(on(0, Some(Color::Kelvin(kelvin))));
+        assert_eq!(one(&mut asked)?, expected, "{data}");
     }
     Ok(())
 }

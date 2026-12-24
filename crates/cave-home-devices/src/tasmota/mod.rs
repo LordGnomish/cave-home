@@ -4,7 +4,7 @@
 //!
 //! What such a device says and understands is in [`cave_home_tasmota`]; here it
 //! becomes a part of the home. How a device becomes entities is as in Home
-//! Assistant, release 2026.5.2 (`components/tasmota`, `components/light`).
+//! Assistant (`components/tasmota`, `components/light`).
 //!
 //! # What the home gets
 //!

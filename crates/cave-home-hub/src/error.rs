@@ -34,12 +34,18 @@ pub enum HomeError {
     /// The file does not hold what a home knows, or not all of it. Without it
     /// the entity ids are given anew, and those are what automations go by.
     #[error(
-        "the names and rooms of your home in `{}` are damaged — put a saved copy back, or delete \
+        "the names and rooms of your home in `{}` are damaged{}put a saved copy back, or delete \
          the file: your home then starts without the names and rooms you gave it, and your \
          automations may switch other devices until you have checked them",
-        path.display()
+        path.display(),
+        line.map_or_else(|| " — ".to_owned(), |line| format!(" near line {line} — correct it there, "))
     )]
-    Damaged { path: PathBuf },
+    Damaged {
+        path: PathBuf,
+        /// Where the reader of the file has stopped, `None` if that says nothing:
+        /// the file has one line, or each of them can be read.
+        line: Option<usize>,
+    },
     /// The file was written by a version of the program that knows more.
     #[error(
         "the names and rooms of your home in `{}` were saved by a newer version of cave-home — \
@@ -57,6 +63,24 @@ pub enum HomeError {
         path.display()
     )]
     NotSaved { path: PathBuf, reason: io::Error },
+}
+
+impl HomeError {
+    /// `content` is what the file at `path` holds, and its reader has stopped with
+    /// `error`.
+    #[must_use]
+    pub fn damaged(path: PathBuf, content: &[u8], error: &serde_json::Error) -> Self {
+        Self::Damaged {
+            path,
+            line: has_lines(content).then(|| error.line()),
+        }
+    }
+}
+
+/// Whether there is something in more than one line of `content`.
+fn has_lines(content: &[u8]) -> bool {
+    let mut lines = content.split(|byte| *byte == b'\n');
+    lines.any(|line| !line.is_empty()) && lines.any(|line| !line.is_empty())
 }
 
 /// Why the home has not done what a part of the program asked for. Nothing

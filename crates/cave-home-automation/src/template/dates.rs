@@ -172,7 +172,14 @@ pub fn span_of(seconds: f64) -> Option<Duration> {
         500.. => 1000 * rest.signum() - rest,
         _ => -rest,
     };
-    span.checked_add(Duration::nanoseconds(up.into()))
+    in_reach(span.checked_add(Duration::nanoseconds(up.into()))?)
+}
+
+/// `span`, unless it is longer than one can be in Python, which is some
+/// millions of years (`timedelta.max`).
+fn in_reach(span: Duration) -> Option<Duration> {
+    const DAYS: u64 = 999_999_999;
+    (span.whole_days().unsigned_abs() <= DAYS).then_some(span)
 }
 
 /// `+01:00`
@@ -614,7 +621,8 @@ pub fn added(left: &Value, is_plus: bool, right: &Value) -> Option<Result<Value,
             } else {
                 a.checked_sub(b)
             };
-            sum.map(|sum| Value::from_object(Span(sum)))
+            sum.and_then(in_reach)
+                .map(|sum| Value::from_object(Span(sum)))
                 .ok_or_else(|| too_far(()))
         }
         (Kind::Span(_), Kind::Stamp(_) | Kind::Day(_)) if is_plus => {
@@ -762,6 +770,9 @@ pub fn offset_in(text: &str) -> Option<UtcOffset> {
         _ => return None,
     };
     let digits: String = text[1..].chars().filter(|c| *c != ':').collect();
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let number = |part: &str| part.parse::<i32>().ok();
     let (hours, minutes) = match digits.len() {
         2 => (number(&digits)?, 0),

@@ -107,9 +107,15 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Patient<T> {
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        ready!(Pin::new(&mut self.stream).poll_flush(context))?;
+        let flushed = Pin::new(&mut self.stream).poll_flush(context);
+        if flushed.is_pending() {
+            // An encrypted connection has taken it, and keeps it until there is room.
+            return self
+                .in_time(Poll::Pending, context)
+                .map(|late| late.map(|_| ()));
+        }
         self.due = None;
-        Poll::Ready(Ok(()))
+        flushed
     }
 
     /// End the connection in stages (RFC 9112, section 9.6). Once it is closed
@@ -186,6 +192,62 @@ mod tests {
         let begun = Instant::now();
         let written = hub.write_all(&[1; ROOM + 1]).await;
         let error = written.err().ok_or("somebody has read it")?;
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert_eq!(begun.elapsed(), TIME_FOR_AN_ANSWER);
+        Ok(())
+    }
+
+    /// A stream that takes everything at once and lets go of it only when somebody
+    /// reads, as an encrypted one does.
+    struct Hoarding(DuplexStream, Vec<u8>);
+
+    impl AsyncRead for Hoarding {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+            buffer: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.0).poll_read(context, buffer)
+        }
+    }
+
+    impl AsyncWrite for Hoarding {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.1.extend_from_slice(bytes);
+            Poll::Ready(Ok(bytes.len()))
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+            let Self(stream, waiting) = &mut *self;
+            while !waiting.is_empty() {
+                let count = std::task::ready!(Pin::new(&mut *stream).poll_write(context, waiting))?;
+                waiting.drain(..count);
+            }
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.0).poll_shutdown(context)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_waits_in_the_connection_itself_has_no_more_time() -> TestResult {
+        let (hub, _browser) = duplex(ROOM);
+        let (_stop, stopping) = Ending::new();
+        let mut hub = Patient::new(Hoarding(hub, Vec::new()), stopping);
+        let begun = Instant::now();
+        hub.write_all(&[1; ROOM + 1]).await?;
+        assert_eq!(begun.elapsed(), Duration::ZERO);
+        let flushed = timeout(2 * TIME_FOR_AN_ANSWER, hub.flush()).await?;
+        let error = flushed.err().ok_or("somebody has read it")?;
         assert_eq!(error.kind(), ErrorKind::TimedOut);
         assert_eq!(begun.elapsed(), TIME_FOR_AN_ANSWER);
         Ok(())

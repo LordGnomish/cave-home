@@ -18,7 +18,6 @@ Generated 62 per-crate matrices from a read-only audit at `94f8dec`. Each agent 
 | [cave-home-binary](cave-home-binary.md) | 0.00 | 0.00 | 0/0 | 0 | — |
 | [cave-home-calendar](cave-home-calendar.md) | 0.30 | 1.00 | 10/10 | 63 | — |
 | [cave-home-camera](cave-home-camera.md) | 0.30 | 1.00 | 14/14 | 63 | — |
-| [cave-home-cli](cave-home-cli.md) | 1.00 | 1.00 | 13/13 | 136 | — |
 | [cave-home-cluster](cave-home-cluster.md) | 0.35 | 1.00 | 0/0 | 65 | — |
 | [cave-home-cni-flannel](cave-home-cni-flannel.md) | 0.34 | 0.34 | 28/28 | 62 | — |
 | [cave-home-containerd-rs](cave-home-containerd-rs.md) | 0.22 | 0.22 | 34/34 | 58 | — |
@@ -70,6 +69,10 @@ Generated 62 per-crate matrices from a read-only audit at `94f8dec`. Each agent 
 | [cave-home-wellness](cave-home-wellness.md) | 0.30 | 1.00 | 21/8 | 31 | — |
 | [cave-home-zigbee](cave-home-zigbee.md) | 0.45 | 1.00 | 23/23 | 121 | — |
 | [cave-home-zwave](cave-home-zwave.md) | 0.30 | 1.00 | 15/15 | 47 | — |
+
+A row for `cave-home-cli` stood here with 1.00 and 13/13. That counted commands
+that answered with invented data. The crate left on 2026-12-24; the totals below
+still have it.
 
 ## Drift findings (manifest claims vs. source)
 

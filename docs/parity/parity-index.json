@@ -160,22 +160,6 @@
       "upstream_license": null,
       "upstream_version": null
     },
-    "cave-home-cli": {
-      "adr": null,
-      "adr_justified_ratio": 1.0,
-      "crate_dir": "crates/cave-home-cli",
-      "fill_ratio": 1.0,
-      "honest_ratio": 1.0,
-      "infra_only": false,
-      "last_commit": "0e3a8547547110ee0fb8c1afe5afc456a618805d",
-      "last_commit_at": "2026-07-02T07:16:09+02:00",
-      "manifest_filled": false,
-      "ported_at": "2026-05-25",
-      "test_port_ratio": 1.0,
-      "upstream": null,
-      "upstream_license": null,
-      "upstream_version": null
-    },
     "cave-home-cluster": {
       "adr": null,
       "adr_justified_ratio": 1.0,

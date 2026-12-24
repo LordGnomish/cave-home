@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a home still knows after a restart, and the file it is in.
 
-use crate::support::{Scratch, TestError, TestResult, WAIT, attributes, device, entity};
+use crate::support::{
+    Scratch, TestError, TestResult, WAIT, attributes, device, entity, has_run, notes,
+};
 use cave_home_hub::{
-    Attributes, DeviceInfo, FILE_NAME, Home, HomeConfig, HomeError, NewEntity, OwnEntity,
+    Attributes, AutomationConfig, Command, DeviceInfo, Event, FILE_NAME, Home, HomeConfig,
+    HomeError, NewEntity, OwnEntity,
 };
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 /// A file of version 1 with everything that can be in it: a home that was
@@ -415,7 +420,7 @@ async fn whatever_happens_the_next_start_knows_the_same_home() -> TestResult {
 
 /// Home Assistant writes `unavailable` and the attribute `restored` for an
 /// entity it knows and nobody has added yet (`write_unavailable_state`,
-/// `helpers/entity_registry.py`, release 2026.5.2).
+/// `helpers/entity_registry.py`).
 #[tokio::test]
 async fn an_entity_from_before_is_not_available_until_it_is_added_again() -> TestResult {
     let scratch = Scratch::new()?;
@@ -457,6 +462,81 @@ async fn an_entity_from_before_is_not_available_until_it_is_added_again() -> Tes
     assert!(home.states().get(&id).is_none());
     home.stop().await?;
     assert_eq!(scratch.home()?.entities().list(), []);
+    Ok(())
+}
+
+/// A lamp is off at the wall before the hub starts again and afterwards. Nothing
+/// has happened to it, and a rule that says when it goes away says nothing. In
+/// Home Assistant the first state of an entity is the one it has
+/// (`add_to_platform_finish`, `helpers/entity.py`).
+#[tokio::test]
+async fn a_device_that_is_away_over_a_restart_has_not_changed() -> TestResult {
+    let scratch = Scratch::new()?;
+    let lamp = || entity("light", "1", "Lamp");
+    let home = scratch.home()?;
+    let own = home.add(lamp(), None)?;
+    let looks = attributes([("effect_list", json!(["Candle"]))]);
+    own.report("on", looks.clone())?;
+    own.set_available(false)?;
+    home.stop().await?;
+
+    let home = scratch.home()?;
+    let away: AutomationConfig = serde_json::from_value(json!({
+        "id": "away",
+        "triggers": [{ "platform": "state", "entity_id": "light.lamp", "to": "unavailable" }],
+        "actions": [],
+    }))?;
+    home.automations().add(away)?;
+    let (sender, heard) = channel();
+    let hear = move |event: &Event| {
+        let word = |name: &str| event.data[name]["state"].as_str().map(str::to_owned);
+        // The rule has a state as well.
+        if event.data["entity_id"] != "automation.away" {
+            let _ = sender.send((word("old_state"), word("new_state")));
+        }
+    };
+    let bus = home.bus();
+    let _listening = bus.async_listen_dyn("state_changed", Arc::new(hear));
+    let (control, mut asked) = notes();
+    let own = home.add_unavailable(lamp(), control)?;
+    let state = home.states().get("light.lamp").ok_or("it is not there")?;
+    assert_eq!(state.state, "unavailable");
+    assert_eq!(
+        state.attributes.get("effect_list"),
+        looks.get("effect_list")
+    );
+    // It is here again, and only its device is not.
+    assert!(!state.attributes.contains_key("restored"));
+    let on = || {
+        let data = json!({ "entity_id": "light.lamp" });
+        let services = home.services();
+        services.call("light", "turn_on", Some(data), None, false)
+    };
+    on().await?;
+    assert!(asked.try_recv().is_err());
+    own.report("off", looks)?;
+    on().await?;
+    assert_eq!(asked.try_recv()?, Command::ON);
+    // It was there, and its adapter adds it once more when it is not.
+    home.add_unavailable(lamp(), None)?;
+    home.add_unavailable(lamp(), None)?;
+    // One that nobody knew yet.
+    let new = home.add_unavailable(entity("light", "2", "New"), None)?;
+    let new = new.id().ok_or("no id")?;
+    assert!(home.states().is_state(&new, "unavailable"));
+    let word = |word: &str| Some(word.to_owned());
+    let heard: Vec<_> = heard.try_iter().collect();
+    assert_eq!(
+        heard,
+        [
+            (word("unavailable"), word("unavailable")),
+            (word("unavailable"), word("off")),
+            (word("off"), word("unavailable")),
+            (None, word("unavailable")),
+        ]
+    );
+    has_run(&home, "away", 1).await?;
+    home.stop().await?;
     Ok(())
 }
 
@@ -681,6 +761,16 @@ async fn something_remembered_that_cannot_be_is_no_damage() -> TestResult {
             "light.desk",
         ),
         (
+            "an id with nothing behind the dot",
+            with("light.tasmota", "light."),
+            "light.desk",
+        ),
+        (
+            "an id with only signs behind the dot",
+            with("light.tasmota", "light.?!"),
+            "light.desk",
+        ),
+        (
             "one twice, of which the last counts",
             with("switch.tasmota_2", "light.night").replace("lamp-2", "lamp-1"),
             "light.night",
@@ -888,6 +978,34 @@ fn a_damaged_file_stops_the_start_and_is_left_alone() -> TestResult {
         let scratch = Scratch::new()?;
         write(scratch.path(), whole)?;
         scratch.home()?;
+    }
+    Ok(())
+}
+
+/// Somebody has written a name into the file, and a comma too many. The message says
+/// where to look, if there is more than one line.
+#[test]
+fn a_mistake_in_the_file_is_said_with_its_line() -> TestResult {
+    let hall = "\"name\": \"Hall\"";
+    let beginning: Vec<&str> = EVERYTHING.lines().take(9).collect();
+    for (content, line) in [
+        (with(hall, &format!("{hall},"))?, Some(5)),
+        // One behind the last field is found when the reader is past it.
+        ("{\n\"version\": 1,\n}\n".to_owned(), Some(3)),
+        (with("\"model\"", "\"colour\"")?, Some(21)),
+        (beginning.join("\n"), Some(9)),
+        (String::new(), None),
+        ("{\"version\": 1,}\n".to_owned(), None),
+        // Nothing is wrong with any line of this one.
+        (with("\"id\": \"hall\"", "\"id\": \"kitchen\"")?, None),
+    ] {
+        let scratch = Scratch::new()?;
+        write(scratch.path(), &content)?;
+        let said = refused(&scratch)?.to_string();
+        let there = line.map(|line| format!(" near line {line} — correct it there, "));
+        let there = there.unwrap_or_else(|| " — ".to_owned());
+        let expected = format!("are damaged{there}put a saved copy back, or delete the file");
+        assert!(said.contains(&expected), "{content}: {said}");
     }
     Ok(())
 }

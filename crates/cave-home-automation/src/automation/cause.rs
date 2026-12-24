@@ -8,7 +8,8 @@
 //! without an end.
 //!
 //! This is only about the entities of rules. A rule that switches a lamp and
-//! is started by that lamp starts itself, there as well as here.
+//! is started by that lamp starts itself, there as well as here, until it rests
+//! (`circles.rs`).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -41,11 +42,24 @@ impl Cause {
         self.0.contains(rule)
     }
 
+    pub fn any(&self, is_so: impl FnMut(&str) -> bool) -> bool {
+        let mut is_so = is_so;
+        self.0.iter().any(|name| is_so(name))
+    }
+
     /// The same with `rule` behind the others.
     pub fn and(&self, rule: &str) -> Self {
         let mut all = (*self.0).clone();
         all.insert(rule.to_owned());
         Self(Arc::new(all))
+    }
+
+    /// These rules and `others`.
+    pub fn with(&self, others: &Self) -> Self {
+        if others.0.is_subset(&self.0) {
+            return self.clone();
+        }
+        Self(Arc::new(self.0.union(&others.0).cloned().collect()))
     }
 
     /// Everything that `step` tells the home has this cause.

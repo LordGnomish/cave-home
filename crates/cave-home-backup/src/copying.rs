@@ -2,7 +2,7 @@
 //! A copy that is being written.
 
 use crate::BackupError;
-use crate::contents::{About, Contents, FORMAT, HEAD, HOME, Head, Item, LIST};
+use crate::contents::{About, Contents, FORMAT, HEAD, HOME, Head, Item, LIST, NAMED};
 use crate::key::Lock;
 use crate::steady::Source;
 use jiff::Timestamp;
@@ -51,6 +51,8 @@ pub struct Copying<'a> {
     made: Timestamp,
     /// What belongs to the copy up to now.
     items: BTreeMap<PathBuf, Item>,
+    /// The links that lead nowhere.
+    left_out: Vec<PathBuf>,
 }
 
 impl Copying<'_> {
@@ -103,12 +105,13 @@ impl Copying<'_> {
     /// # Errors
     /// It cannot be made.
     pub fn scratch(&self) -> Result<&Path, BackupError> {
-        let made = DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(self.scratch);
+        // It was removed before the copy began, so what is there now is that of
+        // this copy, unless it is a link.
+        let is_there = std::fs::symlink_metadata(self.scratch).is_ok_and(|about| about.is_dir());
+        let made = DirBuilder::new().mode(0o700).create(self.scratch);
         match made {
             Ok(()) => Ok(self.scratch),
+            Err(_) if is_there => Ok(self.scratch),
             Err(reason) => Err(BackupError::Unreadable {
                 path: self.scratch.to_owned(),
                 reason,
@@ -119,6 +122,11 @@ impl Copying<'_> {
     /// Say that something that was added does not belong to the home any more.
     pub(crate) fn take_out(&mut self, path: &Path) {
         self.items.remove(path);
+    }
+
+    /// Say what is not in the copy although it belongs to the home.
+    pub(crate) fn leave_out(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.left_out.extend(paths);
     }
 
     /// Add the file `source` as it is now. The answer says whether what was
@@ -174,6 +182,16 @@ impl Copying<'_> {
         );
         Ok(Ok(sum))
     }
+}
+
+/// The names of what is not in the copy, in their order. A name can have signs in
+/// it that do something to a screen.
+fn left_out(paths: &mut Vec<PathBuf>) -> Vec<String> {
+    paths.sort();
+    let names = paths.drain(..);
+    names
+        .map(|path| path.display().to_string().escape_debug().to_string())
+        .collect()
 }
 
 /// A SHA-256 sum.
@@ -324,15 +342,20 @@ impl Order<'_> {
                 scratch: self.scratch,
                 made: self.made,
                 items: BTreeMap::new(),
+                left_out: Vec::new(),
             };
             copying.about(HEAD, &head)?;
             parts(&mut copying)?;
-            let contents = Contents {
+            let mut contents = Contents {
                 program: head.program,
                 home: head.home,
                 made: self.made,
                 items: std::mem::take(&mut copying.items).into_values().collect(),
+                left_out: left_out(&mut copying.left_out),
+                left_out_more: 0,
             };
+            contents.left_out_more = contents.left_out.len().saturating_sub(NAMED);
+            contents.left_out.truncate(NAMED);
             copying.about(LIST, &contents)?;
             copying.archive.into_inner().map_err(failed)?;
             contents

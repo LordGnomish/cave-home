@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `select.select_option` with an `option`, and the first, the last, the next
-//! and the previous one (`components/select/__init__.py`).
+//! and the previous one (`components/select/services.py`).
 //!
 //! After the last one comes the first, unless `cycle` is `false`.
 

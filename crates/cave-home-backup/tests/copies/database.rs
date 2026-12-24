@@ -5,6 +5,7 @@ use crate::support::{TestResult, chosen, file_of, restore_to, small_home};
 use cave_home_backup::{BackupError, Contents, Copying, Part, check};
 use rusqlite::Connection;
 use std::fs::File;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -94,6 +95,36 @@ fn a_database_is_copied_by_its_part_while_it_is_written() -> TestResult {
             .iter()
             .any(|name| name.contains("scratch"))
     );
+    Ok(())
+}
+
+/// A part copies one file. The folders above it are for whom the home is.
+#[test]
+fn the_folders_above_a_file_of_a_part_are_like_all_others() -> TestResult {
+    struct Deep;
+    impl Part for Deep {
+        fn name(&self) -> &'static str {
+            "the test"
+        }
+        fn owns(&self) -> Vec<PathBuf> {
+            vec!["deep".into()]
+        }
+        fn copy(&self, into: &mut Copying<'_>) -> Result<(), BackupError> {
+            into.file(Path::new("deep/er/file"), 0o600, 2, &mut &b"it"[..])
+        }
+    }
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let made = backup.with_part(Arc::new(Deep)).make()?;
+    let to = scratch.path().join("new");
+    std::fs::create_dir(&to)?;
+    // Only root can give a folder to somebody else.
+    let is_given = std::os::unix::fs::chown(&to, Some(4711), Some(4712)).is_ok();
+    restore_to(&to, &file_of(&made), &key)?;
+    for name in ["deep", "deep/er", "deep/er/file"] {
+        let about = std::fs::metadata(to.join(name))?;
+        assert!(!is_given || about.uid() == 4711, "{name}: {}", about.uid());
+    }
     Ok(())
 }
 

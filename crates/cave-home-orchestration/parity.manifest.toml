@@ -210,7 +210,7 @@ spec = "k8s EncryptionConfiguration: resources -> ordered providers; first provi
 ours = "src/secrets_encryption/encryption_config.rs::{EncryptionConfiguration,ResourceEncryption,ProviderKind}"
 
 [[mapped]]
-spec = "Encryption status reporting (cavectl status + Portal Security>Encryption: key versions, algorithm, rotation phase) and observability (op latency, decryption error rate, key age) — Prometheus text exposition"
+spec = "Encryption status reporting (for Portal Security>Encryption: key versions, algorithm, rotation phase) and observability (op latency, decryption error rate, key age) — Prometheus text exposition"
 ours = "src/secrets_encryption/{status.rs::EncryptionStatus,metrics.rs::{EncryptionMetrics,KeyAge}}"
 
 # ---- unmapped (NOT in this crate; ADR-004 phase-1b disposition) -------------
@@ -278,7 +278,7 @@ note     = "ADR-004: this crate builds the NodeMetrics/PodMetrics objects and th
 [[unmapped]]
 area     = "metrics-server pod-utilisation percentages vs Node allocatable / Pod requests (the CPU%/MEMORY% columns), and PodDisruption/HPA consumers of metrics.k8s.io"
 priority = "phase-2"
-note     = "the utilisation percent needs Node allocatable + Pod request data from the apiserver cache; the renderer (cavehomectl top, the Portal Metrics page) already carries the optional percent + an `<unknown>`/`—` placeholder, so this is a data-wiring gap, not a model gap. HPA/VPA consumers of the metrics API are out of cave-home's household scope (Charter §5)."
+note     = "the utilisation percent needs Node allocatable + Pod request data from the apiserver cache; the Portal Metrics page already carries the optional percent + an `<unknown>`/`—` placeholder, so this is a data-wiring gap, not a model gap. HPA/VPA consumers of the metrics API are out of cave-home's household scope (Charter §5)."
 
 [[unmapped]]
 area     = "Verbatim line-by-line transcription of k3s-io/k3s Go source"
@@ -450,8 +450,8 @@ spec = "Track-4 observability (PV count by status, provision/deletion/reconcile-
 ours = "src/local_path_provisioner/metrics.rs::LocalPathMetrics"
 
 [[lpp_mapped]]
-spec = "Track 2/3 view-model: PV/PVC rows (name, pvc ns/name, node, hostPath, phase, capacity, reclaim) for cavectl list-pvs/describe + Portal Storage page"
-ours = "src/local_path_provisioner/report.rs::{PvRow,StorageReport}; crates/cave-home-cli/src/storage.rs; crates/cave-home-portal/src/card.rs::Card::Storage"
+spec = "Track 2/3 view-model: PV/PVC rows (name, pvc ns/name, node, hostPath, phase, capacity, reclaim) for the Portal Storage page"
+ours = "src/local_path_provisioner/report.rs::{PvRow,StorageReport}; crates/cave-home-portal/src/card.rs::Card::Storage"
 
 # ---- unmapped (runtime half; ADR-004 phase-1b) ------------------------------
 

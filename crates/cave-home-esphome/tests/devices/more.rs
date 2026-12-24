@@ -677,7 +677,7 @@ async fn an_alarm_is_armed() -> TestResult {
     let alarm = ListEntitiesAlarmControlPanelResponse {
         key: 1,
         name: "Alarm".into(),
-        supported_features: 47,
+        supported_features: 63,
         requires_code: true,
         ..ListEntitiesAlarmControlPanelResponse::default()
     };
@@ -691,6 +691,7 @@ async fn an_alarm_is_armed() -> TestResult {
         "arm_home",
         "arm_night",
         "arm_vacation",
+        "arm_custom_bypass",
         "trigger",
     ];
     let services = words.map(|word| format!("alarm_control_panel.alarm_{word}"));
@@ -704,7 +705,7 @@ async fn an_alarm_is_armed() -> TestResult {
         .collect();
     assert_eq!(
         commands,
-        [0, 1, 2, 3, 4, 6].map(|command| (command, "2580"))
+        [0, 1, 2, 3, 4, 5, 6].map(|command| (command, "2580"))
     );
     Ok(())
 }

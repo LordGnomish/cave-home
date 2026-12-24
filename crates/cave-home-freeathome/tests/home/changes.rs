@@ -212,6 +212,49 @@ async fn a_person_can_have_it_in_another_room() -> TestResult {
     house.stop().await
 }
 
+/// The access point says that two devices are gone, and later they are there
+/// again. What a person had put somewhere else in the home is there, whatever
+/// room the app has for it.
+#[tokio::test]
+async fn what_comes_back_is_where_a_person_has_put_it() -> TestResult {
+    let house = House::start().await?;
+    let attic = house.home.areas().create("Attic")?;
+    // The one has a room of its own, and the other is where its device is.
+    let (light, ceiling) = ("switch.hall_light", "light.kitchen_ceiling");
+    house.home.entities().set_area(light, Some(&attic.id))?;
+    let device = house.home.entities().get(ceiling);
+    let device = device.and_then(|lamp| lamp.device_id).ok_or("no device")?;
+    house.home.devices().set_area(&device, Some(&attic.id))?;
+    let away = std::cell::RefCell::new([Value::Null, Value::Null]);
+    house.point.changes(|house| {
+        *away.borrow_mut() = [1, 2].map(|number| house["devices"][serial(number)].take());
+        json!({ "devicesRemoved": [serial(1), serial(2)] })
+    });
+    house
+        .until("both are gone", || {
+            let known = house.home.entities();
+            known.get(light).is_none() && known.get(ceiling).is_none()
+        })
+        .await?;
+    house.point.changes(|house| {
+        let [one, other] = away.take();
+        house["devices"][serial(1)] = one;
+        house["devices"][serial(2)] = other;
+        json!({ "devicesAdded": [serial(1), serial(2)], "devices": { serial(1): {} } })
+    });
+    house.until_state(light, "on").await?;
+    house
+        .until("the other one is there", || {
+            !["", "unavailable"].contains(&&*house.state(ceiling))
+        })
+        .await?;
+    assert_eq!(house.room(light), "Attic");
+    assert_eq!(house.room(ceiling), "Attic");
+    // What nobody has moved is where the app has it.
+    assert_eq!(house.room("switch.coffee_machine"), "Kitchen");
+    house.stop().await
+}
+
 /// The unit in the cellar is where a person has put it, also when something new
 /// is connected to it. What it switches goes its own way.
 #[tokio::test]

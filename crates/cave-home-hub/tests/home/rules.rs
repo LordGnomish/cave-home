@@ -114,6 +114,30 @@ async fn a_rule_for_the_stop_comes_to_its_end_before_the_home_does() -> TestResu
     Ok(())
 }
 
+/// A program ends the rules while its devices are still there. They are told
+/// once, and nothing starts them afterwards.
+#[tokio::test]
+async fn the_rules_stop_before_the_devices() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (home, _hands, mut asked) = home_with(&scratch, STOPS)?;
+    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = told.clone();
+    let note = move |_: &cave_home_hub::Event| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    };
+    let _listening = home
+        .bus()
+        .async_listen_dyn("homeassistant_stop", Arc::new(note));
+    within(home.stop_automations()).await?;
+    assert_eq!(asked.try_recv(), Ok(OFF));
+    assert_eq!(asked.try_recv(), Ok(ON));
+    assert_eq!(home.automations().list().len(), 0);
+    within(home.stop()).await??;
+    assert!(asked.try_recv().is_err());
+    assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
+    Ok(())
+}
+
 /// A device that never answers.
 struct Silent;
 

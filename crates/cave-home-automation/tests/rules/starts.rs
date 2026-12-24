@@ -5,16 +5,16 @@
 //! and before its first step (`started_action` in
 //! `components/automation/__init__.py` of release 2026.5.2).
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cave_home_automation::automation::conditions::ConditionStateValue;
 use cave_home_automation::automation::{Action, AutomationConfig, Condition, Trigger};
-use cave_home_automation::{Context, Event, ListenerHandle};
+use cave_home_automation::{Clock, Context, Event, ListenerHandle};
 use serde_json::{Value, json};
+use time::macros::datetime;
 
 use crate::forms::read;
-use crate::support::{Home, NOTHING, TestResult, becomes_on, call, rule};
+use crate::support::{Before, Home, NOTHING, TestResult, becomes_on, call, rule};
 
 const BUTTON: &str = "binary_sensor.button";
 
@@ -232,7 +232,8 @@ async fn a_rule_does_not_wait_for_its_own_start() -> TestResult {
 }
 
 /// Somebody who is told of a start panics. The rule does not take its first
-/// step then, and neither it nor any other is stuck afterwards.
+/// step then, neither it nor any other is stuck afterwards, and whoever has
+/// reported the change hears nothing of it.
 #[tokio::test]
 async fn a_listener_that_panics_stops_no_later_start() -> TestResult {
     let mut home = Home::with(&["chime.ring", "light.on"])?;
@@ -242,8 +243,7 @@ async fn a_listener_that_panics_stops_no_later_start() -> TestResult {
     let listening = home.listen("automation_triggered", |event| {
         assert!(event.data.is_null(), "on purpose");
     });
-    let pressed = catch_unwind(AssertUnwindSafe(|| press(&home).is_ok()));
-    assert!(pressed.is_err());
+    press(&home)?;
     drop(listening);
     assert_eq!(home.called().await, NOTHING);
     home.set("switch.garden", "on")?;
@@ -287,6 +287,36 @@ async fn a_rule_asks_who_is_behind_an_event() -> TestResult {
     Ok(())
 }
 
+/// Something goes wrong in one rule by the clock. The others begin at the same
+/// time all the same, and it does itself the next day.
+#[tokio::test(start_paused = true)]
+async fn a_rule_by_the_clock_does_not_hold_up_the_others() -> TestResult {
+    let start = datetime!(2026-01-14 06:59 UTC);
+    let mut home = Home::at(start, "UTC", &["test.first", "test.second"])?;
+    let text = r#"
+- alias: First
+  triggers: { trigger: time, at: "07:00" }
+  actions: [{ action: test.first }]
+- alias: Second
+  triggers: { trigger: time, at: "07:00" }
+  actions: [{ action: test.second }]
+"#;
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    let listening = home.listen("automation_triggered", |event| {
+        assert_ne!(event.data["name"], "First", "on purpose");
+    });
+    home.wait(120).await;
+    assert_eq!(home.called().await, ["test.second"]);
+    drop(listening);
+    home.wait(86_400).await;
+    let mut called = home.called().await;
+    called.sort();
+    assert_eq!(called, ["test.first", "test.second"]);
+    Ok(())
+}
+
 /// A home with entities for the rules of `text`, and a lamp that is off.
 fn home_with(text: &str) -> Result<Home, Box<dyn std::error::Error>> {
     let mut home = Home::with(&["test.one", "test.two"])?.with_entities();
@@ -312,7 +342,6 @@ async fn a_rule_for_every_change_runs_once_for_each() -> TestResult {
              {{ trigger: event, event_type: state_changed }}\n  actions: {steps}\n"
         );
         let home = home_with(&text)?;
-        // What the entities of the two say at first is new, and counts.
         home.wait(5).await;
         let runs = || -> Vec<u64> {
             let rules = home.engine.list().into_iter();
@@ -325,6 +354,35 @@ async fn a_rule_for_every_change_runs_once_for_each() -> TestResult {
         let new: Vec<u64> = after.iter().zip(&before).map(|(a, b)| a - b).collect();
         assert_eq!(new, [1, 1], "{steps}");
     }
+    Ok(())
+}
+
+/// Rules that come and go are no change at home either: there would be one for
+/// every rule in the file at each start.
+#[tokio::test(start_paused = true)]
+async fn rules_that_come_and_go_are_no_change_at_home() -> TestResult {
+    let every = "- alias: Every\n  mode: parallel\n  triggers: { trigger: event, event_type: \
+                 state_changed }\n  actions: [{ action: test.one }]\n";
+    let more = |n: u8| {
+        format!(
+            "- alias: More {n}\n  triggers: {{ trigger: event, event_type: go }}\n  actions: [{{ \
+             delay: 1 }}]\n"
+        )
+    };
+    let mut home = home_with(&(every.to_owned() + &more(1) + &more(2) + &more(3)))?;
+    home.wait(1).await;
+    assert_eq!(home.called().await, NOTHING);
+    for _ in 0..3 {
+        // The one for every change is the first, and stays.
+        home.remove_last();
+    }
+    home.wait(1).await;
+    assert_eq!(home.states.all(Some("automation")).len(), 1);
+    assert_eq!(home.called().await, NOTHING);
+    // A lamp that comes is a change.
+    home.set("light.new", "off")?;
+    home.wait(1).await;
+    assert_eq!(home.called().await, ["test.one"]);
     Ok(())
 }
 
@@ -425,5 +483,28 @@ async fn a_long_row_of_rules_one_behind_the_other() -> TestResult {
     let rules = home.engine.list();
     assert_eq!(rules.len(), ROW);
     assert!(rules.iter().all(|rule| rule.run_count == 1));
+    Ok(())
+}
+
+/// Whoever has the turn turns the rule off at the moment in which a run ends.
+/// The entity says that the rule is off, and not what it was before.
+#[tokio::test(start_paused = true)]
+async fn an_entity_says_how_its_rule_is_at_that_moment() -> TestResult {
+    let bus = Arc::new(Before::default());
+    let mut home = Home::on(bus.clone(), Clock::system(), &[])?.with_entities();
+    let text = "- alias: Desk\n  triggers: { trigger: event, event_type: go }\n  actions: [{ \
+                delay: 1 }]\n";
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    let id = home.engine.list()[0].config.id.clone();
+    home.send("go", json!({}));
+    let engine = home.engine.clone();
+    // The next turn is that of the end of the run.
+    bus.once(move || assert!(engine.disable(&id)));
+    home.wait(5).await;
+    let desk = home.states.get("automation.desk").ok_or("it is there")?;
+    assert_eq!(desk.state, "off");
+    assert!(!home.engine.list()[0].enabled);
     Ok(())
 }

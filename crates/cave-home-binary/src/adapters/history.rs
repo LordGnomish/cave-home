@@ -5,8 +5,9 @@
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
-//! kept, whatever stands in the section, and neither is a password: the recorder
-//! sees to that. Which texts are passwords is known here before they say so.
+//! kept, whatever stands in the section, and neither is a passage at a door that
+//! knows who opens it, nor a password: the recorder sees to that. Which texts are
+//! passwords is known here before they say so.
 
 use super::{Adapter, NotNow, With};
 use crate::Component;
@@ -25,6 +26,9 @@ pub struct Remembers {
     recorder: Recorder,
     memory: Memory,
 }
+
+/// What happens at a door that knows who opens it: somebody was let in.
+const PASSAGE: &str = "access_granted";
 
 /// What the recorder of Home Assistant has for its database.
 const UNUSED: [&str; 8] = [
@@ -48,6 +52,7 @@ impl Adapter for History {
         let sections = ["recorder", "history"].map(|name| reading.section(name, settings));
         let mut settings = sections.into_iter().flatten().reduce(both)?;
         settings.history.zone = zone_of(home);
+        settings.private_events.insert(PASSAGE.to_owned());
         let passwords = super::helpers::passwords(reading);
         settings.exclude.entity_ids.extend(passwords);
         Some(settings)
@@ -207,6 +212,7 @@ mod tests {
             let (settings, told) = read(wanted)?;
             let mut usual = RecorderSettings::default();
             usual.history.zone = zone_of(&HomeSettings::default());
+            usual.private_events = words(&["access_granted"]);
             assert_eq!(settings, Some(usual));
             assert_eq!(told, [""; 0]);
         }

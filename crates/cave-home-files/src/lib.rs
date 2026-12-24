@@ -45,13 +45,19 @@ pub fn create(path: &Path) -> io::Result<File> {
 /// # Errors
 /// One of them cannot be created, or something else has its name.
 pub fn create_folder(path: &Path) -> io::Result<()> {
-    match DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            let above = path.parent().ok_or(error)?;
+    let create = || DirBuilder::new().mode(0o700).create(path);
+    let mut created = create();
+    if let Err(error) = &created {
+        let above = path.parent();
+        if let Some(above) = above.filter(|_| error.kind() == ErrorKind::NotFound) {
             create_folder(above)?;
-            return create_folder(path);
+            // Once more, and that is the answer: there are places where the
+            // system says this although the folder above is there (proc(5)).
+            created = create();
         }
+    }
+    match created {
+        Ok(()) => {}
         Err(_) if path.is_dir() => return Ok(()),
         Err(error) => return Err(error),
     }

@@ -8,7 +8,7 @@
 use super::lines::{self, Line};
 use super::problem::{Problem, Problems, What, cut};
 use super::repeat::{Effort, Repeat};
-use super::series::{Change, Lasts, Series, Texts, Then};
+use super::series::{Change, Lasts, Series, Status, Texts, Then};
 use super::when::{self, When, Whose};
 use super::zone::{self, Part, Zone};
 use super::{Calendar, MAX_BYTES};
@@ -311,6 +311,11 @@ impl Reader {
                     uid: Some(uid.clone()).filter(|uid| !uid.is_empty()),
                     recurrence_id,
                     rrule: rule,
+                    status: match status.as_deref() {
+                        Some("CONFIRMED") => Some(Status::Confirmed),
+                        Some("TENTATIVE") => Some(Status::Tentative),
+                        _ => None,
+                    },
                 }),
                 first,
                 lasts,

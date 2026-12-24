@@ -34,6 +34,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::io::ErrorKind;
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -416,6 +417,88 @@ async fn a_fresh_box_boots_and_a_lamp_is_switched_through_the_hub() -> TestResul
     home.stop().await?;
     display.expect_end_after(&[0xe0, 0x02, 0x8b, 0x00]).await?;
     lamp.expect_end_after(&[]).await
+}
+
+/// Nobody writes anything for it: it signs in, and says that it is a lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lock_of_nuki_that_signs_in_is_in_the_home() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let home = Home::boot(data_dir.path()).await?;
+    let mut lock = Device::display(&home).await?;
+    for (name, value) in [
+        ("connected", "true"),
+        ("deviceType", "4"),
+        ("name", "Front door"),
+        ("state", "1"),
+    ] {
+        let topic = format!("nuki/2B00F1C4/{name}");
+        lock.send(&publish(&topic, value.as_bytes())).await?;
+    }
+    let is_locked = async {
+        while !home.core.states().is_state("lock.front_door", "locked") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    within("the lock in the home", is_locked).await?;
+    home.stop().await
+}
+
+/// Whichever name the household has chosen for its devices.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_home_tells_a_lock_what_to_do() -> TestResult {
+    let (usual, chosen) = (Scratch::new()?, Scratch::new()?);
+    let mut file = cave_home_files::create(&chosen.path().join(FILE_NAME))?;
+    file.write_all(b"name: workshop\npassword: since.2019.in.every.lamp\n")?;
+    for (data_dir, name) in [(&usual, "home"), (&chosen, "workshop")] {
+        only_the_home_tells_it(data_dir.path(), name).await?;
+    }
+    Ok(())
+}
+
+/// What another device says on the topics for that goes nowhere.
+async fn only_the_home_tells_it(data_dir: &Path, name: &str) -> TestResult {
+    let home = Home::boot(data_dir).await?;
+    assert_eq!(home.login.name, name);
+    let mut lamp = Device::lamp(&home).await?;
+    let mut lock = Device::display(&home).await?;
+    // SUBSCRIBE to everything about this lock at QoS 0, and the SUBACK.
+    let all = field("nuki/2B00F1C4/#");
+    lock.send(&packet(0x82, &[&[0x00, 0x02], &[0x00], &all, &[0x00]])?)
+        .await?;
+    lock.expect(&[0x90, 0x04, 0x00, 0x02, 0x00, 0x00]).await?;
+    let words = [("lockAction", "1"), ("lock", "true"), ("unlock", "true")];
+    for (name, value) in words.into_iter().chain([("deviceType", "4")]) {
+        let topic = field(&format!("nuki/2B00F1C4/{name}"));
+        lamp.send(&packet(0x30, &[&topic, value.as_bytes()])?)
+            .await?;
+    }
+    // Only the last one arrives. A lamp can say that.
+    lock.expect(&publish("nuki/2B00F1C4/deviceType", b"4"))
+        .await?;
+
+    for (name, value) in [("connected", "true"), ("state", "1")] {
+        let word = publish(&format!("nuki/2B00F1C4/{name}"), value.as_bytes());
+        lock.send(&word).await?;
+        lock.expect(&word).await?;
+    }
+    let is_there = async {
+        while !home.core.states().is_state("lock.nuki_2b00f1c4", "locked") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    within("the lock in the home", is_there).await?;
+    let services = home.core.services().clone();
+    let asked = tokio::spawn(async move {
+        let data = json!({ "entity_id": "lock.nuki_2b00f1c4" });
+        let call = services.call("lock", "unlock", Some(data), None, false);
+        call.await.map(drop)
+    });
+    lock.expect(&publish("nuki/2B00F1C4/lockAction", b"1"))
+        .await?;
+    lock.send(&publish("nuki/2B00F1C4/commandResponse", b"0"))
+        .await?;
+    within("the answer of the lock", asked).await???;
+    home.stop().await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1035,10 +1118,9 @@ async fn a_hub_that_cannot_save_names_and_rooms_stops_in_order_with_an_error() -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
-    // One of its three sockets cannot be used. The error of the hub's own one
-    // has no words of the home yet.
+    // One of its three sockets cannot be used.
     let says = [
-        "",
+        "your home has stopped: its own network port can no longer be used",
         "your devices can no longer connect",
         "the page of your home",
     ];
@@ -1071,7 +1153,9 @@ async fn a_hub_that_ends_by_itself_stops_its_home_core_as_well() -> TestResult {
         std::net::UdpSocket::bind("127.0.0.1:0")?.send_to(b"hello", address)?;
         let ended = within("the end of the hub", running).await??;
         let error = ended.err().ok_or("the hub stopped without an error")?;
-        assert!(error.to_string().contains(says), "{error}");
+        let error = error.to_string();
+        assert!(error.contains(says), "{error}");
+        assert!(error.ends_with("restart your hub"), "{error}");
         // It has stopped in order: what it knew is saved.
         assert_eq!(core.areas().create("Hall"), Err(Refused::Stopped));
         assert!(data_dir.path().join(cave_home_hub::FILE_NAME).exists());

@@ -2,7 +2,7 @@
 //! From the symbols of MET Norway to the conditions of Home Assistant.
 //!
 //! The symbols are listed at <https://github.com/metno/weathericons>. What
-//! stands for them is what `components/met/const.py` of release 2026.5.2 says
+//! stands for them is what `components/met/const.py` says
 //! (`CONDITIONS_MAP`).
 
 /// The condition for `symbol`, `lightrainshowers_day` say. `None` for one that

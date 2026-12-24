@@ -14,15 +14,25 @@ const NO_HOST: &str = "`host` is missing: the address of the device";
 /// a colon there are none, and the whole line is one text. That can have a
 /// password in it, so it is told without the text.
 pub fn block<'n>(node: &'n Node, what: &'static str, found: &'n Findings) -> Option<Block<'n>> {
+    block_like(node, what, "host: 192.0.2.10", found)
+}
+
+/// The same for something without an address, with one of its fields as the
+/// `example`.
+pub fn block_like<'n>(
+    node: &'n Node,
+    what: &'static str,
+    example: &str,
+    found: &'n Findings,
+) -> Option<Block<'n>> {
     let is_without_space = match &node.value {
         Value::Text { .. } => true,
         Value::Fields(fields) => fields.iter().any(|field| field.name.contains(':')),
         _ => false,
     };
     if is_without_space {
-        let what = format!(
-            "{what} needs fields with a name, a colon and a space, such as `host: 192.0.2.10`"
-        );
+        let what =
+            format!("{what} needs fields with a name, a colon and a space, such as `{example}`");
         found.problem(&node.place, what);
         return None;
     }

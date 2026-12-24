@@ -2,8 +2,7 @@
 //! From the start to the stop: `weather.home`, and who asks for its forecast.
 //!
 //! # Upstream: `homeassistant/components/met/weather.py` and
-//!   `homeassistant/components/weather/__init__.py` (`WeatherEntity`), release
-//!   2026.5.2
+//!   `homeassistant/components/weather/entity.py` (`WeatherEntity`)
 
 use crate::ask::{self, Answer, Failure, Trouble};
 use crate::forecast::{Forecast, moment};
@@ -409,7 +408,7 @@ impl Asker {
     fn succeed(&mut self) {
         self.failures = 0;
         if self.told.take().is_some() {
-            tracing::info!(target: "cave_home_weather", "there is a new forecast again");
+            tracing::info!(target: "cave_home_weather", "the weather service answers again");
         }
     }
 

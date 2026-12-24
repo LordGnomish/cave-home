@@ -10,7 +10,7 @@
 //! name (EN/DE/TR). The numeric id is the wire value; the friendly name is what
 //! the Portal shows. Implemented from the public WLED JSON API effect/palette
 //! list; firmware source was not read (ADR-014 clean-room). The full 100+
-//! enumeration is deferred to Phase 1b (see parity manifest).
+//! list of a device comes from the device (`crate::message::Names`).
 
 use crate::label::Lang;
 

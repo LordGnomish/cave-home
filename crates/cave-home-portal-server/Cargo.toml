@@ -21,6 +21,8 @@ cave-home-hub     = { path = "../cave-home-hub" }
 cave-home-portal  = { path = "../cave-home-portal" }
 # The sign-in for the people of the home: made at the first start, in a file.
 cave-home-sign-in = { path = "../cave-home-sign-in" }
+# What a home is called, and whose addresses belong together.
+cave-home-tls     = { path = "../cave-home-tls" }
 
 # HTTP/1.1; since 1.12 it can limit the size of a head. The adapters of
 # hyper-util are for the sockets and the clock of tokio.
@@ -40,11 +42,15 @@ subtle      = "2"
 thiserror   = "2"
 # When a device has changed: the type is that of the home.
 time        = "0.3"
+# Encrypted connections; whose certificate they show is up to cave-home-tls.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
 
 [dev-dependencies]
 # The tests register services that no part of the home has yet.
 cave-home-automation = { path = "../cave-home-automation" }
+# Certificates for the time of a test.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # Moments for the tests, written as people write them.
 time = { version = "0.3", features = ["macros"] }
 # `io-std` is for the example.

@@ -18,8 +18,8 @@
     )
 )]
 //! `cave-home-unifi-protect` — the UniFi Protect decision brain of the camera
-//! pillar (Charter §3 camera pillar, ADR-009 UniFi ecosystem port; the wire-side
-//! bootstrap / WebSocket / video transport is deferred to Phase 1b).
+//! pillar (Charter §3 camera pillar, ADR-009 UniFi ecosystem port; talking to a
+//! console is in `cave-home-unifi`).
 //!
 //! This crate is the **pure-logic core** of a UniFi Protect integration: it
 //! models the Protect devices a household owns (cameras, doorbells, sensors,
@@ -43,6 +43,8 @@
 //!   model (camera, detected types, score, start/end tick, thumbnail id).
 //! - [`event`] — the doorbell [`RingEvent`] and de-dupe / grouping of rapid
 //!   repeat detections of the same kind on the same camera ([`EventGrouper`]).
+//! - [`watch`] — what the cameras see at the moment, from the beginnings and
+//!   ends of events ([`Watch`]).
 //! - [`recording`] — the [`RecordMode`] model (Never / Always / Detections /
 //!   Schedule) and the [`should_record`] decision.
 //! - [`zone`] — named smart-detect [`Zone`]s and line-crossings, each arming a
@@ -53,16 +55,12 @@
 //!   ADR-007): "Person at the driveway camera", "Doorbell rang at the front
 //!   door", "Package detected".
 //!
-//! # Deferred to Phase 1b (see `parity.manifest.toml` `[[unmapped]]`)
+//! # What is elsewhere
 //!
-//! The UniFi Protect **REST bootstrap + binary WebSocket update transport**,
-//! the **RTSPS stream + recording download**, the **thumbnail / snapshot
-//! fetch**, and the **integration with the `cave-home-camera` inference pillar
-//! and `cave-home-core`** are all network/video-bound and are enumerated as
-//! deferred under ADR-009. They feed this engine (or are driven by its
-//! decisions) without changing it. Per Charter §9 there is **no Ubiquiti-cloud
-//! dependency** in the critical path — the only supported control surface is
-//! the local Protect API, permanently.
+//! Signing in to a console, its messages, the picture of the moment and the
+//! entities of the home are in `cave-home-unifi`, which uses this crate. Only
+//! the console in the house is ever asked (Charter §9). What nobody does yet,
+//! video first of all, is in `parity.manifest.toml` under `[[unmapped]]`.
 //!
 //! # Example
 //!
@@ -98,6 +96,7 @@ pub mod event;
 pub mod label;
 pub mod privacy;
 pub mod recording;
+pub mod watch;
 pub mod zone;
 
 pub use detect::{DetectionEvent, SmartDetectType, Tick};
@@ -109,4 +108,5 @@ pub use event::{EventGrouper, RingEvent};
 pub use label::{Lang, detection_line, ring_line};
 pub use privacy::{PrivacySchedule, PrivacyState, TimeOfDay};
 pub use recording::{RecordMode, Schedule, should_record};
+pub use watch::{Change, Sight, Watch};
 pub use zone::{LineCrossing, Zone};

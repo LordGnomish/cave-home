@@ -1,0 +1,171 @@
+{
+  "a lamp on a relay": {
+    "name": "Reading lamp",
+    "names": ["Reading lamp"],
+    "outputs": 1,
+    "channels": 0,
+    "says": [
+      {"POWER": "ON"},
+      {"POWER": "OFF"},
+      {"POWER": "ON"}
+    ],
+    "wanted": [
+      ["switch.turn_on", 1, {}],
+      ["switch.turn_off", 1, {}]
+    ]
+  },
+  "a relay nobody has given a name": {
+    "name": "Reading lamp",
+    "names": [null],
+    "outputs": 1,
+    "channels": 0,
+    "says": [
+      {"POWER": "OFF"}
+    ],
+    "wanted": []
+  },
+  "two relays": {
+    "name": "Living room",
+    "names": ["Table", "Sofa"],
+    "outputs": 2,
+    "channels": 0,
+    "says": [
+      {"POWER1": "ON"},
+      {"POWER2": "ON"},
+      {"POWER1": "OFF"},
+      {"POWER1": "ON", "POWER2": "OFF"}
+    ],
+    "wanted": [
+      ["switch.turn_off", 1, {}],
+      ["switch.turn_on", 2, {}],
+      ["switch.toggle", 1, {}]
+    ]
+  },
+  "a relay and a light": {
+    "name": "Fan",
+    "names": ["Air", "Lamp"],
+    "outputs": 2,
+    "channels": 1,
+    "says": [
+      {"POWER1": "OFF", "POWER2": "ON", "Dimmer": 40},
+      {"POWER1": "ON"},
+      {"POWER1": "ON", "POWER2": "OFF", "Dimmer": 40}
+    ],
+    "wanted": [
+      ["light.turn_on", 2, {"brightness": 200}],
+      ["switch.turn_off", 1, {}],
+      ["light.turn_off", 2, {}]
+    ]
+  },
+  "a dimmer": {
+    "name": "Reading lamp",
+    "names": ["Reading lamp"],
+    "outputs": 1,
+    "channels": 1,
+    "says": [
+      {"POWER": "ON", "Dimmer": 40},
+      {"POWER": "ON", "Dimmer": 1},
+      {"POWER": "ON", "Dimmer": 100},
+      {"POWER": "OFF", "Dimmer": 100},
+      {"POWER": "ON", "Dimmer": 100},
+      {"POWER": "ON", "Dimmer": 30}
+    ],
+    "wanted": [
+      ["light.turn_on", 1, {}],
+      ["light.turn_on", 1, {"brightness": 1}],
+      ["light.turn_on", 1, {"brightness": 128}],
+      ["light.turn_on", 1, {"brightness": 255}],
+      ["light.turn_on", 1, {"brightness_pct": 45}],
+      ["light.turn_on", 1, {"brightness_step_pct": 10}],
+      ["light.turn_on", 1, {"color_name": "blue"}],
+      ["light.turn_off", 1, {}]
+    ]
+  },
+  "white from cold to warm": {
+    "name": "Reading lamp",
+    "names": ["Reading lamp"],
+    "outputs": 1,
+    "channels": 2,
+    "says": [
+      {"POWER": "ON", "Dimmer": 80, "Color": "6666", "CT": 326},
+      {"POWER": "ON", "Dimmer": 80, "Color": "CC00", "CT": 153},
+      {"POWER": "ON", "Dimmer": 80, "Color": "00CC", "CT": 500},
+      {"POWER": "OFF", "Dimmer": 80, "Color": "0000", "CT": 500},
+      {"POWER": "ON", "Dimmer": 100, "Color": "996C", "CT": 300}
+    ],
+    "wanted": [
+      ["light.turn_on", 1, {"color_temp_kelvin": 4000}],
+      ["light.turn_on", 1, {"color_temp_kelvin": 2700}],
+      ["light.turn_on", 1, {"color_temp_kelvin": 3333, "brightness": 77}],
+      ["light.turn_on", 1, {"brightness": 77}],
+      ["light.turn_on", 1, {"rgb_color": [255, 160, 70]}],
+      ["light.turn_off", 1, {}]
+    ]
+  },
+  "colors": {
+    "name": "Reading lamp",
+    "names": ["Reading lamp"],
+    "outputs": 1,
+    "channels": 3,
+    "says": [
+      {"POWER": "ON", "Dimmer": 60, "Color": "004C99", "HSBColor": "210,100,60"},
+      {"POWER": "ON", "Dimmer": 60, "Color": "99004C", "HSBColor": "330,100,60"},
+      {"POWER": "ON", "Dimmer": 25, "Color": "404040", "HSBColor": "0,0,25"},
+      {"POWER": "OFF", "Dimmer": 25, "Color": "000000", "HSBColor": "0,0,25"},
+      {"POWER": "ON", "Dimmer": 60, "Color": "004C99", "HSBColor": "210,100,60"}
+    ],
+    "wanted": [
+      ["light.turn_on", 1, {}],
+      ["light.turn_on", 1, {"hs_color": [30, 40]}],
+      ["light.turn_on", 1, {"hs_color": [359.6, 49.5]}],
+      ["light.turn_on", 1, {"color_name": "blue", "brightness_pct": 30}],
+      ["light.turn_on", 1, {"rgb_color": [255, 0, 0]}],
+      ["light.turn_on", 1, {"xy_color": [0.701, 0.299]}],
+      ["light.turn_on", 1, {"color_temp_kelvin": 3000}],
+      ["light.turn_on", 1, {"brightness": 200}],
+      ["light.turn_off", 1, {}]
+    ]
+  },
+  "colors and white": {
+    "name": "Reading lamp",
+    "names": ["Reading lamp"],
+    "outputs": 1,
+    "channels": 4,
+    "says": [
+      {"POWER": "ON", "Dimmer": 60, "Color": "00000099", "HSBColor": "0,0,0", "White": 60},
+      {"POWER": "ON", "Dimmer": 60, "Color": "004C9900", "HSBColor": "210,100,60", "White": 0},
+      {"POWER": "ON", "Dimmer": 35, "Color": "00000059", "HSBColor": "0,0,0", "White": 35},
+      {"POWER": "OFF", "Dimmer": 35, "Color": "00000000", "HSBColor": "0,0,0", "White": 35},
+      {"POWER": "ON", "Dimmer": 60, "Color": "004C9900", "HSBColor": "210,100,60", "White": 0}
+    ],
+    "wanted": [
+      ["light.turn_on", 1, {"white": 128}],
+      ["light.turn_on", 1, {"white": true}],
+      ["light.turn_on", 1, {"rgb_color": [255, 0, 0]}],
+      ["light.turn_on", 1, {"hs_color": [120, 80], "brightness": 100}],
+      ["light.turn_on", 1, {"brightness": 200}],
+      ["light.turn_off", 1, {}]
+    ]
+  },
+  "colors, and white from cold to warm": {
+    "name": "Reading lamp",
+    "names": ["Reading lamp"],
+    "outputs": 1,
+    "channels": 5,
+    "says": [
+      {"POWER": "ON", "Dimmer": 60, "Color": "004C990000", "HSBColor": "210,100,60", "White": 0, "CT": 250},
+      {"POWER": "ON", "Dimmer": 60, "Color": "0000009999", "HSBColor": "0,0,0", "White": 60, "CT": 250},
+      {"POWER": "ON", "Dimmer": 60, "Color": "0000006600", "HSBColor": "0,0,0", "White": 60, "CT": 153},
+      {"POWER": "OFF", "Dimmer": 60, "Color": "0000000000", "HSBColor": "0,0,0", "White": 60, "CT": 153},
+      {"POWER": "ON", "Dimmer": 60, "Color": "004C990000", "HSBColor": "210,100,60", "White": 0, "CT": 250}
+    ],
+    "wanted": [
+      ["light.turn_on", 1, {"color_temp_kelvin": 2700}],
+      ["light.turn_on", 1, {"color_temp_kelvin": 4000, "brightness": 51}],
+      ["light.turn_on", 1, {"hs_color": [0, 100]}],
+      ["light.turn_on", 1, {"color_name": "green"}],
+      ["light.turn_on", 1, {"brightness": 51}],
+      ["light.turn_off", 1, {}]
+    ]
+  }
+}

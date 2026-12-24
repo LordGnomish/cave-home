@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The services of `climate` (`components/climate/__init__.py` of Home
-//! Assistant 2026.5.2).
+//! The services of `climate` (`components/climate/services.py` of Home
+//! Assistant).
 
 use crate::support::{OneDevice, TestResult, add, attributes, call, entity, notes, room};
 use cave_home_hub::command::{Climate, Command, HvacMode, Percent, Temperature};

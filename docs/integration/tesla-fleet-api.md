@@ -74,13 +74,16 @@ products carry an `energy_site_id`. Put that value in `site_id`.
 
 ## 5. What you get
 
-| Action                              | Trait method                | CLI |
-|-------------------------------------|-----------------------------|-----|
-| Live flow + battery                 | `get_power_flow`            | `cavehomectl energy status` |
-| Site status (mode, storm, reserve)  | `get_status`                | — |
-| Set operation mode                  | `set_operation_mode`        | `cavehomectl energy mode <self-consumption\|backup\|tbc>` |
-| Set backup reserve                  | `set_backup_reserve`        | `cavehomectl energy backup-reserve <percent>` |
-| History                             | `get_history`               | `cavehomectl energy history --range 24h` |
+| Action                              | Trait method                |
+|-------------------------------------|-----------------------------|
+| Live flow + battery                 | `get_power_flow`            |
+| Site status (mode, storm, reserve)  | `get_status`                |
+| Set operation mode                  | `set_operation_mode`        |
+| Set backup reserve                  | `set_backup_reserve`        |
+| History                             | `get_history`               |
+
+These are calls for a program. `cave-home run` does not make them yet, and there
+is no command for them.
 
 The Portal `/energy` page renders the live flow diagram, the state-of-charge
 bar, a 24-hour graph, the mode selector and the backup toggle.

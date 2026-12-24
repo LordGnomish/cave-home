@@ -6,14 +6,19 @@
 # keypad-PIN credential model (validated value object, opaque digest, constant-
 # time-ish compare, brute-force lock-out), and the EN/DE/TR grandma-friendly
 # status labels + advice. This is the pure logic every vendor adapter, Portal
-# tile and voice reply will consume. The vendor I/O adapters (Nuki, SwitchBot,
-# August/Yale, Aqara, ESPHome, Zigbee/Z-Wave/Matter bindings), real crypto PIN
-# hashing, and core-state integration are network/hardware/crypto-bound and
-# deferred to Phase 1b — each enumerated below with an ADR-016 disposition.
+# tile and voice reply will consume.
+#
+# Phase 1b has begun with Nuki (`src/home`, feature `home`): locks over the
+# broker of the home, locks and Openers behind a bridge, in the running home of
+# cave-home-hub. The other vendors and real crypto PIN hashing are missing, each
+# enumerated below with an ADR-016 disposition.
 #
 # Port method: the lock state machine is implemented from the *public* Home
 # Assistant `lock` entity-domain semantics (Apache-2.0) plus first-party safety
-# logic (jam/lock-out/PIN handling). No GPL source was read.
+# logic (jam/lock-out/PIN handling). The adapter for Nuki is made from Nuki's
+# public documentation, and shows a lock as Home Assistant's `nuki` component
+# (Apache-2.0) does. No GPL source was read, `pynuki` included. `SOURCES.md` has
+# the list.
 
 [crate]
 name             = "cave-home-lock"
@@ -23,6 +28,8 @@ upstream_license = "Apache-2.0"
 spec_sources     = [
     "Home Assistant `lock` entity domain — states (locked/unlocked/locking/unlocking/jammed/open/unknown) and LockEntityFeature.OPEN capability (Apache-2.0)",
     "Home Assistant lock service semantics — lock/unlock/open commands (Apache-2.0)",
+    "Nuki MQTT API 1.6, Bridge HTTP API 1.13.3, error codes of the Smart Lock API 2.3.1 and the Opener API 1.1.0 (public documentation, see SOURCES.md)",
+    "Home Assistant 2026.12.3 `components/{nuki,lock,event}` and `components/mqtt/lock.py` — entities, classes, names, services, `nuki_event` (Apache-2.0)",
     "First-party safety logic: jam surfacing, optimistic confirm/fail settling, keypad brute-force lock-out (ADR-016)",
 ]
 ported_at        = "2026-05-29"
@@ -31,16 +38,13 @@ linux_min_kernel = "7.1"
 [ratios]
 # fill_ratio is against the FULL crate scope (state-machine engine + PIN model
 # + i18n labels + the vendor I/O adapters + real crypto hashing + core-state
-# integration). The engine, PIN contract and labels are implemented and tested
-# in full; the I/O adapters, crypto primitive and core glue remain and are all
-# ADR-justified Phase 1b. The lock domain's hard work is the safety state
-# machine, which is done — but it is an honestly small slice of the eventual
-# multi-vendor crate, so fill stays conservative.
-fill_ratio              = 0.28
-fill_ratio_basis        = "Lock state machine (apply/confirm/fail/jam/capability gating) + keypad PIN credential model + EN/DE/TR UX, fully implemented & tested; vendor I/O adapters, real crypto hashing & core integration deferred"
+# integration). It is the number of `[[mapped]]` entries in all entries without
+# the permanent one: 25 of 34.
+fill_ratio              = 0.74
+fill_ratio_basis        = "25 mapped of 34 entries: state machine, keypad PIN model, EN/DE/TR UX, and the adapter for Nuki in the running home; SwitchBot, August/Yale, Aqara, cryptographic PIN hashing and a part of Nuki are missing"
 test_port_ratio         = 0.0   # tests designed from spec, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-016 phase disposition
-honest_ratio            = 1.00  # 0.28 / (0.28 + unjustified_gap=0)
+honest_ratio            = 1.00  # 0.74 / (0.74 + unjustified_gap=0)
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -88,12 +92,78 @@ ours = "src/code.rs::CodeCredential"
 spec = "Grandma-friendly EN/DE/TR status label & advice per state (Charter §6.3, ADR-007)"
 ours = "src/label.rs::LockState::{label,advice}"
 
+[[mapped]]
+spec = "Nuki MQTT API 1.6 §4.2: the topics of a device, its last will, kept values of a lock that is there and of one that is not"
+ours = "src/home/broker.rs"
+
+[[mapped]]
+spec = "Nuki MQTT API 1.6 §4.3: lockAction, commandResponse with the error codes of the Smart Lock API §6, one command at a time, ten seconds for a command to arrive"
+ours = "src/home/broker.rs + src/home/codes.rs::Fault + src/home/orders.rs"
+
+[[mapped]]
+spec = "Nuki MQTT API 1.6 §3.7, §4.3: lockActionEvent, who has done what and how"
+ours = "src/home/story.rs"
+
+[[mapped]]
+spec = "Nuki Bridge HTTP API 1.13.3: /list, /lockState, /lockAction, /info (locks in range), hashed token, status codes, one request at a time"
+ours = "src/home/bridge/{mod,http,messages,token}.rs"
+
+[[mapped]]
+spec = "Nuki Bridge HTTP API 1.13.3: /callback/{add,list,remove} and the calls of the bridge"
+ours = "src/home/bridge/{mod,listener}.rs"
+
+[[mapped]]
+spec = "HA nuki: lock, door, battery level, battery critical and charging; states, classes, names, attributes, device"
+ours = "src/home/{things,board}.rs"
+
+[[mapped]]
+spec = "HA nuki: the Opener as a lock (ring to open, continuous mode, open) and `nuki_event` for a ring; the ring as an `event` with the class doorbell"
+ours = "src/home/{things,board,bell}.rs"
+
+[[mapped]]
+spec = "HA nuki services: nuki.lock_n_go, nuki.set_continuous_mode"
+ours = "src/home/services.rs"
+
+[[mapped]]
+spec = "HA lock: code_format, and a code of the household for everything that lets somebody in"
+ours = "src/home/orders.rs::Guard + src/home/things.rs"
+
+[[mapped]]
+spec = "HA lock: every state, `jammed`, `opening` and `open` included, and `unavailable` and `unknown` for what is not known"
+ours = "src/home/codes.rs::state"
+
+[[mapped]]
+spec = "HA nuki: names of an entity, and who was at the door, in EN/DE/TR"
+ours = "src/home/words.rs"
+
+[[mapped]]
+spec = "ADR-016: a simulated lock and a simulated bridge for the tests of the adapter, and rules from the text of a file (lock at 22:00, the door stays open)"
+ours = "tests/home"
+
+[[mapped]]
+spec = "ADR-016: captured traces, through broker or bridge and the adapter into the home. Covered: a Smart Lock 3.0 Pro over MQTT (unlocking, the same command again, connecting again), the lists of three bridges with Smart Locks 1.0 to 3.0 and an Opener, a list of calls of the firmware 2.18.0, an Opener without a name, its calls for a ring"
+ours = "tests/home/traces.rs"
+
+[[mapped]]
+spec = "Locks as entities of the running home, with its services and automations"
+ours = "src/home/mod.rs::Nuki"
+
 # ---- unmapped (NOT in this crate; ADR-016 Phase 1b disposition) ------------
 
 [[unmapped]]
-area     = "Nuki adapter (HA integration + Nuki Smart Lock REST API)"
+area     = "Nuki: finding a bridge, and pairing with its button (/auth); the encrypted token (ctoken)"
 priority = "phase-1b"
-note     = "ADR-016: Nuki exposes a local Bridge HTTP API (and optional Nuki Web cloud). Network-bound; the adapter maps Nuki lock states/commands onto state::LockState + machine::Lock and reuses this engine unchanged. cave-home prefers the local API and surfaces the cloud trade-off in UI."
+note     = "Nuki describes one way to find a bridge, and that one asks a server on the internet (api.nuki.io), which this home does not do. Address and access code are copied from the app. The hashed token is what the adapter uses; Nuki calls it deprecated in favour of the encrypted one, which bridges with an old firmware do not know."
+
+[[unmapped]]
+area     = "Nuki: the bridge as a device of its own, serverConnected, buttons and fobs that do nothing, maintenance of a bridge (log, update, restart)"
+priority = "phase-1b"
+note     = "None of it says anything about a door. The home has no diagnostic entities yet that a household does not see."
+
+[[unmapped]]
+area     = "Tries with a real lock, a real bridge and a real Opener, and traces of our own from them"
+priority = "phase-1b"
+note     = "The traces in tests/home/traces.rs were captured by others, who have shown them in the forum of Nuki. None of them has a jammed bolt, a command over a bridge, everything a lock says when it connects for the first time, or a Smart Lock of the 4th or 5th generation: there the simulated devices speak as the documentation says."
 
 [[unmapped]]
 area     = "SwitchBot Lock adapter (HA integration + SwitchBot Lock API)"
@@ -113,7 +183,7 @@ note     = "ADR-016: Aqara door locks via hub/Zigbee. Hardware-bound; binds the 
 [[unmapped]]
 area     = "ESPHome lock-component bindings"
 priority = "phase-1b"
-note     = "ADR-016: ESPHome-flashed custom locks expose lock components (MIT, transitive via the ESPHome adapter). This crate adds the lock-domain entity bindings; the wire transport is the ESPHome adapter's job."
+note     = "ADR-016: the adapter for ESPHome brings its locks into the home itself. Nothing is planned here."
 
 [[unmapped]]
 area     = "Zigbee / Z-Wave / Matter door-lock bindings"
@@ -124,16 +194,6 @@ note     = "ADR-016: protocol-pillar locks (e.g. Zigbee DoorLock cluster, Z-Wave
 area     = "Real cryptographic PIN hashing (salted Argon2id/scrypt, constant-time crate)"
 priority = "phase-1b"
 note     = "ADR-016: the Phase-1 digest in code::CodeDigest is a deliberately dependency-free fold and is NOT password-grade. The Phase-1b adapter swaps in a salted password KDF + a vetted constant-time primitive behind the same validate/digest/compare contract this crate already owns."
-
-[[unmapped]]
-area     = "cave-home-core entity/state integration + automation triggers"
-priority = "phase-1b"
-note     = "ADR-016: surfacing locks as core State entities and wiring automations ('auto-lock at 22:00', 'unlock when family arrives') lands once cave-home-core's entity API stabilises. The state machine is already core-agnostic."
-
-[[unmapped]]
-area     = "Captured-trace vendor integration-test fixtures"
-priority = "phase-1b"
-note     = "ADR-016 accepted-costs: lock state is safety-critical and PRs shipping vendor adapters require integration tests against captured-trace fixtures. The fixtures arrive with each vendor adapter (which are themselves Phase 1b); the engine's own state-machine invariants are unit-tested here."
 
 [[unmapped]]
 area     = "Legacy lock-state compatibility / pre-current HA state names"
@@ -177,3 +237,15 @@ ours         = "src/code.rs::tests::debug_never_reveals_digits"
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "Nuki MQTT API 1.6: what a lock says, going and coming back, kept values, commands and their answers"
+ours         = "tests/home/{showing,commands,openers}.rs"
+
+[[spec_test]]
+designed_for = "Nuki Bridge HTTP API 1.13.3: asking, commands, calls, a bridge that is busy, silent, restarted or does not accept the code"
+ours         = "tests/home/{bridges,calls,openers,log}.rs"
+
+[[spec_test]]
+designed_for = "HA lock code, rules from an automations.yaml"
+ours         = "tests/home/{codes,rules}.rs"

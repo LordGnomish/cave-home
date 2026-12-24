@@ -6,12 +6,12 @@
 #
 # Port method: a behavioural reimplementation. The names, attributes, units and
 # conditions are those of the integrations `weather` and `met` of release
-# 2026.5.2 (Apache-2.0). Nothing is transcribed line by line.
+# 2026.12.3 (Apache-2.0). Nothing is transcribed line by line.
 
 [crate]
 name             = "cave-home-weather"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
+upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant/components/{weather,met}"
 port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
 upstream_license = "Apache-2.0"
@@ -38,16 +38,16 @@ honest_ratio        = 1.00
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
 [[mapped]]
-upstream = "homeassistant/components/weather/__init__.py::WeatherEntity.state_attributes"
+upstream = "homeassistant/components/weather/entity.py::WeatherEntity (state_attributes, capability_attributes)"
 ours     = "src/weather.rs, src/forecast.rs::about — the attributes, units and rounding of a home with metric units. `last_answer` is one more: Home Assistant is `unavailable` without internet, and here the last forecast goes on, so somebody has to see how old it is"
 
 [[mapped]]
-upstream = "homeassistant/components/weather/__init__.py::async_get_forecasts_service"
+upstream = "homeassistant/components/weather/services.py::async_setup_services (get_forecasts)"
 ours     = "src/service.rs — `daily` and `hourly`; `twice_daily` is refused, as this source does not say it"
 
 [[mapped]]
 upstream = "homeassistant/components/met/weather.py::MetWeather"
-ours     = "src/weather.rs, with the unique id `home`"
+ours     = "src/weather.rs, with the unique id `home`. The device has the name of the home there and the entity none of its own, so in a new home called Home it is `weather.home` as here; only homes that were set up with an older release have `weather.forecast_home`"
 
 [[mapped]]
 upstream = "homeassistant/components/met/const.py::CONDITIONS_MAP"
@@ -62,7 +62,7 @@ ours     = "src/forecast.rs, src/ask.rs, src/pace.rs, by the documentation of th
 [[unmapped]]
 area     = "Starting it in `cave-home run`, a section in configuration.yaml, a card in the Portal"
 priority = "phase-1"
-note     = "Other parts of the program. This crate has `Weather::start(config, home)`."
+note     = "Other parts of the program. This crate has `Weather::start(config, home)`. Two decisions of the owner come before its first start: accepting the terms of MET Norway, and what stands in the User-Agent (src/ask.rs), which has to say whom the service can reach."
 
 [[unmapped]]
 area     = "components/met/config_flow.py — several places"
@@ -70,7 +70,7 @@ priority = "phase-1b"
 note     = "There is one weather, the one at home. The program can start a second one only once ids for places are decided."
 
 [[unmapped]]
-area     = "components/weather/__init__.py — units that a person has chosen (°F, mph, inHg)"
+area     = "components/weather/entity.py — units that a person has chosen (°F, mph, inHg)"
 priority = "phase-1b"
 note     = "The home has no setting for units yet. Every value has its unit next to it."
 

@@ -7,6 +7,23 @@ expansion). [ASSUMPTION: founder confirmed en-bloc; specific
 upstream selection within category is contributor-discretion until
 overridden.]
 
+**Note** — 2026-12-24, autopilot, pending founder ratification. What is
+built is not in every point what the sentences below say. They stay as they
+are; on main (`0d40697f6`) it is this:
+
+- Open3E is not a client for the service of Viessmann. It is a program that
+  reads a heat pump at its CAN bus and speaks MQTT (Apache-2.0). The service of
+  the maker is ViCare, and the library for it is PyViCare (Apache-2.0).
+- `cave-home-hvac` has both ways to a Viessmann heat pump: over MQTT, with
+  Open3E or another box, and by way of the maker (#87, #103). It does what the
+  integration `vicare` of Home Assistant 2026.5.2 does, and was written anew.
+  The engine for thermostats was written from public documentation.
+- `cave-home run` does not start it yet (#148). No real heat pump was connected.
+- Daikin, LG, Bosch, Mitsubishi and Samsung are not there.
+
+The way by the maker's service is for the founder to decide (ADR-046), and so is
+whether "written anew" is to be the way for this crate (ADR-047).
+
 ## Context
 
 Heat pumps, air conditioners, and thermostats are the largest

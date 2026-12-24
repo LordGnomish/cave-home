@@ -75,6 +75,10 @@ the start what that means: the port asks nobody for a sign-in. `status`, `node
 list` and `node join` say that they are not ready yet and end with exit code 1.
 `backup` and `restore` do their work: docs/backup.md.)
 
+(2026-12-24: `cavehomectl` is gone. Most of its commands answered with invented
+data or with "not yet attached". What `cavehomectl get nodes` did, `kubectl
+--server=http://127.0.0.1:6443 get nodes` does.)
+
 - **Single binary size (release):** ~2 MB — well under the 200 MB budget.
 - **Tests:** binary 108, cli 136+24, portal 66+ — all green.
 - **Gate:** `cargo clippy -p cave-home-binary --lib` clean on the new files.
@@ -111,5 +115,5 @@ These were **not** faked; each is a real next increment:
 ## Where to continue
 
 The unblocking keystone is the **apiserver JSON request-body parser** (item 1):
-it enables write verbs, which enables `cavehomectl apply`, which lets the
+it enables write verbs, which enables `kubectl apply`, which lets the
 scheduler/kubelet loops reconcile real pods end-to-end (items 5–6).

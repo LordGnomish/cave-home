@@ -6,6 +6,7 @@ use super::{Around, Kind, Look, NOTHING, heard_if_there};
 use crate::fields::{Fields, Problem, needed};
 use crate::moments::{self, Digits};
 use crate::template::{Said, Template};
+use crate::weight::{Room, is_of_a_password};
 use crate::{classes, text};
 use serde_json::{Map, Value};
 
@@ -60,7 +61,8 @@ impl Kind for Event {
         }
         let mut more: Map<String, Value> = serde_json::from_str(&text).ok()?;
         let what = text::json(&more.remove("event_type")?)?;
-        if !self.types.contains(&what) {
+        more.retain(|name, value| !is_of_a_password(name, value));
+        if !self.types.contains(&what) || !Room::new().takes_all(&more) {
             return None;
         }
         self.last = Some(Happened {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The clock of a home: the time it shows, in the zone the home stands in.
 
+use std::os::unix::fs::symlink;
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,6 +82,104 @@ fn without_a_name_it_is_the_zone_of_the_computer() -> TestResult {
         let said = String::from_utf8(output.stdout)?;
         assert!(said.contains(expected), "{zone}: {said}");
     }
+    Ok(())
+}
+
+/// The clock of a computer that goes by its time zone, and one that has got its
+/// zone by name, when somebody puts right that of the computer. Nobody tells
+/// them, so they are asked to look.
+#[test]
+fn a_clock_goes_by_the_zone_that_its_computer_has_now() -> TestResult {
+    let hands = TestClock::at(datetime!(2026-12-24 06:00:00 UTC));
+    let (clock, named) = (hands.clock(), hands.clock().in_zone("Asia/Kathmandu")?);
+    let same = clock.clone();
+    let before = clock.zone();
+    assert_eq!(before, Some("UTC"));
+    assert!(!clock.refresh_zone());
+
+    hands.set_zone("Europe/Istanbul")?;
+    assert_eq!((clock.zone(), clock.now().hour()), (Some("UTC"), 6));
+    assert!(clock.refresh_zone());
+    assert_eq!(same.zone(), Some("Europe/Istanbul"));
+    assert_eq!(same.now().hour(), 9);
+    assert!(!clock.refresh_zone());
+    // Whoever has asked before can still read what it was.
+    assert_eq!(before, Some("UTC"));
+    hands.set_zone("Europe/Berlin")?;
+    assert!(same.refresh_zone());
+    assert_eq!(
+        (clock.zone(), clock.now().hour()),
+        (Some("Europe/Berlin"), 7)
+    );
+
+    assert!(!named.refresh_zone());
+    assert_eq!(
+        (named.zone(), named.now().hour()),
+        (Some("Asia/Kathmandu"), 11)
+    );
+    let unknown = hands.set_zone("Istanbul").map_err(|unknown| unknown.0);
+    assert_eq!(unknown, Err("Istanbul".to_owned()));
+    assert!(!clock.refresh_zone());
+    Ok(())
+}
+
+/// Has the link at `path` lead to the rules of `zone`, in one step, as
+/// `timedatectl` does it with `/etc/localtime`.
+fn lead(path: &Path, zone: &str) -> std::io::Result<()> {
+    let new = path.with_extension("new");
+    symlink(format!("/usr/share/zoneinfo/{zone}"), &new)?;
+    std::fs::rename(new, path)
+}
+
+/// What the next test reads.
+#[test]
+fn says_its_zone_again_and_again() -> TestResult {
+    let Some(link) = std::env::var_os("LINK_TO_THE_ZONE") else {
+        return Ok(());
+    };
+    let link = Path::new(&link);
+    let clock = Clock::system();
+    let says = |is_new: bool| println!("<{is_new} {:?} {}>", clock.zone(), clock.now().offset());
+    says(clock.refresh_zone());
+    lead(link, "Asia/Kathmandu")?;
+    says(clock.refresh_zone());
+    says(clock.refresh_zone());
+    // For a moment the computer does not say it.
+    std::fs::remove_file(link)?;
+    says(clock.refresh_zone());
+    lead(link, "Europe/Istanbul")?;
+    says(clock.refresh_zone());
+    Ok(())
+}
+
+/// The zone of a real computer, whose link somebody has lead somewhere else.
+/// `TZ` can name such a link.
+#[test]
+fn a_computer_is_asked_again_for_its_zone() -> TestResult {
+    let folder = std::env::temp_dir().join(format!("cave-home-time-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let link = folder.join("localtime");
+    lead(&link, "Etc/UTC")?;
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "clock::says_its_zone_again_and_again",
+            "--exact",
+            "--nocapture",
+        ])
+        .env("LINK_TO_THE_ZONE", &link)
+        .env("TZ", format!(":{}", link.display()))
+        .output();
+    std::fs::remove_dir_all(&folder)?;
+    let said = String::from_utf8(output?.stdout)?;
+    let lines: Vec<&str> = said.lines().filter(|line| line.starts_with('<')).collect();
+    let expected = [
+        "<false Some(\"Etc/UTC\") +00:00:00>",
+        "<true Some(\"Asia/Kathmandu\") +05:45:00>",
+        "<false Some(\"Asia/Kathmandu\") +05:45:00>",
+        "<false Some(\"Asia/Kathmandu\") +05:45:00>",
+        "<true Some(\"Europe/Istanbul\") +03:00:00>",
+    ];
+    assert_eq!(lines, expected, "{said}");
     Ok(())
 }
 

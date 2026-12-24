@@ -25,6 +25,7 @@ use tokio::sync::oneshot;
 use super::ScriptContext;
 use super::scope::Scope;
 use crate::automation::checks::{Moment, duration, is_enabled, is_true};
+use crate::automation::circles::Behind;
 use crate::automation::plan::{
     Check, Length, Named, PlannedTrigger, Rounds, Step, StepKind, Watched,
 };
@@ -76,6 +77,8 @@ pub struct Run {
     /// It does not have its own turn yet, and does nothing that is heard of
     /// outside.
     pub is_ahead: Arc<AtomicBool>,
+    /// What has led to it, its own rule included.
+    pub behind: Behind,
 }
 
 impl Run {
@@ -86,6 +89,7 @@ impl Run {
             name: name.to_owned(),
             is_over: Arc::default(),
             is_ahead: Arc::default(),
+            behind: Behind::default(),
         }
     }
 
@@ -259,6 +263,8 @@ impl Run {
         let bus = &self.home.bus;
         bus.in_turn(&mut || {
             let (data, context) = (data.clone(), self.context.clone());
+            let sm = &self.home.sm;
+            sm.switched().note_event(sm, event_type, &self.behind);
             bus.fire_parts(event_type, data, EventOrigin::Local, context);
         });
     }
@@ -351,6 +357,8 @@ impl Run {
         let (domain, service) = parts
             .ok_or_else(|| HassError::Other(format!("`{action}` is not the name of an action")))?;
         self.turn().await;
+        let (sm, call) = (&self.home.sm, (domain, &fields));
+        sm.switched().note(sm, call, &self.context, &self.behind);
         let (data, context) = (Some(Json::Object(fields)), Some(self.context.clone()));
         let call = self
             .home
@@ -511,6 +519,12 @@ impl Run {
         let mut attached = attached?;
         if wait.is_template {
             attached = attached.into_iter().map(Attached::armed).collect();
+            if attached.iter().any(Attached::says_true) {
+                // It has become so since the step has looked.
+                let remaining = until.map(|until| until.saturating_sub(clock.running()));
+                said(remaining, true, nobody());
+                return Ok(());
+            }
         }
         let timeout = async {
             match until {

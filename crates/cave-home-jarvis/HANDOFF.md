@@ -30,8 +30,8 @@ surfaces, Ollama `/api/chat` protocol — all spec-based, ADR-024 / ADR-002).
 | Metrics | `metrics` | Prometheus text: wakes, transcripts, dispatch-by-path, llm turns, tool calls/failures, speaker ids |
 
 **4-track:**
-- **CLI:** `cavehomectl jarvis ask|tools|wake` — `ask` really runs the crate's NLU
-  path (links `cave-home-jarvis` like `energy` links `cave-home-tesla`).
+- **CLI:** none. `cavehomectl jarvis` left on 2026-12-24 together with the whole
+  tool: `ask` went through the NLU path of this crate and then switched nothing.
 - **Portal:** `/jarvis` page (`JarvisPage`, self-contained pure UI model) + new
   resident-facing `Card::Jarvis`. EN/DE/TR localised.
 - **Metrics:** `jarvis_*` counters in `metrics.rs`.

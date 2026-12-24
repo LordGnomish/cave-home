@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A save that fails is tried again until it is done.
+//! What has changed is written a while later, and a save that fails is tried
+//! again until it is done.
 //!
 //! A disk is full for an hour, or the program has no file descriptor left for
 //! a moment. What a person has changed by then is not to wait for somebody who
 //! changes something else, nor for a stop: many a hub ends with a power cut.
 
+use futures::FutureExt;
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 use tokio::time::sleep;
 
 /// The pause after the first attempt that has failed. Each further one is
@@ -16,9 +20,46 @@ const FIRST_PAUSE: Duration = Duration::from_secs(1);
 /// The longest pause between two attempts.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
+/// Something that is written a while after it has changed: what comes in the
+/// meantime is written with it.
+#[derive(Clone)]
+pub struct Due {
+    changed: Arc<Notify>,
+    pause: Duration,
+}
+
+impl Due {
+    pub fn after(pause: Duration) -> Self {
+        Self {
+            changed: Arc::default(),
+            pause,
+        }
+    }
+
+    /// It may have changed, and has to be written.
+    pub fn has_changed(&self) {
+        self.changed.notify_one();
+    }
+
+    /// Do `save` each time, for ever.
+    pub async fn keep<S, F>(self, mut save: S)
+    where
+        S: FnMut() -> F,
+        F: Future<Output = io::Result<()>>,
+    {
+        loop {
+            self.changed.notified().await;
+            sleep(self.pause).await;
+            // What has changed since is saved now.
+            let _ = self.changed.notified().now_or_never();
+            until_saved(&mut save).await;
+        }
+    }
+}
+
 /// Do `save` until it has worked. The log says once that it does not, with the
 /// first reason, and once that it has.
-pub async fn until_saved<S, F>(mut save: S)
+async fn until_saved<S, F>(mut save: S)
 where
     S: FnMut() -> F,
     F: Future<Output = io::Result<()>>,
@@ -45,43 +86,11 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::until_saved;
-    use parking_lot::Mutex;
-    use std::fmt;
+    use super::{Due, until_saved};
+    use crate::testing::Log;
     use std::io;
-    use std::sync::Arc;
-    use tokio::time::Instant;
-    use tracing::field::{Field, Visit};
-    use tracing::span::{Attributes, Id, Record};
-    use tracing::{Event, Metadata, Subscriber};
-
-    /// The lines of the log.
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<String>>>);
-
-    impl Visit for Log {
-        fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-            if field.name() == "message" {
-                self.0.lock().push(format!("{value:?}"));
-            }
-        }
-    }
-
-    impl Subscriber for Log {
-        fn enabled(&self, _: &Metadata<'_>) -> bool {
-            true
-        }
-        fn event(&self, event: &Event<'_>) {
-            event.record(&mut self.clone());
-        }
-        fn new_span(&self, _: &Attributes<'_>) -> Id {
-            Id::from_u64(1)
-        }
-        fn record(&self, _: &Id, _: &Record<'_>) {}
-        fn record_follows_from(&self, _: &Id, _: &Id) {}
-        fn enter(&self, _: &Id) {}
-        fn exit(&self, _: &Id) {}
-    }
+    use std::time::Duration;
+    use tokio::time::{Instant, sleep};
 
     /// Save something that fails `failures` times. Returns after how many
     /// seconds each attempt was made, and what was said.
@@ -100,8 +109,33 @@ mod tests {
             })
         })
         .await;
-        let said = log.0.lock().clone();
-        (attempts, said)
+        (attempts, log.said())
+    }
+
+    /// Changes at 0, 3, 9 and 11 seconds, each saved ten seconds after the first
+    /// one that is not.
+    #[tokio::test(start_paused = true)]
+    async fn what_changes_in_the_meantime_is_saved_together() {
+        let due = Due::after(Duration::from_secs(10));
+        let begun = Instant::now();
+        let mut saved = Vec::new();
+        let keeps = due.clone().keep(|| {
+            saved.push(begun.elapsed().as_secs());
+            std::future::ready(Ok(()))
+        });
+        let changes = async {
+            for pause in [0, 3, 6, 2, 60] {
+                sleep(Duration::from_secs(pause)).await;
+                if pause < 60 {
+                    due.has_changed();
+                }
+            }
+        };
+        tokio::select! {
+            () = keeps => {}
+            () = changes => {}
+        }
+        assert_eq!(saved, [10, 21]);
     }
 
     #[tokio::test(start_paused = true)]

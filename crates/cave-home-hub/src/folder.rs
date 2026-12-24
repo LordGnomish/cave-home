@@ -7,8 +7,7 @@
 //! program keeps there.
 //!
 //! The folder itself is locked while it is open (flock(2)), as Home Assistant
-//! locks a file in its folder (`ensure_single_execution`, `runner.py`, release
-//! 2026.5.2). The kernel ends such a lock with the program that has it, also
+//! locks a file in its folder (`ensure_single_execution`, `runner.py`). The kernel ends such a lock with the program that has it, also
 //! when that is killed or the power fails. So none is ever left over, and
 //! there is no file that a person could wonder about.
 

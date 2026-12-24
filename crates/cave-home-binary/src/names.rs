@@ -39,7 +39,10 @@ pub fn list(data_dir: &Path) -> Result<String, String> {
         }
         Err(reason) => return Err(HomeError::Unreadable { path, reason }.to_string()),
     };
-    let known: Value = serde_json::from_slice(&content).unwrap_or_default();
+    let known: Value = match serde_json::from_slice(&content) {
+        Ok(known) => known,
+        Err(error) => return Err(HomeError::damaged(path, &content, &error).to_string()),
+    };
     match known.get("version").and_then(Value::as_u64) {
         Some(version) if version > FILE_VERSION => {
             return Err(HomeError::Newer { path }.to_string());
@@ -47,7 +50,7 @@ pub fn list(data_dir: &Path) -> Result<String, String> {
         _ => {}
     }
     let Some(devices) = devices(&known) else {
-        return Err(HomeError::Damaged { path }.to_string());
+        return Err(HomeError::Damaged { path, line: None }.to_string());
     };
     if devices.is_empty() {
         return Ok(nothing_yet(&path));

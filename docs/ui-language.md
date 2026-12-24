@@ -251,6 +251,49 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
 
+## Words about the protected connection
+
+Proposed 2026-12-23, together with ADR-037. They are on the page `/certificate`
+and in the command `cave-home certificate`
+(`crates/cave-home-portal/src/trust.rs`); a test compares the two. The menus of
+phones and computers say "certificate", so it stands there, in quotes, and nowhere
+else. Nobody who grew up with German or Turkish has read them yet, and the names of
+the menus have not been compared with every phone.
+
+`{}` is what the file is called.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Heading | Evinle bağlantını koru | Protect the connection to your home | Die Verbindung zu deinem Zuhause schützen |
+| Why somebody does it | Böylece ağındaki başka kimse, örneğin şifreni, okuyamaz. Bunu her telefonda, tablette ve bilgisayarda bir kez yap. | Then nobody else in your network can read along, your password for example. Do this once on each phone, tablet and computer. | Dann kann niemand sonst in deinem Netzwerk mitlesen, zum Beispiel dein Passwort. Mach das einmal auf jedem Handy, Tablet und Computer. |
+| Button for the file | Dosyayı indir | Load the file | Datei laden |
+| How to know that it is the right file | Telefonun ya da bilgisayarın dosya için bu harfleri ve rakamları gösteriyorsa doğru dosyadır. Hub'ın da onları şununla gösterir: sudo cave-home certificate | It is the right file if your phone or computer shows these letters and digits for it. Your hub shows them too, with: sudo cave-home certificate | Es ist die richtige Datei, wenn dein Handy oder Computer diese Buchstaben und Ziffern dafür zeigt. Auch dein Hub zeigt sie, mit: sudo cave-home certificate |
+| … where the hub is | Sayfa ve telefonun aynı harfleri ve rakamları göstermeli: | The page and your phone have to show the same letters and digits: | Die Seite und dein Handy müssen dieselben Buchstaben und Ziffern zeigen: |
+| In the command: in front of the address of the page | Telefonda, tablette ya da bilgisayarda bu sayfayı aç: | Open this page on the phone, tablet or computer: | Öffne diese Seite auf dem Handy, Tablet oder Computer: |
+| … `{}` is a file | Sertifika yetkilisinin sertifikasını isteyen cihazlar için: {} | For devices that want the certificate of the authority: {} | Für Geräte, die das Zertifikat der Zertifizierungsstelle wollen: {} |
+| … in a home with a certificate from the internet | Her telefon, tablet ve bilgisayar evine zaten güveniyor. Yapacak bir şey yok. | Every phone, tablet and computer trusts your home already. There is nothing to do. | Jedes Handy, Tablet und jeder Computer vertraut deinem Zuhause schon. Es gibt nichts zu tun. |
+| In front of the address of the protected page | Sonra evini buradan aç ve bir kez daha giriş yap: | Then open your home here, and sign in once more: | Öffne dein Zuhause danach hier und melde dich noch einmal an: |
+| For whom: Apple | iPhone'da ya da iPad'de | On an iPhone or iPad | Auf einem iPhone oder iPad |
+| … Android | Android telefonda ya da tablette | On an Android phone or tablet | Auf einem Handy oder Tablet mit Android |
+| … Windows | Windows bilgisayarda | On a computer with Windows | Auf einem Computer mit Windows |
+| … Mac | Mac'te | On a Mac | Auf einem Mac |
+| … Firefox | Bilgisayardaki Firefox'ta | In Firefox on a computer | In Firefox auf einem Computer |
+| Somebody has come under a name the home does not know | Evin bu adı tanımıyor | Your home does not know this name | Dein Zuhause kennt diesen Namen nicht |
+| … where it is | Onu bu adresten aç: | Open it at this address: | Öffne es unter dieser Adresse: |
+| … what to do | Bu ad evine aitse onu evinin ayarlarında external_url'den sonra yaz. | If the name belongs to your home, write it into its settings, after external_url. | Wenn der Name zu deinem Zuhause gehört, trage ihn in seinen Einstellungen hinter external_url ein. |
+| Ios, step 1 | Bu sayfayı Safari'de aç, dosyayı indir ve izin ver. | Open this page in Safari, load the file and allow it. | Öffne diese Seite in Safari, lade die Datei und erlaube es. |
+| Ios, step 2 | “Ayarlar”ı aç, “Profil İndirildi”ye ve sonra “Yükle”ye dokun. | Open “Settings”, tap “Profile Downloaded” and then “Install”. | Öffne „Einstellungen“, tippe auf „Profil geladen“ und dann auf „Installieren“. |
+| Ios, step 3 | Sonra orada “Genel”, “Hakkında”, “Sertifika Güven Ayarları”nı aç ve “{}” seçeneğini etkinleştir. Bu adım olmadan hiçbir şey değişmez. | Then open “General”, “About”, “Certificate Trust Settings” there, and switch on “{}”. Without this step nothing changes. | Öffne dort dann „Allgemein“, „Info“, „Zertifikatsvertrauenseinstellungen“ und schalte „{}“ ein. Ohne diesen Schritt ändert sich nichts. |
+| Android, step 1 | Dosyayı indir. Sonraki adım için telefonunda ekran kilidi olmalı. | Load the file. Your phone needs a screen lock for the next step. | Lade die Datei. Für den nächsten Schritt braucht dein Handy eine Displaysperre. |
+| Android, step 2 | Ayarları aç ve “CA sertifikası”nı ara. Birçok telefonda “Güvenlik ve gizlilik”, “Şifreleme ve kimlik bilgileri”, “Sertifika yükle” altındadır. | Open the settings and look for “CA certificate”. On many phones it is below “Security & privacy”, “Encryption & credentials”, “Install a certificate”. | Öffne die Einstellungen und suche nach „CA-Zertifikat“. Auf vielen Handys steht es unter „Sicherheit & Datenschutz“, „Verschlüsselung & Anmeldedaten“, „Ein Zertifikat installieren“. |
+| Android, step 3 | Telefonun seni uyarır. Bu doğru: yalnızca kendi evinin dosyasını yükle. Devam et ve dosyayı seç. | Your phone warns you. That is right: only ever install the file of your own home. Go on and choose it. | Dein Handy warnt dich. Das ist richtig: Installiere immer nur die Datei deines eigenen Zuhauses. Mach weiter und wähle sie aus. |
+| Windows, step 1 | Dosyayı indir, aç ve “Sertifika Yükle”yi seç. | Load the file, open it and choose “Install Certificate”. | Lade die Datei, öffne sie und wähle „Zertifikat installieren“. |
+| Windows, step 2 | “Geçerli Kullanıcı”yı, depo olarak da “Güvenilen Kök Sertifika Yetkilileri”ni seç. | Choose “Current User”, and as the store “Trusted Root Certification Authorities”. | Wähle „Aktueller Benutzer“ und als Speicher „Vertrauenswürdige Stammzertifizierungsstellen“. |
+| Mac, step 1 | Dosyayı indir ve aç: artık “Anahtar Zinciri Erişimi”ndedir. | Load the file and open it: it is then in “Keychain Access”. | Lade die Datei und öffne sie: Sie ist dann in der „Schlüsselbundverwaltung“. |
+| Mac, step 2 | Orada “{}” öğesine çift tıkla, “Güven”i aç ve “Her Zaman Güven”i seç. | Double-click “{}” there, open “Trust” and choose “Always Trust”. | Klicke dort doppelt auf „{}“, öffne „Vertrauen“ und wähle „Immer vertrauen“. |
+| Firefox, step 1 | Dosyayı indir. Firefox'un ayarlarını aç ve “Sertifikaları göster”i ara. | Load the file. Open the settings of Firefox and look for “View Certificates”. | Lade die Datei. Öffne die Einstellungen von Firefox und suche nach „Zertifikate anzeigen“. |
+| Firefox, step 2 | Dosyayı “Makamlar” altında içe aktar ve web siteleri için izin ver. | Import the file below “Authorities”, and allow it for websites. | Importiere die Datei unter „Zertifizierungsstellen“ und erlaube sie für Websites. |
+
 ## What the Portal says at the hub
 
 Proposed 2026-12-23, together with the server of the Portal
@@ -267,7 +310,8 @@ because the log puts `cave-home:` in front of it.
 | The folder for everything the home remembers cannot be written | `{}` veri klasörüne yazılamıyor ({}) — onu cave-home'un yazabileceği hâle getir ya da `--data-dir` ile başka bir klasör seç | the data folder `{}` cannot be written ({}) — make it writable for cave-home, or choose another one with `--data-dir` | in den Datenordner `{}` kann nicht geschrieben werden ({}) — mach ihn für cave-home beschreibbar oder wähle mit `--data-dir` einen anderen |
 | Sign-in of the family: the file cannot be read | ailenin giriş bilgileri `{}` dosyasından okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir | the sign-in for your family in `{}` cannot be read ({}) — make the file readable for cave-home | die Anmeldedaten deiner Familie in `{}` können nicht gelesen werden ({}) — mach die Datei für cave-home lesbar |
 | … others can read the file too | bu bilgisayarın başka kullanıcıları ailenin `{}` dosyasındaki giriş bilgilerini okuyabilir ya da değiştirebilir — `chmod 600 {}` ile dosyayı yeniden yalnızca sana açık yap; birisi onu görmüş olabilirse dosyayı sil, bir sonraki açılış yeni giriş bilgileri oluşturur | other users of this computer can read or change the sign-in for your family in `{}` — make it private again with `chmod 600 {}`; if somebody may have seen it, delete the file, and the next start makes a new sign-in | andere Benutzer dieses Computers können die Anmeldedaten deiner Familie in `{}` lesen oder ändern — mach die Datei mit `chmod 600 {}` wieder privat; wenn jemand sie gesehen haben könnte, lösche die Datei, und der nächste Start erstellt neue Anmeldedaten |
-| … the file is damaged | ailenin `{}` dosyasındaki giriş bilgileri bozulmuş — dosyanın saklanan bir kopyasını geri koy ya da dosyayı sil: bir sonraki açılış yeni giriş bilgileri oluşturur, ailen de o zaman onları kullanır | the sign-in for your family in `{}` is damaged — put a saved copy back, or delete the file: the next start makes a new sign-in, which your family then needs | die Anmeldedaten deiner Familie in `{}` sind beschädigt — leg eine gesicherte Kopie zurück oder lösche die Datei: Der nächste Start erstellt neue Anmeldedaten, die deine Familie dann braucht |
+| … the file is damaged | ailenin `{}` dosyasındaki giriş bilgileri bozulmuş: dosyada bir `name: …` satırı ve bir `password: …` satırı olmalı, geri kalan her satır `#` ile başlamalı — bunu düzelt, dosyanın saklanan bir kopyasını geri koy ya da dosyayı sil: bir sonraki açılış yeni giriş bilgileri oluşturur, ailen de o zaman onları kullanır | the sign-in for your family in `{}` is damaged: it needs one line `name: …` and one line `password: …`, and a `#` in front of everything else — correct that, put a saved copy back, or delete the file: the next start makes a new sign-in, which your family then needs | die Anmeldedaten deiner Familie in `{}` sind beschädigt: Die Datei braucht eine Zeile `name: …` und eine Zeile `password: …`, und jede andere Zeile beginnt mit `#` — berichtige das, leg eine gesicherte Kopie zurück oder lösche die Datei: Der nächste Start erstellt neue Anmeldedaten, die deine Familie dann braucht |
+| … the password somebody has chosen is too short or too long | ailenin `{}` dosyasındaki şifresi çok kısa ya da çok uzun: kendi belirlediğin bir şifrede 15 ile 64 arası karakter olmalı, boşluklar ve çizgiler sayılmaz — dosyaya başka bir şifre yaz ya da dosyayı sil: bir sonraki açılış yeni giriş bilgileri oluşturur, ailen de o zaman onları kullanır | the password for your family in `{}` is too short or too long: one of your own has 15 to 64 characters, and blanks and dashes do not count — write another one into the file, or delete it: the next start makes a new sign-in, which your family then needs | das Passwort deiner Familie in `{}` ist zu kurz oder zu lang: Ein eigenes hat 15 bis 64 Zeichen, und Leerzeichen und Striche zählen nicht — schreib ein anderes in die Datei oder lösche sie: Der nächste Start erstellt neue Anmeldedaten, die deine Familie dann braucht |
 | … there is no password | bu bilgisayar ailen için bir şifre üretemedi ({}) | this computer could not make up a password for your family ({}) | dieser Computer konnte sich kein Passwort für deine Familie ausdenken ({}) |
 | List of who is signed in: the file cannot be read | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir ya da sil: o zaman herkes bir kez daha giriş yapar | the list of who is signed in to your home, `{}`, cannot be read ({}) — make the file readable for cave-home, or delete it: everybody then signs in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar oder lösche sie: Dann melden sich alle noch einmal an |
 | … the file is damaged | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, bozulmuş: herkesin bir kez daha giriş yapması gerekiyor | the list of who is signed in to your home, `{}`, is damaged: everybody has to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, ist beschädigt: Alle müssen sich noch einmal anmelden |
@@ -278,6 +322,10 @@ because the log puts `cave-home:` in front of it.
 | A button on the page did not work | evinin sayfasındaki bir düğme işe yaramadı: {} | a button on the page of your home did not work: {} | ein Knopf auf der Seite deines Zuhauses hat nicht funktioniert: {} |
 | No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
 | The page has another name than the home it asks for | {} sayfasındaki bir giriş ya da düğme işe yaramadı, çünkü evini {} adıyla istedi; ikisi de evinse önündeki proxy adı (`Host`) olduğu gibi iletmeli | a sign-in or a button on the page {} did nothing, because it asked for your home as {}; if both are your home, the proxy in front of it has to pass on the name (`Host`) as it is | eine Anmeldung oder ein Knopf auf der Seite {} hat nichts bewirkt, weil sie dein Zuhause als {} aufgerufen hat; wenn beides dein Zuhause ist, muss der Proxy davor den Namen (`Host`) unverändert weitergeben |
+| The page was opened under a name the home does not know | birisi evinin sayfasını {} adıyla açtı, evin bu adı tanımıyor; ad seninse configuration.yaml dosyasında `external_url`den sonra yaz, değilse başka biri bu adı evine yönlendiriyor | somebody has opened the page of your home as {}, a name your home does not know; if it is yours, write it after `external_url` in configuration.yaml, and if not, somebody else has it lead to your home | jemand hat die Seite deines Zuhauses als {} geöffnet, und diesen Namen kennt dein Zuhause nicht; wenn es deiner ist, trage ihn in configuration.yaml hinter `external_url` ein, und wenn nicht, lässt ihn jemand anderes zu deinem Zuhause führen |
+| … and was not shown | evinin sayfası {} adıyla gösterilmedi, çünkü evin bu adı tanımıyor; ad seninse configuration.yaml dosyasında `external_url`den sonra yaz | the page of your home was not shown as {}, because your home does not know this name; if it is yours, write it after `external_url` in configuration.yaml | die Seite deines Zuhauses wurde als {} nicht gezeigt, weil dein Zuhause diesen Namen nicht kennt; wenn es deiner ist, trage ihn in configuration.yaml hinter `external_url` ein |
+| A proxy that nobody has named says for whom it asks | {} proxy'si evinin sayfasını kimin için açtığını söylüyor, ama evin bunu dikkate almıyor; proxy seninse onu configuration.yaml dosyasında `trusted_proxies`ten sonra yaz | the proxy {} says for whom it opens the page of your home, and your home does not go by that; if the proxy is yours, write it after `trusted_proxies` in configuration.yaml | der Proxy {} sagt, für wen er die Seite deines Zuhauses öffnet, und dein Zuhause richtet sich nicht danach; wenn es deiner ist, trage ihn in configuration.yaml hinter `trusted_proxies` ein |
+| A proxy does not say how somebody came, and the page is only shown protected | {} proxy'si, biri evinin sayfasını açtığında başkalarının okuyup okuyamayacağını söylemiyor, bu yüzden sayfa orada açılmıyor; proxy `X-Forwarded-Proto` göndersin | the proxy {} does not say whether others can read along when somebody opens the page of your home, so the page does not open there; have the proxy send `X-Forwarded-Proto` | der Proxy {} sagt nicht, ob andere mitlesen können, wenn jemand die Seite deines Zuhauses öffnet, deshalb öffnet sie sich dort nicht; lass ihn `X-Forwarded-Proto` senden |
 | Everybody has been signed out | {} gündür evinin sayfasını kimse açmadı, bu yüzden herkesin bir kez daha giriş yapması gerekiyor; açan olduysa hub'ının tarihini kontrol et | nobody has opened the page of your home for {} days, so everybody has to sign in once more; if somebody has, check the date on your hub | seit {} Tagen hat niemand die Seite deines Zuhauses geöffnet, darum müssen sich alle noch einmal anmelden; wenn doch, prüfe das Datum auf deinem Hub |
 | The page has ended by itself | evinin sayfası artık açılamıyor ({}) — hub'ını yeniden başlat | the page of your home can no longer be opened ({}) — restart your hub | die Seite deines Zuhauses kann nicht mehr geöffnet werden ({}) — starte deinen Hub neu |
 
@@ -291,6 +339,11 @@ gir. Ad zaten yazılı. Çizgileri yazmasan da olur, büyük harf de
 kullanabilirsin. Her telefonda, tablette ve bilgisayarda bir kez giriş yapman
 yeter.
 
+Bunun yerine kendi şifreni yazabilirsin, en iyisi başka hiçbir yerde
+kullanmadığın bir şifre. 15 ile 64 arası karakter olmalı, boşluklar ve
+çizgiler sayılmaz. Evin onu bir sonraki açılışta alır ve herkesin onunla bir
+kez daha giriş yapması gerekir.
+
 Bu dosyayı kimseye gösterme. Evin onu her açılışta okur ve hiç değiştirmez.
 Silersen bir sonraki açılış yeni giriş bilgileri oluşturur ve herkesin onlarla
 bir kez daha giriş yapması gerekir.
@@ -302,6 +355,11 @@ The sign-in for the people in your home.
 Open the page of your home on a phone, a tablet or a computer, and type this
 password. The name is there already. You can leave out the dashes, and capital
 letters are fine too. Each phone, tablet or computer stays signed in.
+
+You can put a password of your own in the place of this one, ideally one that
+you use nowhere else. It needs 15 to 64 characters, and blanks and dashes do
+not count. Your home takes it at its next start, and everybody has to sign in
+again with it.
 
 Keep this file private. Your home reads it at every start and never changes
 it. If you delete it, the next start makes a new sign-in, and everybody has
@@ -315,6 +373,11 @@ Die Anmeldedaten für die Menschen in deinem Zuhause.
 Computer und gib dieses Passwort ein. Der Name steht schon da. Die Striche
 kannst du weglassen, und Großbuchstaben sind auch in Ordnung. Jedes Handy,
 jedes Tablet und jeder Computer bleibt angemeldet.
+
+Du kannst ein eigenes Passwort an die Stelle von diesem setzen, am besten
+eines, das du sonst nirgends verwendest. Es braucht 15 bis 64 Zeichen, und
+Leerzeichen und Striche zählen nicht. Dein Zuhause übernimmt es beim nächsten
+Start, und alle müssen sich damit noch einmal anmelden.
 
 Behalte diese Datei für dich. Dein Zuhause liest sie bei jedem Start und
 ändert sie nie. Wenn du sie löschst, erstellt der nächste Start neue

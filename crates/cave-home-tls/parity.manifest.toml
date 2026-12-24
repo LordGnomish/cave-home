@@ -1,0 +1,52 @@
+# cave-home-tls — parity manifest.
+#
+# The encrypted connections of a home. First-party: there is no upstream for it, and
+# nothing was ported.
+
+[crate]
+name             = "cave-home-tls"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "RFC 5280 — certificates, and what an authority may speak for (section 4.2.1.10)",
+    "https://support.apple.com/en-us/103769 — how long a certificate may last on a phone",
+    "docs/adr/ADR-037-encrypted-connections.md",
+]
+ported_at        = "2026-12-23"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 4 entries under [[mapped]], 2 under [[unmapped]].
+fill_ratio          = 0.67
+fill_ratio_basis    = "4 [[mapped]] of 6 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate
+adr_justified_ratio = 1.00  # each [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+
+[[mapped]]
+spec = "The authority of a home: made once, for its owner only, and good for names and networks inside a home"
+ours = "src/authority.rs, src/constraints.rs"
+
+[[mapped]]
+spec = "The certificate a home makes for itself: for its names and addresses, made anew when they change or a month before its end"
+ours = "src/own.rs"
+
+[[mapped]]
+spec = "The certificate a household brings: taken without a restart when it is renewed, and one sentence when it cannot be used"
+ours = "src/pair.rs, src/certificates.rs"
+
+[[mapped]]
+spec = "The cryptography of rustls, named part by part"
+ours = "src/provider.rs"
+
+[[unmapped]]
+name     = "Certificates by ACME"
+priority = "medium"
+note     = "Decision 6 of ADR-037: programs for it exist, and the home takes the files they write."
+
+[[unmapped]]
+name     = "The other places in the program that set up rustls"
+priority = "medium"
+note     = "They wait for the founder's decision on the pull request about them. `provider` has no deprecated part and could serve all of them."

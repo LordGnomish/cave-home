@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `fan` (`components/fan/__init__.py`).
+//! `fan` (`components/fan/services.py`).
 //!
 //! | service | takes |
 //! |---|---|

@@ -2,16 +2,13 @@
 //! A light that says how it is, and is told what to do, in one JSON object
 //! (`components/mqtt/light/schema_json.py`).
 
-use super::super::{Look, Told, is_assumed};
+use super::super::{LONGEST, Look, Told, is_assumed};
 use super::{Abilities, EFFECT, FLASH, Mode, State, TRANSITION, byte};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::Said;
 use crate::text;
 use crate::wish::{AskError, Color, Flash, LightWish, Wish};
 use serde_json::Value;
-
-/// The most bytes the name of an effect can have.
-const LONGEST_EFFECT: usize = 255;
 
 #[derive(Clone)]
 pub struct Json {
@@ -107,9 +104,7 @@ impl Json {
             }
         }
         if let Some(effect) = said.get("effect").filter(|_| self.can.can(EFFECT)) {
-            let effect = effect
-                .as_str()
-                .filter(|effect| effect.len() <= LONGEST_EFFECT);
+            let effect = effect.as_str().filter(|effect| effect.len() <= LONGEST);
             self.state.effect = effect.map(str::to_owned);
         }
         Some(())

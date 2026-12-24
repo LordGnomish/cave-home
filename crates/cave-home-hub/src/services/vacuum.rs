@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `vacuum`: `start`, `pause`, `stop`, `return_to_base`, `clean_spot`, `locate`
-//! and `set_fan_speed` with a `fan_speed` (`components/vacuum/__init__.py`).
+//! and `set_fan_speed` with a `fan_speed` (`components/vacuum/services.py`).
 
 use super::{Kind, Service, always, plain};
 use crate::Command;

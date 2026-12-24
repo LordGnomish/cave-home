@@ -137,8 +137,8 @@ async fn what_a_service_does_not_take_is_an_error_before_anybody_is_asked() -> T
         (
             "cover.open_cover",
             blind,
-            json!({ "speed": 1 }),
-            "does not take `speed`",
+            json!({ "brightness": 1 }),
+            "does not take `brightness`",
         ),
         (
             "cover.set_cover_position",

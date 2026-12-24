@@ -50,8 +50,8 @@ types with the same names.
    machine of its own. The crate has no network code.
 4. **Where a person or an automation meets the home, it behaves as Home
    Assistant does** (Charter §5: "When in doubt about behaviour, HA core's
-   behaviour wins"). The release is the one `cave-home-automation` names,
-   2026.5.2.
+   behaviour wins"). The release is the one in `parity.manifest.toml` of the
+   crate.
 
 ## What was considered
 
