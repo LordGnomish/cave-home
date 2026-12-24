@@ -148,7 +148,7 @@ fn what_does_not_fit_is_counted_and_the_last_state_is_kept() {
         [("a", "1"), ("b", "1"), ("a", "2"), ("b", "2"), ("a", "4")]
     );
     assert_eq!(inbox.lost(), 1);
-    assert!(inbox.take().is_empty());
+    assert_eq!(inbox.take(), []);
     inbox.put(report("a", "5"));
     assert_eq!((inbox.take().len(), inbox.lost()), (1, 1));
 }
