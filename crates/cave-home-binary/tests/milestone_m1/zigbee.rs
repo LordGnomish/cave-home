@@ -403,6 +403,18 @@ async fn whoever_is_slow_or_silent_is_told() -> TestResult {
     assert!(line.contains("still being set up"), "{line}");
     joining.wait_for("Sensor has joined. In your home it is:")?;
     joining.wait_for("binary_sensor.")?;
+    // The home knows the door already. It is reset, and falls asleep too early.
+    stick.with(|world| {
+        let mut door = world.device(DOOR).clone();
+        door.reset();
+        world.device(DOOR).listens = false;
+        assert!(world.join(door));
+    });
+    let line = joining.wait_for("Sensor has joined")?;
+    assert!(line.contains("still being set up"), "{line}");
+    // Somebody presses its button.
+    stick.with(|world| world.rejoin(DOOR));
+    joining.wait_for("Sensor has joined. In your home it is:")?;
     let silent = Device {
         listens: false,
         ..Device::plug(PLUG)

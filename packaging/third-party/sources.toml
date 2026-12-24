@@ -337,7 +337,7 @@ read_for  = ["cave-home-vacuum"]
 [[source]]
 name      = "ezsp"
 upstream  = "https://crates.io/crates/ezsp"
-release   = "1.2.3"
+release   = "24.0.0"
 licence   = "MIT"
 copyright = "2024 Paulmann Licht GmbH"
 text      = "ezsp.txt"
