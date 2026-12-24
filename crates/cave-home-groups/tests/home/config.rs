@@ -120,3 +120,89 @@ notify:
         ],
     );
 }
+
+/// `count` groups in one another, each written by `one` with its number and what
+/// is in it: another one, or `innermost`.
+fn in_a_row(count: usize, innermost: &str, one: impl Fn(usize, &str) -> String) -> Vec<String> {
+    let mut inner = innermost.to_owned();
+    let mut lines = Vec::new();
+    for number in 1..=count {
+        lines.push(one(number, &inner));
+        inner = format!("l_{number}");
+    }
+    lines
+}
+
+/// Whatever is in a group is asked and looked at through all that are in it. So
+/// there is an end to that, which no household comes near, and it is said once,
+/// at the first group that is too much.
+#[test]
+fn twenty_groups_can_be_in_one_another_and_no_more() -> Result<(), Vec<String>> {
+    let old = |count| {
+        let one = |number: usize, inner: &str| match number {
+            1 => format!("  l_1: {{entities: {inner}}}\n"),
+            _ => format!("  l_{number}: {{entities: [light.b, group.{inner}]}}\n"),
+        };
+        format!("group:\n{}", in_a_row(count, "light.a", one).concat())
+    };
+    // The outermost one stands first here.
+    let lights = |count| {
+        let one = |number: usize, inner: &str| {
+            let domain = if number == 1 { "" } else { "light." };
+            format!("  - {{platform: group, name: L {number}, entities: {domain}{inner}}}\n")
+        };
+        let mut lines = in_a_row(count, "light.a", one);
+        lines.reverse();
+        format!("light:\n{}", lines.concat())
+    };
+    let messages = |count| {
+        let one = |number: usize, inner: &str| {
+            format!("  - {{platform: group, name: l_{number}, services: [{{action: {inner}}}]}}\n")
+        };
+        format!("notify:\n{}", in_a_row(count, "ada", one).concat())
+    };
+    for text in [old(20), lights(20), messages(20)] {
+        read(&text)?;
+    }
+    let told = |line: usize, id: &str| {
+        format!(
+            "line {line}: `{id}` is the outermost of more than 20 groups in one another; a home \
+             takes 20 at most"
+        )
+    };
+    for count in [21, 22, 1500] {
+        is_told(&old(count), &[&told(22, "group.l_21")]);
+        is_told(&lights(count), &[&told(count - 19, "light.l_21")]);
+        is_told(&messages(count), &[&told(22, "notify.l_21")]);
+    }
+    Ok(())
+}
+
+/// A lamp in the old form in one that is not: what is in the other sections counts.
+#[test]
+fn groups_of_several_sections_are_in_one_another() {
+    let lamps = (1..=12).map(|number| {
+        let inner = if number == 1 {
+            "a".to_owned()
+        } else {
+            format!("l_{}", number - 1)
+        };
+        format!("  - {{platform: group, name: L {number}, entities: light.{inner}}}\n")
+    });
+    let old = (13..=30).map(|number| {
+        let inner = if number == 13 { "light" } else { "group" };
+        format!("  l_{number}: {{entities: {inner}.l_{}}}\n", number - 1)
+    });
+    let text = format!(
+        "light:\n{}group:\n{}",
+        lamps.collect::<String>(),
+        old.collect::<String>()
+    );
+    is_told(
+        &text,
+        &[
+            "line 23: `group.l_21` is the outermost of more than 20 groups in one another; a home \
+           takes 20 at most",
+        ],
+    );
+}

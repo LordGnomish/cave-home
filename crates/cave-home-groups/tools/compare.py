@@ -3,136 +3,157 @@
 """Ask Home Assistant what becomes of the groups in `tests/compared`.
 
 `groups.yaml` there is a list of homes: a configuration with groups, what their
-members are at the start, and what they become. This plays them in Home
-Assistant 2026.5.2 and writes what each group shows after every step to
-`groups.json`, which a test of the crate compares with. CI does not run this.
+members are at the start, what they become, and what somebody asks a group for.
+This plays them in the release that `parity.manifest.toml` names, and writes to
+`groups.json` what each group shows after every step and what its members are
+asked for. What a sensor makes of two hundred lists of numbers goes to
+`numbers.json`. The tests of the crate compare with that. CI does not run this.
 
-    python3.14 -m venv ha
-    ha/bin/pip install homeassistant==2026.5.2
-    ha/bin/python crates/cave-home-groups/tools/compare.py
+    python3 crates/cave-home-groups/tools/compare.py
 
-With `units` as its argument it writes `src/units/table.rs` instead: what the
-units of a sensor are worth in one another.
+`tools/home_assistant.py` says what it needs. What a home here does otherwise on
+purpose stands in the case, below `here` in its step, and the test says when
+both do the same again.
+
+It also writes `units/table.rs` of cave-home-hub: what the units of a number are
+worth in one another.
 """
 
-import asyncio
 import json
-import logging
 import pathlib
+import random
 import sys
-import tempfile
 from unittest.mock import MagicMock
 
-import yaml
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "tools"))
 
-CRATE = pathlib.Path(__file__).resolve().parent.parent
+import home_assistant
+from home_assistant import Clock, new_home, parsed, plain, settle
+
+CRATE, ORIGIN = home_assistant.begin(__file__)
 CASES = CRATE / "tests" / "compared"
+UNITS = CRATE.parent / "cave-home-hub" / "src" / "units" / "table.rs"
 
 
-async def new_home(folder):
-    from homeassistant import loader
-    from homeassistant.bootstrap import DATA_REGISTRIES_LOADED
-    from homeassistant.config_entries import ConfigEntries
-    from homeassistant.core import CoreState, HomeAssistant
-    from homeassistant.helpers import (
-        area_registry,
-        category_registry,
-        device_registry,
-        entity,
-        entity_registry,
-        floor_registry,
-        issue_registry,
-        label_registry,
-        restore_state,
-        translation,
-    )
+class Case:
+    def __init__(self, case):
+        self.case, self.answers, self.calls = case, [], []
+        steps = case.get("steps", [])
+        self.members = set(case["members"]) | {step["state"] for step in steps if "state" in step}
 
-    hass = HomeAssistant(folder)
-    hass.config.latitude, hass.config.longitude = 0, 0
-    hass.config_entries = ConfigEntries(hass, {})
-    loader.async_setup(hass)
-    entity.async_setup(hass)
-    hass.data[loader.DATA_CUSTOM_COMPONENTS] = {}
-    device_registry.async_setup(hass)
-    for registry in (
-        area_registry,
-        category_registry,
-        device_registry,
-        entity_registry,
-        floor_registry,
-        issue_registry,
-        label_registry,
-        restore_state,
-    ):
-        await registry.async_load(hass, load_empty=True)
-    if hasattr(translation, "async_setup"):
-        translation.async_setup(hass)
-    hass.data[DATA_REGISTRIES_LOADED] = None
-    hass.set_state(CoreState.running)
-    return hass
-
-
-def shown(value):
-    if isinstance(value, set):
-        return sorted(value)
-    return value.isoformat() if hasattr(value, "isoformat") else str(value)
-
-
-async def play(case, folder):
-    from homeassistant.setup import async_setup_component
-    from homeassistant.util.yaml import parse_yaml
-
-    hass = await new_home(folder)
-    config = parse_yaml(case["config"])
-    members = set(case["members"]) | {s["state"] for s in case.get("steps", []) if "state" in s}
-    answers = []
-
-    def show(**more):
+    def show(self, **more):
         states = {}
-        for state in hass.states.async_all():
-            if state.entity_id in members:
+        for state in self.hass.states.async_all():
+            if state.entity_id in self.members:
                 continue
-            text = json.loads(json.dumps(state.as_dict(), default=shown))
+            state = plain(state.as_dict())
             # Nothing at all is not there in this home.
-            attributes = {k: v for k, v in text["attributes"].items() if v is not None}
-            states[state.entity_id] = {"state": text["state"], "attributes": attributes}
-        answers.append({"states": dict(sorted(states.items())), **more})
+            there = {name: value for name, value in state["attributes"].items() if value is not None}
+            states[state["entity_id"]] = {"state": state["state"], "attributes": there}
+        self.answers.append({"states": dict(sorted(states.items())), **more})
 
-    try:
-        # The players bring pictures for a page, which nobody opens here.
-        hass.config.components |= {"http"}
-        hass.http = MagicMock()
-        await async_setup_component(hass, "homeassistant", {})
-        for name, state in case["members"].items():
-            hass.states.async_set(name, state["state"], state.get("attributes", {}))
-        # The old form has to be there before those that look at it.
-        for name in sorted(config, key=lambda name: name != "group"):
-            if not await async_setup_component(hass, name, config):
+    def asked(self):
+        """What each member was asked for, by its id: the service of its kind,
+        and what it was told."""
+        asked = {}
+        # The first one is the call for the group.
+        for data in self.calls[1:]:
+            data = plain(data)
+            # What says nothing is not said here.
+            told = {name: value for name, value in data["service_data"].items() if value != {}}
+            whom = told.pop("entity_id", [])
+            for name in whom if isinstance(whom, list) else [whom]:
+                if name in self.members:
+                    asked.setdefault(name, []).append([data["service"], told])
+        return dict(sorted(asked.items()))
+
+    async def play(self, loop, folder):
+        from homeassistant.core import callback
+        from homeassistant.setup import async_setup_component
+
+        Clock.now = home_assistant.datetime(2026, 3, 2, 10, tzinfo=home_assistant.UTC)
+        self.hass = hass = await new_home(folder)
+        try:
+            # The players bring pictures for a page, which nobody opens here.
+            hass.config.components |= {"http"}
+            hass.http = MagicMock()
+            hass.bus.async_listen(
+                "call_service", callback(lambda event: self.calls.append(dict(event.data)))
+            )
+            await async_setup_component(hass, "homeassistant", {})
+            for name, state in self.case["members"].items():
+                # One after the other: a group can be what the last one says.
+                Clock.now += home_assistant.timedelta(milliseconds=1)
+                hass.states.async_set(name, state["state"], state.get("attributes", {}))
+            config = parsed(self.case["config"])
+            # The old form has to be there before those that look at it.
+            for name in sorted(config, key=lambda name: name != "group"):
+                if not await async_setup_component(hass, name, config):
+                    return "refused"
+            await hass.async_block_till_done()
+            await hass.async_start()
+            if not any(state.entity_id not in self.members for state in hass.states.async_all()):
                 return "refused"
-        await hass.async_block_till_done()
-        if not any(s.entity_id not in members for s in hass.states.async_all()):
-            return "refused"
-        show()
-        for step in case.get("steps", []):
-            more = {}
-            if "state" in step:
-                hass.states.async_set(step["state"], step["is"], step.get("attributes", {}))
-            elif "gone" in step:
-                hass.states.async_remove(step["gone"])
-            else:
-                domain, service = step["call"].split(".")
-                try:
-                    await hass.services.async_call(domain, service, step["data"], blocking=True)
-                except Exception:
-                    more["error"] = True
-            # A group that is in another one is heard a moment later.
-            for _ in range(5):
-                await hass.async_block_till_done()
-                await asyncio.sleep(0)
-            show(**more)
-        return answers
-    finally:
-        await hass.async_stop(force=True)
+            self.show()
+            for step in self.case.get("steps", []):
+                await self.step(step)
+            return self.answers
+        finally:
+            await hass.async_stop(force=True)
+
+    async def step(self, step):
+        hass, more = self.hass, {}
+        Clock.now += home_assistant.timedelta(seconds=1)
+        if "state" in step:
+            hass.states.async_set(step["state"], step["is"], step.get("attributes", {}))
+        elif "gone" in step:
+            hass.states.async_remove(step["gone"])
+        else:
+            self.calls.clear()
+            domain, service = step["call"].split(".")
+            try:
+                await hass.services.async_call(domain, service, step["data"], blocking=True)
+            except Exception:
+                more["error"] = True
+        # A group that is in another one is heard a moment later.
+        await settle()
+        if "call" in step and (asked := self.asked()):
+            more["asked"] = asked
+        self.show(**more)
+
+
+async def numbers(_, folder):
+    """What the groups of five sensors say, for two hundred times that these say
+    something: the states of the sensors, and that of the group of each type."""
+    from homeassistant.components.group.sensor import SENSOR_TYPES
+    from homeassistant.setup import async_setup_component
+
+    sensors = [f"sensor.s_{number}" for number in range(1, 6)]
+    groups = [
+        {"platform": "group", "type": kind, "name": kind, "ignore_non_numeric": True, "entities": sensors}
+        for kind in SENSOR_TYPES.values()
+    ]
+    Clock.now = home_assistant.datetime(2026, 3, 2, 10, tzinfo=home_assistant.UTC)
+    hass = await new_home(folder)
+    await async_setup_component(hass, "homeassistant", {})
+    await async_setup_component(hass, "sensor", {"sensor": groups})
+    await hass.async_block_till_done()
+    await hass.async_start()
+    rolls, rounds = random.Random(1), []
+    for _ in range(200):
+        size, digits = 10.0 ** rolls.randint(-3, 6), rolls.randint(0, 4)
+        said = [str(round(rolls.uniform(-size, size), digits)) for _ in sensors]
+        for place in range(rolls.randint(0, 4)):
+            said[place] = rolls.choice(["unknown", said[place]])
+        rolls.shuffle(said)
+        for name, state in zip(sensors, said):
+            Clock.now += home_assistant.timedelta(seconds=1)
+            hass.states.async_set(name, state)
+        await settle()
+        there = {kind: hass.states.get(f"sensor.{kind}").state for kind in SENSOR_TYPES.values()}
+        rounds.append({"said": said, "there": there})
+    await hass.async_stop(force=True)
+    return rounds
 
 
 def number(value):
@@ -144,11 +165,8 @@ def number(value):
 
 
 def units():
-    """`src/units/table.rs`"""
-    from homeassistant.components.sensor.const import (
-        DEVICE_CLASS_UNITS,
-        UNIT_CONVERTERS,
-    )
+    """`units/table.rs`"""
+    from homeassistant.components.sensor.const import DEVICE_CLASS_UNITS, UNIT_CONVERTERS
     from homeassistant.util.unit_conversion import SpeedConverter, TemperatureConverter
 
     families = {}
@@ -156,9 +174,10 @@ def units():
         families.setdefault(converter, []).append(device_class.value)
     lines = [
         "// SPDX-License-Identifier: Apache-2.0",
-        "//! What the units of a sensor are worth in one another, written by",
-        "//! `tools/compare.py units` from `util/unit_conversion.py` and",
-        "//! `components/sensor/const.py` of Home Assistant 2026.5.2 (Apache-2.0).",
+        "// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant",
+        "//! What the units of a number are worth in one another, written by",
+        "//! `tools/compare.py` of cave-home-groups from `util/unit_conversion.py` and",
+        f"//! `components/sensor/const.py` of {ORIGIN}.",
         "",
         "use super::Family;",
         "",
@@ -189,27 +208,20 @@ def units():
             known = json.dumps(sorted(str(unit or "") for unit in known), ensure_ascii=False)
             lines.append(f"    ({json.dumps(device_class.value)}, &{known}),")
     lines += ["];", ""]
-    table = CRATE / "src" / "units" / "table.rs"
-    table.parent.mkdir(exist_ok=True)
-    table.write_text("\n".join(lines))
+    UNITS.parent.mkdir(exist_ok=True)
+    UNITS.write_text("\n".join(lines), encoding="utf-8")
 
 
 def main():
-    logging.disable(logging.CRITICAL)
-    if sys.argv[1:] == ["units"]:
-        return units()
-    cases, lines = yaml.safe_load((CASES / "groups.yaml").read_text()), []
-    for case in cases:
-        with tempfile.TemporaryDirectory() as folder:
-            answers = asyncio.run(play(case, folder))
-        steps = answers
-        if answers != "refused":
-            dumped = [json.dumps(step, ensure_ascii=False) for step in answers]
-            steps = None
-        case_text = json.dumps(case, ensure_ascii=False)
-        text = '"refused"' if steps else "[\n   " + ",\n   ".join(dumped) + "\n  ]"
-        lines.append(f' {{"case": {case_text},\n  "shown": {text}}}')
-    (CASES / "groups.json").write_text("[\n" + ",\n".join(lines) + "\n]\n")
+    import yaml
+
+    cases = yaml.safe_load((CASES / "groups.yaml").read_text(encoding="utf-8"))
+    cases = {case["name"]: case for case in cases}
+    answers = {name: home_assistant.play(Case(case).play) for name, case in cases.items()}
+    home_assistant.write(CASES / "groups.json", ORIGIN, answers, cases)
+    answers = {"five sensors": home_assistant.play(numbers)}
+    home_assistant.write(CASES / "numbers.json", ORIGIN, answers)
+    units()
     print(len(cases), "homes")
 
 

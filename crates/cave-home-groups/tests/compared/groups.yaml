@@ -1,3 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# Homes with groups, and what happens in them. `tools/compare.py` writes what Home
+# Assistant shows after each step, and what the members are asked for, to
+# `groups.json`. What a home here does otherwise on purpose stands below `here`:
+# in the step, or in the case for how the groups are at the start.
+
 - name: lamps and plugs in the old form
   config: |
     group:
@@ -341,3 +347,290 @@
     - {call: group.set, data: {object_id: Bad Name}}
     - {call: group.remove, data: {object_id: b}}
     - {call: group.remove, data: {object_id: zzz}}
+
+# ---- what the members are asked for
+- name: what lamps are asked for
+  config: |
+    light: {platform: group, name: Living Room, entities: [light.a, light.b, light.c]}
+  members:
+    light.a: {state: "off", attributes: {supported_color_modes: [color_temp, hs], supported_features: 44, min_color_temp_kelvin: 2200, max_color_temp_kelvin: 6000, effect_list: [Fire, "off"]}}
+    light.b: {state: "off", attributes: {supported_color_modes: [brightness], supported_features: 40}}
+    light.c: {state: "off", attributes: {supported_color_modes: [onoff]}}
+  steps:
+    - {call: light.turn_on, data: {entity_id: light.living_room}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, brightness: 100, transition: 2}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, brightness_pct: 50}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, hs_color: [10, 20]}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, rgb_color: [255, 0, 0]}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, color_temp_kelvin: 3000}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, effect: Fire}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, flash: short}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, brightness: 0}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, brightness_step: 20}}
+    - {call: light.turn_off, data: {entity_id: light.living_room, transition: 3}}
+    - {call: light.toggle, data: {entity_id: light.living_room}}
+    - {state: light.a, is: "on", attributes: {supported_color_modes: [color_temp, hs], supported_features: 44, min_color_temp_kelvin: 2200, max_color_temp_kelvin: 6000, effect_list: [Fire, "off"], color_mode: hs, hs_color: [10.0, 20.0], brightness: 100}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, brightness_step: 20}}
+    - {call: light.toggle, data: {entity_id: light.living_room}}
+    - {state: light.c, is: unavailable, attributes: {supported_color_modes: [onoff]}}
+    - {call: light.turn_off, data: {entity_id: light.living_room}}
+- name: what a lamp with a white of its own is asked for
+  config: |
+    light: {platform: group, name: Living Room, entities: [light.a, light.b]}
+  members:
+    light.a: {state: "on", attributes: {supported_color_modes: [hs, white], color_mode: hs, hs_color: [1.0, 2.0], brightness: 5}}
+    light.b: {state: "on", attributes: {supported_color_modes: [rgbw, color_temp], color_mode: rgbw, rgbw_color: [1, 2, 3, 4], brightness: 5}}
+  steps:
+    - {call: light.turn_on, data: {entity_id: light.living_room, white: 70}}
+    - {call: light.turn_on, data: {entity_id: light.living_room, rgbw_color: [9, 8, 7, 6]}}
+- name: what plugs are asked for
+  config: |
+    switch: {platform: group, name: Plugs, entities: [switch.a, switch.b]}
+  members:
+    switch.a: {state: "off"}
+  steps:
+    - {call: switch.turn_on, data: {entity_id: switch.plugs}}
+    - {call: switch.toggle, data: {entity_id: switch.plugs}}
+    - {state: switch.b, is: "on"}
+    - {call: switch.toggle, data: {entity_id: switch.plugs}}
+- name: what blinds are asked for
+  config: |
+    cover: {platform: group, name: Blinds, device_class: shade, entities: [cover.a, cover.b, cover.c, cover.d]}
+  members:
+    cover.a: {state: open, attributes: {supported_features: 271, current_position: 50, supported_speeds: [slow, fast]}}
+    cover.b: {state: open, attributes: {supported_features: 255, current_position: 0, current_tilt_position: 0, open_tilt_position: 50, closed_tilt_positions: [0, 100]}}
+    cover.c: {state: open, attributes: {supported_features: 3}}
+    cover.d: {state: open, attributes: {supported_features: 263, current_position: 50, supported_speeds: [quiet, fast]}}
+  steps:
+    - {call: cover.open_cover, data: {entity_id: cover.blinds}}
+    - {call: cover.open_cover, data: {entity_id: cover.blinds, speed: fast}}
+    - {call: cover.close_cover, data: {entity_id: cover.blinds, speed: quiet}}
+    - {call: cover.close_cover, data: {entity_id: cover.blinds, speed: loud}}
+    - {call: cover.set_cover_position, data: {entity_id: cover.blinds, position: 30, speed: slow}}
+    - {call: cover.set_cover_position, data: {entity_id: cover.blinds, position: 0}}
+    - {call: cover.stop_cover, data: {entity_id: cover.blinds}}
+    - {call: cover.toggle, data: {entity_id: cover.blinds}}
+    - {call: cover.open_cover_tilt, data: {entity_id: cover.blinds}}
+    - {call: cover.close_cover_tilt, data: {entity_id: cover.blinds}}
+    - {call: cover.set_cover_tilt_position, data: {entity_id: cover.blinds, tilt_position: 40}}
+    - {call: cover.stop_cover_tilt, data: {entity_id: cover.blinds}}
+    - {call: cover.toggle_cover_tilt, data: {entity_id: cover.blinds}}
+    - {state: cover.d, is: open, attributes: {supported_features: 7, current_position: 50}}
+    - {state: cover.a, is: unavailable, attributes: {supported_features: 271, supported_speeds: [slow, fast]}}
+- name: blinds that are nearly closed
+  config: |
+    cover: {platform: group, name: Blinds, entities: [cover.a, cover.b, cover.c]}
+  members:
+    cover.a: {state: open, attributes: {supported_features: 135, current_position: 1, current_tilt_position: 2}}
+    cover.b: {state: closed, attributes: {supported_features: 135, current_position: 0, current_tilt_position: 0}}
+    cover.c: {state: closed, attributes: {supported_features: 135, current_position: 0, current_tilt_position: 0}}
+  steps:
+    - {state: cover.a, is: closed, attributes: {supported_features: 135, current_position: 0, current_tilt_position: 0}}
+    - {state: cover.a, is: open, attributes: {supported_features: 135, current_position: 100, current_tilt_position: 100}}
+- name: what valves are asked for
+  config: |
+    valve: {platform: group, name: Garden, entities: [valve.a, valve.b]}
+  members:
+    valve.a: {state: closed, attributes: {supported_features: 15, current_position: 0}}
+    valve.b: {state: closed, attributes: {supported_features: 3}}
+  steps:
+    - {call: valve.open_valve, data: {entity_id: valve.garden}}
+    - {call: valve.close_valve, data: {entity_id: valve.garden}}
+    - {call: valve.stop_valve, data: {entity_id: valve.garden}}
+    - {call: valve.set_valve_position, data: {entity_id: valve.garden, position: 30}}
+    - {call: valve.toggle, data: {entity_id: valve.garden}}
+- name: what fans are asked for
+  config: |
+    fan: {platform: group, name: Fans, entities: [fan.a, fan.b]}
+  members:
+    fan.a: {state: "off", attributes: {supported_features: 55, percentage: 0, percentage_step: 25.0, direction: forward, oscillating: false}}
+    fan.b: {state: "off", attributes: {supported_features: 48}}
+  steps:
+    - {call: fan.turn_on, data: {entity_id: fan.fans}}
+    - {call: fan.turn_on, data: {entity_id: fan.fans, percentage: 50}}
+    - {call: fan.turn_off, data: {entity_id: fan.fans}}
+    - {call: fan.set_percentage, data: {entity_id: fan.fans, percentage: 50}}
+    # There a fan with speeds is told twice that it is to be off.
+    - call: fan.set_percentage
+      data: {entity_id: fan.fans, percentage: 0}
+      here: {asked: {fan.a: [[turn_off, {}]], fan.b: [[turn_off, {}]]}}
+    - {call: fan.oscillate, data: {entity_id: fan.fans, oscillating: true}}
+    - {call: fan.set_direction, data: {entity_id: fan.fans, direction: reverse}}
+    - {call: fan.toggle, data: {entity_id: fan.fans}}
+    - {call: fan.set_preset_mode, data: {entity_id: fan.fans, preset_mode: sleep}}
+    - {state: fan.a, is: "on", attributes: {supported_features: 55, percentage: 50, percentage_step: 25.0, direction: forward, oscillating: false}}
+    - {call: fan.toggle, data: {entity_id: fan.fans}}
+    - {call: fan.increase_speed, data: {entity_id: fan.fans}}
+- name: what players are asked for
+  config: |
+    media_player: {platform: group, name: Music, entities: [media_player.a, media_player.b]}
+  members:
+    media_player.a: {state: playing, attributes: {supported_features: 3211199, volume_level: 0.5}}
+    media_player.b: {state: "off", attributes: {supported_features: 1036, volume_level: 0.1}}
+  steps:
+    - {call: media_player.turn_on, data: {entity_id: media_player.music}}
+    - {call: media_player.turn_off, data: {entity_id: media_player.music}}
+    - {call: media_player.toggle, data: {entity_id: media_player.music}}
+    - {call: media_player.media_play, data: {entity_id: media_player.music}}
+    - {call: media_player.media_pause, data: {entity_id: media_player.music}}
+    - {call: media_player.media_play_pause, data: {entity_id: media_player.music}}
+    - {call: media_player.media_stop, data: {entity_id: media_player.music}}
+    - {call: media_player.media_next_track, data: {entity_id: media_player.music}}
+    - {call: media_player.media_previous_track, data: {entity_id: media_player.music}}
+    - {call: media_player.media_seek, data: {entity_id: media_player.music, seek_position: 30}}
+    - {call: media_player.volume_set, data: {entity_id: media_player.music, volume_level: 0.4}}
+    - {call: media_player.volume_mute, data: {entity_id: media_player.music, is_volume_muted: true}}
+    # Each from where it is. There both get the volume of the one that is asked last.
+    - call: media_player.volume_up
+      data: {entity_id: media_player.music}
+      here: {asked: {media_player.a: [[volume_up, {}]], media_player.b: [[volume_up, {}]]}}
+    # Each from where it is. There both get the volume of the one that is asked last.
+    - call: media_player.volume_down
+      data: {entity_id: media_player.music}
+      here: {asked: {media_player.a: [[volume_down, {}]], media_player.b: [[volume_down, {}]]}}
+    - {call: media_player.shuffle_set, data: {entity_id: media_player.music, shuffle: true}}
+    - {call: media_player.clear_playlist, data: {entity_id: media_player.music}}
+    - {call: media_player.play_media, data: {entity_id: media_player.music, media_content_id: "https://example.org/a.mp3", media_content_type: music}}
+    - {call: media_player.play_media, data: {entity_id: media_player.music, media_content_id: bell, media_content_type: music, announce: true}}
+    - {call: media_player.play_media, data: {entity_id: media_player.music, media_content_id: bell, media_content_type: music, enqueue: next}}
+- name: players that cannot do everything a group is asked for
+  config: |
+    media_player: {platform: group, name: Music, entities: [media_player.a, media_player.b]}
+  members:
+    media_player.a: {state: playing, attributes: {supported_features: 16388, volume_level: 0.5}}
+    media_player.b: {state: playing, attributes: {supported_features: 5128, volume_level: 0.5}}
+  steps:
+    # Whoever cannot do it is left out. There it is asked all the same, which is
+    # an error for all.
+    - call: media_player.media_stop
+      data: {entity_id: media_player.music}
+      here: {asked: {media_player.b: [[media_stop, {}]]}}
+    - call: media_player.volume_set
+      data: {entity_id: media_player.music, volume_level: 0.4}
+      here: {asked: {media_player.a: [[volume_set, {volume_level: 0.4}]]}}
+- name: what buttons are asked for
+  config: |
+    button: {platform: group, name: Bells, entities: [button.a, button.b]}
+  members:
+    button.a: {state: unknown}
+    button.b: {state: unknown}
+  steps:
+    - {call: button.press, data: {entity_id: button.bells}}
+- name: groups in one another are asked for what is in them
+  config: |
+    light:
+      - {platform: group, name: Inner, entities: [light.a, light.b]}
+      - {platform: group, name: Outer, entities: [light.inner, light.c]}
+  members:
+    light.a: {state: "off", attributes: {supported_color_modes: [onoff]}}
+    light.b: {state: "off", attributes: {supported_color_modes: [brightness]}}
+    light.c: {state: "off", attributes: {supported_color_modes: [brightness]}}
+  steps:
+    - {call: light.turn_on, data: {entity_id: light.outer, brightness: 9}}
+    - {call: light.turn_off, data: {entity_id: light.outer}}
+
+# ---- numbers of which not all are there
+- name: numbers of which some are not there
+  config: |
+    sensor:
+      - {platform: group, type: sum, name: Sum, ignore_non_numeric: true, entities: [sensor.a, sensor.b]}
+      - {platform: group, type: stdev, name: Spread, ignore_non_numeric: true, entities: [sensor.a, sensor.b]}
+      - {platform: group, type: last, name: Last, ignore_non_numeric: true, entities: [sensor.a, sensor.b]}
+      - {platform: group, type: min, name: Watts, ignore_non_numeric: true, device_class: power, unit_of_measurement: W, entities: [sensor.a, sensor.b]}
+  members:
+    sensor.a: {state: "4"}
+  steps:
+    - {state: sensor.b, is: "6"}
+    - {state: sensor.a, is: warm}
+    - {state: sensor.b, is: unknown}
+    - {state: sensor.b, is: "5", attributes: {unit_of_measurement: kW, device_class: power}}
+- name: radon in two units
+  config: |
+    sensor: {platform: group, type: max, name: Radon, entities: [sensor.a, sensor.b]}
+  members:
+    sensor.a: {state: "100", attributes: {unit_of_measurement: Bq/m³, device_class: radon, state_class: measurement}}
+    sensor.b: {state: "5", attributes: {unit_of_measurement: pCi/L, device_class: radon, state_class: measurement}}
+- name: a kind of blinds that there is not
+  config: |
+    cover: {platform: group, device_class: velvet, entities: [cover.a]}
+  members: {}
+- name: a family of which nothing is known
+  config: |
+    group:
+      family: {entities: [person.ada, person.ben]}
+      doors: {entities: [lock.a, lock.b]}
+      blinds: {entities: [cover.a, cover.b]}
+  members:
+    person.ada: {state: unknown}
+    person.ben: {state: unknown}
+    lock.a: {state: unknown}
+    lock.b: {state: unavailable}
+    cover.a: {state: unavailable}
+    cover.b: {state: unavailable}
+  # Nobody knows it. There everybody is away, and every door is locked.
+  here: {states: {group.family: unknown, group.doors: unknown, group.blinds: unknown}}
+- name: more than twenty groups in one another
+  config: |
+    light:
+      - {platform: group, name: L 1, entities: [light.a]}
+      - {platform: group, name: L 2, entities: [light.l_1]}
+      - {platform: group, name: L 3, entities: [light.l_2]}
+      - {platform: group, name: L 4, entities: [light.l_3]}
+      - {platform: group, name: L 5, entities: [light.l_4]}
+      - {platform: group, name: L 6, entities: [light.l_5]}
+      - {platform: group, name: L 7, entities: [light.l_6]}
+      - {platform: group, name: L 8, entities: [light.l_7]}
+      - {platform: group, name: L 9, entities: [light.l_8]}
+      - {platform: group, name: L 10, entities: [light.l_9]}
+      - {platform: group, name: L 11, entities: [light.l_10]}
+      - {platform: group, name: L 12, entities: [light.l_11]}
+      - {platform: group, name: L 13, entities: [light.l_12]}
+      - {platform: group, name: L 14, entities: [light.l_13]}
+      - {platform: group, name: L 15, entities: [light.l_14]}
+      - {platform: group, name: L 16, entities: [light.l_15]}
+      - {platform: group, name: L 17, entities: [light.l_16]}
+      - {platform: group, name: L 18, entities: [light.l_17]}
+      - {platform: group, name: L 19, entities: [light.l_18]}
+      - {platform: group, name: L 20, entities: [light.l_19]}
+      - {platform: group, name: L 21, entities: [light.l_20]}
+  members:
+    light.a: {state: "on", attributes: {supported_color_modes: [onoff]}}
+  # A mistake in the file. There a call for the outermost one is an error as soon
+  # as there are about eighty.
+  here: refused
+- name: twenty groups in one another
+  config: |
+    group:
+      g_1: {entities: [light.a]}
+      g_2: {entities: [group.g_1]}
+      g_3: {entities: [group.g_2]}
+      g_4: {entities: [group.g_3]}
+      g_5: {entities: [group.g_4]}
+      g_6: {entities: [group.g_5]}
+      g_7: {entities: [group.g_6]}
+      g_8: {entities: [group.g_7]}
+      g_9: {entities: [group.g_8]}
+      g_10: {entities: [group.g_9]}
+      g_11: {entities: [group.g_10]}
+      g_12: {entities: [group.g_11]}
+      g_13: {entities: [group.g_12]}
+      g_14: {entities: [group.g_13]}
+      g_15: {entities: [group.g_14]}
+      g_16: {entities: [group.g_15]}
+      g_17: {entities: [group.g_16]}
+      g_18: {entities: [group.g_17]}
+      g_19: {entities: [group.g_18]}
+      g_20: {entities: [group.g_19]}
+  members:
+    light.a: {state: "off"}
+  steps:
+    - {state: light.a, is: "on"}
+- name: two groups in one another both ways
+  config: |
+    light:
+      - {platform: group, name: One, entities: [light.two, light.a]}
+      - {platform: group, name: Two, entities: [light.one]}
+  members:
+    light.a: {state: "on", attributes: {supported_color_modes: [onoff]}}
+  # A mistake in the file. There every call for one of them is an error.
+  here: refused

@@ -151,6 +151,66 @@ sensor:
     lived.stop().await
 }
 
+/// Twenty in one another go on together. What is above them is left out, also if
+/// nobody could see that in one of the files.
+#[tokio::test]
+async fn more_than_twenty_groups_in_one_another_are_left_out() -> TestResult {
+    let lights = (1..=15).map(|number| {
+        let inner = if number == 1 {
+            "a".to_owned()
+        } else {
+            format!("l_{}", number - 1)
+        };
+        format!("  - {{platform: group, name: L {number}, entities: light.{inner}}}\n")
+    });
+    let old = (16..=24).map(|number| {
+        let inner = if number == 16 { "light" } else { "group" };
+        format!("  l_{number}: {{entities: {inner}.l_{}}}\n", number - 1)
+    });
+    let config = |text: String| read(&text).map_err(|told| told.join("\n"));
+    let config = config(format!("light:\n{}", lights.collect::<String>()))?
+        .and(config(format!("group:\n{}", old.collect::<String>()))?);
+    let lived = Lived::new("", &lamps("off"))?;
+    let groups = cave_home_groups::Groups::start(config, &lived.home)?;
+    lived.becomes(
+        "light.a",
+        "on",
+        &json!({"supported_color_modes": ["onoff"]}),
+    )?;
+    let states = [
+        "light.l_15",
+        "group.l_16",
+        "group.l_20",
+        "group.l_21",
+        "group.l_24",
+    ];
+    let states = states.map(|id| lived.state(id).unwrap_or_default());
+    assert_eq!(states, ["on", "on", "on", "unavailable", "unavailable"]);
+    lived
+        .call("light.turn_off", json!({"entity_id": "group.l_20"}))
+        .await?;
+    let asked = lived.diary.take();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].0, "light.a");
+
+    // Neither on top of them nor between them.
+    let told = "one of more than 20 groups in one another";
+    for (group, inner) in [("top", "group.l_20"), ("l_16", "group.other")] {
+        let other = json!({"object_id": "other", "entities": ["light.l_15"]});
+        lived.call("group.set", other).await?;
+        let before = lived.attribute(&format!("group.{group}"), "entity_id");
+        let set = json!({"object_id": group, "add_entities": [inner]});
+        let error = lived.call("group.set", set).await.err().unwrap_or_default();
+        assert!(error.contains(told), "{error}");
+        assert_eq!(
+            lived.attribute(&format!("group.{group}"), "entity_id"),
+            before
+        );
+    }
+    groups.stop();
+    lived.stop().await
+}
+
 /// A message for several people has what is written for each of them, and one who
 /// is not there keeps nobody else from it.
 #[tokio::test]

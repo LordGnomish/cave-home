@@ -4,7 +4,8 @@
 use cave_home_configuration::{Configuration, Findings};
 use cave_home_groups::{Config, Groups, platform, sections};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, ListenerHandle,
+    NewEntity,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -104,11 +105,41 @@ impl Control for Device {
     }
 }
 
+/// The calls of services in a home (`call_service`), one after the other.
+pub struct Heard {
+    calls: Arc<Mutex<Vec<Value>>>,
+    _listening: ListenerHandle,
+}
+
+impl Heard {
+    fn of(home: &Home) -> Self {
+        let calls: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let heard = calls.clone();
+        let listener = home.bus().async_listen_dyn(
+            "call_service",
+            Arc::new(move |event| {
+                let mut heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+                heard.push(event.data.clone());
+            }),
+        );
+        Self {
+            calls,
+            _listening: listener,
+        }
+    }
+
+    /// What has been heard since the last look.
+    pub fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// A home with groups and with devices that note what they are asked for.
 pub struct Lived {
     pub home: Home,
     pub groups: Groups,
     pub diary: Diary,
+    pub heard: Heard,
     scratch: Scratch,
 }
 
@@ -129,6 +160,7 @@ impl Lived {
         let config = read(text).map_err(|problems| problems.join("\n"))?;
         let groups = Groups::start(config, &home)?;
         Ok(Self {
+            heard: Heard::of(&home),
             home,
             groups,
             diary,
