@@ -1318,10 +1318,12 @@ async fn nothing_is_left_of_a_robot_that_was_another_one() -> TestResult {
 async fn two_on_the_broker(
     server: &Server,
 ) -> Result<(House, [TestRobot; 2], [Speaker; 2], Last), TestError> {
-    let alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+    let (alfa, zeta) = TestRobot::start_two(
+        named(ROBBIE, "Alfa", "up"),
+        named("PlainBlueFox", "Zeta", "down"),
+    )
+    .await?;
     let port = alfa.address.port();
-    let there = std::net::SocketAddr::from(([127, 0, 0, 2], port));
-    let zeta = TestRobot::start_at(there, named("PlainBlueFox", "Zeta", "down")).await?;
     let up = speaker(server, "up", "Alfa", "127.0.0.1").await?;
     let down = speaker(server, "down", "Zeta", "127.0.0.2").await?;
     let last = Last::start(server).await?;
