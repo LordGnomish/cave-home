@@ -601,7 +601,12 @@ async fn an_order_for_a_lock_is_for_now() -> TestResult {
     let (told, locked) = tokio::join!(house.call("lock.unlock", unlock.clone()), by_hand);
     let took = begin.elapsed();
     locked?;
-    assert!(told.is_err());
+    let why = told.err().ok_or("nobody has heard that")?.to_string();
+    assert!(
+        why.contains("nobody knows whether it has done that"),
+        "{why}"
+    );
+    assert!(why.contains("Look at the door"), "{why}");
     assert!(took < Duration::from_secs(15), "{took:?}");
     device.end_sessions().await;
     let before = device.sessions();
@@ -642,6 +647,20 @@ async fn an_order_for_a_lock_that_could_not_be_done_is_over() -> TestResult {
     house.is("lock.example_lamp", "locked").await?;
     house.call("lock.unlock", unlock).await?;
     house.is("lock.example_lamp", "unlocked").await
+}
+
+/// It has never heard of the order, and nobody has to go and look.
+#[tokio::test]
+async fn a_lock_that_is_not_there_has_done_nothing() -> TestResult {
+    let (house, device) = House::with(lock()?.talkative()).await?;
+    let id = "lock.example_lamp";
+    device.stop().await?;
+    house.is(id, "unavailable").await?;
+    let told = house.call("lock.unlock", json!({"entity_id": id})).await;
+    let why = told.err().ok_or("nobody has heard that")?.to_string();
+    assert!(why.contains("not connected to your home"), "{why}");
+    assert!(!why.contains("nobody knows"), "{why}");
+    Ok(())
 }
 
 /// Some bridges have a name for something and never say it. The rest of what
