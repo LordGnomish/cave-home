@@ -245,6 +245,27 @@ async fn nobody_else_gets_in_by_calling() -> TestResult {
     hub.stop().await
 }
 
+/// A copy of the home leaves out what has such a name: it is half of a file.
+#[tokio::test]
+async fn a_file_that_is_not_finished_has_a_name_that_says_so() -> TestResult {
+    let bath = Modern::plug_in(bath()).await?;
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    // The hub has lost its power while it was writing.
+    let unfinished = memory.with_file_name(".shelly.json.unfinished");
+    std::fs::write(&unfinished, "{")?;
+    hub.look_after(ShellyConfig {
+        memory: Some(memory.clone()),
+        ..settings(Vec::new())?
+    })?;
+    let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_there).await?;
+    hub.stop_adapter().await?;
+    assert!(!unfinished.exists());
+    assert!(std::fs::read_to_string(&memory)?.contains("humidity:0"));
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn the_last_words_of_a_sensor_survive_a_restart() -> TestResult {
     let mut model = bath();
