@@ -2,7 +2,8 @@
 //! What a person has to know and only the log can say: one line each time it
 //! begins, with the topic and the reason, and nothing else a device has said.
 
-use crate::support::{Hub, Scratch, TestError, TestResult, lamp, place, plug_in, within};
+use crate::support::{Hub, Scratch, TestError, TestResult, broker, lamp, place, plug_in, within};
+use cave_home_mqtt_discovery::Settings;
 use serde_json::{Value, json};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -125,6 +126,40 @@ async fn every_reason_is_said_once_with_its_topic() -> TestResult {
         assert_eq!(log.take(1).await?, [line(&topic, reason)]);
     }
     assert_eq!(hub.ids(), [] as [&str; 0]);
+    hub.stop().await
+}
+
+/// No lock that somebody has was ever recorded, so one is in the home only when
+/// somebody asks for it.
+#[tokio::test]
+async fn a_lock_is_left_out_unless_somebody_asks_for_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::without_adapter(&scratch, Arc::new(broker()))?;
+    hub.listen_with(Settings::default()).await?;
+    let device = hub.device("door").await?;
+    let topic = "homeassistant/lock/door/config";
+    let says = json!({ "command_topic": "door", "name": "Door" });
+    device.say(topic, says).await?;
+    let expected = line(
+        topic,
+        "locks that introduce themselves have not been tried with a real one yet; if you want it \
+         all the same, write `locks: true` below `mqtt:` in configuration.yaml",
+    );
+    assert_eq!(log.take(1).await?, [expected]);
+    assert_eq!(hub.ids(), [""; 0]);
+    // It is a thing of a device among others, and they are there.
+    let says = json!({
+        "device": { "identifiers": "1", "name": "Hall" },
+        "origin": { "name": "t" },
+        "components": {
+            "door": { "platform": "lock", "command_topic": "door", "name": "Door", "unique_id": "d" },
+            "lamp": { "platform": "switch", "command_topic": "lamp", "name": "Lamp", "unique_id": "l" },
+        },
+    });
+    device.say("homeassistant/device/hall/config", says).await?;
+    hub.until_it_is("switch.hall_lamp", "unknown").await?;
+    assert_eq!(hub.ids(), ["switch.hall_lamp"]);
     hub.stop().await
 }
 
@@ -290,6 +325,75 @@ async fn a_device_that_is_shown_already_is_no_mistake() -> TestResult {
     device.say(topic, &says).await?;
     drop(plug_in(&hub, "reading").await?);
     log.take(0).await?;
+    hub.stop().await
+}
+
+/// A home that has a lock from before keeps it until somebody says no: rules go by it.
+#[tokio::test]
+async fn a_lock_from_before_stays_until_somebody_says_no() -> TestResult {
+    let scratch = Scratch::new()?;
+    let topic = "homeassistant/lock/door/config";
+    let says = json!({ "command_topic": "door", "name": "Door", "unique_id": "d" });
+    let kept = "the lock at `homeassistant/lock/door/config` was in your home before, so it stays: locks \
+                 that introduce themselves have not been tried with a real one yet; write `locks: true` \
+                 below `mqtt:` in configuration.yaml if you want it, and `locks: false` if not";
+    for (locks, state, said) in [
+        (Some(true), "unlocked", None),
+        (None, "unlocked", Some(kept)),
+        (Some(false), "unavailable", None),
+    ] {
+        let (log, _guard) = Log::new();
+        let mut hub = Hub::without_adapter(&scratch, Arc::new(broker()))?;
+        hub.listen_with(Settings {
+            locks,
+            ..Settings::default()
+        })
+        .await?;
+        let device = hub.device("door").await?;
+        device.say(topic, &says).await?;
+        let lamp = json!({ "command_topic": "lamp", "name": "Lamp", "unique_id": "l" });
+        device.say("homeassistant/switch/lamp/config", lamp).await?;
+        hub.until_it_is("switch.lamp", "unknown").await?;
+        assert_eq!(hub.state("lock.door").as_deref(), Some(state), "{locks:?}");
+        let said: Vec<String> = said.into_iter().map(str::to_owned).collect();
+        assert_eq!(log.take(said.len()).await?, said, "{locks:?}");
+        drop(device);
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// A home that has not asked for locks from here has this one by its own part. So it
+/// is left to that and not refused, and nothing else of its device is shown.
+#[tokio::test]
+async fn a_lock_with_a_part_of_its_own_needs_no_word() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::without_adapter(&scratch, Arc::new(broker()))?;
+    hub.listen_with(Settings::default()).await?;
+    let device = hub.device("door").await?;
+    let gate = json!({ "identifiers": "gate", "name": "Garden gate" });
+    let light = json!({
+        "name": "Light", "device": gate, "command_topic": "gate/light", "unique_id": "light",
+    });
+    device
+        .say("homeassistant/switch/light/config", light)
+        .await?;
+    hub.until_it_is("switch.garden_gate_light", "unknown")
+        .await?;
+    let lock = json!({
+        "name": "Gate", "device": gate, "command_topic": "nuki/2B00F1C4/lockAction",
+        "unique_id": "lock",
+    });
+    device.say("homeassistant/lock/gate/config", lock).await?;
+    hub.until_it_is_gone("switch.garden_gate_light").await?;
+    assert_eq!(
+        log.take(1).await?,
+        [
+            "the device at `homeassistant/lock/gate/config` is left to `nuki`, the part of your home that has such locks"
+        ]
+    );
+    assert_eq!(hub.ids(), [""; 0]);
     hub.stop().await
 }
 

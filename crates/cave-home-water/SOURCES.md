@@ -17,8 +17,10 @@ as pages, and no link from them into the source was followed.
 | Page | What was taken from it |
 |---|---|
 | [Firmware 2.2.1(7)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_7_api/) | The commands and answers that are used: `/jc`, `/jo`, `/jn`, `/jp`, `/jl`, `/cm`, `/cv`, `/cp`, `/mp`, `/pq`; four masters and sensors; the turns of the meter in the log |
+| [Firmware 2.2.1(6)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_6_api/) and [2.2.1(5)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_5_api/), read on 2026-12-24 | Stations that open others with them (`stn_bnd`, `bap`, `/je`); that a stop for a station that neither runs nor waits is answered with 17; programmes that go by a sensor (`usa`) |
 | [Firmware 2.2.1(4)](https://opensprinkler.github.io/OpenSprinkler-Firmware/2.2.1/221_4_api/) | The same for an older one |
 | [Firmware 2.2.0(1)](https://raysfiles.com/os_compiled_firmware/docs/2.2.0/OSAPI2.2.0(1).pdf) | What is new since 2.1.9: groups, the pause; that a time in the controller is the time on the wall there |
+| [Firmware 2.2.1(1)](https://raysfiles.com/os_compiled_firmware/docs/2.2.1/OSAPI2.2.1_1.pdf) and [2.2.1(0)](https://raysfiles.com/os_compiled_firmware/docs/2.2.1/OSAPI2.2.1(0).pdf), read on 2026-12-24 | That a pause can be set to a time from 2.2.1(1) on |
 | [Firmware 2.1.1](https://opensprinkler.com/wp-content/uploads/2014/12/os_fw211_api.pdf) | What was there before 2.1.9: no groups in `ps`, no sensors 1 and 2 |
 | [User manual 2.2.1(3)](https://raysfiles.com/os_compiled_firmware/docs/2.2.1/OSUserManual221_3.pdf) | That the pulse rate has a unit for display only, and that litres are recommended |
 
@@ -39,6 +41,15 @@ as pages, and no link from them into the source was followed.
 ## How it looks in a home
 
 Domains, classes, units and names of attributes are those of Home Assistant
-2026.5.2 (Apache-2.0), as `cave-home-hub` has them: `valve`, `number`, `switch`,
+(Apache-2.0) in the release that `parity.manifest.toml` names, as `cave-home-hub` has them: `valve`, `number`, `switch`,
 `button`, `sensor`, `binary_sensor`. Home Assistant itself has no integration for
 `OpenSprinkler`.
+
+On 2026-12-24 the files of these six in 2026.12.3 were compared with those in
+2026.5.2. They are cut up in another way, with constants, entities and services
+in files of their own. The states, features, attributes and services of a valve
+are the same, and so are the classes and units that a garden has. In both, a valve
+says `is_closed`, which the ones of a garden did not until then. The state of a
+button is when it was pressed last there, and `unknown` here. 2026.12.3 has
+triggers and conditions of its own for valves; those are for the rules of the
+home and nothing that an adapter brings.

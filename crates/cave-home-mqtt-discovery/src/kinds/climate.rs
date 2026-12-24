@@ -5,7 +5,7 @@
 //! The home counts in degrees Celsius. A device that counts in Fahrenheit is
 //! told and heard in Fahrenheit.
 
-use super::part::{self, Degrees, Part, Power};
+use super::part::{self, CELSIUS, Degrees, Part, Power};
 use super::{Around, Kind, Look, NOTHING, Told, heard};
 use crate::fields::{Fields, Problem};
 use crate::template::Said;
@@ -166,6 +166,12 @@ pub struct Climate {
     most_humidity: f64,
     power: Option<Power>,
     features: u32,
+    /// Whether it wants one temperature in some modes and two in another one.
+    /// It then shows the one or the two, and what it does not show is kept for
+    /// the next time.
+    has_both: bool,
+    kept_target: Option<f64>,
+    kept_range: (Option<f64>, Option<f64>),
 }
 
 impl Kind for Climate {
@@ -224,20 +230,37 @@ impl Kind for Climate {
         let degrees = Degrees::read(fields)?;
         let own = |celsius: f64| degrees.of_the_device(celsius);
         let start = fields.number("initial")?.unwrap_or_else(|| own(21.0));
-        let says = array::from_fn(|part| match part {
+        let mut says: [Heard; PARTS] = array::from_fn(|part| match part {
             PRESET_MODE => Heard::Word(NO_PRESET.to_owned()),
             _ if !parts[part].is_assumed => Heard::Nothing,
             TEMPERATURE | LOW | HIGH => Heard::Number(start),
-            MODE | SWING_MODE | SWING_HORIZONTAL_MODE => Heard::Word("off".to_owned()),
+            SWING_MODE | SWING_HORIZONTAL_MODE => Heard::Word("off".to_owned()),
             FAN_MODE => Heard::Word("low".to_owned()),
             _ => Heard::Nothing,
         });
         let swings = ["on", "off"];
+        let modes = words("modes", &["auto", "off", "cool", "heat", "dry", "fan_only"])?;
+        if !modes.iter().all(|mode| MODES.contains(&&**mode)) {
+            return Err(Problem::Value("modes"));
+        }
+        let has = |mode: &str| modes.iter().any(|known| known == mode);
+        let has_both = has("heat_cool") && (has("heat") || has("cool"));
+        if parts[MODE].is_assumed {
+            let first = modes.first().filter(|_| !has("off"));
+            says[MODE] = if modes.is_empty() {
+                Heard::Nothing
+            } else {
+                Heard::Word(first.cloned().unwrap_or_else(|| "off".to_owned()))
+            };
+        }
         Ok(Self {
             features: features(&parts),
             is_assumed: fields.is("optimistic", false)?,
             degrees,
-            modes: words("modes", &["auto", "off", "cool", "heat", "dry", "fan_only"])?,
+            modes,
+            has_both,
+            kept_target: None,
+            kept_range: (None, None),
             presets,
             fan_modes: words("fan_modes", &["auto", "low", "medium", "high"])?,
             swing_modes: words("swing_modes", &swings)?,
@@ -273,6 +296,9 @@ impl Kind for Climate {
             }
             _ => Heard::Number(text::read_float(&text).filter(|number| number.is_finite())?),
         };
+        if self.number(part).is_some() {
+            self.show_only(part);
+        }
         Some(())
     }
 
@@ -284,6 +310,7 @@ impl Kind for Climate {
             .with("min_temp", self.degrees.shown(self.least))
             .with("max_temp", self.degrees.shown(self.most))
             .with("target_temp_step", self.step)
+            .with("temperature_unit", CELSIUS)
             .with("current_temperature", degrees(CURRENT_TEMPERATURE))
             .with("supported_features", self.features)
             .with_some("current_humidity", self.number(CURRENT_HUMIDITY))
@@ -366,10 +393,7 @@ impl Kind for Climate {
                     let Some(degrees) = *degrees else {
                         continue;
                     };
-                    let degrees = self.degrees.of_the_device(degrees);
-                    if !(self.least..=self.most).contains(&degrees) {
-                        return Err(AskError::Value);
-                    }
+                    let degrees = self.within_limits(degrees)?;
                     told.extend(self.tell(part, degrees, Heard::Number(degrees), around)?);
                 }
                 Ok(told)
@@ -379,9 +403,14 @@ impl Kind for Climate {
     }
 
     fn take_over(&mut self, before: &Self) {
+        self.kept_target = before.kept_target;
+        self.kept_range = before.kept_range;
         for part in 0..PARTS {
             let is_known = match &before.says[part] {
-                Heard::Nothing => false,
+                // It shows another one instead.
+                Heard::Nothing => {
+                    self.has_both && before.has_both && [TEMPERATURE, LOW, HIGH].contains(&part)
+                }
                 Heard::Number(_) => true,
                 Heard::Word(word) => word == NO_PRESET || self.knows(part, word),
             };
@@ -427,7 +456,6 @@ impl Climate {
     fn knows(&self, part: usize, word: &str) -> bool {
         let list = match part {
             ACTION => return ACTIONS.contains(&word),
-            MODE if !MODES.contains(&word) => return false,
             MODE => &self.modes,
             FAN_MODE => &self.fan_modes,
             SWING_MODE => &self.swing_modes,
@@ -464,8 +492,81 @@ impl Climate {
         let told = self.parts[part].tell(value, around)?;
         if self.parts[part].is_assumed {
             self.says[part] = then;
+            if part == MODE {
+                self.show_for_mode();
+            } else {
+                self.show_only(part);
+            }
         }
         Ok(vec![told])
+    }
+
+    /// `celsius` in the unit of the device, if it is one the device takes. The
+    /// ends of what it takes are shown rounded, and what is shown can be asked
+    /// for.
+    fn within_limits(&self, celsius: f64) -> Result<f64, AskError> {
+        let shown = |end: f64| self.degrees.shown(end).as_f64().unwrap_or(end);
+        if !(shown(self.least)..=shown(self.most)).contains(&celsius) {
+            return Err(AskError::Value);
+        }
+        let degrees = self.degrees.of_the_device(celsius);
+        Ok(degrees.max(self.least).min(self.most))
+    }
+
+    /// There is something new for `part`. If that is the one temperature, the
+    /// two go, and the other way round.
+    fn show_only(&mut self, part: usize) {
+        match part {
+            TEMPERATURE => self.keep_range(),
+            LOW | HIGH => self.keep_target(),
+            _ => {}
+        }
+    }
+
+    fn keep_target(&mut self) {
+        let target = self.number(TEMPERATURE).filter(|_| self.has_both);
+        if target.is_some() {
+            self.kept_target = target;
+            self.says[TEMPERATURE] = Heard::Nothing;
+        }
+    }
+
+    fn keep_range(&mut self) {
+        let range = (self.number(LOW), self.number(HIGH));
+        if self.has_both && range != (None, None) {
+            self.kept_range = range;
+            self.says[LOW] = Heard::Nothing;
+            self.says[HIGH] = Heard::Nothing;
+        }
+    }
+
+    /// Show the temperatures that its mode wants, where the device does not say
+    /// them itself.
+    fn show_for_mode(&mut self) {
+        let wants_range = match self.word(MODE) {
+            Some("heat_cool") => true,
+            Some("heat" | "cool") => false,
+            _ => return,
+        };
+        if !self.has_both {
+            return;
+        }
+        let heard = |number: Option<f64>| number.map_or(Heard::Nothing, Heard::Number);
+        if self.parts[TEMPERATURE].is_assumed {
+            if wants_range {
+                self.keep_target();
+            } else if self.number(TEMPERATURE).is_none() {
+                self.says[TEMPERATURE] = heard(self.kept_target);
+            }
+        }
+        if self.parts[LOW].is_assumed && self.parts[HIGH].is_assumed {
+            if !wants_range {
+                self.keep_range();
+            } else if (self.number(LOW), self.number(HIGH)) == (None, None) {
+                self.says[LOW] = heard(self.kept_range.0);
+                self.says[HIGH] = heard(self.kept_range.1);
+            }
+        }
     }
 
     fn choose(

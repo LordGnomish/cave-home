@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
 use cave_home_binary::certificate;
-use cave_home_binary::cli::{self, Command, ServeRole};
+use cave_home_binary::cli::{self, Command, ServeRole, SignInOrOut};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
@@ -107,18 +107,16 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
         Command::UnifiPhones { flags } => unifi_phones(flags),
-        Command::Order { to, words, flags } => in_the_folder(flags, |folder| {
-            say(orders::give(folder, to, words, |line| println!("{line}")))
-        }),
+        Command::Vicare { what, flags } => vicare(flags, *what),
+        Command::Order {
+            to,
+            words,
+            asks,
+            flags,
+        } => in_the_folder(flags, |folder| give_an_order(folder, to, words, asks)),
         Command::OrderAfterAsking { to, words, flags } => {
             in_the_folder(flags, |folder| order_after_asking(folder, to, words))
         }
-        Command::OrderAfterTyping {
-            to,
-            words,
-            what,
-            flags,
-        } => in_the_folder(flags, |folder| order_after_typing(folder, to, words, what)),
         Command::HistoryRemove { id, flags } => {
             in_the_folder(flags, |folder| say(memory::remove(folder, id)))
         }
@@ -336,14 +334,6 @@ fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> 
     }
 }
 
-/// Give the home an order that ends with what a person types, which is `what`.
-fn order_after_typing(folder: &Path, to: &str, words: &[String], what: &str) -> ExitCode {
-    let typed = ask(&format!("Type {what}:")).unwrap_or_default();
-    let typed = typed.trim().to_owned();
-    let words = [words, &[typed]].concat();
-    say(orders::give(folder, to, &words, |line| println!("{line}")))
-}
-
 /// Give the home an order that cannot be taken back. It says first what that
 /// means, and somebody has to agree.
 fn order_after_asking(folder: &Path, to: &str, words: &[String]) -> ExitCode {
@@ -369,6 +359,49 @@ fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
     match tokio::runtime::Runtime::new() {
         Ok(runtime) => say(runtime.block_on(phones::list(Path::new(&cfg.data_dir)))),
         Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
+    }
+}
+
+/// Sign in with the maker of the heat pump, with somebody at a browser, or out.
+fn vicare(flags: &ConfigLayer, what: SignInOrOut) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    let folder = Path::new(&cfg.data_dir);
+    if what == SignInOrOut::Out {
+        return say(pairing::sign_out_vicare(folder));
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return say(Err(format!("cave-home cannot ask the maker: {error}"))),
+    };
+    let ask = |what: &str| println!("{what}");
+    let typed = pairing::typed_at(io::stdin());
+    say(runtime.block_on(pairing::sign_in_vicare(folder, ask, typed)))
+}
+
+/// Tell a part of the home that runs to do something, with what a person
+/// answers to the questions in `asks`, and print what it says to that.
+fn give_an_order(folder: &Path, to: &str, words: &[String], asks: &[&str]) -> ExitCode {
+    let answers = asks.iter().map(|question| ask_for(question));
+    let answers: Result<Vec<String>, String> = answers.collect();
+    let line = |line: &str| println!("{line}");
+    say(answers.and_then(|answers| {
+        let words = [words, &answers].concat();
+        orders::give(folder, to, &words, line)
+    }))
+}
+
+/// Ask the person at the terminal, or take a line of whatever is given instead.
+fn ask_for(question: &str) -> Result<String, String> {
+    // It is no part of what the command finds out.
+    eprint!("{question}");
+    let mut answer = String::new();
+    let read = std::io::stdin().read_line(&mut answer);
+    match read {
+        Ok(_) if !answer.trim().is_empty() => Ok(answer.trim().to_owned()),
+        _ => Err("Without that there is nothing to do. Nothing has been changed.".to_owned()),
     }
 }
 

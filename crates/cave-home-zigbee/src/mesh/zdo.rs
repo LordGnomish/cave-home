@@ -153,5 +153,8 @@ pub fn endpoint(answer: &[u8]) -> Option<Endpoint> {
         outputs,
         zone: None,
         colour: None,
+        cover: None,
+        climate: None,
+        lock: None,
     })
 }
