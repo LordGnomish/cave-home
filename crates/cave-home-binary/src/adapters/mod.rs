@@ -31,6 +31,7 @@ mod history;
 mod house;
 mod hue;
 mod knx;
+mod matter;
 mod messages;
 mod nuki;
 mod opendtu;
@@ -78,6 +79,7 @@ const ALL: &[Entry] = &[
     entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<matter::MatterDevices>(),
     entry::<zigbee::ZigbeeStick>(),
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
@@ -448,7 +450,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 27] = [
+    const FINDS: [(&str, &[Kind]); 28] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -457,20 +459,24 @@ mod tests {
         ("your devices that introduce themselves", &[]),
         ("your Hue bridge", &[Kind::HueBridge]),
         ("your KNX installation", &[Kind::KnxGateway]),
+        ("Matter", &[Kind::MatterToAdd]),
         (
             "your Zigbee stick",
             &[Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick],
         ),
         ("your light strips", &[Kind::Wled]),
         ("your OpenSprinkler", &[]),
-        ("your inverters and meters with SunSpec", &[]),
+        (
+            "your inverters and meters with SunSpec",
+            &[Kind::SolarInverter],
+        ),
         ("evcc with your wallboxes", &[]),
         ("your inverters behind OpenDTU", &[]),
         ("your ESPHome devices", &[Kind::EspHome]),
         ("your Somfy box", &[]),
         ("your garage door", &[]),
         ("your free@home system", &[Kind::FreeAtHome]),
-        ("your robot vacuums", &[]),
+        ("your robot vacuums", &[Kind::RobotVacuum]),
         (
             "your UniFi console",
             &[Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell],

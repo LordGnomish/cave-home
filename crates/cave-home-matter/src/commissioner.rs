@@ -86,7 +86,8 @@ pub enum JoinError {
     /// The network has failed at the very end. The home remembers the device.
     #[error(
         "the device does not answer any more, and may belong to your home already — wait some \
-         minutes, and if it does not show up, try again"
+         minutes. If it does not show up, remove the Matter device that has nothing to show, and \
+         try again"
     )]
     Unsure,
 }
@@ -256,12 +257,27 @@ async fn give_up(session: &Session) -> bool {
     has_heard
 }
 
+/// The name of a device that is being added. It is kept only if it gets there.
+struct Kept<'a> {
+    network: &'a Network,
+    instance: Option<&'a str>,
+}
+
+impl Drop for Kept<'_> {
+    fn drop(&mut self) {
+        if let Some(instance) = self.instance {
+            self.network.let_go(instance);
+        }
+    }
+}
+
 impl Hub {
     /// Add the device `code` belongs to. What the device begins from then on
     /// goes to `calls`.
     ///
     /// # Errors
-    /// It was not added, and is as it was.
+    /// It was not added. It is as it was, unless it is
+    /// [`JoinError::Unsure`].
     pub async fn add(
         &self,
         code: &SetupCode,
@@ -310,7 +326,8 @@ impl Hub {
             calls,
         } = nearly;
         let mut last = complete(&added.session).await;
-        if matches!(last, Completed::Unknown) {
+        let was_lost = matches!(last, Completed::Unknown);
+        if was_lost {
             // Its answer may be lost. Only a member lets us in.
             added.session.close().await;
             if let Ok(met) = self.meet(&session, added.node, calls).await {
@@ -334,13 +351,16 @@ impl Hub {
         // The way it was opened with the code is open only for one that is no
         // member yet.
         let has_given_up = give_up(&session).await;
+        // Only the first answer says that it is none. Whatever comes after a
+        // lost one, it may have done what it was told.
+        let may_belong = was_lost && !has_given_up;
         Err(Unfinished {
-            may_belong: error.is_none() && !has_given_up,
-            error: error.unwrap_or(if has_given_up {
-                JoinError::Lost
-            } else {
+            may_belong,
+            error: if may_belong {
                 JoinError::Unsure
-            }),
+            } else {
+                error.unwrap_or(JoinError::Lost)
+            },
         })
     }
 
@@ -422,9 +442,17 @@ impl Hub {
         let (maker, product) = (number(2).await?, number(4).await?);
         let (findings, key) = self.who_is_it(session, maker, product).await?;
         let node = new_node();
+        let instance = self.authority.instance(node);
+        let instance = instance.map_err(|error| refused(&error))?;
+        // It says that it is there as soon as it can.
+        self.network.keep(&instance);
+        let mut kept = Kept {
+            network: &self.network,
+            instance: Some(&instance),
+        };
         self.certify(session, node, &key).await?;
-
         let (member, resumption, address) = self.meet(session, node, calls).await?;
+        kept.instance = None;
         Ok(Added {
             node,
             maker,

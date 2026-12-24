@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of flannel (Apache-2.0): copyright 2015-2024 flannel authors
 //! The generic route-programming network — port of
 //! `pkg/backend/route_network.go`.
 //!

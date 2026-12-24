@@ -94,19 +94,22 @@ impl Own {
     }
 
     /// The certificate for a home called `names`: the one there is, or a new one if
-    /// that is for others or near its end. What there is to say is told to `say`.
+    /// that is for others or near its end. What there is to say is told to `say`, but
+    /// nothing about the names that somebody has `written`.
     pub fn certificate(
         &mut self,
         names: &[Name],
+        written: &[Name],
         now: SystemTime,
         mut say: impl FnMut(String),
     ) -> Result<Pair, Trouble> {
-        let (mut names, left_out): (Vec<Name>, Vec<Name>) = names
+        let (mut names, mut left_out): (Vec<Name>, Vec<Name>) = names
             .iter()
             .cloned()
             .partition(|name| self.authority.permits(name));
         names.sort();
         names.dedup();
+        left_out.retain(|name| !written.contains(name));
         if !left_out.is_empty() && left_out != self.left_out {
             let names: Vec<String> = left_out.iter().map(|name| format!("`{name}`")).collect();
             say(format!(

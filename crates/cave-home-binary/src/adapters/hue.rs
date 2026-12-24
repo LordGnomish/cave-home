@@ -36,9 +36,7 @@ impl Adapter for Hue {
     type Running = Running;
 
     fn read(_: &mut Reading, home: &HomeSettings) -> Option<Language> {
-        let language = home.language.as_deref().unwrap_or_default();
-        let language = language.split(['-', '_']).next().unwrap_or_default();
-        Some(match language.to_ascii_lowercase().as_str() {
+        Some(match word_of(home).as_str() {
             "de" => Language::German,
             "tr" => Language::Turkish,
             _ => Language::English,
@@ -74,6 +72,13 @@ impl Adapter for Hue {
     }
 }
 
+/// The language of the home without its country, `de` for `de-AT`.
+pub(super) fn word_of(home: &HomeSettings) -> String {
+    let language = home.language.as_deref().unwrap_or_default();
+    let language = language.split(['-', '_']).next().unwrap_or_default();
+    language.to_ascii_lowercase()
+}
+
 fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
     let config = HueConfig {
         data_dir: with.folder.clone(),
@@ -97,9 +102,26 @@ fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
             let watching = tokio::spawn(watch(devices.clone(), told));
             Ok(Running { devices, watching })
         }
-        Err(StoredError::NotPaired) => Err(NotNow::Later(None)),
+        Err(StoredError::NotPaired) => Err(NotNow::Later(missing(&with.folder))),
         Err(error) => Err(NotNow::Later(Some(error.to_string()))),
     }
+}
+
+/// What is the matter if the home in `folder` has had bridges and the files of all
+/// of them are missing.
+fn missing(folder: &Path) -> Option<String> {
+    let lost = PairedBridge::lost(folder);
+    if lost.is_empty() {
+        return None;
+    }
+    let digits = lost.iter().map(|id| digits(id));
+    let commands = digits.map(|digits| format!("`cave-home hue forget {digits}`"));
+    let commands: Vec<String> = commands.collect();
+    Some(format!(
+        "nobody can say how to reach it any more, because its file is missing. Pair it again \
+         with `cave-home hue pair`, or have your home forget it with {}",
+        commands.join(" and ")
+    ))
 }
 
 /// How it was with each bridge when somebody was told last, by its id.
@@ -202,6 +224,24 @@ mod tests {
             |digits| format!("your home has no connection to the Hue bridge {digits} any more");
         assert_eq!(hear(&[bridge(OTHER, Connected)]), [gone("005301")]);
         assert_eq!(hear(&[]), [gone("005304")]);
+    }
+
+    /// The only bridge has lost its file: its lamps are away until somebody does
+    /// something about it.
+    #[test]
+    fn a_bridge_without_its_file_is_told() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        assert_eq!(missing(&folder), None);
+        std::fs::write(folder.join("hue-bridge-02005eaa0001.known"), "")?;
+        let one = missing(&folder).unwrap_or_default();
+        std::fs::write(folder.join("hue-bridge-02005eaa0002.known"), "")?;
+        let two = missing(&folder).unwrap_or_default();
+        std::fs::remove_dir_all(&folder)?;
+        assert!(one.contains("`cave-home hue pair`"), "{one}");
+        assert!(one.contains("`cave-home hue forget aa0001`"), "{one}");
+        assert!(two.contains("aa0001") && two.contains("aa0002"), "{two}");
+        Ok(())
     }
 
     #[test]

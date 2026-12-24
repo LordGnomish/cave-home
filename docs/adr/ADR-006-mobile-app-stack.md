@@ -4,6 +4,13 @@
 
 **Draft** — pending finalisation by Burak Tartan (founder).
 
+> **Note (2026-12-24):** `crates/cave-home-mobile/flutter_app` has been in the
+> repository since May, although nothing for a platform is to land before this
+> decision. It is a mock-up on invented data: it talks to no hub, and its first
+> screens say so. It stays as material for the decision, does not anticipate it,
+> and gets nothing for a platform until the decision is made. Where the text
+> below calls the crate an empty placeholder, it is from before.
+
 Created: 2026-05-14
 Supersedes: —
 Superseded by: —

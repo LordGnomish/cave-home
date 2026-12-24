@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! In-memory `MockCriClient` — deterministic, single-process state machine
 //! used by every kubelet sub-system test.
 //!

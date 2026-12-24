@@ -12,11 +12,13 @@ use crate::pair::Pair;
 use crate::trouble::Trouble;
 use rcgen::{
     BasicConstraints, Certificate, CertificateParams, CustomExtension, DnType,
-    ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, SanType, SerialNumber, date_time_ymd,
+    ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, PublicKeyData, SanType,
+    SerialNumber, date_time_ymd,
 };
-use ring::digest::{SHA256, digest};
+use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use time::OffsetDateTime;
@@ -31,11 +33,16 @@ const YEARS: [i32; 2] = [2026, 2056];
 
 /// The authority of a home.
 pub struct Authority {
-    key: KeyPair,
+    /// It is taken from the certificate, whatever version of the program has made that:
+    /// what it signs has to fit to the file that the phones have.
+    issuer: Issuer<'static, KeyPair>,
+    /// What it is called there.
+    title: String,
     certificate: CertificateDer<'static>,
     constraints: Constraints,
     /// The file of the certificate, `None` for one that is only for this run.
     path: Option<PathBuf>,
+    is_new: bool,
 }
 
 /// Shows nothing of the key.
@@ -59,7 +66,10 @@ impl Authority {
             return Ok(authority);
         }
         let key_path = folder.join(KEY);
-        let key = if let Some(text) = files::read_if_there(&key_path)? {
+        let kept = files::read_if_there(&key_path)?;
+        // For a phone it is the same one as long as the key is.
+        let is_new = kept.is_none();
+        let key = if let Some(text) = kept {
             key_of(&text, &key_path)?
         } else {
             let key = KeyPair::generate()?;
@@ -69,6 +79,7 @@ impl Authority {
         };
         let mut authority = Self::with(key, names)?;
         files::keep(&folder, CERTIFICATE, &authority.pem())?;
+        authority.is_new = is_new;
         authority.path = Some(folder.join(CERTIFICATE));
         Ok(authority)
     }
@@ -90,14 +101,13 @@ impl Authority {
             });
         };
         let key = key_of(&key, &key_path)?;
-        let first = rustls_pemfile::certs(&mut text.as_slice()).next();
-        let Some(Ok(certificate)) = first else {
+        let Ok(certificate) = CertificateDer::from_pem_slice(&text) else {
             return Err(Trouble::NoCertificate(path));
         };
         let unusable = |error: String| Trouble::Unusable(path.clone(), error);
         let (_, read) =
             X509Certificate::from_der(&certificate).map_err(|error| unusable(error.to_string()))?;
-        if read.public_key().raw != key.public_key_der() {
+        if read.public_key().raw != key.subject_public_key_info() {
             return Err(Trouble::Different {
                 certificate: path,
                 key: key_path,
@@ -105,12 +115,9 @@ impl Authority {
         }
         let constraints = Constraints::in_certificate(&read)
             .ok_or_else(|| unusable("it is not the one your home has made".to_owned()))?;
-        Ok(Some(Self {
-            key,
-            certificate,
-            constraints,
-            path: Some(path),
-        }))
+        let mut authority = Self::of(certificate, key, constraints)?;
+        authority.path = Some(path);
+        Ok(Some(authority))
     }
 
     /// One that is not kept, for a home called `names` that cannot use its own.
@@ -124,11 +131,31 @@ impl Authority {
         let extension = CustomExtension::from_oid_content(&OID, constraints.to_der());
         params.custom_extensions = vec![extension];
         let certificate = params.self_signed(&key)?.der().clone();
+        Self::of(certificate, key, constraints)
+    }
+
+    fn of(
+        certificate: CertificateDer<'static>,
+        key: KeyPair,
+        constraints: Constraints,
+    ) -> Result<Self, Trouble> {
+        let title = {
+            let read = X509Certificate::from_der(&certificate);
+            let (_, read) = read.map_err(|error| Trouble::NotMade(error.to_string()))?;
+            let mut names = read.subject().iter_common_name();
+            names
+                .next()
+                .and_then(|name| name.as_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
         Ok(Self {
-            key,
+            issuer: Issuer::from_ca_cert_der(&certificate, key)?,
+            title,
             certificate,
             constraints,
             path: None,
+            is_new: false,
         })
     }
 
@@ -163,9 +190,7 @@ impl Authority {
         params.not_before = begins;
         params.not_after = ends;
         params.serial_number = Some(new_serial_number()?);
-        // rcgen takes from it whose name and key it is, which are always the same.
-        let issuer = params_of(&self.key).self_signed(&self.key)?;
-        Ok(params.signed_by(key, &issuer, &self.key)?)
+        Ok(params.signed_by(key, &self.issuer)?)
     }
 
     /// The certificate for the phones, in DER. It is no secret.
@@ -190,7 +215,13 @@ impl Authority {
     /// What it is called in the list of a phone.
     #[must_use]
     pub fn title(&self) -> String {
-        title_of(&self.key)
+        self.title.clone()
+    }
+
+    /// Whether this start has made it. No phone trusts it then.
+    #[must_use]
+    pub const fn is_new(&self) -> bool {
+        self.is_new
     }
 
     /// Whether it has signed `pair`, as far as that one says.
@@ -203,6 +234,15 @@ impl Authority {
     #[must_use]
     pub fn fingerprint(&self) -> String {
         fingerprint(&self.certificate)
+    }
+
+    /// The same as Windows shows it, which has only the SHA-1. That is enough to notice
+    /// another file: nobody can make one that has the same.
+    #[must_use]
+    pub fn thumbprint(&self) -> String {
+        let hash = digest(&SHA1_FOR_LEGACY_USE_ONLY, &self.certificate);
+        let pairs = hash.as_ref().iter().map(|byte| format!("{byte:02x}"));
+        pairs.collect::<Vec<_>>().concat()
     }
 
     /// Its file, if it is kept.
@@ -232,7 +272,7 @@ fn params_of(key: &KeyPair) -> CertificateParams {
 
 /// Two homes in the list of one phone have different names.
 fn title_of(key: &KeyPair) -> String {
-    let hash = digest(&SHA256, &key.public_key_der());
+    let hash = digest(&SHA256, &key.subject_public_key_info());
     let [a, b, c, d] = [0, 1, 2, 3].map(|index| hash.as_ref()[index]);
     format!("cave-home {a:02X}{b:02X} {c:02X}{d:02X}")
 }
