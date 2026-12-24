@@ -7,14 +7,16 @@
 //! (`HA_STATE_MAPPINGS`, `backend/lib/mqtt/status/StatusStateMqttHandle.js`).
 
 use super::control::Does;
-use super::facts::{Ability, Can, Facts, Says, Unit};
+use super::facts::{Ability, Can, Facts, Room, Says, Unit};
 use super::order::Order;
 use super::words::{Label, Plight, no_problem};
 use crate::error::ErrorCode;
 use crate::label::Lang;
+use cave_home_core::util::slugify;
 use cave_home_hub::Attributes;
 use cave_home_hub::feature::vacuum::{FAN_SPEED, LOCATE, PAUSE, RETURN_HOME, START, STOP};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// `VacuumEntityFeature.STATE` and `CLEAN_AREA`, `components/vacuum/const.py`.
 const STATE: u32 = 4096;
@@ -38,6 +40,16 @@ pub struct Thing {
 /// The part of the thing that is there as soon as the robot has said something
 /// about its dock. It may say so later, so it is not gone when it does not.
 pub const DOCK: &str = "dock";
+
+/// What the part of a room begins with that is known by its name, and that of one
+/// that is known by its number.
+const NAMED: &str = "room_";
+const NUMBERED: &str = "segment_";
+
+/// Whether this `part` of a robot is a room on its map.
+pub fn is_room(part: &str) -> bool {
+    part.starts_with(NAMED) || part.starts_with(NUMBERED)
+}
 
 fn attributes<const N: usize>(list: [(&str, Value); N]) -> Attributes {
     let list = list.map(|(name, value)| (name.to_owned(), value));
@@ -115,6 +127,7 @@ pub fn things(facts: &Facts, lang: Lang, offset: i32) -> Vec<Thing> {
     things.extend(work(facts));
     things.extend(parts(facts));
     things.extend(quiet(facts, offset));
+    things.extend(rooms(facts));
     if can.has(Ability::Carpet) {
         let carpet = Thing::new("switch", "carpet", Label::Carpet);
         things.push(
@@ -328,6 +341,42 @@ fn work(facts: &Facts) -> Vec<Thing> {
         things.push(Thing::sensor("time", Label::Time, time).with(minutes()));
     }
     things
+}
+
+/// A button for each room. A robot counts its rooms anew when it makes its map
+/// anew, so a room is the one with its name: whoever wants the kitchen clean does
+/// not get the bath. Its number only counts where the name does not say which
+/// room it is.
+fn rooms(facts: &Facts) -> Vec<Thing> {
+    if !facts.can.has(Ability::Rooms) {
+        return Vec::new();
+    }
+    let slug = |room: &Room| room.name.as_deref().map(slugify).unwrap_or_default();
+    let mut times = BTreeMap::<String, usize>::new();
+    for room in &facts.rooms {
+        *times.entry(slug(room)).or_default() += 1;
+    }
+    let rooms = facts.rooms.iter().map(|room| {
+        let (id, slug) = (&room.id, slug(room));
+        let is_the_only_one = !slug.is_empty() && times.get(&slug) == Some(&1);
+        let (part, label) = match &room.name {
+            Some(name) if is_the_only_one => {
+                (format!("{NAMED}{slug}"), Label::CleanRoom(name.clone()))
+            }
+            Some(name) => (
+                format!("{NUMBERED}{id}"),
+                Label::CleanRoom(format!("{name} ({id})")),
+            ),
+            None => (format!("{NUMBERED}{id}"), Label::CleanNumber(id.clone())),
+        };
+        let order = Order::Rooms {
+            ids: vec![id.clone()],
+            rounds: 1,
+            in_order: false,
+        };
+        Thing::button(&part, label, order)
+    });
+    rooms.collect()
 }
 
 fn minutes() -> [(&'static str, Value); 3] {

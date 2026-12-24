@@ -53,6 +53,10 @@ pub enum Label {
     StopWashing,
     DryMop,
     StopDrying,
+    /// Clean the room with this name.
+    CleanRoom(String),
+    /// Clean the room that only has a number.
+    CleanNumber(String),
 }
 
 impl Label {
@@ -129,6 +133,20 @@ impl Label {
                 "Trocknen beenden",
                 "Kurutmayı durdur",
             ],
+            Self::CleanRoom(room) => {
+                return match lang {
+                    Lang::En => format!("Clean {room}"),
+                    Lang::De => format!("{room} reinigen"),
+                    Lang::Tr => format!("Temizle: {room}"),
+                };
+            }
+            Self::CleanNumber(number) => {
+                return match lang {
+                    Lang::En => format!("Clean room {number}"),
+                    Lang::De => format!("Raum {number} reinigen"),
+                    Lang::Tr => format!("Temizle: oda {number}"),
+                };
+            }
         };
         of(lang, texts).to_owned()
     }

@@ -62,7 +62,7 @@ ours = "src/valetudo/view.rs::choices, src/valetudo/order.rs"
 
 [[mapped]]
 spec = "Valetudo MapSegmentationCapability — rooms, how often, in which order"
-ours = "src/valetudo/services.rs::clean_rooms"
+ours = "src/valetudo/services.rs::clean_rooms, and a button for each room: src/valetudo/view.rs::rooms"
 
 [[mapped]]
 spec = "Valetudo ZoneCleaningCapability, GoToLocationCapability"

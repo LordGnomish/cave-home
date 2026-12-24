@@ -5,9 +5,9 @@
 //! found by what tells it from all others, and it has one place in the home.
 
 use super::control::{Does, Handle, Reach, Reached};
-use super::facts::{Facts, Ids};
+use super::facts::{Ability, Facts, Ids};
 use super::news::{Way, WayId};
-use super::view::{DOCK, Thing, things};
+use super::view::{DOCK, Thing, is_room, things};
 use super::words;
 use crate::label::Lang;
 use cave_home_hub::{
@@ -675,19 +675,22 @@ impl Robots {
         let keys: BTreeSet<Key> = keys.collect();
         if facts.is_complete && robot.tidied != keys {
             robot.tidied = keys;
-            self.tidy(uid, &things)?;
+            // Without a map it knows no room, and has them again with the next one.
+            let has_lost_its_map = facts.can.has(Ability::Rooms) && facts.rooms.is_empty();
+            self.tidy(uid, &things, has_lost_its_map)?;
         }
         Ok(())
     }
 
     /// Remove from the home what the robot cannot do any more, also what the
-    /// home knows from before this start.
-    fn tidy(&mut self, uid: &str, there: &[Thing]) -> Result<(), Refused> {
+    /// home knows from before this start. Rooms stay if it `has_lost_its_map`.
+    fn tidy(&mut self, uid: &str, there: &[Thing], has_lost_its_map: bool) -> Result<(), Refused> {
         for entity in self.home.own_entities(PLATFORM) {
             let (domain, id) = (entity.domain(), entity.unique_id());
             let part = part_of(id);
             let is_there = |thing: &Thing| thing.domain == domain && thing.part == part;
-            if robot_of(id) != uid || part == DOCK || there.iter().any(is_there) {
+            let can_come_back = part == DOCK || has_lost_its_map && is_room(part);
+            if robot_of(id) != uid || can_come_back || there.iter().any(is_there) {
                 continue;
             }
             unless_stopped(entity.remove())?;

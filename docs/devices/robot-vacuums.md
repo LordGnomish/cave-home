@@ -90,6 +90,24 @@ valetudo:
       - Hall
 ```
 
+Each room on the map is also something of its own in your home: `Robbie Clean
+Kitchen`, say. A rule presses it:
+
+```yaml
+automation:
+  - alias: Kitchen after lunch
+    triggers:
+      - trigger: time
+        at: "14:00"
+    actions:
+      - action: button.press
+        target:
+          entity_id: button.robbie_clean_kitchen
+```
+
+It goes by the name of the room, also if the robot makes its map anew. If you
+give the room another name on the map, it is another button.
+
 ## What else a rule can ask for
 
 - `vacuum.start`, `vacuum.pause`, `vacuum.stop`, `vacuum.return_to_base`,
