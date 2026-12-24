@@ -94,25 +94,10 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
             Err(code) => code,
         },
-        Command::PairHue {
-            address,
-            ask_hue,
-            flags,
-        } => match resolve(Some(flags)) {
-            Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address.as_deref(), *ask_hue),
-            Err(code) => code,
-        },
-        Command::FindHue { ask_hue, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => at_the_bridge(async |mut say| {
-                pairing::find_hue(Path::new(&cfg.data_dir), *ask_hue, &mut say).await
-            }),
-            Err(code) => code,
-        },
-        Command::ForgetHue { bridge, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => {
-                let folder = Path::new(&cfg.data_dir);
-                say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
-            }
+        Command::PairHue { flags, .. }
+        | Command::FindHue { flags, .. }
+        | Command::ForgetHue { flags, .. } => match resolve(Some(flags)) {
+            Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
             Err(code) => code,
         },
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
@@ -153,6 +138,23 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => say(about_copies(command, &cfg)),
             Err(code) => code,
         },
+    }
+}
+
+/// Do what `command` says about the Hue bridges of the home with its data in
+/// `folder`.
+fn about_bridges(command: &Command, folder: &Path) -> ExitCode {
+    match command {
+        Command::PairHue {
+            address, ask_hue, ..
+        } => pair_hue(folder, address.as_deref(), *ask_hue),
+        Command::ForgetHue { bridge, .. } => {
+            say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
+        }
+        _ => {
+            let ask_hue = matches!(command, Command::FindHue { ask_hue: true, .. });
+            at_the_bridge(async |mut say| pairing::find_hue(folder, ask_hue, &mut say).await)
+        }
     }
 }
 
