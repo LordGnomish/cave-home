@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 20
     steps:
       # For a pull request this is its merge with main, and main before it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 2

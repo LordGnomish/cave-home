@@ -28,11 +28,13 @@
 [releases]
 # Home Assistant, and the libraries with which it speaks to devices.
 "home-assistant/core"                = { ask = "pypi homeassistant", also = ["Home Assistant", "core"] }
-"home-assistant/frontend"            = { ask = "pypi home-assistant-frontend", also = ["frontend"] }
+# Of the frontend, only GitHub marks what belongs to a beta of Home Assistant.
+"home-assistant/frontend"            = { ask = "github", also = ["frontend"] }
 "home-assistant-libs/aiohue"         = { ask = "pypi aiohue", also = ["aiohue"] }
 "home-assistant-libs/aioshelly"      = { ask = "pypi aioshelly", also = ["aioshelly"] }
 "home-assistant-libs/annotatedyaml"  = { ask = "pypi annotatedyaml", also = ["annotatedyaml"] }
 "Danielhiversen/pyMetno"             = { ask = "pypi PyMetno", also = ["PyMetno"] }
+"Danielhiversen/pyOpenGarage"        = { ask = "pypi open-garage", also = ["pyOpenGarage", "open-garage"] }
 "emontnemery/hatasmota"              = { ask = "pypi hatasmota", also = ["hatasmota"] }
 "esphome/aioesphomeapi"              = { ask = "pypi aioesphomeapi", also = ["aioesphomeapi"] }
 "frenck/python-wled"                 = { ask = "pypi wled", also = ["python-wled"] }

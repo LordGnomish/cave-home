@@ -88,6 +88,7 @@ class Release(typing.NamedTuple):
     numbers: tuple
     name: str
     day: datetime.date | None  # when it came out, if anybody knows
+    rust: str | None = None  # of a library: the oldest Rust that builds it
 
 
 def numbers(release, form=ANY):
@@ -98,7 +99,10 @@ def numbers(release, form=ANY):
 
 def line(release):
     """The first two numbers. What is behind them are corrections, but not before
-    0.1: there the first two never change."""
+    0.1: there the first two never change. A release like `20261125.7` begins with
+    a whole day, and its corrections are the second number already."""
+    if release[0] > 19000000:
+        return release[:1]
     return release[:3] if release[:2] == (0, 0) else release[:2]
 
 
@@ -503,9 +507,10 @@ def crates_io(package, _ours, _token):
     place = {1: "1", 2: "2", 3: f"3/{name[:1]}"}.get(len(name), f"{name[:2]}/{name[2:4]}")
 
     def read(body, _):
-        versions = [json.loads(version) for version in body.splitlines()]
-        return stable((version["vers"], day(version["pubtime"]) if version.get("pubtime") else None)
-                      for version in versions if not version["yanked"])
+        versions = {version["vers"]: version for version in map(json.loads, body.splitlines()) if not version["yanked"]}
+        found = stable((name, day(version["pubtime"]) if version.get("pubtime") else None)
+                       for name, version in versions.items())
+        return [release._replace(rust=versions[release.name].get("rust_version")) for release in found]
     return ask(f"{ASK['crates.io']}/{place}/{name}", read)
 
 
@@ -538,9 +543,11 @@ def k3s(package, ours, token):
     return [newest]
 
 
-def tag(name):
-    """`release-1.24.2` is the release 1.24.2, and `client/v7.0.0` is none."""
-    found = re.fullmatch(r"(?:release[-_/]?)?(v?\d+\.\d\S*)", name, re.IGNORECASE)
+def tag(name, repository):
+    """`release-1.24.2` is the release 1.24.2, `doors_v1.24.2` is one of
+    example/doors, and `client/v7.0.0` is none."""
+    own = re.escape(repository.partition("/")[2])
+    found = re.fullmatch(rf"(?:(?:release|{own})[-_/]?)?(v?\d+\.\d\S*)", name, re.IGNORECASE)
     return found and found[1]
 
 
@@ -563,12 +570,12 @@ def github(repository, ours, token):
 
     def releases(body, _):
         every = json.loads(body)
-        return len(every), stable((tag(each["tag_name"]), day(each["published_at"])) for each in every
+        return len(every), stable((tag(each["tag_name"], repository), day(each["published_at"])) for each in every
                                   if not each["draft"] and not each["prerelease"])
 
     def tags(body, _):
         every = json.loads(body)
-        return len(every), stable((tag(each["name"]), each["commit"]["sha"]) for each in every)
+        return len(every), stable((tag(each["name"], repository), each["commit"]["sha"]) for each in every)
 
     if found := pages("releases", releases):
         return found
@@ -683,16 +690,29 @@ def judge(claim, used, known, answers):
     return row
 
 
-def judge_library(wish, used, known, found, others):
+def held_back(wish, found, rust):
+    """What cargo leaves without a word when it chooses for a wish: it takes the
+    newest version that the Rust of the workspace builds, if there is one."""
+    fit = [release for release in found if step(release.numbers) == step(wish.numbers)]
+    built = [release for release in fit if (numbers(release.rust) or ()) <= rust]
+    if built and built[-1] != fit[-1]:
+        return f"cargo stays at {built[-1].name}, since {fit[-1].name} wants Rust {fit[-1].rust}"
+    return None
+
+
+def judge_library(wish, used, known, found, others, rust):
     row = Row(wish, used)
     compare(row, found, wish.numbers, known.exception(library=wish.library), known.today, step)
+    notes = [row.far]
     if not wish.numbers:
-        row.far = "cannot be read"
+        notes = ["cannot be read"]
     elif row.state == FINE:
-        row.far = "-"  # cargo takes corrections by itself
+        notes = []  # cargo takes corrections by itself, if it can build them
+    if rust and wish.numbers and not isinstance(found, Unasked):
+        notes.append(held_back(wish, found, rust))
     if others:
-        others = f"others ask for {', '.join(sorted(other.ours() for other in others))}"
-        row.far = others if row.far == "-" else f"{row.far}; {others}"
+        notes.append(f"others ask for {', '.join(sorted(other.ours() for other in others))}")
+    row.far = "; ".join(filter(None, notes)) or "-"
     return row
 
 
@@ -831,6 +851,7 @@ def unasked(answers, what):
 def check(root, before=None, today=None, token=None):
     """The text about a checkout, and the reasons why the run is red."""
     known, depends = Known(root / LIST, today), list(dependencies(root))
+    rust = numbers(cargo(root).get("workspace", {}).get("package", {}).get("rust-version"))
     said, wanted, used = claims(root, known), wishes(depends), program(depends)
 
     # Each project is asked for once, as far back as the oldest release of it.
@@ -844,7 +865,7 @@ def check(root, before=None, today=None, token=None):
 
     rows = in_order([judge(claim, claim.crate in used, known, answers) for claim in said])
     libraries = [judge_library(wish, bool(wish.crates.keys() & used), known, answers["library", wish.library],
-                               [other for other in wanted if other.library == wish.library and other is not wish])
+                               [other for other in wanted if other.library == wish.library and other is not wish], rust)
                  for wish in wanted]
     libraries.sort(key=lambda row: (not row.used, row.state, -len(row.of.crates.keys() & used), -row.days,
                                     row.of.library, row.of.ours()))

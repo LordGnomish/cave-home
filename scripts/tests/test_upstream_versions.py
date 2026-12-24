@@ -126,12 +126,14 @@ def pypi(**releases):
 
 
 def index(name, **versions):
-    """The lines of a library in the index of crates.io, in the same way."""
+    """The lines of a library in the index of crates.io, in the same way. Behind
+    the day can also stand the oldest Rust that builds the version."""
     lines = []
     for version, said in versions.items():
-        day, _, yanked = said.partition(" ")
+        day, *more = said.split()
         lines.append(json.dumps({"name": name, "vers": version.replace("_", ".").removeprefix("v"),
-                                 "yanked": bool(yanked), "pubtime": f"{day}T08:00:00Z"}))
+                                 "yanked": "yanked" in more, "pubtime": f"{day}T08:00:00Z",
+                                 "rust_version": next((word for word in more if word != "yanked"), None)}))
     return Reply("\n".join(lines) + "\n")
 
 
@@ -449,6 +451,12 @@ class Newest(Case):
         row = self.newest("github")
         self.assertEqual((row["newest"], row["behind since"]), ("v1.10.0", "2026-04-04"))
 
+    def test_of_github_the_name_of_the_repository_in_front_of_a_release(self):
+        self.sources.replies["/github/example/doors/releases?per_page=100&page=1"] = github(
+            ("windows_v7.0.0", "2026-05-20"), ("doors_v1.1.0", "2026-05-01"), ("doors_v1.0.0", "2026-01-01"))
+        row = self.newest("github")
+        self.assertEqual((row["newest"], row["behind since"]), ("v1.1.0", "2026-05-01"))
+
     def test_a_repository_that_has_moved(self):
         """The token goes with the question to the same host, and to no other."""
         there = "/github/a-new-place/doors/releases"
@@ -625,6 +633,19 @@ class Days(Case):
         self.sources.replies["/pypi/lamps/json"] = pypi(v0_0_36="2026-05-01", v0_0_37="2026-08-01", v0_0_39="2026-12-13")
         self.look()
         self.assertEqual(self.row("porch", "example/lamps")["how far behind"], "2 releases, 145 days")
+        self.assertEqual(len(self.red), 1)
+
+    def test_a_release_that_begins_with_a_day(self):
+        """The corrections of `20261028.4` are 20261028.5 and so on."""
+        self.sources.replies["/pypi/lamps/json"] = pypi(v20261028_4="2026-10-28", v20261028_8="2026-11-04")
+        self.home.crate("porch", 'upstream_repo = "example/lamps"\nupstream_release = "20261028.4"')
+        self.look()
+        self.assertEqual(self.row("porch", "example/lamps")["how far behind"], "corrections only")
+        self.assertEqual(self.red, [])
+        self.sources.replies["/pypi/lamps/json"] = pypi(
+            v20261028_4="2026-10-28", v20261028_8="2026-11-04", v20261125_4="2026-12-02", v20261125_7="2026-12-18")
+        self.look()
+        self.assertEqual(self.row("porch", "example/lamps")["how far behind"], "1 release, 22 days")
         self.assertEqual(len(self.red), 1)
 
     def test_the_newest_release(self):
@@ -886,6 +907,22 @@ class Libraries(Case):
         self.assertEqual(self.library("sprocket", "0.14")["how far behind"], "others ask for 0.13.1")
         self.assertEqual(len(self.red), 1)
 
+    def test_a_version_that_wants_a_newer_rust_is_not_taken(self):
+        """Without a Cargo.lock cargo takes the newest version that the Rust of
+        the workspace can build, and leaves the newer ones without a word."""
+        self.home.write("Cargo.toml", '[workspace]\nresolver = "3"\n[workspace.package]\nrust-version = "1.85"\n')
+        self.sources.replies["/crates.io/sp/ro/sprocket"] = index(
+            "sprocket", v0_14_0="2026-01-01", v0_14_1="2026-02-01 1.85", v0_14_2="2026-03-01 1.88.0", v0_15_0="2026-12-20 1.90")
+        self.asks('[dependencies]\nsprocket = "0.14"\ncog = "2"\n')
+        self.look()
+        self.assertEqual(self.library("sprocket", "0.14")["how far behind"],
+                         "1 release, 4 days: late from 2027-01-11; cargo stays at 0.14.1, since 0.14.2 wants Rust 1.88.0")
+        self.assertIn("1 library is asked for in its newest version", self.text)
+        self.assertEqual(self.red, [])
+        self.sources.replies["/crates.io/sp/ro/sprocket"] = index("sprocket", v0_14_0="2026-01-01 1.88", v0_14_1="2026-02-01 1.90")
+        self.look()
+        self.assertEqual(self.libraries, [], "when none of them can be built, cargo takes the newest one")
+
     def test_a_crate_that_the_program_does_not_use(self):
         self.asks('[dependencies]\nsprocket = "0.12"\n', "shed", program=False)
         self.look()
@@ -1053,6 +1090,8 @@ class Report(Case):
         """It can be read. Whether it knows every project is for the script to say."""
         known = self.versions.Known(SCRIPT.parents[1] / "docs/upstream/newest.toml", datetime.date.today())
         self.assertIn("home-assistant/core", known.releases)
+        self.assertIs(known.releases["home-assistant/frontend"][0], self.versions.github,
+                      "on PyPI nothing marks the ones that belong to a beta of Home Assistant")
 
 
 if __name__ == "__main__":
