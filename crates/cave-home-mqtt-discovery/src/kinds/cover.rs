@@ -2,6 +2,7 @@
 //! A cover: a blind, a shutter, a garage door (`components/mqtt/cover.py`,
 //! `components/cover/__init__.py`).
 
+use super::part::Scale;
 use super::{Around, Kind, Look, NOTHING, Told, heard, read, worded};
 use crate::classes;
 use crate::fields::{Fields, Problem};
@@ -40,34 +41,6 @@ const TILT_NAMES: [&str; 5] = [
     "tilt_min",
     "tilt_max",
 ];
-
-/// A scale of a device: which of its numbers is closed and which is open.
-#[derive(Clone, Copy)]
-struct Scale {
-    closed: i32,
-    open: i32,
-}
-
-impl Scale {
-    /// How many numbers there are, or `None` if there is no scale.
-    fn length(self) -> Option<f64> {
-        let length = f64::from(self.open) - f64::from(self.closed);
-        (length != 0.0).then_some(length)
-    }
-
-    /// `value` in percent (`ranged_value_to_percentage`).
-    fn percent(self, value: f64) -> Option<f64> {
-        let share = (value - f64::from(self.closed)) * 100.0 / self.length()?;
-        Some(share.floor())
-    }
-
-    /// The number of the device for `percent` (`percentage_to_ranged_value`).
-    fn value(self, percent: u8) -> f64 {
-        let length = self.length().unwrap_or(0.0);
-        let value = f64::from(percent) * length / 100.0 + f64::from(self.closed);
-        value.round_ties_even()
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Movement {
@@ -259,7 +232,7 @@ impl Kind for Cover {
             Wish::OpenTilt => self.tell_tilt(self.tilt_open, self.tilt_open, around)?,
             Wish::CloseTilt => self.tell_tilt(self.tilt_closed, self.tilt_closed, around)?,
             Wish::TiltPosition(percent) => {
-                let value = text::whole(self.tilt_scale.value(*percent));
+                let value = text::whole(self.tilt_scale.value(*percent).round_ties_even());
                 let value = value.and_then(|value| i32::try_from(value).ok());
                 let value = value.unwrap_or(self.tilt_closed);
                 self.tell_tilt((*percent).into(), value, around)?
@@ -387,7 +360,7 @@ impl Cover {
             .set_position_topic
             .clone()
             .ok_or(AskError::NotSupported)?;
-        let value = text::whole(self.scale.value(percent)).unwrap_or(0);
+        let value = text::whole(self.scale.value(percent).round_ties_even()).unwrap_or(0);
         let own = self
             .limit_values()
             .into_iter()

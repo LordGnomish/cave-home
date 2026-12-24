@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::runtime::{Builder, Handle, Runtime};
@@ -85,6 +86,8 @@ pub struct Inner {
     running: Arc<ReentrantMutex<Cell<bool>>>,
     /// The way to start something in the home.
     pub tasks: Handle,
+    /// Whether the rules have been told that the home stops.
+    pub is_told: AtomicBool,
     due_names: Due,
     pub due_abilities: Due,
     /// `None` once the home has stopped: another one may have the folder.
@@ -179,6 +182,7 @@ impl Home {
                 adapters: Mutex::default(),
                 running,
                 tasks,
+                is_told: AtomicBool::new(false),
                 due_names: Due::after(SOON),
                 due_abilities: Due::after(LATER),
                 file_path: names.path().to_owned(),
@@ -205,9 +209,9 @@ impl Home {
     /// can start with the data folder.
     ///
     /// Rules for this moment (`trigger: homeassistant`, `event: shutdown`) come
-    /// to their end first, for which the home waits five seconds at most. A
-    /// second stop waits for the first and
-    /// does nothing.
+    /// to their end first, for which the home waits five seconds at most, unless
+    /// [`stop_automations`](Self::stop_automations) has seen to that. A
+    /// second stop waits for the first and does nothing.
     ///
     /// Not to be called from a task of the home itself, a
     /// [`Control::command`](crate::Control::command) say: it would end that
@@ -459,7 +463,7 @@ impl Inner {
         let Some(runtime) = place.take() else {
             return Ok(());
         };
-        self.tell_the_stop(&runtime);
+        runtime.block_on(self.tell_the_stop());
         // The change that is being made comes to its end first.
         self.running.lock().set(false);
         let rules = std::mem::take(&mut *self.rules.lock());

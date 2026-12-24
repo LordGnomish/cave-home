@@ -134,6 +134,7 @@ fn of(home: Option<&Known<'_>>, rules: &[Rule]) -> Vec<Missing> {
         }
         let mut look = Look {
             home,
+            is_simple: rule.config.plan.is_none(),
             found: Vec::new(),
             seen: BTreeSet::new(),
         };
@@ -179,6 +180,9 @@ impl Known<'_> {
 struct Look<'h> {
     /// `None` if nobody knows the home.
     home: Option<&'h Known<'h>>,
+    /// Whether the steps are looked at in full. A rule that keeps the answer of an
+    /// action (`response_variable`) says more than they do.
+    is_simple: bool,
     /// What the home does not have, each thing once, in the order of the rule.
     found: Vec<String>,
     seen: BTreeSet<String>,
@@ -295,6 +299,11 @@ impl Look<'_> {
             return;
         }
         let is_for_every_kind = matches!(service, "turn_on" | "turn_off" | "toggle");
+        // `script.flash` is a script that somebody has written, and what stands
+        // there are its values.
+        if domain == "script" && !is_for_every_kind {
+            return;
+        }
         let mut fields = data.as_object().into_iter().flat_map(|data| data.keys());
         // Something like `brightness` would not be for every kind.
         let is_bare = fields.all(|name| TARGET.contains(&name.as_str()));
@@ -368,10 +377,12 @@ impl Look<'_> {
             return false;
         };
         if action.supports_response == SupportsResponse::Only {
-            self.miss(format!(
-                "`{name}` only gives an answer, which a rule cannot use yet, and the rule stops \
-                 at that step"
-            ));
+            if self.is_simple {
+                self.miss(format!(
+                    "`{name}` only gives an answer, and the rule stops at that step unless a \
+                     `response_variable` keeps it"
+                ));
+            }
         } else if self.is_taken(action, data) && domain == GENERAL {
             self.passed_on(home, service, data);
         }
@@ -405,12 +416,22 @@ impl Look<'_> {
                  it is for"
             ));
         }
+        // Of the rooms and devices a kind is told only if it has something there, and a
+        // rule, which does not take them, never has.
+        let mut told = data.clone();
+        if let Some(told) = told.as_object_mut() {
+            told.retain(|name, _| name == "entity_id" || !TARGET.contains(&name.as_str()));
+        }
         let mut asked = BTreeSet::new();
         for id in ids_in(data) {
             let kind = id.split_once('.').map_or(id, |(kind, _)| kind);
+            // It is for everything in there, of whatever kind.
+            if kind == "group" {
+                continue;
+            }
             if let Some(action) = home.action(kind, service) {
                 if asked.insert(kind) {
-                    self.is_taken(action, data);
+                    self.is_taken(action, &told);
                 }
             } else if home.entities.contains(id) {
                 self.miss(format!(
@@ -506,6 +527,7 @@ mod tests {
         let home = Known::default();
         let mut look = Look {
             home: Some(&home),
+            is_simple: true,
             found: Vec::new(),
             seen: BTreeSet::new(),
         };

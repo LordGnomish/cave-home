@@ -4,13 +4,15 @@
 //! Home Assistant).
 
 use crate::support::{
-    Scratch, TestError, TestResult, add, call, device, entity, has_run, notes, room,
+    Scratch, TestError, TestResult, add, attributes, call, device, entity, has_run, notes, room,
 };
 use cave_home_automation::rules;
 use cave_home_hub::command::{Command, Cover, Fan, Percent, Siren, TurnOff, TurnOn};
 use cave_home_hub::feature::{climate, cover, fan, light, siren};
 use cave_home_hub::service::{EntityService, Whom};
-use cave_home_hub::{Attributes, BoxFuture, Control, ControlError, Event, HassError, Home};
+use cave_home_hub::{
+    Attributes, BoxFuture, Control, ControlError, EntityCategory, Event, HassError, Home,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::future::ready;
@@ -257,6 +259,111 @@ async fn what_is_left_out_does_not_fail_the_call() -> TestResult {
     });
     let asked = house.call("homeassistant.turn_on", named).await?;
     assert_eq!(asked, ["light.garden", "switch.board"]);
+    Ok(())
+}
+
+/// A group stands for what it has in `entity_id` (`helpers/group.py`). One of
+/// lights can be asked itself, and one of anything cannot.
+#[tokio::test]
+async fn a_group_stands_for_its_members_and_each_is_asked_once() -> TestResult {
+    let mut house = House::new()?;
+    for (id, members) in [
+        ("group.inner", json!(["light.stove", "switch.board"])),
+        (
+            "group.outer",
+            json!(["group.inner", "light.door", "group.outer"]),
+        ),
+        (
+            "light.all_in_kitchen",
+            json!(["light.stove", "light.board"]),
+        ),
+        ("light.others", json!(["light.stove", "light.garden"])),
+        ("light.lamp", json!(["light.stove"])),
+    ] {
+        let (domain, name) = id.split_once('.').ok_or("no id")?;
+        let mut new = entity(domain, id, name);
+        if name != "lamp" {
+            "group".clone_into(&mut new.platform);
+        }
+        let (control, asked) = notes();
+        assert_eq!(house.home.add_entity(new, control)?, id);
+        let members = attributes([("entity_id", members)]);
+        house.home.report(id, "off", members)?;
+        house.home.entities().set_area(id, Some("kitchen"))?;
+        house.asked.insert(id.to_owned(), asked);
+    }
+    for (service, target, expected) in [
+        (
+            "light.turn_on",
+            json!({ "entity_id": "group.outer" }),
+            ["light.door", "light.stove"].as_slice(),
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "entity_id": ["group.outer", "light.stove"] }),
+            &["light.door", "light.stove", "switch.board"],
+        ),
+        // It is asked itself, also next to one of its members.
+        (
+            "light.turn_on",
+            json!({ "entity_id": ["light.all_in_kitchen", "light.stove"] }),
+            &["light.all_in_kitchen", "light.stove"],
+        ),
+        // Whoever means a room has all of its members already. One of them is
+        // elsewhere, and what only looks like a group is none.
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen" }),
+            &["light.board", "light.lamp", "light.others", "light.stove"],
+        ),
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen", "entity_id": "light.all_in_kitchen" }),
+            &[
+                "light.all_in_kitchen",
+                "light.board",
+                "light.lamp",
+                "light.others",
+                "light.stove",
+            ],
+        ),
+        // Who is left out does not go on with its group. The others in there do.
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.stove" } }),
+            &["light.board", "light.garden", "light.lamp"],
+        ),
+        (
+            "light.turn_on",
+            json!({
+                "entity_id": ["light.all_in_kitchen", "group.outer"],
+                "exclude": { "entity_id": "light.stove" },
+            }),
+            &["light.board", "light.door"],
+        ),
+        (
+            "light.turn_on",
+            json!({
+                "entity_id": "light.all_in_kitchen",
+                "exclude": { "entity_id": "light.garden" },
+            }),
+            &["light.all_in_kitchen"],
+        ),
+        // A group is left out with all there is in it.
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "group.outer" } }),
+            &["light.board", "light.garden", "light.lamp"],
+        ),
+        (
+            "light.turn_on",
+            json!({ "entity_id": "all", "exclude": { "entity_id": "light.all_in_kitchen" } }),
+            &["light.door", "light.garden", "light.lamp"],
+        ),
+    ] {
+        let asked = house.call(service, target.clone()).await?;
+        assert_eq!(asked, expected, "{service} {target}");
+    }
     Ok(())
 }
 
@@ -827,5 +934,54 @@ async fn what_is_no_target_is_refused() -> TestResult {
             assert!(message.contains(why), "{target}: {message}");
         }
     }
+    Ok(())
+}
+
+/// Whoever switches off everything in the kitchen does not mean what is only set
+/// up there: that its sensor notices who moves.
+#[tokio::test]
+async fn a_setting_is_only_asked_when_it_is_named() -> TestResult {
+    let mut house = House::new()?;
+    let id = "switch.sensor";
+    let (control, asked) = notes();
+    let mut new = entity("switch", id, "sensor");
+    new.device = Some(device("board"));
+    let own = house.home.add_setting(new.clone(), control)?;
+    assert_eq!(own.id().as_deref(), Some(id));
+    own.report("on", Attributes::new())?;
+    house.asked.insert(id.to_owned(), asked);
+    let entry = house.home.entities().get(id).ok_or("it is not there")?;
+    assert_eq!(entry.entity_category, Some(EntityCategory::Config));
+
+    let board = house.board();
+    for target in [json!({"area_id": "kitchen"}), json!({ "device_id": board })] {
+        let asked = house.call("switch.turn_off", target.clone()).await?;
+        assert_eq!(asked, ["switch.board"], "{target}");
+    }
+    for target in [
+        json!({ "entity_id": id }),
+        json!({"entity_id": id, "area_id": "hall"}),
+    ] {
+        let asked = house.call("switch.turn_off", target.clone()).await?;
+        assert_eq!(asked, [id], "{target}");
+    }
+    let asked = house.call("switch.turn_off", json!({"entity_id": "all"}));
+    assert_eq!(asked.await?, ["switch.board", id]);
+    // Whoever leaves out a room or a device leaves out what is set up there.
+    for but in [json!({"area_id": "kitchen"}), json!({ "device_id": board })] {
+        let target = json!({"entity_id": "all", "exclude": but});
+        let asked = house.call("switch.turn_off", target.clone()).await?;
+        assert_eq!(asked, [""; 0], "{target}");
+    }
+
+    // It stays one when its device is another, and is none when it is added as
+    // everything else.
+    new.device = Some(device("another"));
+    house.home.add_setting(new.clone(), None)?;
+    let entry = house.home.entities().get(id).ok_or("it is not there")?;
+    assert_eq!(entry.entity_category, Some(EntityCategory::Config));
+    house.home.add(new, None)?;
+    let entry = house.home.entities().get(id).ok_or("it is not there")?;
+    assert_eq!(entry.entity_category, None);
     Ok(())
 }

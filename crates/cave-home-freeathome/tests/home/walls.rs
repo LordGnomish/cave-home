@@ -60,8 +60,6 @@ async fn every_press_is_an_event() -> TestResult {
         house.point.says(name, presses[0].0, "?")?;
         for (pairing, value, event) in presses {
             let before = house.state(id);
-            // Two of them in one millisecond would look like one.
-            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
             house.point.says(name, pairing, "?")?;
             house.point.says(name, pairing, value)?;
             house
@@ -73,6 +71,24 @@ async fn every_press_is_an_event() -> TestResult {
             assert!(types.contains(&json!(event)), "{id}: {types:?}");
         }
     }
+    house.stop().await
+}
+
+/// Several presses in one millisecond are several all the same: each one is
+/// later than the one before.
+#[tokio::test]
+async fn every_press_has_a_time_of_its_own() -> TestResult {
+    let house = House::start().await?;
+    let id = "event.sink_left_wall_switch";
+    let changes = Changes::of(&house.home, id);
+    for number in 0..40 {
+        let value = if number % 2 == 0 { "1" } else { "0" };
+        house.point.says("Sink left", 1, value)?;
+    }
+    house.until_heard().await?;
+    let presses = changes.so_far();
+    assert_eq!(presses.len(), 40);
+    assert!(presses.is_sorted_by(|one, next| one < next), "{presses:?}");
     house.stop().await
 }
 

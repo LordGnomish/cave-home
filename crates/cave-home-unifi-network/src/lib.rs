@@ -30,7 +30,8 @@
 //!   `PoE` port mode, `WLAN` enable / disable, port-forward toggle, device LED).
 //!   Every operation validates its inputs and yields a typed [`Command`].
 //! - [`presence`] — device-tracker home / away derivation from last-seen + a
-//!   timeout, the input to presence automations.
+//!   timeout, the input to presence automations, and [`Stay`], which follows a
+//!   phone over time as Home Assistant does.
 //! - [`network`]  — [`Wlan`], [`PortForward`], [`GuestNetwork`],
 //!   [`BandwidthProfile`] and the [`Vlan`] / subnet model.
 //! - [`summary`]  — connectivity summary: per-AP client counts, throughput
@@ -38,13 +39,12 @@
 //! - [`label`]    — the grandma-friendly EN / DE / TR phrasing (Charter §6.3,
 //!   ADR-007).
 //!
-//! # Deferred to Phase 1b (see `parity.manifest.toml` `[[unmapped]]`)
+//! # What is elsewhere
 //!
-//! The `UniFi` controller `REST` login, the `WebSocket` event transport, the actual
-//! API calls and controller-version negotiation are all **network-bound** and
-//! deferred per ADR-009. They feed their wire formats onto the models in this
-//! crate and reuse this engine unchanged. cave-home stays cloud-free: only the
-//! **local** controller API is ever in scope (Charter §9 — no Ubiquiti cloud).
+//! Signing in to a console, its messages and calls, and the entities of the
+//! home are in `cave-home-unifi`, which uses these rules. Only the console in
+//! the house is ever asked (Charter §9). What nobody does yet is in
+//! `parity.manifest.toml` under `[[unmapped]]`.
 //!
 //! # Example
 //!
@@ -76,5 +76,5 @@ pub use label::Lang;
 pub use network::{
     BandwidthProfile, GuestNetwork, NetworkPurpose, PortForward, Protocol, Vlan, Wlan,
 };
-pub use presence::{Presence, presence_of};
+pub use presence::{AWAY_AFTER, Presence, Stay, presence_of};
 pub use summary::{ConnectivitySummary, InternetState, ThroughputSample, summarize};

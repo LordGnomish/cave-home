@@ -207,6 +207,9 @@ impl EntityRegistry {
         if let Some(hidden_by) = changes.hidden_by {
             entry.hidden_by = hidden_by;
         }
+        if let Some(entity_category) = changes.entity_category {
+            entry.entity_category = entity_category;
+        }
         let updated = entry.clone();
         drop(guard);
         Ok(updated)
@@ -258,6 +261,7 @@ pub struct EntityUpdate {
     pub area_id: Option<Option<String>>,
     pub disabled_by: Option<Option<DisabledBy>>,
     pub hidden_by: Option<Option<HiddenBy>>,
+    pub entity_category: Option<Option<EntityCategory>>,
 }
 
 #[cfg(test)]

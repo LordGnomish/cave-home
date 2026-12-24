@@ -45,7 +45,7 @@ is enumerated in `parity.manifest.toml` `[[lpp_unmapped]]`. No paperwork marks.
 
 - [x] **Backend** — `local_path_provisioner::{config,path,provision,helper,reclaim}` (decision core, 47 tests).
 - [x] **Observability** — `local_path_provisioner::metrics::LocalPathMetrics`: PV count by status, provision/deletion/reconcile-error counters, provisioning-latency summary, Prometheus exposition (6 tests).
-- [x] **cavectl CLI** — `cave-home-cli::storage::orchestration_storage_subcommands` → `list-pvs`, `describe` (mirrors sibling apiserver/scheduler placeholders; backend attach = Phase 2b).
+- [ ] **CLI** — none. What stood here was a list of names of commands that did nothing; it left on 2026-12-24.
 - [x] **Portal UX** — `cave-home-portal::card::Card::Storage`: developer-only Storage page (PV/PVC table + hostPath), hidden from residents/mobile per Charter §6.3, alongside `ClusterTopology`/`Logs`. View-model = `local_path_provisioner::report::StorageReport`.
 
 ## Strict TDD ordering (git log — test-first RED → impl GREEN)
