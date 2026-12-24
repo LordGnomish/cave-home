@@ -82,8 +82,9 @@ sudo cat /var/lib/cave-home/portal-sign-in.txt
 ```
 
 Open the page on your phone, which has to be in the same Wi-Fi, and sign in.
-The phone stays signed in. On the page is everything your home knows; at the
-beginning that is nothing.
+The phone stays signed in until somebody chooses *Sign out* at the end of the
+page: here, or everywhere if a phone is lost. On the page is everything your home
+knows; at the beginning that is nothing.
 
 ## Add the first lamp
 
@@ -103,7 +104,10 @@ sudo cat /var/lib/cave-home/device-sign-in.txt
 ```
 
 Save, and a few seconds later the lamp is on the page of your home, with a
-button.
+button. A tap on its name opens a page of its own. Under *Name and room* you give
+it both, and a new room is made there as well. A tap on the name of a room shows
+what is in it, and there a room gets another name or, when it is empty, can be
+removed.
 
 If your router gives the Raspberry Pi another address one day, the lamps no
 longer find it, and the phones have to open the new address and sign in again.
@@ -117,6 +121,8 @@ Most routers have a setting that always gives a computer the same address.
 - Where your home is, who lives there and what else is in it stands next to
   that, in `configuration.yaml`. The README has
   [an example](../README.md#say-what-is-in-your-home).
+- A Zigbee stick is allowed to work with your home as soon as it is in a USB
+  port. [Zigbee](devices/zigbee.md) says how the first lamp joins.
 - How your home is started, with another port for example, stands in
   `/etc/default/cave-home`, which explains itself.
 
