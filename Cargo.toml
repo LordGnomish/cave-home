@@ -6,6 +6,7 @@ members = [
     "crates/cave-home-zigbee",
     "crates/cave-home-zigbee-stick",
     "crates/cave-home-zwave",
+    "crates/cave-home-zwave-stick",
     "crates/cave-home-stick-port",
     "crates/cave-home-matter",
     "crates/cave-home-automation",
