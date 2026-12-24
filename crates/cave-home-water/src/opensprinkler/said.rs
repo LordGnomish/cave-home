@@ -17,6 +17,10 @@ const TERMINALS: usize = 4;
 /// The most stations that are looked at. A controller has 200 at most.
 const MOST_STATIONS: usize = 256;
 
+/// As many programmes as a controller has, and some more: 40 in all versions
+/// until now.
+const MOST_PROGRAMS: usize = 100;
+
 /// What the home needs of `/jo`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Options {
@@ -69,6 +73,11 @@ impl Options {
             level: number("wl"),
             pulse: high.mul_add(256.0, low) / 100.0,
         })
+    }
+
+    /// Whether it is this firmware or a later one: 221 and 4 for 2.2.1(4).
+    pub fn is_from(&self, firmware: i64, minor: i64) -> bool {
+        (self.firmware, self.minor.unwrap_or_default()) >= (firmware, minor)
     }
 
     /// `2.2.1 (4)`.
@@ -125,8 +134,12 @@ pub struct Program {
 }
 
 pub fn programs(said: &Value) -> Option<Vec<Program>> {
+    let said = said.get("pd")?.as_array()?;
+    if said.len() > MOST_PROGRAMS {
+        return None;
+    }
     let mut programs: Vec<Program> = Vec::new();
-    for program in said.get("pd")?.as_array()? {
+    for program in said {
         let flag = program.get(0)?.as_i64()?;
         let name = program.get(5)?.as_str()?.trim().to_owned();
         let before = programs.iter().filter(|one| one.key.name == name).count();
@@ -290,7 +303,8 @@ impl Now {
             if self.is_open(station) {
                 run.left
             } else {
-                (run.begins - self.clock).max(0) + run.left
+                let waits = run.begins.saturating_sub(self.clock).max(0);
+                waits.saturating_add(run.left)
             }
         });
         ends.max()

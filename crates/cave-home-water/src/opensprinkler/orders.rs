@@ -14,8 +14,9 @@ use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::{Notify, oneshot};
 
-/// How many can wait for one controller.
-const MOST: usize = 64;
+/// How many can wait for one controller. All stations of the largest one, 200,
+/// can be closed at once.
+const MOST: usize = 256;
 
 /// The longest rain delay a controller takes, in hours.
 pub const LONGEST_DELAY: u16 = 32_767;

@@ -407,7 +407,7 @@ async fn a_command_without_an_answer_is_followed_by_a_look() -> TestResult {
     garden.change(|garden| garden.mood = Mood::Mute);
     let why = hub.refused("valve.close_valve", "all", json!({})).await?;
     assert!(why.contains("does not answer"), "{why}");
-    assert_eq!(hub.state("valve.lawn").as_deref(), Some("unavailable"));
+    hub.until_it_is("valve.lawn", "unavailable").await?;
     // One station, twice, and not all eight of them.
     assert_eq!(garden.asked("/cm").len(), 2);
     hub.stop().await
@@ -419,6 +419,7 @@ async fn a_command_without_an_answer_is_followed_by_a_look() -> TestResult {
 async fn what_nobody_has_heard_has_not_been_done() -> TestResult {
     let mut garden = Controller::with(|garden| garden.runs(1, 99, 600)).await?;
     let mut pace = crate::support::quick();
+    pace.soon = std::time::Duration::from_secs(600);
     pace.look = std::time::Duration::from_secs(600);
     pace.settings = std::time::Duration::from_secs(600);
     let hub = Hub::set_up(vec![told(&garden)?], pace)?;
@@ -431,6 +432,7 @@ async fn what_nobody_has_heard_has_not_been_done() -> TestResult {
         let why = hub.refused(service, id, json!({})).await?;
         assert!(why.contains("may be running"), "{why}");
     }
+    // No look finds that out before the next command does.
     garden.unplug().await;
     let why = hub
         .refused("valve.open_valve", "valve.lawn", json!({}))
