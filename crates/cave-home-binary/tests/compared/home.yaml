@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# The fields of the section `homeassistant`, and what somebody may write behind
+# each of them. `tools/compare.py` writes into `home.json` what Home Assistant
+# makes of each: a value, or that it refuses it.
+#
+# The latitude and the longitude stand there with one another.
+
+name: [Our home, 5, "", yes]
+latitude: [48.21, "48.21", -90, 90.5, north, "48,21"]
+longitude: [16.37, "-16.37", 180, 180.5, east]
+elevation: [171, "171", -3, 171.9, high]
+radius: [100, "100", 1, 0, -5, 12.5, wide]
+unit_system: [metric, us_customary, imperial, Metric, furlongs]
+time_zone: [Europe/Vienna, UTC, Europe/Wien, ""]
+language: [en, en-GB, de, tr, xx, ""]
+internal_url: ["http://192.0.2.5:8123", "https://home.example.org", home.example.org, "http://"]
+external_url: ["https://home.example.org:8443", "ftp://home.example.org", 5]
+country: [AT, at]
+currency: [EUR, euro]
+customize: [{light.hall: {friendly_name: Hall}}, ~]
+customize_domain: [{light: {assumed_state: true}}]
+customize_glob: [{"light.*": {assumed_state: true}}]
+media_dirs: [{}]
+allowlist_external_dirs: [[]]
+whitelist_external_dirs: [[]]
+allowlist_external_urls: ["http://192.0.2.5"]
+auth_providers: [[]]
+auth_mfa_modules: [[]]
+webrtc: [{ice_servers: []}]
+debug: [true]
+temperature_unit: [C]
+legacy_templates: [true]
+packages: [{}]
+nmae: [Our home]

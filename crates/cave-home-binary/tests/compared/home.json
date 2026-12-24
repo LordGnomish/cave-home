@@ -1,0 +1,194 @@
+{
+"from": "Home Assistant 2026.12.3 (Apache-2.0)",
+"cases": {
+ "name": [
+  {"written": "Our home", "is": "Our home"},
+  {"written": 5, "is": "5"},
+  {"written": "", "is": ""},
+  {"written": true, "is": "True"}
+ ],
+ "latitude": [
+  {"written": 48.21, "is": 48.21},
+  {"written": "48.21", "is": 48.21},
+  {"written": -90, "is": -90.0},
+  {"written": 90.5, "refused": true},
+  {"written": "north", "refused": true},
+  {"written": "48,21", "refused": true}
+ ],
+ "longitude": [
+  {"written": 16.37, "is": 16.37},
+  {"written": "-16.37", "is": -16.37},
+  {"written": 180, "is": 180.0},
+  {"written": 180.5, "refused": true},
+  {"written": "east", "refused": true}
+ ],
+ "elevation": [
+  {"written": 171, "is": 171},
+  {"written": "171", "is": 171},
+  {"written": -3, "is": -3},
+  {"written": 171.9, "is": 171},
+  {"written": "high", "refused": true}
+ ],
+ "radius": [
+  {"written": 100, "is": 100},
+  {"written": "100", "is": 100},
+  {"written": 1, "is": 1},
+  {"written": 0, "is": 0},
+  {"written": -5, "refused": true},
+  {"written": 12.5, "is": 12},
+  {"written": "wide", "refused": true}
+ ],
+ "unit_system": [
+  {"written": "metric", "is": "metric"},
+  {"written": "us_customary", "is": "us_customary"},
+  {"written": "imperial", "is": "imperial"},
+  {"written": "Metric", "refused": true},
+  {"written": "furlongs", "refused": true}
+ ],
+ "time_zone": [
+  {"written": "Europe/Vienna", "is": "Europe/Vienna"},
+  {"written": "UTC", "is": "UTC"},
+  {"written": "Europe/Wien", "refused": true},
+  {"written": "", "refused": true}
+ ],
+ "language": [
+  {"written": "en", "is": "en"},
+  {"written": "en-GB", "is": "en-GB"},
+  {"written": "de", "is": "de"},
+  {"written": "tr", "is": "tr"},
+  {"written": "xx", "refused": true},
+  {"written": "", "refused": true}
+ ],
+ "internal_url": [
+  {"written": "http://192.0.2.5:8123", "is": "http://192.0.2.5:8123"},
+  {"written": "https://home.example.org", "is": "https://home.example.org"},
+  {"written": "home.example.org", "refused": true},
+  {"written": "http://", "refused": true}
+ ],
+ "external_url": [
+  {"written": "https://home.example.org:8443", "is": "https://home.example.org:8443"},
+  {"written": "ftp://home.example.org", "refused": true},
+  {"written": 5, "refused": true}
+ ],
+ "country": [
+  {"written": "AT", "is": "AT"},
+  {"written": "at", "refused": true}
+ ],
+ "currency": [
+  {"written": "EUR", "is": "EUR"},
+  {"written": "euro", "refused": true}
+ ],
+ "customize": [
+  {"written": {"light.hall": {"friendly_name": "Hall"}}, "is": {"light.hall": {"friendly_name": "Hall"}}},
+  {"written": null, "refused": true}
+ ],
+ "customize_domain": [
+  {"written": {"light": {"assumed_state": true}}, "is": {"light": {"assumed_state": true}}}
+ ],
+ "customize_glob": [
+  {"written": {"light.*": {"assumed_state": true}}, "is": {"light.*": {"assumed_state": true}}}
+ ],
+ "media_dirs": [
+  {"written": {}, "is": {}}
+ ],
+ "allowlist_external_dirs": [
+  {"written": [], "is": []}
+ ],
+ "whitelist_external_dirs": [
+  {"written": [], "is": []}
+ ],
+ "allowlist_external_urls": [
+  {"written": "http://192.0.2.5", "is": ["http://192.0.2.5"]}
+ ],
+ "auth_providers": [
+  {"written": [], "is": []}
+ ],
+ "auth_mfa_modules": [
+  {"written": [], "is": []}
+ ],
+ "webrtc": [
+  {"written": {"ice_servers": []}, "is": {"ice_servers": []}}
+ ],
+ "debug": [
+  {"written": true, "is": true}
+ ],
+ "temperature_unit": [
+  {"written": "C", "is": null}
+ ],
+ "legacy_templates": [
+  {"written": true, "is": null}
+ ],
+ "packages": [
+  {"written": {}, "is": {}}
+ ],
+ "nmae": [
+  {"written": "Our home", "refused": true}
+ ],
+ "languages": [
+  "af",
+  "ar",
+  "bg",
+  "bn",
+  "bs",
+  "ca",
+  "cs",
+  "cy",
+  "da",
+  "de",
+  "el",
+  "en",
+  "en-GB",
+  "eo",
+  "es",
+  "es-419",
+  "et",
+  "eu",
+  "fa",
+  "fi",
+  "fr",
+  "fy",
+  "ga",
+  "gl",
+  "gsw",
+  "he",
+  "hi",
+  "hr",
+  "hu",
+  "hy",
+  "id",
+  "is",
+  "it",
+  "ja",
+  "ka",
+  "ko",
+  "lb",
+  "lt",
+  "lv",
+  "mk",
+  "ml",
+  "ms",
+  "nb",
+  "nl",
+  "nn",
+  "pl",
+  "pt",
+  "pt-BR",
+  "ro",
+  "ru",
+  "sk",
+  "sl",
+  "sq",
+  "sr",
+  "sr-Latn",
+  "sv",
+  "ta",
+  "te",
+  "th",
+  "tr",
+  "uk",
+  "ur",
+  "vi",
+  "zh-Hans",
+  "zh-Hant"
+ ]
+}}

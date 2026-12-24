@@ -152,6 +152,7 @@ impl HomeSettings {
 mod tests {
     use super::super::testing::{home_with, told};
     use super::*;
+    use serde_json::Value as Json;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -220,6 +221,121 @@ mod tests {
         Ok(())
     }
 
+    /// What Home Assistant makes of each field with several things behind it
+    /// (`tools/compare.py`), from the release that the settings follow.
+    fn answers() -> Result<Json, Box<dyn std::error::Error>> {
+        let manifest = include_str!("../../../cave-home-configuration/parity.manifest.toml");
+        let mut lines = manifest.lines();
+        let release = lines.find_map(|line| line.strip_prefix("upstream_release = "));
+        let release = release.and_then(|line| line.split("home-assistant/core ").nth(1));
+        let release = release.and_then(|rest| rest.split(',').next());
+        let from = format!(
+            "Home Assistant {} (Apache-2.0)",
+            release.ok_or("no release")?
+        );
+        let mut answers: Json =
+            serde_json::from_str(include_str!("../../tests/compared/home.json"))?;
+        assert_eq!(answers["from"], from);
+        Ok(answers["cases"].take())
+    }
+
+    /// What is taken there and is a mistake here, or the other way round.
+    const OTHERWISE: [(&str, &str); 2] = [
+        // Nobody would ever be at home by their position.
+        ("radius", "0"),
+        // Nobody can mean something else.
+        ("unit_system", "\"Metric\""),
+    ];
+
+    /// The fields are those of Home Assistant, and what it takes or refuses behind them
+    /// is a mistake here as well. Of what the home does nothing with it knows the names.
+    #[test]
+    fn every_field_takes_what_home_assistant_takes() -> TestResult {
+        let answers = answers()?;
+        for (name, values) in answers.as_object().ok_or("no fields")? {
+            let is_used = !UNUSED.contains(&name.as_str());
+            for value in values.as_array().into_iter().flatten() {
+                let written = &value["written"];
+                if name == "languages" {
+                    continue;
+                }
+                let other = match name.as_str() {
+                    "latitude" => ", longitude: 16.37",
+                    "longitude" => ", latitude: 48.21",
+                    _ => "",
+                };
+                let fields = format!("{name}: {written}{other}");
+                let mut reading = home_with(&format!("homeassistant: {{{fields}}}\n"))?;
+                let settings = HomeSettings::read(&mut reading);
+                let is_wrong = !reading.partly.is_empty();
+                let is_refused = value["refused"] == Json::Bool(true) && is_used;
+                let is_otherwise = OTHERWISE.contains(&(name.as_str(), &written.to_string()));
+                let told = told(reading);
+                assert_eq!(is_wrong != is_refused, is_otherwise, "{fields}: {told:#?}");
+                let there = &value["is"];
+                let is_it = |ours: Option<f64>| {
+                    let there = there.as_f64().or_else(|| there.as_str()?.parse().ok());
+                    // Whole metres are enough there.
+                    let both = ours.zip(there);
+                    both.is_some_and(|(ours, there)| (ours - there).abs() < 1.0)
+                };
+                let place = settings.place;
+                let is_same = match name.as_str() {
+                    _ if is_wrong || is_refused => continue,
+                    "latitude" => is_it(place.map(|place| place.latitude())),
+                    "longitude" => is_it(place.map(|place| place.longitude())),
+                    "radius" => is_it(settings.radius),
+                    "time_zone" => settings.time_zone.as_deref() == there.as_str(),
+                    "language" => settings.language.as_deref() == there.as_str(),
+                    // `yes` is `True` there, and the word that somebody has written here.
+                    "name" => {
+                        let ours = settings.name.unwrap_or_default();
+                        there
+                            .as_str()
+                            .is_some_and(|there| ours.eq_ignore_ascii_case(there))
+                    }
+                    _ => true,
+                };
+                assert!(is_same, "{fields}: {there}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The home says when it does not speak a language, and when there is none like it.
+    #[test]
+    fn a_language_is_one_that_there_is() -> TestResult {
+        let answers = answers()?;
+        let there = answers["languages"].as_array().into_iter().flatten();
+        let there = there.filter_map(Json::as_str);
+        let mut there: Vec<&str> = there.filter_map(|code| code.split('-').next()).collect();
+        there.dedup();
+        assert_eq!(there, LANGUAGES);
+        for (language, expected) in [
+            ("de", None),
+            ("de-AT", None),
+            ("TR", None),
+            ("en_GB", None),
+            (
+                "fr",
+                Some("line 1: your home does not speak `fr` yet; its words are English"),
+            ),
+            (
+                "deutsch",
+                Some(
+                    "line 1: `language` needs the code of a language, such as `en`, `de` or `tr`, \
+                     not `deutsch`",
+                ),
+            ),
+        ] {
+            let (settings, told) = read(&format!("language: {language}"))?;
+            assert_eq!(told, expected.map(str::to_owned).as_slice(), "{language}");
+            let is_known = language != "deutsch";
+            assert_eq!(settings.language.is_some(), is_known, "{language}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn units_and_a_width_that_a_home_does_not_have_are_told() -> TestResult {
         let (settings, told) = read("radius: 0, unit_system: us_customary, time_zone: Mars")?;
@@ -227,7 +343,7 @@ mod tests {
         assert_eq!(
             told,
             [
-                "line 1: `radius` needs a whole number from 1 to 100000, not `0`",
+                "line 1: `radius` needs a number of metres from 1 to 100000, not `0`",
                 "line 1: your home knows metric units only, and not `us_customary` yet",
                 "line 1: `time_zone` needs the name of a time zone, such as `Europe/Istanbul`, \
                  not `Mars`",
