@@ -21,6 +21,8 @@
 mod address;
 mod alarm;
 mod announced;
+#[path = "../bridge/mod.rs"]
+mod bridge;
 mod browser;
 mod by_hand;
 mod chosen;

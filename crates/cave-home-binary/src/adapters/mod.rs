@@ -724,6 +724,54 @@ mod tests {
         Ok(())
     }
 
+    /// Somebody has added a device on the page: the others do not notice it.
+    #[tokio::test(start_paused = true)]
+    async fn one_of_them_starts_again_with_other_settings() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> =
+            vec![Box::new(actor("a", &diary)), Box::new(actor("b", &diary))];
+        let adapters = Adapters::start(parts, place.with()).await;
+        adapters.rules_are_there();
+        sleep(Duration::from_millis(100)).await;
+        diary.take();
+        let again = adapters.again();
+        let new = Actor {
+            has: 2,
+            ..actor("a", &diary)
+        };
+        again.with("a", Some(Box::new(new))).await;
+        sleep(Duration::from_millis(100)).await;
+        let began = [
+            (0, "a stops"),
+            (0, "a has stopped"),
+            (0, "a tries"),
+            (0, "a sees 2"),
+            (0, "a runs"),
+            (0, "a hears of the rules"),
+        ];
+        expect(&diary, &began);
+        assert_eq!(again.at_home().now(Path::new("")).len(), 2);
+        // One that was not there before.
+        again.with("c", Some(Box::new(actor("c", &diary)))).await;
+        sleep(Duration::from_millis(100)).await;
+        let began = [
+            (0, "c tries"),
+            (0, "c sees 2"),
+            (0, "c runs"),
+            (0, "c hears of the rules"),
+        ];
+        expect(&diary, &began);
+        adapters.stop().await;
+        let ends: Vec<String> = diary.take().into_iter().map(|line| line.1).collect();
+        let is_first = |what: &str| ends.iter().position(|line| line == what);
+        assert!(is_first("b stops") < is_first("a stops"), "{ends:?}");
+        assert_eq!(ends.len(), 6, "{ends:?}");
+        // The home stops, and nothing begins any more.
+        again.with("a", Some(Box::new(actor("a", &diary)))).await;
+        expect(&diary, &[]);
+        Ok(())
+    }
+
     /// Whoever has something to tell the rules does so when they are there, and one
     /// that starts later than the rules at once.
     #[tokio::test(start_paused = true)]

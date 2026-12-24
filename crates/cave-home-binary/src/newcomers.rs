@@ -92,6 +92,7 @@ fn needs(found: &Found) -> Needs {
 mod tests {
     use super::*;
     use cave_home_finder::Place;
+    use cave_home_portal::page::Problem;
     use std::collections::BTreeMap;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -136,6 +137,10 @@ mod tests {
             let device = newcomer(&found(kind)).ok_or("not shown")?;
             assert_eq!((device.sort, device.needs), (sort, needs), "{kind:?}");
             assert_eq!(device.name.as_deref(), Some("Hall"));
+            // For the others somebody needs the command still.
+            let is_one = matches!(kind, Kind::HueBridge | Kind::Wled);
+            assert_eq!(device.can_be_added, is_one, "{kind:?}");
+            assert_eq!(device.id, "one");
         }
         let mut board = found(Kind::EspHome);
         board
@@ -143,6 +148,41 @@ mod tests {
             .insert("needs_key".to_owned(), "yes".to_owned());
         assert_eq!(newcomer(&board).ok_or("not shown")?.needs, Needs::Key);
         Ok(())
+    }
+
+    /// The adapters take an address of IPv4, as the command says as well.
+    #[test]
+    fn a_device_without_such_an_address_has_no_button() -> TestResult {
+        for kind in [Kind::HueBridge, Kind::Wled] {
+            let mut device = found(kind);
+            device.place = Place::Network("[2001:db8::1]:80".parse().into_iter().collect());
+            let device = newcomer(&device).ok_or("not shown")?;
+            assert!(!device.can_be_added, "{kind:?}");
+        }
+        Ok(())
+    }
+
+    /// Whatever goes wrong with a bridge, somebody reads what helps.
+    #[test]
+    fn what_a_bridge_says_is_said_on_the_page() {
+        for (error, problem) in [
+            (PairingError::ButtonNotPressed, Problem::NotPressed),
+            (PairingError::NotFound, Problem::SilentDevice),
+            (PairingError::NoAnswer, Problem::SilentDevice),
+            (PairingError::NotABridge, Problem::NoDevice),
+            (PairingError::TooOld, Problem::NotPossible),
+            (
+                PairingError::NotSaved {
+                    reason: io::Error::other("the disk is full"),
+                },
+                Problem::Hub,
+            ),
+        ] {
+            let told = not_paired(&error);
+            assert_eq!(told.problem, problem, "{error:?}");
+            // That a button has not been pressed is nothing for the log.
+            assert_eq!(told.reason.is_none(), problem == Problem::NotPressed);
+        }
     }
 
     /// A kind that is new in the finder is on the page as well, or belongs to

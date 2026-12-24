@@ -2,10 +2,11 @@
 //! `cave-home hue` as a person types it, with bridges in the network of this
 //! computer that the program has to find by itself.
 
+mod bridge;
 mod scratch;
 
+use bridge::{certificate, serve};
 use scratch::Scratch;
-use serde_json::{Value, json};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -14,13 +15,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::timeout;
-use tokio_rustls::TlsAcceptor;
-use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::rustls::pki_types::PrivateKeyDer;
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 type TestResult = Result<(), TestError>;
@@ -29,7 +26,6 @@ type TestResult = Result<(), TestError>;
 const EVERYBODY: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(224, 0, 0, 251)), 5353);
 const SERVICE: &str = "_hue._tcp.local";
-const KEY: &str = "example-key-of-this-test";
 
 /// The programs that this run of the tests has started.
 static PROGRAMS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -112,17 +108,6 @@ fn is_from_here(from: SocketAddr) -> bool {
         && socket.is_some_and(|socket| files.any(|file| file == socket))
 }
 
-fn certificate() -> Result<TlsAcceptor, TestError> {
-    let key = rcgen::KeyPair::generate()?;
-    let certificate = rcgen::CertificateParams::new(Vec::new())?.self_signed(&key)?;
-    let key = PrivateKeyDer::try_from(key.serialize_der())?;
-    let config = ServerConfig::builder_with_provider(cave_home_hue::tls::provider())
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate.der().clone()], key)?;
-    Ok(TlsAcceptor::from(Arc::new(config)))
-}
-
 /// A socket that hears the questions to everybody, like others on this
 /// computer that may be there.
 fn in_the_network() -> std::io::Result<UdpSocket> {
@@ -167,63 +152,6 @@ fn announcement(id: &str, port: u16) -> Vec<u8> {
     message.extend(record(&instance, 16, &about[..about.len() - 1]));
     message.extend(record(&computer, 1, &[127, 0, 0, 1]));
     message
-}
-
-/// Answer one connection as the bridge `id`. `asked` is how often it was asked
-/// for a key.
-async fn serve(
-    socket: TcpStream,
-    acceptor: TlsAcceptor,
-    id: &str,
-    asked: &AtomicUsize,
-) -> Option<()> {
-    let mut socket = acceptor.accept(socket).await.ok()?;
-    let mut read = Vec::new();
-    loop {
-        while !is_whole(&read) {
-            if socket.read_buf(&mut read).await.ok()? == 0 {
-                return None;
-            }
-        }
-        let request = String::from_utf8_lossy(&read).into_owned();
-        read.clear();
-        let knows = request.contains(KEY);
-        let itself = json!({"id": "b", "type": "bridge", "bridge_id": id.to_lowercase()});
-        let (status, body): (u16, Value) = if request.starts_with("GET /api/config ") {
-            (200, json!({ "bridgeid": id }))
-        } else if request.starts_with("POST /api ") {
-            if asked.fetch_add(1, Ordering::SeqCst) == 0 {
-                let error = json!({"type": 101, "description": "link button not pressed"});
-                (200, json!([{ "error": error }]))
-            } else {
-                (200, json!([{"success": {"username": KEY}}]))
-            }
-        } else if knows && request.starts_with("GET /clip/v2/resource") {
-            (200, json!({"errors": [], "data": [itself]}))
-        } else {
-            (403, Value::Null)
-        };
-        let body = body.to_string();
-        let answer = format!(
-            "HTTP/1.1 {status} Example\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        socket.write_all(answer.as_bytes()).await.ok()?;
-        socket.flush().await.ok()?;
-    }
-}
-
-/// Whether `read` is a request with all of its body.
-fn is_whole(read: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(read).to_lowercase();
-    let Some((head, body)) = text.split_once("\r\n\r\n") else {
-        return false;
-    };
-    let length = head
-        .lines()
-        .find_map(|line| line.strip_prefix("content-length:"));
-    let length = length.and_then(|length| length.trim().parse().ok());
-    body.len() >= length.unwrap_or(0)
 }
 
 // ---- the program -------------------------------------------------------------------------

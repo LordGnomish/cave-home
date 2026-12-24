@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the hub has found and is not in the home yet.
 
-use crate::{DEVICE_SIGN_IN, States, TestResult, furnished, html, page_of, pages};
+use crate::{DEVICE_SIGN_IN, FORM_TOKEN, States, TestResult, furnished, html, page_of, pages};
 use cave_home_portal::area::Home;
 use cave_home_portal::label::Lang;
 use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
-use cave_home_portal::page::NewDevicesView;
-use cave_home_portal::serving;
+use cave_home_portal::page::{NewDevicesView, Pages, Problem};
+use cave_home_portal::serving::{self, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
 
@@ -15,6 +15,7 @@ pub fn page_of_new_devices(search: &Search, lang: Lang) -> Result<html::Element,
     let theme = Theme::default_in(lang);
     html::document(&pages(&theme, lang).new_devices(&NewDevicesView {
         search,
+        was_added: false,
         device_sign_in: DEVICE_SIGN_IN,
     }))
 }
@@ -31,12 +32,11 @@ pub fn everything() -> Search {
         Needs::NewerHub,
     ];
     let sorts = Sort::ALL.into_iter().zip(needs.into_iter().cycle());
-    let devices = sorts.map(|(sort, needs)| NewDevice {
-        sort,
-        name: Some("Ding-1".to_owned()),
-        needs,
-    });
-    Search::Found(devices.collect())
+    let devices = sorts.map(|(sort, needs)| one(sort, Some("Ding-1"), needs));
+    // And two that somebody can add.
+    let added = [Needs::Button, Needs::Nothing];
+    let added = added.map(|needs| addable(Sort::HueBridge, Some("Ding-2"), needs));
+    Search::Found(devices.chain(added).collect())
 }
 
 /// A bridge, and nothing else.
@@ -46,9 +46,18 @@ pub fn bridge() -> Search {
 
 fn one(sort: Sort, name: Option<&str>, needs: Needs) -> NewDevice {
     NewDevice {
+        id: "a:1".to_owned(),
         sort,
         name: name.map(str::to_owned),
         needs,
+        can_be_added: false,
+    }
+}
+
+fn addable(sort: Sort, name: Option<&str>, needs: Needs) -> NewDevice {
+    NewDevice {
+        can_be_added: true,
+        ..one(sort, name, needs)
     }
 }
 
@@ -81,6 +90,72 @@ fn each_new_device_says_what_it_is_and_what_somebody_has_to_do() -> TestResult {
         // The page cannot add one, and says who can.
         says(page.only("main")?, words::WHO_ADDS_THEM);
         assert_eq!(page.all("form").len(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_device_that_can_be_added_has_a_button() -> TestResult {
+    let search = Search::Found(vec![
+        addable(Sort::HueBridge, Some("Ding-1"), Needs::Button),
+        addable(Sort::Lights, None, Needs::Nothing),
+    ]);
+    for lang in Lang::ALL {
+        let page = page_of_new_devices(&search, lang)?;
+        let forms = page.all("form");
+        assert_eq!(forms.len(), 2);
+        for form in &forms {
+            assert_eq!(form.get("method"), Some("post"));
+            assert_eq!(form.get("action"), Some(serving::NEW_DEVICES));
+            let sent: Vec<_> = form
+                .all("input")
+                .iter()
+                .map(|one| (one.get("name"), one.get("value")))
+                .collect();
+            assert_eq!(
+                sent,
+                [
+                    (Some(field::ENTITY), Some("a:1")),
+                    (Some(field::ACTION), Some(serving::ADD)),
+                    (Some(field::TOKEN), Some(FORM_TOKEN)),
+                ]
+            );
+        }
+        // Whoever only hears the page knows which one it is.
+        let add = words::ADD.text(lang);
+        assert_eq!(forms[0].only("button")?.words(), format!("{add}: Ding-1"));
+        let strip = words::LIGHTS.text(lang);
+        assert_eq!(forms[1].only("button")?.words(), format!("{add}: {strip}"));
+        let says = page.only("main")?.words();
+        assert!(says.contains(words::PRESS_AND_ADD.text(lang)), "{says}");
+        // Nobody has to go to the hub for these.
+        assert!(!says.contains(words::WHO_ADDS_THEM.text(lang)), "{says}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_page_says_what_has_come_of_it() -> TestResult {
+    let search = Search::Found(Vec::new());
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        let view = |was_added| NewDevicesView {
+            search: &search,
+            was_added,
+            device_sign_in: DEVICE_SIGN_IN,
+        };
+        let done = html::document(&pages(&theme, lang).new_devices(&view(true)))?;
+        let says = done.only("main")?.words();
+        assert!(says.contains(words::ADDED.text(lang)), "{says}");
+        let refused = Pages {
+            refused: Some(Problem::NotPressed),
+            ..pages(&theme, lang)
+        };
+        let page = html::document(&refused.new_devices(&view(false)))?;
+        let says = page.only("main")?.words();
+        assert!(says.contains(words::NOT_PRESSED.text(lang)), "{says}");
+        assert!(says.contains(words::NOT_PRESSED_NEXT.text(lang)), "{says}");
+        assert!(!says.contains(words::ADDED.text(lang)), "{says}");
     }
     Ok(())
 }
