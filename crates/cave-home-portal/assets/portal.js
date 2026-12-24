@@ -453,6 +453,13 @@
       if (wasHere) focus(question.querySelector("summary"));
     }
   };
+  const closeLater = () => {
+    clearTimeout(unanswered);
+    unanswered = setTimeout(closeQuestions, 60000);
+  };
+  // The page may have come with one that is open.
+  const first = document.querySelector(".question");
+  if (first && first.closest("details").open) closeLater();
 
   // When the page has moved under the finger.
   let moved = -1000;
@@ -474,8 +481,9 @@
       return;
     }
     touch(button);
-    clearTimeout(unanswered);
-    unanswered = setTimeout(closeQuestions, 60000);
+    // Nobody has read the answer yet that is about to be there.
+    touch(spotOf(button, place));
+    closeLater();
     const question = button.closest("details");
     const { clientY } = event;
     setTimeout(() => {
@@ -785,7 +793,11 @@
   };
 
   setInterval(check, 5000);
-  document.addEventListener("visibilitychange", hurry);
+  document.addEventListener("visibilitychange", () => {
+    // A tablet that sleeps has no minute. Whoever wakes it up has not asked.
+    if (document.visibilityState === "hidden") closeQuestions();
+    hurry();
+  });
   addEventListener("online", hurry);
   // A page that somebody comes back to is as it was, without its stream.
   addEventListener("pagehide", () => {

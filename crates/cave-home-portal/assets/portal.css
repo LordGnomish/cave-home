@@ -435,6 +435,11 @@ h2 a::after {
   flex: 1 0 100%;
 }
 
+/* It stays where it is then, also next to a taller tile. */
+.tile[data-door] {
+  align-content: flex-start;
+}
+
 .tile .question {
   position: relative;
   z-index: 1;
