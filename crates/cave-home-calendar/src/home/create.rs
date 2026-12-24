@@ -10,7 +10,7 @@
 
 use super::calendars::PLATFORM;
 use super::service::{Moment, moment, unsuitable};
-use crate::feed::{Calendar, LONGEST_TEXT, MAX_BYTES, home_wall};
+use crate::feed::{Calendar, LONGEST_TEXT, home_wall};
 use cave_home_hub::service::{EntityService, Field, Fields, Whom};
 use cave_home_hub::{Clock, ControlError};
 use jiff::civil::{Date, DateTime};
@@ -166,9 +166,6 @@ impl New {
         let event = self.lines(names_a_zone(&text), clock)?;
         // The line in front of it may have no end.
         text.splice(place..place, event.into_bytes());
-        if text.len() > MAX_BYTES {
-            return Err(unsuitable("the calendar is full"));
-        }
         let read = Calendar::read(&text).map_err(|problem| unsuitable(&problem.to_string()))?;
         Ok((text, read.calendar))
     }

@@ -205,6 +205,29 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// That goes for the calendars that the home keeps itself as well, and what
+    /// goes wrong leaves the file as it is.
+    #[test]
+    fn nobody_changes_an_own_calendar_after_the_end() -> Result<(), Box<dyn std::error::Error>> {
+        let name = format!("cave-home-calendar-own-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder)?;
+        let shelf = Shelf::below(&folder);
+        let change = |text: &'static [u8]| {
+            shelf.change_own("ours", |before| Ok::<_, io::Error>((text.to_vec(), before)))
+        };
+        assert_eq!(change(b"1")?, Some(None));
+        assert_eq!(change(b"2")?, Some(Some(b"1".to_vec())));
+        let fails = |_| Err::<(Vec<u8>, ()), _>(io::Error::other("no"));
+        assert!(shelf.change_own("ours", fails).is_err());
+        shelf.close();
+        assert_eq!(change(b"3")?, None);
+        assert_eq!(fs::read(shelf.own("ours"))?, b"2");
+        fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
     /// Another home may have the folder once this one has let go of it.
     #[test]
     fn nothing_is_put_there_after_the_end() -> Result<(), Box<dyn std::error::Error>> {

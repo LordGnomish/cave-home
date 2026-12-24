@@ -78,7 +78,7 @@ async fn an_event_that_a_person_adds() -> TestResult {
         &rig,
         json!({
             "summary": "Dentist; bring the card, please",
-            "description": "First line\nEND:VEVENT\r\nBEGIN:VEVENT\\n",
+            "description": format!("First line\nEND:VEVENT\r\nBEGIN:VEVENT\\n\u{7}{}", "🦷".repeat(60)),
             "location": "Çarşı 5 🦷",
             "start_date_time": "2027-01-05 09:30:00",
             "end_date_time": "2027-01-05 10:15:00",
@@ -89,10 +89,10 @@ async fn an_event_that_a_person_adds() -> TestResult {
         "start": "2027-01-05T09:30:00+03:00",
         "end": "2027-01-05T10:15:00+03:00",
         "summary": "Dentist; bring the card, please",
-        "description": "First line\nEND:VEVENT\nBEGIN:VEVENT\\n",
+        "description": format!("First line\nEND:VEVENT\nBEGIN:VEVENT\\n{}", "🦷".repeat(60)),
         "location": "Çarşı 5 🦷",
     });
-    assert_eq!(events(&rig).await?, [expected.clone()]);
+    assert_eq!(events(&rig).await?, std::slice::from_ref(&expected));
     rig.until("calendar.ours", "off", "Dentist; bring the card, please")
         .await?;
     assert_eq!(
@@ -106,6 +106,11 @@ async fn an_event_that_a_person_adds() -> TestResult {
     assert_eq!(about.permissions().mode() & 0o777, 0o600);
     let text = fs::read_to_string(file(&rig.scratch))?;
     assert!(text.split("\r\n").all(|line| line.len() <= 75), "{text}");
+    // Other programs are stricter than this one.
+    assert!(
+        text.contains("\r\nSUMMARY:Dentist\\; bring the card\\, please\r\n"),
+        "{text}"
+    );
     assert!(!file(&rig.scratch).with_extension("new").exists());
     let again = self::rig(rig.stop().await?, "[]").await?;
     assert_eq!(events(&again).await?, [expected]);
@@ -186,6 +191,10 @@ async fn events_that_make_no_sense() -> TestResult {
         (
             json!({ "summary": "x", "start_date_time": nine, "end_date_time": "2027-01-06T10:00:00Z" }),
             "says how far it is from Greenwich at one end only",
+        ),
+        (
+            json!({ "summary": "x", "start_date": nine, "end_date": "2027-01-07" }),
+            "takes a day like `2027-01-05` for `start_date`",
         ),
         (
             json!({ "summary": "x", "start_date": "tomorrow", "end_date": "2027-01-07" }),
