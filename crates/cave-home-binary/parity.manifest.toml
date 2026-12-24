@@ -160,7 +160,11 @@ spec = "A path means what it says: what stands behind the name of an object is 4
 ours = "src/apirest.rs::{handle,create,replace,patch,keeps_its_name}, cave-home-apiserver-rs src/handler.rs::{check_place,check_new_name}"
 
 [[mapped]]
-spec = "A pod is started once, whatever becomes of its status, and what is left of one that is gone is removed"
+spec = "A request means what it says: labelSelector and fieldSelector for lists and watches, limit and continue (every piece has the version of the first one), dryRun is 400 because nothing is only tried here, the preconditions of a DELETE are 409 when they do not hold; what cannot be read is 400. A list is written object by object and is no larger than the room for answers: 507 without limit, fewer objects with it. A new object has no status, but for a node, and one of a kind without namespaces has none"
+ours = "src/apirest.rs::{list,Selection,Piece,can_be_deleted,create}, src/own_port/watch.rs, cave-home-apiserver-rs src/registry.rs::{Registry::objects_after,Registry::watch_next_matching}"
+
+[[mapped]]
+spec = "A pod is started once, whatever it says of itself and whatever becomes of its status; what is left of one that is gone is removed, and the images that no other pod names"
 ours = "src/lifecycle.rs::PodRuntime::reconcile"
 
 [[mapped]]

@@ -1059,6 +1059,36 @@ mod tests {
         Ok(())
     }
 
+    /// A version from before the start is none of this home.
+    #[test]
+    fn versions_begin_with_the_time_of_the_start() -> TestResult {
+        let first = seeded_registry(&node()).try_lock()?.resource_version();
+        std::thread::sleep(Duration::from_millis(1));
+        let second = seeded_registry(&node());
+        let second = second.try_lock()?;
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        assert_eq!(
+            second.watch_from(&nodes, first).map_err(|s| s.code),
+            Err(410)
+        );
+        drop(second);
+        Ok(())
+    }
+
+    #[test]
+    fn a_node_comes_back_in_a_full_home_as_well() -> TestResult {
+        use cave_home_apiserver_rs::registry::Limits;
+        let mut reg = Registry::with_limits(Limits {
+            objects: 0,
+            ..Limits::default()
+        });
+        NodeHeartbeatLoop::new(node()).reconcile_once(&mut reg, 1);
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        let there = reg.get(&nodes, "", "hub-01")?;
+        assert!(there.pointer("metadata.creationTimestamp").is_some());
+        Ok(())
+    }
+
     #[test]
     fn seeded_registry_contains_local_node() -> TestResult {
         let reg = seeded_registry(&node());

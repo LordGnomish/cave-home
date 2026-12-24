@@ -130,6 +130,10 @@ spec = "What a registry holds has an end: 1000 events and 8 MiB of history for e
 ours = "src/registry.rs::{Limits, Registry::watch_from, Registry::watch_next, Registry::patch_by_home}, src/json.rs::{Value::weight, Value::parse_within}"
 
 [[mapped]]
+spec = "A watch with a selector: an object that begins to match is ADDED, one that matches no more is DELETED (Kubernetes API Concepts, 'Efficient detection of changes'). The versions of a registry can begin where the caller says, and the newest event of each kind is always kept"
+ours = "src/registry.rs::{Registry::watch_next_matching, Registry::starting_at, History::add}"
+
+[[mapped]]
 spec = "Label selector parse + match: key=val, key!=val, key in (a,b), key notin (a,b), exists, !exists; comma = AND"
 ours = "src/selector.rs::{LabelSelector, Requirement}"
 
