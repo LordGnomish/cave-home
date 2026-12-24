@@ -17,8 +17,9 @@ pub mod commands;
 pub mod frame;
 pub mod link;
 pub mod ncp;
-pub mod port;
 pub mod wire;
+
+pub use cave_home_stick_port as port;
 
 pub use ash::{AshFrame, AshFramer};
 pub use commands::{EzspCommand, EzspNetworkParameters, EzspResponse};

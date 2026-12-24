@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Meter (0x32): what has been used, and what is used now.
 
-use super::wire::{Body, mask_of, numbers_of};
 use super::{CommandClass, unknown};
 use crate::error::ZwaveResult;
 use crate::sensor_decode::{self, FixedPoint};
+use crate::wire::{Body, mask_of, numbers_of};
 
 /// Which way what is measured flows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

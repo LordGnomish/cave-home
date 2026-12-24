@@ -1,0 +1,20 @@
+[package]
+name              = "cave-home-zwave-stick"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+publish           = false
+description = "cave-home-zwave-stick — an imitated Z-Wave stick with devices behind it, for the tests of cave-home (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+
+[dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[lints]
+workspace = true

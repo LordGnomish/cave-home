@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What sets a thermostat: Thermostat Mode and Thermostat Setpoint.
 
-use super::wire::{Body, mask_of, numbers_of};
 use super::{CommandClass, unknown};
 use crate::error::{ZwaveError, ZwaveResult};
 use crate::sensor_decode::{self, FixedPoint};
+use crate::wire::{Body, mask_of, numbers_of};
 
 /// What a thermostat does. The numbers 14 and 16 to 30 have no meaning.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

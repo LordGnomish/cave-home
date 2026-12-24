@@ -18,7 +18,6 @@ mod state;
 mod switch;
 mod thermostat;
 mod value;
-mod wire;
 
 #[cfg(test)]
 mod tests;
@@ -34,7 +33,7 @@ pub use switch::{Basic, BinarySwitch, MultilevelSwitch};
 pub use thermostat::{Mode, ThermostatMode, ThermostatModes, ThermostatSetpoint};
 
 use crate::error::{ZwaveError, ZwaveResult};
-use wire::Body;
+use crate::wire::Body;
 
 /// The Command Classes this crate reads and writes.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

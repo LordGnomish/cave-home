@@ -14,9 +14,15 @@ port-method = "behavioural port (MIT)"
 phase       = "smart-home-phase-1"
 
 [dependencies]
+# The line to the stick.
+cave-home-stick-port = { path = "../cave-home-stick-port" }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+# The other end of the line.
+cave-home-zwave-stick = { path = "../cave-home-zwave-stick" }
 serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

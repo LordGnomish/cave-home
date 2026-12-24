@@ -2,10 +2,10 @@
 //! What a device measures: Binary Sensor and Multilevel Sensor.
 
 use super::state::switch_octet;
-use super::wire::{Body, mask_of, numbers_of};
 use super::{CommandClass, out_of_range, unknown};
 use crate::error::ZwaveResult;
 use crate::sensor_decode::{self, FixedPoint};
+use crate::wire::{Body, mask_of, numbers_of};
 
 /// Binary Sensor (0x30): yes or no.
 ///
