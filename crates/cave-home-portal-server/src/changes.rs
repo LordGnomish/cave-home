@@ -121,6 +121,7 @@ mod tests {
     use super::Changes;
     use crate::testing::TestResult;
     use cave_home_hub::{Attributes, Context, Event, EventOrigin, State};
+    use cave_home_portal::alarm::Danger;
     use serde_json::{Value, json};
     use time::OffsetDateTime;
 
@@ -164,6 +165,28 @@ mod tests {
         assert_eq!(changes.since("light.a"), None);
         says(&changes, "light.a", Some("off"));
         assert_eq!(changes.since("light.a"), None);
+    }
+
+    /// A sensor may say what it is for after it has said that it is on.
+    #[test]
+    fn a_danger_goes_by_what_the_sensor_says_last() {
+        let changes = Changes::default();
+        let id = "binary_sensor.a";
+        let hear = |state: &str, class: Value| {
+            let says = json!({ "state": state, "attributes": { "device_class": class } });
+            let data = json!({ "entity_id": id, "new_state": says });
+            let name = "state_changed".to_owned();
+            let event = Event::new(name, data, EventOrigin::Local, Context::new());
+            changes.hear(&event);
+            changes.dangers()
+        };
+        assert_eq!(hear("on", Value::Null), []);
+        let smoke = [(id.to_owned(), Danger::Smoke)];
+        assert_eq!(hear("on", json!("smoke")), smoke);
+        assert_eq!(hear("unavailable", Value::Null), smoke);
+        assert_eq!(hear("on", json!("motion")), []);
+        assert_eq!(hear("on", json!("smoke")), smoke);
+        assert_eq!(hear("off", json!("smoke")), []);
     }
 
     /// The home may have begun before the Portal, and a device may say something

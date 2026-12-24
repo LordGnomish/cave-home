@@ -15,7 +15,7 @@ use cave_home_portal::page::HomeView;
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
-use cave_home_portal::viewmodel::{ActionKind, EntityState};
+use cave_home_portal::viewmodel::{ActionKind, EntityState, UNHEARD};
 use cave_home_portal::words;
 
 /// The section whose heading says `heading`.
@@ -370,6 +370,26 @@ fn a_tile_says_no_more_than_the_device() -> TestResult {
         assert_eq!(tile.has_class("on"), on, "{domain:?}, {state:?}");
         let silent = words == "Not responding";
         assert_eq!(tile.has_class("silent"), silent, "{domain:?}, {state:?}");
+    }
+    Ok(())
+}
+
+/// "Unknown" alone looks as if something were broken.
+#[test]
+fn a_device_that_was_never_heard_of_says_so() -> TestResult {
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        let entity = Entity::new("x", "Ding", Domain::Light, None::<String>);
+        let hints = |state: &EntityState| -> Result<Vec<String>, String> {
+            let tile = html::fragment(&pages(&theme, lang).tile(&entity, Some(state)))?;
+            let hints = tile.all_with_class("hint").into_iter();
+            Ok(hints.map(Element::words).collect())
+        };
+        let [never, power] = [words::NEVER_HEARD, words::CHECK_POWER].map(|one| one.text(lang));
+        let unheard = |state: &str| EntityState::on_off(state).with_string(UNHEARD, "yes");
+        assert_eq!(hints(&unheard("unknown"))?, [never]);
+        assert_eq!(hints(&unheard("unavailable"))?, [never, power]);
+        assert_eq!(hints(&EntityState::on_off("unknown"))?, [""; 0]);
     }
     Ok(())
 }

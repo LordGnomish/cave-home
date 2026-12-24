@@ -520,7 +520,17 @@ async fn a_device_that_was_never_heard_of_says_so() -> TestResult {
         assert!(tile(&page, id)?.contains(SAYS), "{id}: {page}");
     }
     // A scene has nothing to say before it has run.
-    assert!(!tile(&page, &scene)?.contains(SAYS), "{page}");
+    let of_the_scene = browser.get(&format!("/device/{scene}")).await?.body;
+    assert!(!of_the_scene.contains(SAYS), "{of_the_scene}");
+    // An open page hears the same.
+    let mut stream = hub.client().await?;
+    let request = browser.head("GET /events") + "\r\n";
+    stream.send(request).await?;
+    stream.head().await?;
+    stream.part().await?;
+    hub.report(&lamp, "unavailable", json!({}))?;
+    let event = stream.part().await?.unwrap_or_default();
+    assert!(event.contains(&lamp) && event.contains(SAYS), "{event}");
     assert!(
         browser
             .get(&format!("/device/{lamp}"))

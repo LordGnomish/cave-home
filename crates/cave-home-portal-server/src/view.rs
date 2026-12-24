@@ -75,7 +75,7 @@ fn is_a_device(id: &str) -> bool {
         "water_heater",
     ];
     let domain = id.split_once('.').map(|(domain, _)| domain);
-    kind(id).is_none() && domain.is_some_and(|domain| DEVICES.contains(&domain))
+    domain.is_some_and(|domain| DEVICES.contains(&domain))
 }
 
 /// `state` of `device`, with a note if that has said nothing since the home was
