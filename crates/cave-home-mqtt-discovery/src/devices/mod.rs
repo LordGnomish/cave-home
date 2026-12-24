@@ -105,6 +105,10 @@ struct Held {
     due: Option<Instant>,
     /// Whether the log says that another part of the home has it.
     is_said_to_be_left: bool,
+    /// How long it took for the last message, `None` before the first one.
+    took: Option<Duration>,
+    /// Whether the log says that it takes too long.
+    is_said_to_be_slow: bool,
 }
 
 impl Held {
@@ -132,6 +136,20 @@ struct Hearing {
     topic: String,
     said: Said<'static>,
     listeners: VecDeque<(Number, Vec<String>)>,
+    /// How long all of them have taken for it until now, and each device.
+    took: Duration,
+    took_each: HashMap<Option<String>, Duration>,
+}
+
+impl Hearing {
+    /// Whether there is time left for `held`. When the time for the message is
+    /// over, that is so for what is known to be quick, and for something new if
+    /// its device has not taken long.
+    fn has_time_for(&self, held: &Held) -> bool {
+        let of_device = || self.took_each.get(&held.device).copied();
+        let took = held.took.or_else(of_device).unwrap_or_default();
+        self.took < LONGEST_FOR_A_MESSAGE || took <= QUICK
+    }
 }
 
 /// The place of a thing in the home.
@@ -325,6 +343,8 @@ impl Devices {
                 // Read once for all of them.
                 said: Said::new(text.to_owned(), is_kept),
                 listeners: listeners.into(),
+                took: Duration::ZERO,
+                took_each: HashMap::new(),
             });
         }
         Ok(())
@@ -346,27 +366,71 @@ impl Devices {
         let Some((number, filters)) = hearing.listeners.pop_front() else {
             return Ok(());
         };
-        let Hearing { topic, said, .. } = &hearing;
-        let has_failed = self.held.get_mut(&number).is_some_and(|held| {
-            let entity_id = held.shown.as_ref().map(|shown| &*shown.entity_id);
-            let entity_id = entity_id.unwrap_or_default();
-            let entity = &mut held.entity;
-            let heard = unless_it_fails(|| {
-                #[cfg(test)]
-                assert_ne!(self.fails_at, Some(&*said.text));
-                entity.hear(topic, said, entity_id, now, |filter| {
-                    filters.iter().any(|known| known == filter)
-                });
-            });
-            heard.is_none()
-        });
-        if !hearing.listeners.is_empty() {
-            self.hearing = Some(hearing);
+        let Some(held) = self.held.get_mut(&number) else {
+            self.go_on(hearing);
+            return Ok(());
+        };
+        if !hearing.has_time_for(held) {
+            self.go_on(hearing);
+            self.say_that_it_is_slow(number);
+            return Ok(());
         }
-        if has_failed {
+        let Hearing { topic, said, .. } = &hearing;
+        let entity_id = held.shown.as_ref().map(|shown| &*shown.entity_id);
+        let entity_id = entity_id.unwrap_or_default();
+        let entity = &mut held.entity;
+        let begun = Instant::now();
+        let heard = unless_it_fails(|| {
+            #[cfg(test)]
+            assert_ne!(self.fails_at, Some(&*said.text));
+            entity.hear(topic, said, entity_id, now, |filter| {
+                filters.iter().any(|known| known == filter)
+            });
+        });
+        let took = begun.elapsed();
+        #[cfg(test)]
+        let took = match self.takes {
+            Some((name, longer)) if held.unique_id.starts_with(name) => took + longer,
+            _ => took,
+        };
+        held.took = Some(took);
+        hearing.took += took;
+        *hearing.took_each.entry(held.device.clone()).or_default() += took;
+        self.go_on(hearing);
+        if heard.is_none() {
             self.set_aside(number)
         } else {
             self.show(number, now.0)
+        }
+    }
+
+    /// The next ones hear the message, if there are any.
+    fn go_on(&mut self, hearing: Hearing) {
+        if !hearing.listeners.is_empty() {
+            self.hearing = Some(hearing);
+        }
+    }
+
+    /// Say once for each device that it takes too long.
+    fn say_that_it_is_slow(&mut self, number: Number) {
+        let held = self.held.get(&number);
+        let Some(held) = held.filter(|held| !held.is_said_to_be_slow) else {
+            return;
+        };
+        let is_said = self.held.values().any(|other| {
+            let is_same = other.device.is_some() && other.device == held.device;
+            other.is_said_to_be_slow && (is_same || other.source == held.source)
+        });
+        if !is_said {
+            tracing::warn!(
+                target: "cave_home_mqtt_discovery",
+                "your hub takes too long to read what the device at `{}` says, so a part of it can \
+                 be out of date in your home",
+                on_one_line(&held.source)
+            );
+        }
+        if let Some(held) = self.held.get_mut(&number) {
+            held.is_said_to_be_slow = true;
         }
     }
 
@@ -594,6 +658,8 @@ impl Devices {
             waiting: None,
             due: None,
             is_said_to_be_left: false,
+            took: None,
+            is_said_to_be_slow: false,
         })
     }
 
