@@ -3,9 +3,9 @@
 //!
 //! A light, a fan, a cover, a lock, a thermostat and a player say what they can do
 //! or want to know, in the attributes Home Assistant has for that. The page offers
-//! this and
-//! nothing else, by the rules of its frontend (`src/data/light.ts`,
-//! `src/data/cover.ts`, `src/data/lock.ts`, `src/data/climate.ts` and
+//! this and nothing else, by the rules of its frontend (`src/data/light.ts`,
+//! `src/data/fan.ts`, `src/data/cover.ts`, `src/data/lock.ts`,
+//! `src/data/climate.ts`, `src/data/media-player.ts` and
 //! `src/dialogs/more-info/controls`; `parity.manifest.toml` says of which
 //! release). A form is read by the same rules, so nobody can ask a device for
 //! what its page does not offer.
