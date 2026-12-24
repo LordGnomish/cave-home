@@ -66,7 +66,9 @@ sequentially; we don't start M(N+1) until M(N) is at parity.
     simulated ones made from the public documentation.
   - Generic MQTT devices. They reach one another through the broker, and
     the home does not know them.
-  - HTTPS for the Portal, and an encrypted connection for the devices.
+  - Encrypted connections that nobody has to set up. The page and the port for
+    the devices have them (ADR-037), but a phone has to be told once to trust
+    its home, and this has not been tried on a real phone or device.
   - `cargo clippy` for the whole workspace is red in CI. The reason is
     in crates from before (TLS set-up, with rustls 0.23.49).
 

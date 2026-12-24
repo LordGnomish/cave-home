@@ -9,8 +9,10 @@
 //! list these commands.
 
 use crate::automations::FILE_NAME as RULES;
+use crate::certificate;
 use crate::config::{ConfigLayer, Layer, LogLevel, NodeRole};
 use cave_home_configuration::FILE_NAME as SETTINGS;
+use cave_home_portal::label::Lang;
 use std::fmt;
 
 /// A fully-parsed command line.
@@ -45,6 +47,12 @@ pub enum Command {
     /// Look for mistakes in `configuration.yaml` and the files it includes,
     /// without starting anything.
     CheckConfig { flags: Box<ConfigLayer> },
+    /// `certificate`: how a phone comes to trust the home, in this language, or in
+    /// the one of the computer.
+    Certificate {
+        language: Option<Lang>,
+        flags: Box<ConfigLayer>,
+    },
     /// Show the devices that the home has found, or say that one of them is of no
     /// interest.
     Found {
@@ -83,6 +91,9 @@ pub enum Command {
         to: String,
         flags: Box<ConfigLayer>,
     },
+    /// Show what is on the Wi-Fi of the `UniFi` console, for whoever chooses whom
+    /// the home follows.
+    UnifiPhones { flags: Box<ConfigLayer> },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -94,6 +105,8 @@ pub enum Command {
     /// named.
     Backup {
         dest: Option<String>,
+        /// Show a new key although nobody seems to be there to see it.
+        print_key: bool,
         flags: Box<ConfigLayer>,
     },
     /// See whether the copy `file` is whole.
@@ -101,8 +114,16 @@ pub enum Command {
         file: String,
         flags: Box<ConfigLayer>,
     },
+    /// Say how many copies are kept: of days, weeks and months.
+    BackupKeep {
+        keep: [u16; 3],
+        flags: Box<ConfigLayer>,
+    },
     /// Make up another key for the copies from now on.
-    BackupNewKey { flags: Box<ConfigLayer> },
+    BackupNewKey {
+        print_key: bool,
+        flags: Box<ConfigLayer>,
+    },
     /// Say how the copies are doing.
     BackupStatus { flags: Box<ConfigLayer> },
     /// Restore the home from the copy `src`, in the place of one that is there
@@ -225,8 +246,10 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "devices" => parse_look(rest, Look::Devices),
         "check-automations" => parse_look(rest, Look::Rules),
         "check-config" => parse_look(rest, Look::Settings),
+        "certificate" => parse_certificate(rest),
         "found" => parse_found(rest),
         "hue" => parse_hue(rest),
+        "unifi" => parse_unifi(rest),
         "zigbee" => parse_zigbee(rest),
         "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
@@ -362,6 +385,8 @@ enum Look {
     Find,
     /// At the bridge that is named.
     Forget,
+    /// At what is on the Wi-Fi.
+    Phones,
 }
 
 /// `--data-dir`, which is that of `run`, and one file or none for the rules, or the
@@ -379,6 +404,7 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
                     Look::Rules => "check-automations",
                     Look::Settings => "check-config",
                     Look::Pair | Look::Find | Look::Forget => "hue",
+                    Look::Phones => "unifi",
                 };
                 return Ok(Command::Help {
                     topic: Some(topic.to_string()),
@@ -409,11 +435,45 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
             ask_hue,
             flags,
         },
+        Look::Phones => Command::UnifiPhones { flags },
         Look::Find => Command::FindHue { ask_hue, flags },
         Look::Forget => Command::ForgetHue {
             bridge: file,
             flags,
         },
+    })
+}
+
+/// `--data-dir` and `--language`.
+fn parse_certificate(rest: &[String]) -> Result<Command, ParseError> {
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut language = None;
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                return Ok(Command::Help {
+                    topic: Some("certificate".to_string()),
+                });
+            }
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            "--language" => {
+                let value = take(&mut it, arg)?;
+                let known = certificate::language(&value);
+                language = Some(known.ok_or_else(|| ParseError::BadValue {
+                    flag: arg.clone(),
+                    value,
+                })?);
+            }
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    Ok(Command::Certificate {
+        language,
+        flags: Box::new(flags),
     })
 }
 
@@ -464,6 +524,19 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
             topic: Some("hue".to_string()),
         }),
         other => Err(ParseError::UnknownCommand(format!("hue {other}"))),
+    }
+}
+
+fn parse_unifi(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument("unifi action (phones)"));
+    };
+    match sub.as_str() {
+        "phones" => parse_look(tail, Look::Phones),
+        other if is_help_flag(other) => Ok(Command::Help {
+            topic: Some("unifi".to_string()),
+        }),
+        other => Err(ParseError::UnknownCommand(format!("unifi {other}"))),
     }
 }
 
@@ -611,7 +684,7 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
         CopiesParse::Help(help) => return Ok(help),
         CopiesParse::Words(copies) => copies,
     };
-    let (mut words, flags) = (copies.words.into_iter(), copies.flags);
+    let (mut words, flags, print_key) = (copies.words.into_iter(), copies.flags, copies.option);
     let dest = words.next();
     let command = match dest.as_deref() {
         Some("check") => Command::BackupCheck {
@@ -620,9 +693,28 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
                 .ok_or(ParseError::MissingArgument("copy to check"))?,
             flags,
         },
-        Some("new-key") => Command::BackupNewKey { flags },
+        Some("keep") => {
+            let mut many = || {
+                let value = words
+                    .next()
+                    .ok_or(ParseError::MissingArgument("days, weeks and months"))?;
+                value.parse().map_err(|_| ParseError::BadValue {
+                    flag: "keep".to_string(),
+                    value,
+                })
+            };
+            Command::BackupKeep {
+                keep: [many()?, many()?, many()?],
+                flags,
+            }
+        }
+        Some("new-key") => Command::BackupNewKey { print_key, flags },
         Some("status") => Command::BackupStatus { flags },
-        _ => Command::Backup { dest, flags },
+        _ => Command::Backup {
+            dest,
+            print_key,
+            flags,
+        },
     };
     words.next().map_or(Ok(command), |extra| {
         Err(ParseError::UnexpectedArgument(extra))
@@ -643,7 +735,7 @@ fn parse_restore(rest: &[String]) -> Result<Command, ParseError> {
     }
     Ok(Command::Restore {
         src,
-        replace: copies.replace,
+        replace: copies.option,
         flags: copies.flags,
     })
 }
@@ -656,16 +748,17 @@ enum CopiesParse {
 
 struct Copies {
     words: Vec<String>,
-    replace: bool,
+    /// `--replace`, or `--print-key`.
+    option: bool,
     flags: Box<ConfigLayer>,
 }
 
-/// `--data-dir`, which is that of `run`, `--replace` for `restore`, and the
-/// words between them.
+/// `--data-dir`, which is that of `run`, `--replace` for `restore`, `--print-key`
+/// for `backup`, and the words between them.
 fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseError> {
     let mut copies = Copies {
         words: Vec::new(),
-        replace: false,
+        option: false,
         flags: Box::new(ConfigLayer::empty(Layer::Flags)),
     };
     let mut it = rest.iter();
@@ -677,7 +770,8 @@ fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseErro
                 }));
             }
             "--data-dir" => copies.flags.data_dir = Some(take(&mut it, arg)?),
-            "--replace" if command == "restore" => copies.replace = true,
+            "--replace" if command == "restore" => copies.option = true,
+            "--print-key" if command == "backup" => copies.option = true,
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
@@ -706,8 +800,9 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str = "    --name <name>        a name for this home (the letters a to z, numbers,
-                         dashes): the page of your home does not show it yet
+const NAME: &str = "    --name <name>        a name for this computer (the letters a to z, numbers,
+                         dashes); the name on the page of your home is one of
+                         its settings: `cave-home help check-config`
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -809,7 +904,8 @@ cave-home run — start your home
 
   Lamps, plugs and switches with Tasmota appear on the page as soon as they
   connect to your home. The name and the password for them are in the file
-  device-sign-in.txt. The first start puts both files in the data folder.
+  device-sign-in.txt. The first start puts both files in the data folder, and
+  each of them says how you can choose another password.
 
   Your home follows the rules you write for it: `cave-home help
   check-automations` says in which file. Where your home is, who lives there
@@ -836,6 +932,26 @@ cave-home devices — show what your devices are called in your rules
   user it runs as: if the system started your home, put `sudo` in front.
 
   Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
+/// The page about the certificate of the home.
+const CERTIFICATE_PAGE: &str = "\
+cave-home certificate — have your phones trust your home
+
+  The page of your home is also there over a connection that nobody else in
+  your network can read along. Your home signs for it by itself, and a phone,
+  a tablet or a computer believes that once you have installed a file on it.
+  This command says how, and shows the letters and digits by which you know
+  that it is the right file.
+
+  It changes nothing, and your home can keep running. Its files are for the
+  user it runs as: if the system started your home, put `sudo` in front.
+
+  Options:
+    --language <tag>     en, de or tr (the language of this computer unless
+                         you say otherwise)
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 ";
@@ -877,6 +993,9 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   backup status        say when the last good copy was made, and what is wrong
   backup check <file>  see whether a copy is whole and your key opens it
                        (changes nothing)
+  backup keep <days> <weeks> <months>
+                       keep the last copy of each of so many days, weeks and
+                       months (7, 4 and 12 unless you say otherwise)
   backup new-key       make up another key for the copies from now on
 
   Everything is in a copy: rooms, names, rules, sign-ins, paired bridges and
@@ -886,10 +1005,12 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   Nobody can open a copy without it, not even you.
 
   Your home does not make copies by itself yet: say `cave-home backup` now
-  and then. Old copies are removed: those of the last seven days, four weeks
-  and twelve months stay.
+  and then. Old copies are removed by themselves. All of the last two days
+  stay, and always the last one that has everything in it.
 
   Options:
+    --print-key          show a new key also where no person seems to read it,
+                         in a script for example
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 ";
@@ -900,11 +1021,12 @@ fn settings_page() -> String {
         "\
 cave-home check-config — look for mistakes in the settings of your home
 
-  Where your home is, who lives there, its rules and its devices stand in
-  the file {SETTINGS} in its data folder, or in files that are
-  named in there. It is written as in Home Assistant, and your home reads it
-  when it starts: start it again after a change. Without the file your home
-  has its devices with Tasmota, its rules and a Hue bridge that is paired.
+  What your home is called, where it is, who lives there, its rules and its
+  devices stand in the file {SETTINGS} in its data folder, or in
+  files that are named in there. It is written as in Home Assistant, and your
+  home reads it when it starts: start it again after a change. Without the file
+  your home has its devices with Tasmota, its rules and a Hue bridge that is
+  paired.
 
   This command reads it in the same way and says what you have to change,
   with the file and the line. It changes nothing, and your home can keep
@@ -912,7 +1034,8 @@ cave-home check-config — look for mistakes in the settings of your home
   your home, put `sudo` in front.
 
   It also looks at the options with which the system starts your home, in
-  /etc/default/cave-home. With a mistake there your home does not start.
+  /etc/default/cave-home, and at the two files with the passwords. With a
+  mistake in one of these your home does not start.
 
   Any other mistake does not stop your home: until you have corrected it, your
   home goes on with what stood there before.
@@ -973,6 +1096,25 @@ cave-home hue pair — make your Hue bridge a part of your home
     --ask-hue            have Hue on the internet say which bridges you have,
                          for a network where none is found. Without it, nothing
                          leaves your home.
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
+/// The page about the phones that a `UniFi` console knows.
+const UNIFI_PAGE: &str = "\
+cave-home unifi phones — see which phones are on the Wi-Fi of your UniFi console
+
+  Your home follows only the phones that stand in its settings. This command
+  shows what is on the Wi-Fi at this moment, with the lines to copy for each.
+  Take only those of the people who have agreed.
+
+  The console has to stand in the file configuration.yaml already, below
+  `unifi:`: its address, and the name and the password for your home.
+
+  Your home can keep running. Its files are for the user it runs as: if the
+  system started your home, put `sudo` in front.
+
+  Options:
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 ";
@@ -1055,8 +1197,10 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("devices") => DEVICES_PAGE.to_string(),
         Some("check-automations") => rules_page(),
         Some("check-config") => settings_page(),
+        Some("certificate") => CERTIFICATE_PAGE.to_string(),
         Some("found") => FOUND_PAGE.to_string(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("unifi") => UNIFI_PAGE.to_string(),
         Some("zigbee") => ZIGBEE_PAGE.to_string(),
         Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
@@ -1105,10 +1249,12 @@ cave-home — your home, in one place
     devices            show what your devices are called in your rules
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
+    certificate        have your phones trust your home
     found              see which new devices your home has found
     hue pair           make your Hue bridge a part of your home
     hue find           show the Hue bridges in your network
     hue forget         have your home forget a Hue bridge
+    unifi phones       see which phones are on the Wi-Fi of your UniFi console
     zigbee join        let a Zigbee device join your home
     zigbee devices     show your Zigbee devices
     zigbee remove      remove a Zigbee device
@@ -1635,6 +1781,7 @@ mod tests {
             parse(&argv(&["backup"]))?,
             Command::Backup {
                 dest: None,
+                print_key: false,
                 flags: flags()
             }
         );
@@ -1642,6 +1789,7 @@ mod tests {
             parse(&argv(&["backup", "/tmp/b"]))?,
             Command::Backup {
                 dest: Some("/tmp/b".to_string()),
+                print_key: false,
                 flags: flags()
             }
         );
@@ -1686,10 +1834,31 @@ mod tests {
                 flags: flags.clone(),
             }
         );
-        let new_key = Command::BackupNewKey {
+        let new_key = |print_key| Command::BackupNewKey {
+            print_key,
             flags: flags.clone(),
         };
-        assert_eq!(with(&["backup", "new-key"])?, new_key);
+        assert_eq!(with(&["backup", "new-key"])?, new_key(false));
+        assert_eq!(with(&["backup", "new-key", "--print-key"])?, new_key(true));
+        let keep = Command::BackupKeep {
+            keep: [3, 2, 1],
+            flags: flags.clone(),
+        };
+        assert_eq!(with(&["backup", "keep", "3", "2", "1"])?, keep);
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2"]),
+            Err(ParseError::MissingArgument(_))
+        ));
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2", "-1"]),
+            Err(ParseError::UnknownFlag(_))
+        ));
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2", "many"]),
+            Err(ParseError::BadValue { .. })
+        ));
+        let unknown = ParseError::UnknownFlag("--print-key".to_string());
+        assert_eq!(with(&["restore", "a", "--print-key"]), Err(unknown));
         assert_eq!(
             with(&["backup", "status"])?,
             Command::BackupStatus { flags }
@@ -1821,6 +1990,7 @@ mod tests {
             "hue pair",
             "hue find",
             "hue forget",
+            "unifi phones",
             "config show",
             "backup",
             "restore",
@@ -1845,6 +2015,7 @@ mod tests {
             "check-config",
             "found",
             "hue",
+            "unifi",
             "zigbee",
             "config",
             "version",
@@ -2089,17 +2260,20 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 26] = [
+        let commands: [(&[&str], &str); 29] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
             (&["check-automations", "rules.yaml"], "check-automations"),
             (&["check-config"], "check-config"),
+            (&["certificate"], "certificate"),
             (&["found"], "found"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
             (&["hue", "find"], "hue"),
             (&["hue", "forget"], "hue"),
+            (&["unifi"], "unifi"),
+            (&["unifi", "phones"], "unifi"),
             (&["zigbee"], "zigbee"),
             (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
@@ -2145,7 +2319,9 @@ mod tests {
             Some("devices"),
             Some("check-automations"),
             Some("check-config"),
+            Some("certificate"),
             Some("hue"),
+            Some("unifi"),
             Some("zigbee"),
             Some("server"),
             Some("agent"),
@@ -2201,13 +2377,13 @@ mod tests {
         Ok(())
     }
 
-    /// Until the page shows it, nobody is to wonder why it does not.
+    /// Nobody is to wonder why the page does not show it.
     #[test]
-    fn the_name_of_the_home_is_said_to_be_on_no_page_yet() -> TestResult {
+    fn the_name_on_the_page_is_said_to_stand_somewhere_else() -> TestResult {
         for topic in ["run", "server", "agent", "etcd"] {
             let page = help_text(Some(topic));
             let text = about(&page, "--name").ok_or("not explained")?;
-            assert!(text.contains("does not show it yet"), "{topic}: {text}");
+            assert!(text.contains("check-config"), "{topic}: {text}");
         }
         Ok(())
     }
@@ -2321,6 +2497,34 @@ mod tests {
             (&["--port"], ParseError::UnknownFlag("--port".to_string())),
         ] {
             assert_eq!(parsed(arguments).err(), Some(error), "{arguments:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_phones_of_a_console_are_shown() -> TestResult {
+        let parsed = |arguments: &[&str]| parse(&argv(&[&["unifi"], arguments].concat()));
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        flags.data_dir = Some("/srv/ch".to_string());
+        let command = Command::UnifiPhones {
+            flags: Box::new(flags),
+        };
+        assert_eq!(parsed(&["phones", "--data-dir", "/srv/ch"])?, command);
+        for (arguments, expected) in [
+            (
+                &[][..],
+                ParseError::MissingArgument("unifi action (phones)"),
+            ),
+            (
+                &["phones", "192.0.2.1"],
+                ParseError::UnexpectedArgument("192.0.2.1".to_string()),
+            ),
+            (
+                &["doors"],
+                ParseError::UnknownCommand("unifi doors".to_string()),
+            ),
+        ] {
+            assert_eq!(parsed(arguments).err(), Some(expected), "{arguments:?}");
         }
         Ok(())
     }

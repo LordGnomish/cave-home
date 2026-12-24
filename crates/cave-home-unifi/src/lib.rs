@@ -17,22 +17,19 @@
         clippy::float_cmp
     )
 )]
-//! `cave-home-unifi` — the **real** Ubiquiti UniFi transport + API surface for
-//! cave-home (the Phase-1b wire layer the `unifi-network` / `unifi-access` /
-//! `unifi-protect` domain cores deferred under ADR-009).
+//! `cave-home-unifi` — a Ubiquiti UniFi console in the home (ADR-009): the
+//! connection to it, the calls the command line uses, and the adapter that
+//! brings its phones, cameras and doors into the running home ([`home`]).
 //!
-//! The three sibling crates own the pure decision logic — the network device /
-//! client model, the door-access safety brain, the Protect detection brain —
-//! and each said the same thing in its crate doc: *"the controller REST login,
-//! the WebSocket event transport and the actual API calls are network-bound and
-//! deferred to Phase 1b; they feed their wire formats onto the models in this
-//! crate and reuse the engine unchanged."* **This crate is that Phase 1b.**
+//! The sibling crates `cave-home-unifi-network`, `-access` and `-protect` hold
+//! the rules and models without any input or output; this crate does the
+//! talking and uses them.
 //!
 //! It is the single console client a household's UniFi stack actually needs:
 //!
 //! - [`transport`] — the async [`HttpTransport`] seam, a real `reqwest` +
-//!   `rustls` [`transport::ReqwestTransport`] (self-signed-cert tolerant, as
-//!   every UniFi OS console ships one), and a [`transport::MockTransport`] for
+//!   `rustls` [`transport::ReqwestTransport`] for the console with the
+//!   certificate that it has to have, and a [`transport::MockTransport`] for
 //!   fast offline unit tests.
 //! - [`console`] — the [`console::Console`] abstraction over a **Cloud Key /
 //!   UniFi OS console** (Dream Machine, UNVR, Cloud Key Gen2+) versus a
@@ -52,8 +49,14 @@
 //!   [`cave_home_unifi_protect`] types.
 //! - [`ws`] — the real-time [`tokio_tungstenite`] WebSocket subscription engine
 //!   shared by all three pillars.
+//! - [`tls`] — the certificate of the console, remembered at the first
+//!   connection or given.
+//! - [`home`] — the adapter: the console in the running home, as devices,
+//!   states, events and commands.
 //! - [`metrics`] — the Prometheus exposition for the console client.
 //! - [`render`] — the grandma-friendly EN/DE/TR rendering used by the CLI track.
+//! - `testing` — a console on 127.0.0.1 for the tests of whoever talks to one
+//!   (feature `testing`).
 //!
 //! Per Charter §9 only the **local** console API is ever targeted — there is no
 //! Ubiquiti-cloud dependency in any path here.
@@ -63,19 +66,24 @@ pub mod auth;
 pub mod client;
 pub mod console;
 pub mod error;
+pub mod home;
 pub mod metrics;
 pub mod network;
 pub mod protect;
 pub mod render;
+#[cfg(feature = "testing")]
+pub mod testing;
+pub mod tls;
 pub mod transport;
 pub mod ws;
 
 pub use access::{AccessClient, AccessConfig};
 pub use auth::{Credentials, Session};
 pub use client::ConsoleClient;
-pub use console::{Console, ConsoleKind};
+pub use console::{Console, ConsoleKind, NoAddress};
 pub use error::{Result, UnifiError};
 pub use network::NetworkApi;
 pub use protect::ProtectApi;
+pub use tls::{ConsoleCertificate, Fingerprint};
 pub use transport::{HttpMethod, HttpRequest, HttpResponse, HttpTransport, MockTransport};
 pub use ws::{EventPump, Pillar, WsConnection, WsConnector, WsMessage, WsRequest};
