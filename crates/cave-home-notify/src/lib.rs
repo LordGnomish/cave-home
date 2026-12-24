@@ -107,7 +107,9 @@
 //!
 //! With `no_repeats_within: 60` in `notifications.yaml` the home does not say the
 //! same to the same person twice within 60 seconds. The same is: the same words
-//! with the same `data`, so what becomes more urgent is said again.
+//! with the same `data`, so what becomes more urgent is said again. With a `tag`
+//! it is said again as well as soon as something else was said with this tag, or
+//! it was taken away: the phone does not show it any more.
 //!
 //! # Who can read what
 //!
@@ -156,8 +158,13 @@
 //! What goes out by other ways is kept on the disk for twelve hours, 200
 //! messages for each way, and tried again after 5 seconds, then 10, up to ten
 //! minutes. The log says when it does not work, when it works again, and which
-//! message was given up. A message can arrive twice when the hub stops while it
-//! is on its way.
+//! message was given up. A message can arrive more than once when the hub stops while it
+//! is on its way, or when a receiver takes long to say that it has it. The others
+//! wait for that for up to 25 seconds.
+//!
+//! On another server for the app, a message does not go out any more when a newer
+//! one with the same `tag` has, or when it was taken away here. What is there
+//! already is not taken away there.
 //!
 //! # The decisions alone
 //!

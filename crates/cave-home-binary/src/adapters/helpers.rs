@@ -297,7 +297,7 @@ script: {evening: {sequence: [{action: scene.turn_on, target: {entity_id: scene.
             ("secrets.yaml", "alarm: tulip-7-kettle\n"),
         ];
         let (_, told) = read(home_of(&files)?);
-        assert!(!told.is_empty());
+        assert_ne!(told, [""; 0]);
         assert!(!told.concat().contains("kettle"), "{told:#?}");
         Ok(())
     }

@@ -9,7 +9,7 @@ its name leads there.
 | In your home | What to write |
 | ------------ | ------------- |
 | Lamps, plugs and blinds with Tasmota | nothing: they [sign in](../../README.md#from-a-fresh-box-to-the-first-lamp) at your home |
-| Philips Hue | nothing: `sudo cave-home hue pair 192.0.2.21` |
+| [Philips Hue](hue.md) | nothing: `sudo cave-home hue pair` |
 | [Zigbee](zigbee.md), with a stick | `zigbee:` |
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
@@ -22,10 +22,11 @@ its name leads there.
 | What the roof gives and the house takes | [`energy:`](energy.md) |
 | Devices with [ESPHome](esphome.md) | `esphome:` |
 | [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
-| Who is at home, zones, the sun | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
+| Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | [What has happened](history.md) | `recorder:` |
+| New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 
 ## Passwords
