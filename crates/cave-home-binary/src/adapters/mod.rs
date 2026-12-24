@@ -41,6 +41,7 @@ mod somfy;
 mod sunspec;
 mod tasmota;
 mod vacuums;
+mod wled;
 mod zigbee;
 
 use crate::Component;
@@ -72,6 +73,7 @@ const ALL: &[Entry] = &[
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<zigbee::ZigbeeStick>(),
+    entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
