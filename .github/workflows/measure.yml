@@ -29,5 +29,5 @@ jobs:
           cloud-localds seed.img user
           if [ -e /dev/kvm ]; then fast="-accel kvm -cpu host"; else fast="-accel tcg,thread=multi -cpu max"; fi
           time sudo timeout 600 ${{ matrix.run }} $fast -smp 4 -m 4096 -nographic \
-            -drive file=d.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw -nic user,model=virtio,romfile= > log 2>&1 || true
+            -drive file=d.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw -netdev user,id=n -device virtio-net-pci,netdev=n,romfile= > log 2>&1 || true
           grep -a -E "HERE|Reached target.*(Multi-User|cloud-init)|Startup finished" log | tail -5; tail -n 3 log
