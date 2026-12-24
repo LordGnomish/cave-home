@@ -27,6 +27,13 @@ const FILE: &str = concat!(
 /// The password of everybody here, for as long as the program runs.
 const PASSWORD: &str = "for-the-recording";
 
+/// The time at which every recording begins: when it was made is nobody's matter, and
+/// two of them can be compared.
+const BEGINNING: u64 = 1_700_000_000;
+
+/// The times of a recording are not longer than this after its beginning.
+const LONGEST: u64 = 30 * 24 * 60 * 60;
+
 /// Who may do what, as in the household of the tests.
 const ACCESS: &[(&str, &str, &str)] = &[
     ("anna", "anna", "rw"),
@@ -90,6 +97,7 @@ async fn main() -> Result<(), Error> {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     allow(&program, &settings)?;
+    let began = now()?;
     let mut lines = vec![json!({ "server": "ntfy", "version": version }).to_string()];
     for line in std::fs::read_to_string(FILE)?.lines() {
         let line: Value = serde_json::from_str(line)?;
@@ -101,10 +109,31 @@ async fn main() -> Result<(), Error> {
         }
         lines.push(told.to_string());
     }
-    std::fs::write(FILE, lines.join("\n") + "\n")?;
+    std::fs::write(FILE, moved(&(lines.join("\n") + "\n"), began))?;
     drop(server);
     println!("{} answers of ntfy {version}", lines.len() - 1);
     Ok(())
+}
+
+/// `text` with its times as if the recording had begun at [`BEGINNING`] and not at
+/// `began`.
+fn moved(text: &str, began: u64) -> String {
+    let mut moved = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let (before, number) = rest.split_at(start);
+        let end = number.find(|c: char| !c.is_ascii_digit());
+        let (number, after) = number.split_at(end.unwrap_or(number.len()));
+        moved.push_str(before);
+        match number.parse::<u64>() {
+            Ok(time) if (began..began + LONGEST).contains(&time) => {
+                moved.push_str(&(time - began + BEGINNING).to_string());
+            }
+            _ => moved.push_str(number),
+        }
+        rest = after;
+    }
+    moved + rest
 }
 
 /// The settings of the server: nobody may do anything that is not in [`ACCESS`],
@@ -154,6 +183,10 @@ fn output(command: &mut Command) -> Result<String, Error> {
     Err(String::from_utf8_lossy(&done.stderr).into_owned().into())
 }
 
+fn now() -> Result<u64, Error> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
 /// What the server says to `ask`.
 async fn answer(http: &reqwest::Client, address: &str, ask: &Value) -> Result<Value, Error> {
     let text = |name: &str| ask[name].as_str();
@@ -169,7 +202,7 @@ async fn answer(http: &reqwest::Client, address: &str, ask: &Value) -> Result<Va
     if let Some(body) = text("body") {
         request = request.body(body.to_owned());
     }
-    let at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let at = now()?;
     let given = request.send().await?;
     let status = given.status().as_u16();
     let kind = given.headers().get("content-type");
