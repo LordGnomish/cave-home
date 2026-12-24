@@ -28,6 +28,7 @@ fn a_day() -> Energies {
         to_grid: Some(3.0),
         from_battery: Some(1.5),
         to_battery: Some(8.0),
+        since: None,
         missing: Vec::new(),
         columns: columns.collect(),
     }
@@ -63,6 +64,7 @@ pub fn pages_about_energy(lang: Lang) -> Result<Vec<Element>, String> {
     for column in &mut week.columns {
         column.sun = 2.0;
     }
+    week.since = Some(When::Hour(6));
     Ok(vec![
         page(Time::Today, &a_day(), lang)?,
         page(Time::Week, &week, lang)?,
@@ -141,6 +143,27 @@ fn what_is_not_known_is_said_and_not_shown_as_nothing() -> TestResult {
     let empty = self::page(Time::Today, &Energies::default(), Lang::En)?;
     let says = empty.only("main")?.words();
     assert!(says.contains(words::NOTHING_YET.text(Lang::En)), "{says}");
+    Ok(())
+}
+
+/// Whoever began on a Wednesday does not read it as the whole week.
+#[test]
+fn a_time_that_is_not_known_from_its_begin_says_since_when() -> TestResult {
+    for (lang, says) in [
+        (Lang::En, "Counted since: Wed 23"),
+        (Lang::De, "Gezählt seit: Mi 23"),
+        (Lang::Tr, "Sayım başlangıcı: Çar 23"),
+    ] {
+        let mut week = a_week_without_a_meter();
+        let main = page(Time::Week, &week, lang)?.only("main")?.words();
+        assert!(!main.contains(says), "{main}");
+        week.since = Some(When::Day {
+            day: 23,
+            weekday: 2,
+        });
+        let main = page(Time::Week, &week, lang)?.only("main")?.words();
+        assert!(main.contains(says), "{main}");
+    }
     Ok(())
 }
 
