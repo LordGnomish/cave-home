@@ -441,6 +441,11 @@ h2 a::after {
   background: var(--page);
 }
 
+/* Two answers are below each other, as wide as each other. */
+.tile .question form {
+  margin: 0;
+}
+
 .tile a:focus-visible {
   outline-color: transparent;
 }

@@ -218,7 +218,8 @@ Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
 `device_class` says what the kitchen has: `shutter` and `blind` go down with *All
 blinds down*. Before anything else closes, a `garage` or something that does not
 say what it is, the page asks. A `garage`, a `gate`, a `door` and every lock ask
-before they open.
+before they open. [Where to say it](docs/devices/README.md#what-opens-a-garage-a-gate-a-door)
+for devices that are not on KNX is on the page about devices.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.

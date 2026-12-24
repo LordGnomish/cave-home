@@ -42,6 +42,9 @@ pub enum Control {
     Move(Part, Moves),
     /// How far something is open, from 0 to 100.
     Position(Part, Option<u8>),
+    /// Something that people come in by and that can stop on its way: a second
+    /// answer to the question before it opens.
+    ALittle,
     /// How warm it is, and is to be.
     Warmth(Warmth),
     /// One of a list, as the device calls them.
@@ -120,6 +123,8 @@ pub enum Wish {
     Close(Part),
     /// A cover, so far open in percent.
     Position(Part, u8),
+    /// Something that people come in by, open as far as [`A_LITTLE`].
+    ALittle,
     /// A thermostat that makes it so warm.
     Warmth(Warm),
     /// This one of a list.
@@ -141,6 +146,10 @@ pub enum Wish {
     WithCode(ActionKind),
 }
 
+/// How far a garage is open that is open a little, in percent: a cat comes in, and
+/// some fresh air.
+pub const A_LITTLE: u8 = 10;
+
 /// The words for all this in a form, in [`crate::serving::field::ACTION`]. The
 /// first five come with a value, and there are more with the parts of a cover,
 /// the lists and the temperatures.
@@ -148,6 +157,7 @@ pub(crate) const BRIGHTNESS: &str = "brightness";
 pub(crate) const WHITE: &str = "white";
 pub(crate) const COLOUR: &str = "colour";
 pub(crate) const EFFECT: &str = "effect";
+pub(crate) const OPEN_A_LITTLE: &str = "a_little";
 pub(crate) const SPEED: &str = "speed";
 pub(crate) const VOLUME: &str = "volume";
 pub(crate) const LOUDER: &str = "louder";
@@ -365,16 +375,17 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
         let slider = has_position.then(|| Control::Position(part, now.map(nearest)));
         buttons.into_iter().chain(slider)
     };
+    let whole = moves([1, 2, 8], opens, closes);
     // The slider of a door would open it without a question.
-    let has_slider = features & 4 != 0 && !viewmodel::is_an_entrance(Domain::Cover, state);
-    part(
-        Part::Cover,
-        moves([1, 2, 8], opens, closes),
-        has_slider,
-        position,
-    )
-    .chain(part(Part::Slats, slats, features & 128 != 0, tilt))
-    .collect()
+    let can_stop_anywhere = features & 4 != 0;
+    let is_an_entrance = viewmodel::is_an_entrance(Domain::Cover, state);
+    let is_shut = position.map_or(token == "closed", |now| now < f64::from(A_LITTLE));
+    let opens_a_little = is_an_entrance && can_stop_anywhere && is_shut && whole.open == Some(true);
+    let has_slider = can_stop_anywhere && !is_an_entrance;
+    let cover = part(Part::Cover, whole, has_slider, position);
+    let slats = part(Part::Slats, slats, features & 128 != 0, tilt);
+    let a_little = opens_a_little.then_some(Control::ALittle);
+    cover.chain(slats).chain(a_little).collect()
 }
 
 /// What a thermostat does, in the order of Home Assistant (`climate.ts`,
@@ -588,6 +599,7 @@ impl Wish {
             Control::Position(part, _) if word == part.position() => {
                 percent(0).map(|percent| Self::Position(*part, percent))
             }
+            Control::ALittle if word == OPEN_A_LITTLE => Some(Self::ALittle),
             Control::Warmth(warmth) => warmth.read(word, value, other).map(Self::Warmth),
             Control::Choice { of, all, .. } if word == of.word() => {
                 let one = all.iter().find(|one| *one == value);

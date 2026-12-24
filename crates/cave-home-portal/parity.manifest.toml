@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 294   # 109 unit + 183 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 295   # 109 unit + 184 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -123,7 +123,7 @@ spec = "The page of a room: everything in it, with events of its own. One button
 ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
 
 [[mapped]]
-spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate, and every lock. One sentence with the name and the room, behind the button of the tile and of the page of the device, and no slider. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute. While a lock or a cover has not answered the page says that it is moving"
+spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate, and every lock. One sentence with the name and the room, behind the button of the tile and of the page of the device, and no slider. On its page one that can stop on its way has a second answer, a little: ten percent, as long as that opens it. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute. While a lock or a cover has not answered the page says that it is moving"
 ours = "src/viewmodel.rs::asks_first + src/page/question.rs + src/serving.rs::field::SURE + assets/portal.js"
 
 [[mapped]]

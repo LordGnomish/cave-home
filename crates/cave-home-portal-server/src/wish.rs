@@ -14,7 +14,7 @@ use crate::refusal::Refusal;
 use crate::view;
 use cave_home_hub::Home;
 use cave_home_portal::area::Domain;
-use cave_home_portal::control::{Choice, Part, Wish};
+use cave_home_portal::control::{A_LITTLE, Choice, Part, Wish};
 use cave_home_portal::page::Problem;
 use cave_home_portal::viewmodel::{self, ActionKind};
 use cave_home_portal::warmth::Warm;
@@ -67,7 +67,7 @@ pub async fn carry_out(
     if wish.is_done(&reported) {
         return Ok(());
     }
-    let opens = wish == Wish::Open(Part::Cover);
+    let opens = matches!(wish, Wish::Open(Part::Cover) | Wish::ALittle);
     if opens && viewmodel::asks_first(device.domain, &reported, ActionKind::Open) && !is_sure {
         return Err(Problem::AskFirst.into());
     }
@@ -107,6 +107,7 @@ fn call(wish: &Wish) -> (&'static str, Value) {
         Wish::Position(Part::Cover, percent) => {
             ("set_cover_position", json!({ "position": percent }))
         }
+        Wish::ALittle => ("set_cover_position", json!({ "position": A_LITTLE })),
         Wish::Open(Part::Slats) => ("open_cover_tilt", json!({})),
         Wish::Stop(Part::Slats) => ("stop_cover_tilt", json!({})),
         Wish::Close(Part::Slats) => ("close_cover_tilt", json!({})),
@@ -165,12 +166,13 @@ mod tests {
     const CODE: &str = "2580";
 
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 36] = [
+    const WISHES: [(&str, &str); 37] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
         ("effect", "Fire"),
         ("open", ""),
+        ("a_little", ""),
         ("stop", ""),
         ("close", ""),
         ("position", "40"),
@@ -248,7 +250,12 @@ mod tests {
             json!({ "current_position": 40, "current_tilt_position": 40 }),
         ];
         let covers = covers.chain(silent);
-        covers.map(|one| ("cover", "open", one)).collect()
+        let covers = covers.map(|one| ("cover", "open", one));
+        let garages = (0..=255).map(|features| {
+            let garage = json!({ "device_class": "garage", "supported_features": features });
+            ("cover", "closed", garage)
+        });
+        covers.chain(garages).collect()
     }
 
     /// Those that want a code.

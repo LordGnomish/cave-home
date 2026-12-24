@@ -7,6 +7,7 @@
 //! a step further, and another one that sends where the slider is. The script
 //! hides that one and sends by itself.
 
+use super::question::Place;
 use super::{ANY_DIRECTION, MOVES, Pages, Section, hidden, looks, shown};
 use crate::area::{Area, Domain, Entity};
 use crate::control::{self, Choice, Control, Moves, Part};
@@ -210,7 +211,12 @@ impl Pages<'_> {
                 let asks = |kind| viewmodel::asks_first(device.domain, state, kind);
                 if let Some(Control::Move(part @ Part::Cover, moves)) = controls.first() {
                     if asks(ActionKind::Open) {
-                        self.moves_of_a_door(div, &forms, device, *moves);
+                        let place = if controls.contains(&Control::ALittle) {
+                            Place::PageOfOneThatStops
+                        } else {
+                            Place::Page
+                        };
+                        self.moves_of_a_door(div, &forms, device, *moves, place);
                     } else {
                         self.moves(div, &forms, *part, *moves);
                     }
@@ -226,7 +232,7 @@ impl Pages<'_> {
                 let on_its_tile = tile.actions.iter().map(|action| action.kind);
                 for one in on_its_tile.filter(|kind| !buttons.contains(kind)) {
                     if asks(one) {
-                        self.question(div, device, one, &forms.address, true);
+                        self.question(div, device, one, &forms.address, Place::Page);
                         continue;
                     }
                     forms.form(div, &[], one.word(), |form| {
@@ -336,7 +342,7 @@ impl Pages<'_> {
             }
             Control::Speeds { now, all } => self.speeds(panel, forms, *now, all),
             // They are with the name of the device.
-            Control::Move(Part::Cover, _) | Control::Player(_) => {}
+            Control::Move(Part::Cover, _) | Control::ALittle | Control::Player(_) => {}
             Control::Volume(volume) => self.volume(panel, forms, *volume),
             Control::Colour(now) => {
                 let has_whites = all.iter().any(|one| matches!(one, Control::White(_)));
@@ -615,14 +621,21 @@ impl Pages<'_> {
 
     /// The same for what people come in by. The question is below the others:
     /// whoever wants to stop it finds that button where it was.
-    fn moves_of_a_door(&self, markup: &mut Markup, forms: &Forms<'_>, door: &Entity, moves: Moves) {
+    fn moves_of_a_door(
+        &self,
+        markup: &mut Markup,
+        forms: &Forms<'_>,
+        door: &Entity,
+        moves: Moves,
+        place: Place,
+    ) {
         let others = Moves {
             open: None,
             ..moves
         };
         self.moves(markup, forms, Part::Cover, others);
         if moves.open == Some(true) {
-            self.question(markup, door, ActionKind::Open, &forms.address, true);
+            self.question(markup, door, ActionKind::Open, &forms.address, place);
         } else {
             let open = Moves {
                 stop: None,

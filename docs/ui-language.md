@@ -173,7 +173,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … while it plays none | Bir efekt seç | Choose an effect | Effekt wählen |
 | Blind or door: slider | Ne kadar açık | How far open | Wie weit offen |
 | … button at its left end | Biraz kapat | Close a little | Etwas schließen |
-| … button at its right end | Biraz aç | Open a little | Etwas öffnen |
+| … button at its right end, and the other answer for a garage that can stop on its way | Biraz aç | Open a little | Etwas öffnen |
 | Blind or door: button | Durdur | Stop | Stopp |
 | Blind: its slats | Lameller | Slats | Lamellen |
 | Thermostat: how warm it is | Şimdi | Now | Jetzt |
