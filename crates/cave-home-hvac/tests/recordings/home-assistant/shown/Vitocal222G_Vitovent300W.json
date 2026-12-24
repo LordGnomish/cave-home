@@ -1,0 +1,386 @@
+{
+ "sensor.model2_buffer_main_temperature": {
+  "state": "41.2",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Buffer main temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_buffer_top_temperature": {
+  "state": "41.2",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Buffer top temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_coefficient_of_performance": {
+  "state": "5.3",
+  "attributes": {
+   "friendly_name": "model2 Coefficient of performance",
+   "state_class": "measurement"
+  }
+ },
+ "sensor.model2_coefficient_of_performance_cooling": {
+  "state": "0.0",
+  "attributes": {
+   "friendly_name": "model2 Coefficient of performance - cooling",
+   "state_class": "measurement"
+  }
+ },
+ "sensor.model2_coefficient_of_performance_domestic_hot_water": {
+  "state": "4.8",
+  "attributes": {
+   "friendly_name": "model2 Coefficient of performance - domestic hot water",
+   "state_class": "measurement"
+  }
+ },
+ "sensor.model2_coefficient_of_performance_heating": {
+  "state": "5.4",
+  "attributes": {
+   "friendly_name": "model2 Coefficient of performance - heating",
+   "state_class": "measurement"
+  }
+ },
+ "sensor.model2_compressor_hours": {
+  "state": "2394.4",
+  "attributes": {
+   "friendly_name": "model2 Compressor hours",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_compressor_hours_load_class_1": {
+  "state": "105",
+  "attributes": {
+   "friendly_name": "model2 Compressor hours load class 1",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_compressor_hours_load_class_2": {
+  "state": "455",
+  "attributes": {
+   "friendly_name": "model2 Compressor hours load class 2",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_compressor_hours_load_class_3": {
+  "state": "1305",
+  "attributes": {
+   "friendly_name": "model2 Compressor hours load class 3",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_compressor_hours_load_class_4": {
+  "state": "408",
+  "attributes": {
+   "friendly_name": "model2 Compressor hours load class 4",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_compressor_hours_load_class_5": {
+  "state": "43",
+  "attributes": {
+   "friendly_name": "model2 Compressor hours load class 5",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_compressor_inlet_pressure": {
+  "state": "12.9",
+  "attributes": {
+   "device_class": "pressure",
+   "friendly_name": "model2 Compressor inlet pressure",
+   "unit_of_measurement": "bar"
+  }
+ },
+ "sensor.model2_compressor_inlet_temperature": {
+  "state": "23.3",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Compressor inlet temperature",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_compressor_outlet_temperature": {
+  "state": "31.8",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Compressor outlet temperature",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_compressor_phase": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "model2 Compressor phase"
+  }
+ },
+ "sensor.model2_compressor_power": {
+  "state": "8.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "model2 Compressor power",
+   "unit_of_measurement": "kW"
+  }
+ },
+ "sensor.model2_compressor_starts": {
+  "state": "5067",
+  "attributes": {
+   "friendly_name": "model2 Compressor starts",
+   "state_class": "total_increasing"
+  }
+ },
+ "sensor.model2_condenser_subcooling_temperature": {
+  "state": "-2.8",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Condenser subcooling temperature",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_dhw_max_temperature": {
+  "state": "60",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 DHW max temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_dhw_min_temperature": {
+  "state": "10",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 DHW min temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_dhw_storage_temperature": {
+  "state": "45.1",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 DHW storage temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_dhw_storage_top_temperature": {
+  "state": "45.1",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 DHW storage top temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_evaporator_liquid_temperature": {
+  "state": "18.2",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Evaporator liquid temperature",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_evaporator_overheat_temperature": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Evaporator overheat temperature",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_heating_rod_runtime_level_1": {
+  "state": "226.521111111111",
+  "attributes": {
+   "device_class": "duration",
+   "friendly_name": "model2 Heating rod runtime level 1",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_heating_rod_runtime_level_2": {
+  "state": "170.6425",
+  "attributes": {
+   "device_class": "duration",
+   "friendly_name": "model2 Heating rod runtime level 2",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "h"
+  }
+ },
+ "sensor.model2_holiday_end": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "date",
+   "friendly_name": "model2 Holiday end"
+  }
+ },
+ "sensor.model2_holiday_start": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "date",
+   "friendly_name": "model2 Holiday start"
+  }
+ },
+ "sensor.model2_hot_gas_pressure": {
+  "state": "12.7",
+  "attributes": {
+   "device_class": "pressure",
+   "friendly_name": "model2 Hot gas pressure",
+   "state_class": "measurement",
+   "unit_of_measurement": "bar"
+  }
+ },
+ "sensor.model2_hot_gas_temperature": {
+  "state": "31.8",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Hot gas temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_liquid_gas_temperature": {
+  "state": "18.2",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Liquid gas temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_outside_temperature": {
+  "state": "6.1",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Outside temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_primary_circuit_pump_rotation": {
+  "state": "0.0",
+  "attributes": {
+   "friendly_name": "model2 Primary circuit pump rotation",
+   "state_class": "measurement",
+   "unit_of_measurement": "%"
+  }
+ },
+ "sensor.model2_primary_circuit_return_temperature": {
+  "state": "15.5",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Primary circuit return temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_primary_circuit_supply_temperature": {
+  "state": "14.6",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Primary circuit supply temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_return_temperature": {
+  "state": "33.2",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Return temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_secondary_circuit_supply_temperature": {
+  "state": "35.2",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Secondary circuit supply temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_suction_gas_pressure": {
+  "state": "12.9",
+  "attributes": {
+   "device_class": "pressure",
+   "friendly_name": "model2 Suction gas pressure",
+   "state_class": "measurement",
+   "unit_of_measurement": "bar"
+  }
+ },
+ "sensor.model2_suction_gas_temperature": {
+  "state": "23.3",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Suction gas temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_supply_temperature": {
+  "state": "34.3",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "model2 Supply temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "sensor.model2_ventilation_input_volume_flow": {
+  "state": "257",
+  "attributes": {
+   "friendly_name": "model2 Ventilation input volume flow",
+   "state_class": "measurement",
+   "unit_of_measurement": "m³/h"
+  }
+ },
+ "sensor.model2_ventilation_level": {
+  "state": "levelthree",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "model2 Ventilation level",
+   "options": [
+    "standby",
+    "levelone",
+    "leveltwo",
+    "levelthree",
+    "levelfour"
+   ]
+  }
+ },
+ "sensor.model2_ventilation_output_volume_flow": {
+  "state": "257",
+  "attributes": {
+   "friendly_name": "model2 Ventilation output volume flow",
+   "state_class": "measurement",
+   "unit_of_measurement": "m³/h"
+  }
+ },
+ "sensor.model2_ventilation_reason": {
+  "state": "schedule",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "model2 Ventilation reason",
+   "options": [
+    "standby",
+    "permanent",
+    "schedule",
+    "sensordriven",
+    "silent",
+    "forcedlevelfour",
+    "sensoroverride"
+   ]
+  }
+ }
+}

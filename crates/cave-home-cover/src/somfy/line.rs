@@ -5,7 +5,7 @@
 //! The paths are those of Somfy's description of the local API
 //! (<https://github.com/Somfy-Developer/Somfy-TaHoma-Developer-Mode>). What the
 //! box says when it does not want to answer is known from `pyoverkiz` (MIT,
-//! release 1.20.3, `check_response` in `client.py`).
+//! `response_handler.py`; the release stands in `parity.manifest.toml`).
 
 use super::said::{Device, Event, Setup};
 use crate::http::{self, NoAnswer};
@@ -231,6 +231,10 @@ impl Line {
             }
             return said.map_err(|_| Failed::Strange("it is no JSON".to_owned()));
         }
+        if (500..=599).contains(&answer.status) && !matches!(said, Ok(Value::Object(_))) {
+            // Something in the box has not come up yet.
+            return Err(Failed::Silence(format!("number {}", answer.status)));
+        }
         Err(refusal(
             answer.status,
             &said.unwrap_or_default(),
@@ -258,19 +262,22 @@ fn refusal(status: u16, said: &Value, token: &Token) -> Failed {
         "missing authorization",
         "not authenticated",
         "bad credentials",
+        "no such user account",
+        "unknown user",
     ]) {
         return Failed::NotSignedIn;
     }
-    let is_busy = has(&["too many", "queue is full", "another action exists"]);
+    let code = said["errorCode"].as_str().unwrap_or_default();
+    let is_busy = matches!(code, "QUOTA_EXCEEDED" | "EXEC_QUEUE_FULL")
+        || has(&["too many", "queue is full", "another action exists"]);
     if is_busy || matches!(status, 429 | 503) {
         return Failed::Busy;
     }
     if has(&["event listener"]) {
         return Failed::NoListener;
     }
-    let code = said["errorCode"].as_str().unwrap_or_default();
-    let is_closed = matches!(code, "RESOURCE_ACCESS_DENIED" | "AUTHENTICATION_ERROR");
-    if is_closed || matches!(status, 401 | 403) {
+    // "RESOURCE_ACCESS_DENIED" alone is about what was asked for.
+    if code == "AUTHENTICATION_ERROR" || matches!(status, 401 | 403) {
         return Failed::NotSignedIn;
     }
     if words.is_empty() {
@@ -369,6 +376,20 @@ mod tests {
                 "UNSUPPORTED_OPERATION",
                 "No such command : fly",
                 Failed::Refused("No such command : fly".to_owned()),
+            ),
+            (
+                400,
+                denied,
+                "Access denied to gateway #1",
+                Failed::Refused("Access denied to gateway #1".to_owned()),
+            ),
+            (400, "QUOTA_EXCEEDED", "Quota", Failed::Busy),
+            (401, denied, "No such user account : x", Failed::NotSignedIn),
+            (
+                404,
+                "NO_SUCH_DEVICE",
+                "No such device : io://1/2",
+                Failed::Refused("No such device : io://1/2".to_owned()),
             ),
             (500, "", "", Failed::Refused("number 500".to_owned())),
             (
