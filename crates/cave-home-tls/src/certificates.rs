@@ -38,14 +38,13 @@ impl Choice {
     /// The one for somebody who asks for the name `asked`. Whoever opens an address
     /// says none (RFC 6066, section 3).
     fn of(&self, asked: Option<&Name>) -> &Pair {
-        let covers = |pair: &Pair, asked| pair.names().iter().any(|name| name.covers(asked));
-        let is_right = |brought: &&Pair| {
+        let brought = self.brought.as_ref().filter(|brought| {
+            let names = brought.names();
             asked.map_or_else(
-                || brought.names().iter().any(Name::is_address),
-                |asked| covers(brought, asked) || !covers(&self.own, asked),
+                || names.iter().any(Name::is_address),
+                |asked| names.iter().any(|name| name.covers(asked)),
             )
-        };
-        let brought = self.brought.as_ref().filter(is_right);
+        });
         brought.unwrap_or(&self.own)
     }
 }
