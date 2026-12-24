@@ -65,6 +65,9 @@ cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
 cave-home-esphome             = { path = "../cave-home-esphome" }
 
+# The devices and bridges that introduce themselves at that broker.
+cave-home-mqtt-discovery      = { path = "../cave-home-mqtt-discovery" }
+
 # Looks around at home for devices that are not in it yet.
 cave-home-finder              = { path = "../cave-home-finder" }
 

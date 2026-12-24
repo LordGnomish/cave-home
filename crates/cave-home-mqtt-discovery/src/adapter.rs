@@ -63,8 +63,8 @@ impl Default for Settings {
 #[derive(Debug)]
 pub struct MqttDiscovery {
     stop: oneshot::Sender<()>,
-    /// One task for all devices.
-    running: JoinHandle<()>,
+    /// One task for all devices, `None` when it is known to have ended.
+    running: Option<JoinHandle<()>>,
 }
 
 impl MqttDiscovery {
@@ -120,11 +120,29 @@ impl MqttDiscovery {
         }
         Ok(Self {
             stop,
-            running: tokio::spawn(async move {
+            running: Some(tokio::spawn(async move {
                 running.run(waiting, stopped, &news).await;
                 drop(listening);
-            }),
+            })),
         })
+    }
+
+    /// Wait until it ends by itself, because the broker or the home has been
+    /// stopped or because it has failed. Returns whether it has failed; it can
+    /// be started again then. Whoever stops waiting changes nothing.
+    pub async fn ended(&mut self) -> bool {
+        let Some(running) = &mut self.running else {
+            return false;
+        };
+        let ended = running.await;
+        self.running = None;
+        if let Err(error) = &ended {
+            tracing::error!(
+                target: "cave_home_mqtt_discovery",
+                "the devices that introduce themselves ended: {error}"
+            );
+        }
+        ended.is_err()
     }
 
     /// Stop listening, and wait until nothing of it runs any more. The devices
@@ -135,13 +153,13 @@ impl MqttDiscovery {
     pub async fn stop(self) {
         let Self { stop, running } = self;
         // Nobody hears it if it has ended already.
+        let (rest, _) = oneshot::channel();
+        let mut stopped = Self {
+            stop: rest,
+            running,
+        };
         let _ = stop.send(());
-        if let Err(error) = running.await {
-            tracing::error!(
-                target: "cave_home_mqtt_discovery",
-                "the devices that introduce themselves ended: {error}"
-            );
-        }
+        stopped.ended().await;
     }
 }
 

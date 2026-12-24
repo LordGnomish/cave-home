@@ -159,6 +159,8 @@ pub struct Reading {
     other_files: Vec<String>,
     /// The sections that are all right, for the copy.
     good: Vec<(String, Node)>,
+    /// What stands in the section about the devices, once somebody has read it.
+    devices: Option<DeviceSettings>,
 }
 
 /// How it is with the file as a whole.
@@ -210,6 +212,7 @@ impl Reading {
             partly: Vec::new(),
             other_files: Vec::new(),
             good: Vec::new(),
+            devices: None,
         };
         match Configuration::read(folder) {
             Ok(None) => {}
