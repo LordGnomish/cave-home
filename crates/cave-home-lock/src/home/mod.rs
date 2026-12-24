@@ -128,13 +128,14 @@
 //! - A command goes before everything that a bridge is only asked by the way.
 //! - A lock does one thing at a time, so the next command waits. One that could
 //!   not go out within [`Pace::fresh`] is not carried out any more.
-//! - To a lock with a connection of its own a command goes at `QoS` 0. Nuki
-//!   recommends `QoS` 2 with an expiry of ten seconds, and a client inside the hub
-//!   cannot set one. At 0 the broker keeps no command for a lock that is not
-//!   connected. A lock whose connection has only stalled can still get one when it
-//!   goes on, until the broker gives the connection up: that is one and a half
-//!   times the keep alive of the lock, 300 seconds with those that were seen.
-//!   Whoever has asked was told by then that nobody knows whether it was done.
+//! - To a lock with a connection of its own a command goes at `QoS` 0, and says how
+//!   much is left of [`Pace::fresh`]. Nuki recommends the same ten seconds, and `QoS`
+//!   2 for them. There a command that the lock has not acknowledged comes again on
+//!   its next connection, however late (MQTT 3.1.1 §4.4). At 0 it arrives once or not
+//!   at all, and the broker keeps none for a lock that is not connected. One that is
+//!   on its way when the connection stalls is given up after about twenty seconds,
+//!   together with the connection. That is before whoever has asked is told that
+//!   nobody knows whether it was done ([`Pace::action`]).
 //! - A lock does not say which command it answers. If one comes after
 //!   [`Pace::action`] is over, it is taken for that of the next command, if there
 //!   is one. It says nothing about the state then.
@@ -233,8 +234,9 @@ pub struct BridgeConfig {
 /// How long the adapter waits for what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {
-    /// How long after somebody has asked for it a command may still go out. Nuki
-    /// recommends these ten seconds for its locks.
+    /// How long after somebody has asked for it a command counts: it may still go
+    /// out, and still be handed to the lock. Nuki recommends these ten seconds for
+    /// its locks.
     pub fresh: Duration,
     /// For a lock to say that it has done something.
     pub action: Duration,
