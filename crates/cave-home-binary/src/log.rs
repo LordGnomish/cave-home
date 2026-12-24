@@ -10,8 +10,10 @@
 //! form, from the level on that `--log-level` names. What the control plane does
 //! under the hood is there from `info` on ([`detail`]).
 //!
-//! - Only crates of this program are heard. A library below them has words of
-//!   its own, and may repeat what it has received.
+//! - Only crates of this program are heard, whichever level a person has chosen.
+//!   A library below them has words of its own, and at the last level it repeats
+//!   what it has sent and received. Those that write through the crate `log`
+//!   have nobody who reads that.
 //! - A line is one line and not endless, whatever a device or a person has put
 //!   into it.
 //! - Nobody waits for the output. A terminal or a pipe can stop taking lines, and
@@ -308,6 +310,31 @@ mod tests {
             span.in_scope(|| tracing::error!(target: "cave_home_hub", "in a span"));
         });
         assert_eq!(said, ["this crate", "another one", "in a span"]);
+    }
+
+    /// A connection to a device begins with a request, and the libraries that
+    /// write and read it have all of it in their words at the last level.
+    #[test]
+    fn a_library_is_not_heard_at_any_level() {
+        macro_rules! say {
+            ($($library:literal),+) => {$(
+                tracing::trace!(target: $library, "GET /events HTTP/1.1, all of it");
+                tracing::error!(target: $library, "the connection is closed");
+            )+};
+        }
+        let said = lines(LogLevel::Trace, || {
+            say!(
+                "h2::client",
+                "hyper::proto::h1::io",
+                "hyper_util::client::legacy::pool",
+                "reqwest::connect",
+                "rustls::client::hs",
+                "tokio_tungstenite",
+                "tungstenite::handshake::client"
+            );
+            tracing::trace!("this crate");
+        });
+        assert_eq!(said, ["this crate"]);
     }
 
     #[test]

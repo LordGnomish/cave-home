@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod announced;
 mod calendars;
 mod energy;
 mod esphome;
@@ -32,6 +33,7 @@ mod hue;
 mod knx;
 mod matter;
 mod messages;
+mod nuki;
 mod opendtu;
 mod opengarage;
 mod opensprinkler;
@@ -39,8 +41,12 @@ mod presence;
 mod somfy;
 mod sunspec;
 mod tasmota;
+mod unifi;
 mod vacuums;
+mod wled;
 mod zigbee;
+
+pub use unifi::to_ask as unifi_console;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -65,10 +71,14 @@ const ALL: &[Entry] = &[
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
+    entry::<nuki::Nuki>(),
+    // Behind them: what both know is found by the one that knows more about it.
+    entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
     entry::<matter::MatterDevices>(),
     entry::<zigbee::ZigbeeStick>(),
+    entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
@@ -78,6 +88,7 @@ const ALL: &[Entry] = &[
     entry::<opengarage::OpenGarage>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
+    entry::<unifi::Console>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),

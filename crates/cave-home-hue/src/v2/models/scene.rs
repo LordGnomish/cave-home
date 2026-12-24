@@ -52,9 +52,8 @@ pub enum SceneRecallAction {
 }
 
 impl SceneRecallAction {
-    /// Parse a CLI-friendly token into a recall action. Mirrors the
-    /// `OpMode::from_cli` contract the Tesla adapter exposes to `cavehomectl`,
-    /// so the CLI and the crate agree on the vocabulary.
+    /// The action a word stands for, as [`Self::as_str`] writes it. The Tesla
+    /// adapter reads its modes in the same way (`OpMode::from_cli`).
     #[must_use]
     pub fn from_cli(token: &str) -> Option<Self> {
         match token.trim().to_ascii_lowercase().as_str() {
