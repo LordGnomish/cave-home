@@ -1465,7 +1465,11 @@ async fn a_lock_obeys_whoever_knows_its_code() -> TestResult {
     // Whether it is right only the lock knows, and it says so.
     let refused = unlock(careful, Some("1111")).await;
     let refused = refused.err().map(|error| error.to_string());
-    assert!(refused.is_some_and(|why| why.contains("has not obeyed")));
+    let why = refused.unwrap_or_default();
+    assert!(
+        why.contains("the device has not done it: look whether"),
+        "{why}"
+    );
     let state = house.state(careful).map(|state| state.state);
     assert_eq!(state.as_deref(), Some("locked"));
     unlock(careful, Some("2468")).await?;
