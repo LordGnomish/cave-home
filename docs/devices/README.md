@@ -55,9 +55,9 @@ has none, say what it is:
 before it closes one. On its page a garage that can stop on its way has a second
 answer, *Open a little*, for some air or for the cat.
 
-A Shelly and an actuator for blinds of free@home always say that they move
-something at a window, and that cannot be changed yet. A garage behind one of them
-opens with one press, and *All blinds down* closes it.
+An actuator for blinds of free@home always says that it moves something at a
+window, and that cannot be changed yet. A garage behind one of them opens with one
+press, and *All blinds down* closes it.
 
 ## Passwords
 

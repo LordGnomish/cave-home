@@ -1028,12 +1028,14 @@ cave-home run — start your home
   Lamps, plugs and switches with Tasmota appear on the page as soon as they
   connect to your home. The name and the password for them are in the file
   device-sign-in.txt. The first start puts both files in the data folder, and
-  each of them says how you can choose another password.
+  each of them says how you can choose another password. For other devices,
+  `cave-home found` says which new ones your home has noticed, and what to do
+  with each.
 
   Your home follows the rules you write for it: `cave-home help
   check-automations` says in which file. Where your home is, who lives there
   and what else is in it stands in another one: `cave-home help check-config`.
-  Cameras and voice control are not ready yet.
+  Pictures of cameras and voice control are not ready yet.
 
   Options:
 {NAME}{KIND_AND_DATA}{OWN_PORT}{DEVICES_PAGE_AND_DETAIL}    --plan               show which parts would start, in which order, and
@@ -1148,8 +1150,9 @@ cave-home check-config — look for mistakes in the settings of your home
   devices stand in the file {SETTINGS} in its data folder, or in
   files that are named in there. It is written as in Home Assistant, and your
   home reads it when it starts: start it again after a change. Without the file
-  your home has its devices with Tasmota, its rules and a Hue bridge that is
-  paired.
+  your home has its rules, the devices with Tasmota and those that introduce
+  themselves in the same way, and what you have added with a command: a Hue
+  bridge and Matter devices. What else can be in it needs a few lines there.
 
   This command reads it in the same way and says what you have to change,
   with the file and the line. It changes nothing, and your home can keep

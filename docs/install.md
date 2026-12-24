@@ -5,9 +5,12 @@ that comes back by itself after every power cut. You need no experience with
 Linux. The commands are the lines in the grey boxes: copy them one box at a
 time.
 
-cave-home is young. It has a page for the phones of your family, knows lamps,
-plugs and switches with [Tasmota](https://tasmota.github.io/docs/), and follows
-the rules you write. [What works today](../README.md#status) is in the README.
+cave-home is young. It has a page for the phones of your family, follows the
+rules you write, and knows [many kinds of devices](devices/README.md): this page
+begins with a lamp, a plug or a switch with
+[Tasmota](https://tasmota.github.io/docs/).
+[What works today](../README.md#what-works-today), and what each part was tried
+with, is in the README.
 
 ## What you need
 
@@ -123,6 +126,14 @@ button. A tap on its name opens a page of its own. Under *Name and room* you giv
 it both, and a new room is made there as well. A tap on the name of a room shows
 what is in it, and there a room gets another name or, when it is empty, can be
 removed.
+
+**Other devices**: this shows what your home has noticed around it, and what to do
+with each. [What can be in your home](devices/README.md) has all of it, also what
+your home does not notice by itself.
+
+```sh
+sudo cave-home found
+```
 
 If your router gives the Raspberry Pi another address one day, the lamps no
 longer find it, and the phones have to open the new address and sign in again.
