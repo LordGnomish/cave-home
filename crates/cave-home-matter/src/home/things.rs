@@ -119,9 +119,10 @@ impl Things {
         }
         // It has not answered since the last start. The home may remember.
         let own = format!("deviceid_{}-MatterNodeDevice", self.instance);
-        let own = (PLATFORM.to_owned(), own);
-        let all = self.home.devices().list();
-        let device = all.into_iter().find(|one| one.identifiers.contains(&own));
+        let device = self.home.devices().find(&DeviceInfo {
+            identifiers: vec![(PLATFORM.to_owned(), own)],
+            ..DeviceInfo::default()
+        });
         let name = device.and_then(|device| device.name_by_user.or(device.name));
         name.unwrap_or_else(|| NAMELESS.to_owned())
     }
