@@ -61,6 +61,7 @@ pub mod config;
 pub mod configuration;
 pub mod copies;
 mod encryption;
+pub mod found;
 pub mod health;
 mod household;
 pub mod http;

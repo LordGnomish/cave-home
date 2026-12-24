@@ -18,7 +18,7 @@
 //!    home core saves what it knows when nobody has anything to tell it.
 
 use crate::Component;
-use crate::adapters::{self, Adapters, Part, With};
+use crate::adapters::{self, Adapters, AtHome, Part, With};
 use crate::automations;
 use crate::config::ConfigLayer;
 use crate::configuration::{
@@ -275,6 +275,7 @@ impl PreparedHousehold {
             address: core.address,
             orders: orders.clone(),
             hiding: settings.hiding.clone(),
+            at_home: AtHome::default(),
         };
         household.counter = match Counter::open(&core.folder, orders) {
             Ok(counter) => Some(counter),

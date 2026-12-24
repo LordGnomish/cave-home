@@ -65,6 +65,9 @@ cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
 cave-home-esphome             = { path = "../cave-home-esphome" }
 
+# Looks around at home for devices that are not in it yet.
+cave-home-finder              = { path = "../cave-home-finder" }
+
 # What the household writes about its home: `configuration.yaml`, with the files
 # it includes.
 cave-home-configuration       = { path = "../cave-home-configuration" }

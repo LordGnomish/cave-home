@@ -21,6 +21,7 @@ use cave_home_binary::cli::{self, Command, ServeRole};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
+use cave_home_binary::found;
 use cave_home_binary::log;
 use cave_home_binary::names;
 use cave_home_binary::options;
@@ -101,6 +102,10 @@ fn dispatch(command: &Command) -> ExitCode {
                 Err(code) => code,
             }
         }
+        Command::Found { wanted, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
+            Err(code) => code,
+        },
         Command::PairHue { address, flags } => match resolve(Some(flags)) {
             Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
             Err(code) => code,

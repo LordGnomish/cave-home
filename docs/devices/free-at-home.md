@@ -81,4 +81,4 @@ a name or a room that you have chosen in your home stays.
 
 - Start a scene: the local API of free@home cannot do that.
 - Colours, fans, music, energy.
-- More than one free@home system in a home, and finding it by itself.
+- More than one free@home system in a home.
