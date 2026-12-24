@@ -113,13 +113,12 @@ async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
     let text = "switch: {name: A, address: 1/1/1, state_address: 1/2/1}";
     let hub = Hub::start_with(config(interface.way(), text)?)?;
     interface.asked(4).await?;
-    assert_eq!(
-        log.lines(),
-        [
-            "there is no connection to the KNX interface at 127.0.0.1: all its connections are in \
-             use; end another program that uses it, or have one more connection set up in it"
-        ]
+    let place = format!("the KNX interface at {}", interface.address.ip());
+    let full = format!(
+        "there is no connection to {place}: all its connections are in use; end another program \
+         that uses it, or have one more connection set up in it"
     );
+    assert_eq!(log.lines(), [full]);
     interface.behaves(|conduct| {
         conduct.refuses = None;
         conduct.wants_key = true;
@@ -127,7 +126,7 @@ async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
     log.line("those who have a key (KNX Secure)").await?;
     interface.behaves(|conduct| conduct.wants_key = false);
     let up = log.line("connected to").await?;
-    assert_eq!(up, "connected to the KNX interface at 127.0.0.1");
+    assert_eq!(up, format!("connected to {place}"));
     interface.hangs_up();
     log.line("it has ended the connection").await?;
     interface.opened(2).await?;
