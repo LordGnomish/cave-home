@@ -15,12 +15,6 @@ upstream    = "binwiederhier/ntfy + home-assistant/core"
 port-method = "behavioural-reimplementation"
 adr         = "ADR-021"
 
-# The releases whose documentation and source (both Apache-2.0) the behaviour
-# was read from.
-[package.metadata.upstream]
-ntfy           = "2.39.0"
-home-assistant = "2026.5.2"
-
 [features]
 default = ["runtime"]
 # Everything that talks to a phone, a disk, another server or the home. Without
