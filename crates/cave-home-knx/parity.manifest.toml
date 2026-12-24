@@ -56,6 +56,10 @@ spec = "DPT 1.x, 2.x, 3.x — one bit, one bit with control, dimming and blind c
 ours = "src/dpt.rs::{dpt1,dpt2,dpt3}"
 
 [[mapped]]
+spec = "DPT 4.x — one character, ASCII and Latin-1; DPT 234.x — two letters for a language or a region"
+ours = "src/dpt.rs::{dpt4,dpt234}"
+
+[[mapped]]
 spec = "DPT 5.x, 6.x, 7.x, 8.x — one and two bytes, unsigned and signed"
 ours = "src/dpt.rs::{dpt5,dpt6,dpt7,dpt8}"
 
@@ -88,7 +92,7 @@ spec = "DPT 232.600, 242.600, 251.600 — colors"
 ours = "src/dpt.rs::{dpt232,dpt242,dpt251}"
 
 [[mapped]]
-upstream = "xknx/dpt/*.py (value_type, unit, limits) and homeassistant/components/knx/dpt.py (device and state classes) — the 169 types a sensor can have"
+upstream = "xknx/dpt/*.py (value_type, unit, limits) and homeassistant/components/knx/dpt.py (device and state classes) — the 174 types a sensor can have"
 ours     = "src/value/"
 
 [[mapped]]

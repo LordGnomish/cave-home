@@ -67,11 +67,12 @@ pub struct Thermostat {
     did: &'static str,
 }
 
+/// A temperature, or how far it is shifted. Nothing is colder than the absolute zero.
 fn degrees(payload: &Payload) -> Option<f64> {
-    match payload {
-        Payload::Bytes(bytes) => dpt9::decode(bytes).ok().filter(|value| *value < dpt9::MAX),
-        _ => None,
-    }
+    let Payload::Bytes(bytes) = payload else {
+        return None;
+    };
+    dpt9::decode(bytes).ok().filter(|value| *value >= -273.0)
 }
 
 fn shift(payload: &Payload) -> Option<Shift> {
