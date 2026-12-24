@@ -53,6 +53,19 @@ pub struct Press {
     pub generation: u64,
 }
 
+/// The first number of what a household makes or pairs. The device gives a
+/// number again as soon as it is free.
+const LENT: u64 = 200;
+
+/// Whether something else can get the unique id that ends with `part` one day:
+/// `boolean:200-boolean_generic`, but not `switch:0`.
+fn has_lent_number(part: &str) -> bool {
+    let component = part.split('-').next().unwrap_or_default();
+    let number = component.split_once(':').map(|(_, number)| number);
+    let number = number.and_then(|number| number.parse::<u64>().ok());
+    number.is_some_and(|number| number >= LENT)
+}
+
 impl Shown {
     pub const fn new(home: Home, language: Language, orders: Arc<Orders>) -> Self {
         Self {
@@ -161,7 +174,12 @@ impl Shown {
             }
         }
         for own in gone {
-            unless_stopped(own.remove())?;
+            let part = own.unique_id().get(start.len()..).unwrap_or_default();
+            unless_stopped(if has_lent_number(part) {
+                own.forget()
+            } else {
+                own.remove()
+            })?;
             self.entities
                 .retain(|(domain, id), _| *domain != own.domain() || id != own.unique_id());
         }

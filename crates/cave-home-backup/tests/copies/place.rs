@@ -213,6 +213,28 @@ fn the_last_copy_that_lacks_nothing_stays() -> TestResult {
     Ok(())
 }
 
+/// Nobody knows which copy lacks nothing, and few are to be kept.
+#[test]
+fn the_newest_copy_stays_whatever_is_said() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, _) = chosen(&scratch)?;
+    let hands = TestClock::at(datetime!(2027-01-10 12:00 UTC));
+    let backup = backup.by_clock(hands.clock().in_zone("UTC")?);
+    let old = backup.make()?.name;
+    hands.pass(Duration::from_secs(3_600));
+    let newest = backup.make()?.name;
+    fs::remove_file(scratch.home().join("backup-status.json"))?;
+    hands.pass(Duration::from_secs(100 * 3_600));
+    let gone = backup.keep(Keep {
+        daily: 0,
+        weekly: 0,
+        monthly: 0,
+    })?;
+    assert_eq!(gone, [old]);
+    assert_eq!(copies(&scratch.stick())?, [newest]);
+    Ok(())
+}
+
 /// A home that was restored onto a second computer has the same number, and
 /// both may write to the same folder in the same minute.
 #[test]

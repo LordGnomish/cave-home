@@ -255,7 +255,10 @@ fn a_copy_has_what_the_home_itself_can_read() -> TestResult {
     let backup = Backup::new(&home, crate::support::about());
     let key = backup.choose(&scratch.stick())?.key.ok_or("no key")?;
     check(&file_of(&backup.make()?), &key, "1.4.0")?;
-    // By its owner, and by its group: that of root is not the one of the home.
+    // By its owner, and by its group: that of root is not the one of the home,
+    // although root often is in it a second time.
+    #[cfg(target_os = "linux")]
+    rustix::thread::set_thread_groups(&[rustix::process::Gid::ROOT])?;
     for mode in [0o600, 0o640] {
         fs::set_permissions(&other, fs::Permissions::from_mode(mode))?;
         symlink(&other, home.join("link"))?;
