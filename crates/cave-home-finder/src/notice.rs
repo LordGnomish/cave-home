@@ -291,6 +291,14 @@ mod tests {
              your hub"
         );
         assert_eq!(
+            todo(Kind::MatterToAdd, ""),
+            "to take it in, type `sudo cave-home matter add` on your hub"
+        );
+        assert_eq!(
+            todo(Kind::MatterToAdd, " --data-dir /srv/home"),
+            "to take it in, type `sudo cave-home matter add --data-dir /srv/home` on your hub"
+        );
+        assert_eq!(
             todo(Kind::KnxGateway, ""),
             "to take it in, write `knx: {tunneling: {host: 192.0.2.21}}` into configuration.yaml \
              on your hub, and start your hub again"
