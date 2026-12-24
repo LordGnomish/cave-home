@@ -2,7 +2,9 @@
 //! The devices in the home: what the family sees of them, what it can ask of
 //! them, and what the home does by itself when a button is pressed.
 
-use crate::support::{Scratch, TestError, TestResult, add, config, is_so, start, until, waiting};
+use crate::support::{
+    Scratch, TestError, TestResult, add, config, is_so, running, start, until, waiting,
+};
 use cave_home_automation::rules;
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Home, HomeConfig, NewEntity, OwnEntity, State, color};
@@ -13,7 +15,7 @@ use cave_home_zigbee::mesh::{
 use cave_home_zigbee::zcl::data_type::AttributeValue;
 use cave_home_zigbee_stick::captured;
 use cave_home_zigbee_stick::devices::{Bolt, Device};
-use cave_home_zigbee_stick::stick::Stick;
+use cave_home_zigbee_stick::stick::{Fault, Stick};
 use serde_json::{Value, json};
 
 const LAMP: u64 = 0x0200_0000_0000_00a1;
@@ -42,6 +44,15 @@ impl House {
         devices: Vec<Device>,
     ) -> Result<Self, TestError> {
         let mesh = start(&stick, scratch).await?;
+        Self::on(mesh, stick, scratch, devices).await
+    }
+
+    async fn on(
+        mesh: Mesh,
+        stick: Stick,
+        scratch: &Scratch,
+        devices: Vec<Device>,
+    ) -> Result<Self, TestError> {
         let home = Home::start(HomeConfig {
             data_dir: scratch.path().to_owned(),
         })?;
@@ -1219,6 +1230,8 @@ async fn a_blind_goes_where_it_shall() -> TestResult {
     assert_eq!(state.attributes["supported_features"], json!(255));
     assert_eq!(state.attributes["current_position"], json!(100));
     assert_eq!(state.attributes["current_tilt_position"], json!(100));
+    assert_eq!(state.attributes["open_tilt_position"], json!(100));
+    assert_eq!(state.attributes["closed_tilt_positions"], json!([0]));
     let of = json!({ "entity_id": blind });
     house.call("cover", "close_cover", of.clone()).await?;
     let state = house.until_it_is(blind, "closed").await?;
@@ -1301,6 +1314,7 @@ async fn a_radiator_is_as_warm_as_somebody_wants() -> TestResult {
         ("hvac_modes", json!(["off", "heat"])),
         ("current_temperature", json!(19.5)),
         ("temperature", json!(20.0)),
+        ("temperature_unit", json!("°C")),
         ("min_temp", json!(5.0)),
         ("max_temp", json!(30.0)),
         ("supported_features", json!(385)),
@@ -1582,6 +1596,8 @@ async fn locks_that_people_have_are_in_the_home() -> TestResult {
             let id = id.ok_or(file)?;
             let shown = house.until_it_is(&id, state).await?;
             assert_eq!(shown.attributes.get("code_format"), None, "{file}");
+            // Also of the one that tells its name at its second endpoint.
+            assert_eq!(shown.name(), lock.name, "{file}");
             let other = if state == "locked" { "unlock" } else { "lock" };
             for service in [other, if state == "locked" { "lock" } else { "unlock" }] {
                 house
@@ -1631,6 +1647,94 @@ async fn a_blind_from_before_is_asked_what_it_can_do() -> TestResult {
         .until_it_has("cover.blind", "supported_features", &json!(15))
         .await?;
     house.until_it_is("cover.blind", "open").await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// Its ends are taught to a blind after it has joined, and the owner of a lock can
+/// say at the lock that it wants a code from now on.
+#[tokio::test]
+async fn what_a_device_can_do_is_asked_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mut settings = config(&stick, &scratch);
+    settings.timing.learn = std::time::Duration::from_millis(200);
+    settings.timing.look = std::time::Duration::from_millis(50);
+    let mesh = Mesh::start(settings)?;
+    running(&mesh).await?;
+    let devices = vec![Device::blind(BLIND, 0x00, 0x03), Device::lock(DOOR, false)];
+    let house = House::on(mesh, stick, &scratch, devices).await?;
+    let (blind, lock) = ("cover.blind", "lock.lock");
+    house
+        .until_it_has(blind, "supported_features", &json!(11))
+        .await?;
+    house.until_it_is(lock, "locked").await?;
+    house.stick.with(|world| {
+        let attributes = &mut world.device(BLIND).attributes;
+        attributes.insert((1, 0x102, 7), (0x18, vec![0x0b]));
+        attributes.insert((1, 0x102, 8), (0x20, vec![40]));
+        let attributes = &mut world.device(DOOR).attributes;
+        attributes.insert((1, 0x101, 0x33), (0x10, vec![1]));
+    });
+    house
+        .until_it_has(blind, "supported_features", &json!(15))
+        .await?;
+    house
+        .until_it_has(blind, "current_position", &json!(60))
+        .await?;
+    house
+        .until_it_has(lock, "code_format", &json!(r"^\d+$"))
+        .await?;
+    // One that does not answer can do what it could before.
+    house.act(BLIND, |blind| {
+        blind.ignores = vec![0];
+        Vec::new()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let state = house.state(blind).ok_or("no blind")?;
+    assert_eq!(state.attributes["supported_features"], json!(15));
+    house.stop().await?;
+    Ok(())
+}
+
+/// The lock has the order and has answered. That the stick does not know so is no
+/// reason to give the order once more.
+#[tokio::test]
+async fn an_answer_counts_also_without_a_confirmation() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = with_a_lock(&scratch, Bolt::default()).await?;
+    house
+        .stick
+        .with(|world| world.fault = Some(Fault::ConfirmsNothing));
+    let door = json!({ "entity_id": "lock.lock" });
+    house.call("lock", "unlock", door).await?;
+    house.until_it_is("lock.lock", "unlocked").await?;
+    let commands = house
+        .stick
+        .with(|world| world.device(DOOR).commands.clone());
+    let orders = commands.iter().filter(|(cluster, ..)| *cluster == 0x101);
+    assert_eq!(orders.count(), 1);
+    house.stop().await?;
+    Ok(())
+}
+
+/// It has never said whether it cools as well, and sleeps. A rule that sets it does
+/// not wait until it wakes up.
+#[tokio::test]
+async fn nobody_waits_for_a_radiator_that_sleeps() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut radiator = Device::radiator(VALVE);
+    radiator.attributes.remove(&(1, 0x201, 0x1b));
+    let house = House::new(&scratch, vec![radiator]).await?;
+    house.until_it_is("climate.radiator", "heat").await?;
+    house.act(VALVE, |valve| {
+        valve.listens = false;
+        Vec::new()
+    });
+    let to = json!({ "entity_id": "climate.radiator", "temperature": 21 });
+    let limit = std::time::Duration::from_secs(20);
+    let called = tokio::time::timeout(limit, house.call("climate", "set_temperature", to));
+    assert!(called.await?.is_err());
     house.stop().await?;
     Ok(())
 }
