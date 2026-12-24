@@ -124,6 +124,25 @@ mod tests {
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
     }
 
+    /// Two packages of main have the same number, and only the rest tells them
+    /// apart.
+    #[test]
+    fn a_program_of_a_package_knows_the_version_of_that() {
+        for (given, expected) in [
+            (None, "0.3.0"),
+            (Some(""), "0.3.0"),
+            (
+                Some("0.3.0+20261224100000.5756b98"),
+                "0.3.0+20261224100000.5756b98",
+            ),
+        ] {
+            let info = BuildInfo::new("0.3.0", None, false).of_package(given);
+            assert_eq!(info.version, "0.3.0");
+            assert_eq!(info.package, expected);
+            assert!(info.line().starts_with(&format!("cave-home {expected} (")));
+        }
+    }
+
     #[test]
     fn version_line_is_readable() {
         let info = BuildInfo::new("9.9.9", Some("deadbeef"), false);
