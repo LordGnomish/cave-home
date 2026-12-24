@@ -111,8 +111,9 @@ exception with a reason and an end date.
 
 The Rust libraries in our `Cargo.toml` files go by the same rule and
 stand in the second table of that workflow. Newer ones come as pull
-requests of Dependabot once a week: the small steps together, and each
-step that needs work alone.
+requests of Renovate on Monday mornings (`renovate.json`): the small
+steps together, and each step that needs work alone. A release waits
+three days first, because one that is withdrawn is withdrawn early.
 
 ## No backcompat
 
