@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Every word a page shows is from the vocabulary of its language.
 
+use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
 use crate::{
     DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
@@ -64,6 +65,7 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         page_of_a_room(&home, &states, "spare", lang)?,
         page_with_a_question(lang)?,
     ];
+    all.extend(pages_about_energy(lang)?);
     for problem in Problem::ALL {
         all.push(html::document(&pages.problem(problem))?);
         let refused = Some(problem);
@@ -111,7 +113,7 @@ fn vocabulary(lang: Lang) -> Vec<&'static str> {
 fn without_names(text: &str) -> String {
     let mut text = text.to_owned();
     for name in [
-        "Ding-", "Zimmer-A", "Zimmer-B", "Zimmer-C", "21°", "4.2 kW", "4,2 kW",
+        "Ding-", "Zimmer-A", "Zimmer-B", "Zimmer-C", "21°", "kWh", "4.2 kW", "4,2 kW",
     ] {
         text = text.replace(name, "");
     }
