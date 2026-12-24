@@ -265,21 +265,16 @@ impl Lookout {
         if !was_waiting && self.places.send(place.cloned()).is_err() {
             return;
         }
-        match timeout(PATIENCE, self.looked.recv()).await {
-            Ok(wording) => {
-                self.wording = wording.unwrap_or_else(|| self.wording.clone());
-                self.is_waiting = false;
-            }
-            Err(_) => {
-                self.is_waiting = true;
-                if !was_waiting {
-                    say(
-                        "the files with the certificates of your home do not answer: if they are \
-                         on a drive in the network, look whether that is there — until then your \
-                         home goes on with the certificates it has",
-                    );
-                }
-            }
+        let looked = timeout(PATIENCE, self.looked.recv()).await;
+        self.is_waiting = looked.is_err();
+        if let Ok(wording) = looked {
+            self.wording = wording.unwrap_or_else(|| self.wording.clone());
+        } else if !was_waiting {
+            say(
+                "the files with the certificates of your home do not answer: if they are on a \
+                 drive in the network, look whether that is there — until then your home goes on \
+                 with the certificates it has",
+            );
         }
     }
 

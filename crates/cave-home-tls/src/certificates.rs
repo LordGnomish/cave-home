@@ -39,10 +39,13 @@ impl Choice {
     /// says none (RFC 6066, section 3).
     fn of(&self, asked: Option<&Name>) -> &Pair {
         let covers = |pair: &Pair, asked| pair.names().iter().any(|name| name.covers(asked));
-        let brought = self.brought.as_ref().filter(|brought| match asked {
-            Some(asked) => covers(brought, asked) || !covers(&self.own, asked),
-            None => brought.names().iter().any(Name::is_address),
-        });
+        let is_right = |brought: &&Pair| {
+            asked.map_or_else(
+                || brought.names().iter().any(Name::is_address),
+                |asked| covers(brought, asked) || !covers(&self.own, asked),
+            )
+        };
+        let brought = self.brought.as_ref().filter(is_right);
         brought.unwrap_or(&self.own)
     }
 }

@@ -77,7 +77,7 @@ impl Home {
         let mut said = Vec::new();
         let files = files.cloned();
         let certificates = Certificates::prepare(folder.path(), files, &names, &[], now, |line| {
-            said.push(line)
+            said.push(line);
         })?;
         Ok(Self {
             certificates,

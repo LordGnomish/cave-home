@@ -241,10 +241,8 @@ impl Authority {
     #[must_use]
     pub fn thumbprint(&self) -> String {
         let hash = digest(&SHA1_FOR_LEGACY_USE_ONLY, &self.certificate);
-        hash.as_ref()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        let pairs = hash.as_ref().iter().map(|byte| format!("{byte:02x}"));
+        pairs.collect::<Vec<_>>().concat()
     }
 
     /// Its file, if it is kept.
