@@ -25,6 +25,7 @@ use cave_home_mqtt::v5::packet::{
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 type TestResult = Result<(), ReasonCode>;
@@ -481,4 +482,72 @@ fn a_message_that_expires_makes_room() -> TestResult {
         assert_eq!(home.kept_on(&topic).is_some(), number < 10, "{topic}");
     }
     Ok(())
+}
+
+/// Filters that overlap bring a message once each (§3.8.4). There are as many
+/// second copies as have room, and what is left out is counted. At `QoS` 0 every
+/// message is there once.
+#[test]
+fn second_copies_are_made_only_as_far_as_there_is_room_for_them() {
+    // 16 MiB is room for some 1500 of these messages.
+    second_copies(DEFAULT_MAX_RETAINED_MESSAGES, 1000..1700);
+    second_copies(100, 100..101);
+}
+
+fn second_copies(max_waiting_messages: usize, expected: Range<usize>) {
+    const TOPICS: usize = 1000;
+    let mut auth = Authenticator::default();
+    auth.set_anonymous(true);
+    auth.set_default_allow(true);
+    let mut broker = Broker::new(BrokerConfig::default(), auth);
+    broker.set_session_limits(SessionLimits {
+        max_waiting_messages,
+        ..SessionLimits::DEFAULT
+    });
+    broker.connect_local("hub");
+    let picture = Bytes::from(vec![0x5a; 10_000]);
+    for number in 0..TOPICS {
+        let topic = format!("a/a/a/a/a/a/{number}");
+        broker.handle(
+            HUB,
+            PacketV5::Publish(message(&topic, AtMostOnce, picture.clone())),
+        );
+    }
+    broker.connect(connect("panel"));
+    // Each of the six levels as it is, or as whatever it is.
+    let filters = (0..64_u32).map(|number| {
+        let levels = (0..6).map(|level| if number >> level & 1 == 1 { "a" } else { "+" });
+        levels.chain(["+"]).collect::<Vec<_>>().join("/")
+    });
+    let subscriptions = filters.map(|topic_filter| SubscriptionV5 {
+        topic_filter,
+        qos: AtLeastOnce,
+        no_local: false,
+        retain_as_published: false,
+        retain_handling: RetainHandling::SendOnSubscribe,
+    });
+    let before = broker.metrics().deliveries_dropped;
+    let actions = broker.handle(
+        "panel",
+        PacketV5::Subscribe(SubscribeV5 {
+            packet_id: 1,
+            properties: vec![],
+            subscriptions: subscriptions.collect(),
+        }),
+    );
+    let mut topics = BTreeMap::new();
+    for action in &actions {
+        if let Action::Send {
+            packet: PacketV5::Publish(message),
+            ..
+        } = action
+        {
+            *topics.entry(&message.topic).or_insert(0_usize) += 1;
+        }
+    }
+    assert_eq!(topics.len(), TOPICS);
+    let copies = topics.values().sum::<usize>() - TOPICS;
+    assert!(expected.contains(&copies), "{copies}");
+    let left_out = broker.metrics().deliveries_dropped - before;
+    assert_eq!(left_out, (63 * TOPICS - copies) as u64);
 }

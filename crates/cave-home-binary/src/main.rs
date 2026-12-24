@@ -22,6 +22,7 @@ use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
 use cave_home_binary::log;
 use cave_home_binary::names;
+use cave_home_binary::options;
 use cave_home_binary::pairing;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
@@ -48,7 +49,7 @@ fn dispatch(command: &Command) -> ExitCode {
             println!("{}", BuildInfo::current().line());
             ExitCode::SUCCESS
         }
-        Command::ConfigShow => match resolve(None) {
+        Command::ConfigShow => match of_the_household() {
             Ok(cfg) => {
                 println!("{}", cfg.summary());
                 ExitCode::SUCCESS
@@ -85,10 +86,7 @@ fn dispatch(command: &Command) -> ExitCode {
             }
             Err(code) => code,
         },
-        Command::CheckConfig { flags } => match resolve(Some(flags)) {
-            Ok(cfg) => say(configuration::check(Path::new(&cfg.data_dir))),
-            Err(code) => code,
-        },
+        Command::CheckConfig { flags } => check_config(flags),
         Command::PairHue { address, flags } => match resolve(Some(flags)) {
             Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address),
             Err(code) => code,
@@ -140,6 +138,39 @@ fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
 fn not_ready(sentence: &str) -> ExitCode {
     eprintln!("cave-home: {sentence}");
     ExitCode::FAILURE
+}
+
+/// Look for mistakes in how the home is started as a service, and in what is
+/// in it. Whoever names another data folder asks about that home alone.
+fn check_config(flags: &ConfigLayer) -> ExitCode {
+    let is_the_service = flags.data_dir.is_none();
+    let started = if is_the_service {
+        of_the_household()
+    } else {
+        resolve(Some(flags))
+    };
+    let folder = started
+        .as_ref()
+        .map_or_else(|_| resolve(Some(flags)), |cfg| Ok(cfg.clone()));
+    let in_it = match folder {
+        Ok(cfg) => say(configuration::check(Path::new(&cfg.data_dir))),
+        Err(code) => code,
+    };
+    started.map_or_else(|code| code, |_| in_it)
+}
+
+/// The settings a home has as a service: those of the household in
+/// [`options::PATH`], if there is that file, and the built-in ones.
+fn of_the_household() -> Result<Config, ExitCode> {
+    let of_the_household = options::read(Path::new(options::PATH));
+    let failed = |trouble: &dyn std::fmt::Display| {
+        eprintln!("cave-home: in {}: {trouble}", options::PATH);
+        ExitCode::FAILURE
+    };
+    let Some(flags) = of_the_household.map_err(|trouble| failed(&trouble))? else {
+        return resolve(None);
+    };
+    Config::from_layers(&[ConfigLayer::defaults(), flags]).map_err(|error| failed(&error))
 }
 
 /// Resolve the layered config. File and environment layers are empty here (the

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The things that a home shows and cannot ask for anything yet, compared in
-//! the same way.
+//! Valves, texts, dates and times, updates, water heaters, alarms and media
+//! players, compared in the same way.
 
 use crate::{TestResult, same};
 use cave_home_esphome::messages::*;
@@ -296,4 +296,144 @@ fn a_water_heater() -> TestResult {
         "0d1d00000015000042421d00005c42200128073003",
     )?;
     Ok(())
+}
+
+/// What the home asks of them.
+#[test]
+fn what_they_are_told() -> TestResult {
+    same(
+        &MediaPlayerCommandRequest {
+            key: 20,
+            has_command: true,
+            command: 12,
+            has_volume: true,
+            volume: 0.5,
+            has_media_url: true,
+            media_url: "http://example.com/a.mp3".into(),
+            has_announcement: true,
+            announcement: true,
+            device_id: 7,
+        },
+        "0d140000001001180c20012d0000003f30013a18687474703a2f2f6578616d706c652e636f6d2f612e6d7033\
+         400148015007",
+    )?;
+    same(
+        &AlarmControlPanelCommandRequest {
+            key: 21,
+            command: 6,
+            code: "2580".into(),
+            device_id: 7,
+        },
+        "0d1500000010061a04323538302007",
+    )?;
+    same(
+        &TextCommandRequest {
+            key: 22,
+            state: "hello".into(),
+            device_id: 7,
+        },
+        "0d16000000120568656c6c6f1807",
+    )?;
+    same(
+        &DateCommandRequest {
+            key: 23,
+            year: 2026,
+            month: 12,
+            day: 24,
+            device_id: 7,
+        },
+        "0d1700000010ea0f180c20182807",
+    )?;
+    same(
+        &TimeCommandRequest {
+            key: 24,
+            hour: 6,
+            minute: 30,
+            second: 15,
+            device_id: 7,
+        },
+        "0d180000001006181e200f2807",
+    )?;
+    same(
+        &ValveCommandRequest {
+            key: 26,
+            has_position: true,
+            position: 0.25,
+            stop: true,
+            device_id: 7,
+        },
+        "0d1a00000010011d0000803e20012807",
+    )?;
+    same(
+        &DateTimeCommandRequest {
+            key: 27,
+            epoch_seconds: 1_782_000_000,
+            device_id: 7,
+        },
+        "0d1b000000158029376a1807",
+    )?;
+    same(
+        &UpdateCommandRequest {
+            key: 28,
+            command: 1,
+            device_id: 7,
+        },
+        "0d1c00000010011807",
+    )?;
+    same(
+        &WaterHeaterCommandRequest {
+            key: 29,
+            has_fields: 99,
+            mode: 5,
+            target_temperature: 55.5,
+            device_id: 7,
+            state: 3,
+        },
+        "0d1d000000106318052500005e4228073003",
+    )
+}
+
+/// What is secret, or may be, is not in what is printed.
+#[test]
+fn what_nobody_is_to_read() {
+    let secret = || "2580".to_owned();
+    let printed = [
+        format!("{:?}", AuthenticationRequest { password: secret() }),
+        format!(
+            "{:?}",
+            LockCommandRequest {
+                key: 1,
+                code: secret(),
+                ..LockCommandRequest::default()
+            }
+        ),
+        format!(
+            "{:?}",
+            AlarmControlPanelCommandRequest {
+                key: 1,
+                code: secret(),
+                ..AlarmControlPanelCommandRequest::default()
+            }
+        ),
+        format!(
+            "{:?}",
+            TextCommandRequest {
+                key: 1,
+                state: secret(),
+                ..TextCommandRequest::default()
+            }
+        ),
+        format!(
+            "{:?}",
+            State::Text(TextStateResponse {
+                key: 1,
+                state: secret(),
+                ..TextStateResponse::default()
+            })
+        ),
+    ];
+    for printed in printed {
+        assert!(!printed.contains("2580"), "{printed}");
+        assert!(printed.contains(": .."), "{printed}");
+    }
 }

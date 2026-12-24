@@ -1522,6 +1522,44 @@ fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> Test
     Ok(())
 }
 
+/// The page of the home and `cave-home devices` show the name of a room. A rule
+/// goes by its id, which stays when somebody gives it another name. So the line
+/// has what to write, and not that the home does not know the room.
+#[test]
+fn a_room_that_is_called_by_its_name_is_said_with_what_to_write() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let known = data_dir.path().join(cave_home_hub::FILE_NAME);
+    let rooms = r#""rooms": [{ "id": "hall", "name": "Entrance" },
+        { "id": "living_room", "name": "Living room" }]"#;
+    let content = fs::read_to_string(&known)?;
+    let before = r#""rooms": [{ "id": "hall", "name": "Hall" }]"#;
+    assert!(content.contains(before), "{content}");
+    fs::write(&known, content.replace(before, rooms))?;
+    let text = [
+        for_a_room("Evening", "Living room"),
+        for_a_room("Night", "[living room, hall, loft]"),
+        for_a_room("Morning", "Living room"),
+        for_a_room("Noon", "\"entrance\""),
+    ]
+    .concat();
+    fs::write(data_dir.path().join(RULES), text)?;
+    let said = about_rules(data_dir.path())?;
+    let expected = [
+        "line 1, rule \"Evening\" and 1 more rule: the room `Living room` is `living_room` in a \
+         rule: write `area_id: living_room`"
+            .to_owned(),
+        "line 10, rule \"Night\": the room `living room` is `living_room` in a rule: write \
+         `area_id: living_room`"
+            .to_owned(),
+        format!("line 10, rule \"Night\": your home does not know the room `loft` {UNKNOWN_ROOM}"),
+        "line 28, rule \"Noon\": the room `entrance` is `hall` in a rule: write `area_id: hall`"
+            .to_owned(),
+    ];
+    let expected = expected.map(|line| format!("cave-home: automations.yaml, {line}"));
+    assert_eq!(said[..said.len() - 1], expected);
+    Ok(())
+}
+
 #[test]
 fn what_the_home_has_is_not_worth_a_line() -> TestResult {
     let data_dir = home_with_stairs()?;
@@ -2097,8 +2135,8 @@ fn pair_a_bridge_that_is_away(data_dir: &Path) -> TestResult {
 
 /// What the person at the bridge reads about one that does not answer.
 const AWAY: &str = "cave-home: Your Hue bridge is not responding. Check that it has power and is \
-                    connected to your home network. If your home network has given it a new \
-                    address, add the bridge again.";
+                    connected to your home network. If it is and stays silent for some minutes, \
+                    add the bridge again.";
 
 /// The home starts at once and goes on without it: a bridge can have no power,
 /// or start later.

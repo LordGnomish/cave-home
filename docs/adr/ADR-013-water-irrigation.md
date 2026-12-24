@@ -69,3 +69,17 @@ cave-home as long as we only port the HA API-client integration
 and the OpenSprinkler-web-app open-API surface. If a future need
 arises to embed the firmware logic itself, that work becomes a
 clean-room crate per Charter §6.1.]
+
+### 2026-12-23: how the controller of a garden came into the home
+
+Autopilot, pending founder ratification.
+
+- Home Assistant itself has no OpenSprinkler integration, so there was none to
+  port. The part in `cave-home-water` is **implemented from the public
+  documentation of the API; the source was not read**: neither the firmware nor
+  the app, both GPL-3.0, nor an integration that others have written. By ADR-002
+  this is clean-room. The pages are in `crates/cave-home-water/SOURCES.md`.
+- The controller stays in charge of the water. It is given a time with every
+  valve it opens, and closes the valve itself. The programmes stay in it as well.
+- A leak that closes a valve is a rule of the household, with a sensor of any
+  family. Water meters that speak M-Bus or Modbus are still to come.

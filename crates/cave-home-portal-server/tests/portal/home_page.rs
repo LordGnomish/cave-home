@@ -21,6 +21,8 @@ async fn every_page_has_the_name_of_the_home() -> TestResult {
     ] {
         let folder = Scratch::new()?;
         let hub = Hub::start_called(name, folder.path()).await?;
+        let lamp = hub.add("light", "Lamp", Some(("on", json!({}))))?;
+        let room = hub.home.areas().create("Attic")?.id;
         let mut browser = hub.signed_in(language).await?;
         let home = browser.get("/").await?.body;
         for part in ["<title>", "<h1 dir=\"auto\">"] {
@@ -28,8 +30,17 @@ async fn every_page_has_the_name_of_the_home() -> TestResult {
         }
         let entrance = hub.browser(language).get("/sign-in").await?.body;
         let problem = browser.get("/attic").await?.body;
-        for page in [entrance, problem] {
+        let gone = browser.get("/device/light.none").await?.body;
+        let way_out = browser.get("/sign-out").await?.body;
+        for page in [entrance, problem, gone, way_out] {
             for part in [" – ", "<bdi>"] {
+                assert!(page.contains(&format!("{part}{shown}</")), "{page}");
+            }
+        }
+        // On these the link to the home is called like it.
+        for address in [format!("/device/{lamp}"), format!("/room/{room}")] {
+            let page = browser.get(&address).await?.body;
+            for part in [" – ", "<span dir=\"auto\">"] {
                 assert!(page.contains(&format!("{part}{shown}</")), "{page}");
             }
         }
@@ -303,8 +314,12 @@ async fn names_and_rooms_are_those_of_the_household() -> TestResult {
     let page = browser.get("/").await?.body;
     let headings: Vec<&str> = page
         .split("</h2>")
-        .filter_map(|part| part.rsplit_once("<span dir=\"auto\">"))
-        .filter_map(|(_, heading)| heading.strip_suffix("</span>"))
+        .filter_map(|part| part.rsplit_once(" dir=\"auto\">"))
+        // A room has a page, and its name leads there.
+        .filter_map(|(_, heading)| {
+            let of_a_room = heading.strip_suffix("</a>");
+            of_a_room.or_else(|| heading.strip_suffix("</span>"))
+        })
         .collect();
     assert!(headings.contains(&"Küche"), "{headings:?}");
     assert!(headings.contains(&"Büro"), "{headings:?}");
@@ -313,7 +328,7 @@ async fn names_and_rooms_are_those_of_the_household() -> TestResult {
     let room = |name: &str| {
         let sections = page.split("<section");
         let mut rooms = sections.filter(|section| section.contains("class=\"room\""));
-        rooms.find(|section| section.contains(&format!(">{name}</span>")))
+        rooms.find(|section| section.contains(&format!(" dir=\"auto\">{name}</")))
     };
     let has = |name: &str, id: &str| {
         room(name).is_some_and(|room| room.contains(&format!("data-entity=\"{id}\"")))
@@ -382,6 +397,19 @@ async fn a_home_without_a_device_says_how_the_first_one_gets_in() -> TestResult 
             assert!(page.contains(&format!("<bdi>{fact}</bdi>")), "{page}");
         }
     }
+    hub.stop().await
+}
+
+/// The router came later than the hub, or has given it another address.
+#[tokio::test]
+async fn a_home_that_has_moved_says_where_the_first_device_finds_it() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let mut browser = hub.signed_in("en").await?;
+    hub.portal.hub_address().is_now("192.0.2.20".to_owned());
+    let page = browser.get("/").await?.body;
+    assert!(page.contains("<bdi>192.0.2.20</bdi>"), "{page}");
+    assert!(!page.contains("192.0.2.7"), "{page}");
     hub.stop().await
 }
 

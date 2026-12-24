@@ -117,6 +117,12 @@ rule every device has a name that never changes, and this shows yours:
 sudo cave-home devices
 ```
 
+This opens the file. Ctrl-O and Enter save it, and Ctrl-X leaves it:
+
+```sh
+sudo nano /var/lib/cave-home/automations.yaml
+```
+
 ```yaml
 - alias: "The switch at the door turns the porch light on and off"
   triggers:
@@ -219,6 +225,8 @@ corrected, that part of the file is as it was before.
   with its address, and a press on its button when the command asks for it.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
+- **Everything else** that can be in your home has
+  [a page](docs/devices/README.md) which says what to write.
 
 ### Try it from a checkout
 
@@ -233,8 +241,9 @@ which address of the computer:
 
 - **0.0.0.0:8123**, the page of the home, for whoever has the sign-in.
 - **0.0.0.0:1883**, the port for the devices: MQTT 3.1.1 and 5.0, with a
-  sign-in. Devices without Tasmota can use it to reach one another; the home
-  does not know them yet.
+  sign-in. [Which devices](docs/devices/README.md) the home knows there, and
+  what to write for the others, is on a page of its own. Any other device can
+  use it to reach its own kind.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
   as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the

@@ -4,7 +4,8 @@
 //! which order.
 //!
 //! **An adapter is entered here**, with an [`Adapter`] in a file of its own and a
-//! line in [`ALL`]. Everything else is the same for all of them:
+//! line in [`ALL`]. What a person writes for it stands in a page of its own below
+//! `docs/devices/`. Everything else is the same for all of them:
 //!
 //! - They start one after the other, before the rules and the page: whoever
 //!   follows what happens first, then who is there, then the devices. The next one
@@ -16,12 +17,21 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod energy;
+mod esphome;
+mod evcc;
+mod forecast;
 mod history;
+mod house;
 mod hue;
 mod knx;
 mod messages;
+mod opensprinkler;
+mod opendtu;
 mod presence;
+mod sunspec;
 mod tasmota;
+mod vacuums;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -38,12 +48,21 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Every adapter, in the order in which they start.
-const ALL: [Entry; 6] = [
+const ALL: &[Entry] = &[
     entry::<history::History>(),
     entry::<presence::WhoIsThere>(),
     entry::<tasmota::Tasmota>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<opensprinkler::Garden>(),
+    entry::<sunspec::Inverters>(),
+    entry::<evcc::Wallboxes>(),
+    entry::<opendtu::Microinverters>(),
+    entry::<esphome::Esphome>(),
+    entry::<vacuums::Robots>(),
+    // These two look at the sensors of all the others.
+    entry::<forecast::Forecast>(),
+    entry::<energy::Balance>(),
     entry::<messages::Messages>(),
 ];
 
@@ -176,7 +195,7 @@ pub fn read(
     is_there: impl Fn(Component) -> bool,
 ) -> Vec<Box<dyn Part>> {
     let mut parts = Vec::new();
-    for entry in &ALL {
+    for entry in ALL {
         let part = (entry.read)(reading, home);
         parts.extend(part.filter(|_| is_there(entry.component)));
     }

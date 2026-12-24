@@ -1,122 +1,259 @@
 # cave-home-vacuum — parity manifest.
 #
-# Phase 1 ships the robot-vacuum *decision engine*: the vacuum state machine
-# (HA `vacuum` domain + Valetudo control-surface semantics), the suction-power
-# model with per-unit capability gating, the battery model with low-battery
-# auto-return, the room/segment + zone clean-request model with map validation,
-# the fault taxonomy, and the EN/DE/TR grandma-friendly status + fault advice.
-# This is the brain every automation, Portal tile and voice reply consumes. The
-# transport adapters (Valetudo REST/MQTT, the vendor-cloud paths) and live
-# map/lidar rendering are network/hardware-bound and deferred to Phase 1b — each
-# is enumerated below with an ADR-017 disposition.
+# Two things: the adapter for robots with Valetudo (`src/valetudo`), and the
+# decisions about a robot that need no robot (the other modules, from the first
+# phase of this crate).
 #
-# Port method: the state model and command semantics are implemented from the
-# *public domain semantics* of the Home Assistant `vacuum` entity domain
-# (Apache-2.0) and Valetudo's documented control surface (MIT). No vendor source
-# was ported; the firmware-replacement itself (Valetudo) is a user-side
-# operation cave-home does not perform (ADR-017).
+# Port method: a behavioural reimplementation. What Valetudo says and
+# understands was read in its source, release 2026.12.0, and what a robot vacuum
+# is in a home in that of Home Assistant, release 2026.5.2; both are Apache-2.0.
+# Nothing is transcribed line by line. The robots in the tests are our own, and
+# no real robot was at hand.
 
 [crate]
 name             = "cave-home-vacuum"
-upstream_repo    = "Hypfer/Valetudo + home-assistant/core (xiaomi_miio, vacuum-domain)"
-port_method      = "spec-based (domain semantics) — adapters line-by-line in phase-1b"
-upstream_license = "MIT (Valetudo) + Apache-2.0 (HA vacuum domain)"
+upstream_repo    = "Hypfer/Valetudo + home-assistant/core (vacuum)"
+upstream_release = "Valetudo 2026.12.0 (9769b5dcdbc633c6cf452a5e8ad75be845a0cdbc) + Home Assistant 2026.5.2"
+port_method      = "behavioural reimplementation (read in the source of the releases above; not line-by-line)"
+upstream_license = "Apache-2.0"
+adr              = "ADR-017, ADR-035"
 spec_sources     = [
-    "Home Assistant `vacuum` entity domain — states (cleaning/returning/docked/paused/error/idle), services (start/pause/stop/return_to_base/clean_spot/locate/set_fan_speed), VacuumEntityFeature capability flags",
-    "Valetudo documented control surface — segment (room) cleaning, zone cleaning, fan-speed presets, capability advertisement",
-    "Valetudo / common robot fault taxonomy — brush/wheel/side-brush stuck, bin full, dustbin missing, lost, trapped, cliff sensor, water tank empty",
-    "Charter §6.3 / ADR-007 — grandma-friendly EN/DE/TR UX (no vendor/protocol terms)",
+    "Hypfer/Valetudo, backend/lib/webserver/{WebServer,RobotRouter,CapabilitiesRouter,ValetudoRouter,ValetudoEventRouter}.js, capabilityRouters/, middlewares/ — the REST interface, its events and its password",
+    "Hypfer/Valetudo, backend/lib/{core/capabilities,entities} — what a robot can do, its state and its map",
+    "Hypfer/Valetudo, backend/lib/mqtt — its topics on a broker, and which state of Home Assistant each of its words stands for",
+    "Hypfer/Valetudo, backend/lib/robots/*/*ValetudoRobot.js — the messages of its errors",
+    "home-assistant/core 2026.5.2, homeassistant/components/vacuum/{__init__,const}.py, services.yaml — states, features, attributes, services",
+    "https://homieiot.github.io/specification/spec-core-v4_0_0/ — the form of the topics",
+    "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home",
+    "docs/CHARTER.md §6.3, docs/ui-language.md (words for the household)",
 ]
-ported_at        = "2026-05-29"
+ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
+rust_min_version = "1.85"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (engine + Valetudo REST/MQTT
-# adapter + vendor-cloud adapters + live map/lidar rendering + core-state
-# integration). The engine is implemented and tested in full; the transport
-# adapters, map rendering and core glue remain and are all ADR-justified
-# Phase 1b. Charter §8 no-backcompat: a permanent de-scope is also recorded.
-fill_ratio              = 0.30
-fill_ratio_basis        = "vacuum state machine + fan/battery/map/error models + EN/DE/TR UX, fully implemented & tested; transport adapters + map rendering + core glue deferred"
-test_port_ratio         = 0.0   # tests designed from domain semantics, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-017 phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
+# Counted, not estimated: 23 entries under [[mapped]], 17 under
+# [[unmapped]]. The scope is what these two lists say.
+fill_ratio          = 0.57
+fill_ratio_basis    = "23 [[mapped]] of 40 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of an upstream
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00
 
-# ---- mapped (real implementation present in this crate) --------------------
+# ---- mapped (implemented and tested in this crate) ---------------------------
 
 [[mapped]]
-spec = "HA vacuum states: idle/cleaning/returning/docked/paused/error (+ spot-cleaning, manual)"
-ours = "src/state.rs::VacuumState"
+spec = "Valetudo RobotRouter.js — state, attributes and map, and their events (`state/attributes/sse`, `state/map/sse`)"
+ours = "src/valetudo/link.rs, src/valetudo/http.rs. An answer, an event and a map have a largest size"
 
 [[mapped]]
-spec = "HA vacuum services: start/pause/stop/return_to_base/clean_spot/locate/set_fan_speed (+ clean_segments, clean_zones)"
-ours = "src/state.rs::VacuumCommand"
+spec = "Valetudo WebServer.js — basic authentication"
+ours = "src/valetudo/http.rs::Http::send. The password is sent when the robot asks for it"
 
 [[mapped]]
-spec = "Command-application state machine with valid/invalid transition handling"
-ours = "src/machine.rs::Vacuum::apply"
+spec = "Valetudo BasicControlCapability, LocateCapability"
+ours = "src/valetudo/order.rs, src/valetudo/control.rs"
 
 [[mapped]]
-spec = "Reaching-dock settles to Docked; error input gates further commands until cleared"
-ours = "src/machine.rs::Vacuum::{reached_dock,report_error,clear_error}"
+spec = "Valetudo FanSpeedControlCapability, WaterUsageControlCapability, OperationModeControlCapability"
+ours = "src/valetudo/view.rs::choices, src/valetudo/order.rs"
 
 [[mapped]]
-spec = "Fan-speed presets (Off/Min/Low/Medium/High/Max/Turbo) with per-unit capability gating"
-ours = "src/fan.rs::{FanSpeed,FanCapability}"
+spec = "Valetudo MapSegmentationCapability — rooms, how often, in which order"
+ours = "src/valetudo/services.rs::clean_rooms"
 
 [[mapped]]
-spec = "Battery model (0..=100, charging vs discharging) + low-battery auto-return threshold"
-ours = "src/battery.rs::Battery"
+spec = "Valetudo ZoneCleaningCapability, GoToLocationCapability"
+ours = "src/valetudo/services.rs::offer"
 
 [[mapped]]
-spec = "Low-battery-while-cleaning -> Returning auto-return"
-ours = "src/machine.rs::Vacuum::update_battery"
+spec = "Valetudo ConsumableMonitoringCapability — what is left, and the reset"
+ours = "src/valetudo/view.rs::parts"
 
 [[mapped]]
-spec = "Room/segment + zone value types and validated clean-segments request"
-ours = "src/map.rs::{Segment,Zone,VacuumMap::validate_segments}"
+spec = "Valetudo CurrentStatisticsCapability"
+ours = "src/valetudo/view.rs::work"
 
 [[mapped]]
-spec = "Fault taxonomy (brush/wheel/side-brush stuck, bin full, dustbin missing, lost, trapped, cliff, water-tank, generic)"
-ours = "src/error.rs::ErrorCode"
+spec = "Valetudo DoNotDisturbCapability — in UTC there, in the time of the home here"
+ours = "src/valetudo/view.rs::quiet, src/valetudo/control.rs"
 
 [[mapped]]
-spec = "Grandma-friendly EN/DE/TR status label + fault explanation & advice (Charter §6.3, ADR-007)"
-ours = "src/label.rs"
+spec = "Valetudo CarpetModeControlCapability"
+ours = "src/valetudo/view.rs::things"
 
-# ---- unmapped (NOT in this crate; ADR-017 Phase 1b/permanent disposition) --
+[[mapped]]
+spec = "Valetudo AutoEmptyDockManualTriggerCapability, MopDockCleanManualTriggerCapability, MopDockDryManualTriggerCapability"
+ours = "src/valetudo/view.rs::things"
+
+[[mapped]]
+spec = "Valetudo state attributes — status, battery, attachments, dock and its components"
+ours = "src/valetudo/facts.rs::Says"
+
+[[mapped]]
+spec = "Valetudo ValetudoEvents — of these only that the dust bin is full"
+ours = "src/valetudo/wire.rs::is_bin_full"
+
+[[mapped]]
+spec = "Valetudo ValetudoRobotError — the messages of the robots as sentences for a household"
+ours = "src/valetudo/words.rs::Plight"
+
+[[mapped]]
+spec = "Valetudo mqtt/ — a robot appears by its topics, says how it is and takes commands"
+ours = "src/valetudo/broker.rs"
+
+[[mapped]]
+spec = "Valetudo ValetudoMap — rooms, walls, way, robot and dock, as a small picture"
+ours = "src/valetudo/map.rs, src/valetudo/picture.rs"
+
+[[mapped]]
+spec = "HA vacuum — VacuumActivity as state, supported_features, fan_speed, fan_speed_list"
+ours = "src/valetudo/view.rs::itself"
+
+[[mapped]]
+spec = "HA vacuum — start, pause, stop, return_to_base, locate, set_fan_speed (the services are those of cave-home-hub)"
+ours = "src/valetudo/control.rs::Handle"
+
+[[mapped]]
+spec = "HA vacuum — clean_area with cleaning_area_id"
+ours = "src/valetudo/services.rs::clean_areas. The rooms are matched by name or in the settings; there a person does it in a dialogue"
+
+[[mapped]]
+spec = "The vacuum states and commands as types, a state machine that follows them, and what a command needs"
+ours = "src/state.rs, src/machine.rs. The adapter does not use them: the robot says what it does"
+
+[[mapped]]
+spec = "Fan-speed presets with gating, and a battery model with a threshold for going home"
+ours = "src/fan.rs, src/battery.rs. The adapter does not use them"
+
+[[mapped]]
+spec = "Rooms by number and rectangular zones, checked"
+ours = "src/map.rs. The adapter uses the zones"
+
+[[mapped]]
+spec = "Fault taxonomy with explanation and advice in English, German and Turkish"
+ours = "src/error.rs, src/label.rs"
+
+# ---- unmapped ----------------------------------------------------------------
 
 [[unmapped]]
-area     = "Valetudo local REST/MQTT control adapter"
-priority = "phase-1b"
-note     = "ADR-017: Valetudo exposes a local REST + MQTT control surface on the Valetudo-flashed vacuum. Network-bound; maps wire commands onto this crate's VacuumCommand and feeds state/battery/error events back into the machine. No new decision logic, just a transport poller/publisher."
+area     = "HA vacuum clean_spot"
+priority = "won't-do"
+note     = "Valetudo has no such command. The robots do not say that they can, and the home does not ask them."
 
 [[unmapped]]
-area     = "Vendor-cloud adapters (Roborock / Dreame / Viomi cloud)"
-priority = "phase-1b"
-note     = "ADR-017: for users who have NOT flashed Valetudo. Account/network-bound; cave-home prefers the cloud-free Valetudo path (Charter §9) and only adds these as an opt-in fallback. I/O adapters only — they reuse this engine unchanged."
+area     = "HA vacuum send_command"
+priority = "later"
+note     = "Each robot of Home Assistant has words of its own for it. Here every command has a name."
 
 [[unmapped]]
-area     = "Live map / lidar rendering"
-priority = "phase-1b"
-note     = "ADR-017: the saved-map pixel grid + live lidar scan render for the Portal tile is a data/graphics surface over the vacuum's reported map. Hardware/data-bound; the clean-request VALIDATION (segments/zones) is already modelled here — only the rendering of the map is deferred."
+area     = "HA vacuum issue `segments_changed` and the dialogue that maps segments to areas"
+priority = "later"
+note     = "Rooms are matched by name. Where names differ, the settings say which rooms belong together; the page for that is the Portal's."
 
 [[unmapped]]
-area     = "cave-home-core entity/state integration"
-priority = "phase-1b"
-note     = "ADR-017: surfacing the vacuum as a core State entity + automation triggers (clean kitchen after dinner; skip baby room during nap) lands once cave-home-core's entity API stabilises. The engine is already core-agnostic."
+area     = "HA vacuum websocket `vacuum/get_segments`"
+priority = "won't-do"
+note     = "The rooms are in the attribute `rooms`."
 
 [[unmapped]]
-area     = "Vacuum firmware re-flashing (Valetudo rooting)"
-priority = "permanent"
-note     = "ADR-017 explicit: cave-home does NOT re-flash vacuum firmware — the vacuum must already be Valetudo-flashed. Rooting remains a user-side operation, never in scope for this crate. Charter §8 no-backcompat applies."
+area     = "HA vacuum triggers and conditions by name (`vacuum.docked`, `vacuum.is_cleaning`)"
+priority = "later"
+note     = "cave-home-automation has no triggers by the kind of a device yet. A rule goes by the state."
 
 [[unmapped]]
-area     = "Matter Robot Vacuum cluster binding"
-priority = "phase-2"
-note     = "ADR-017 alternative (b): the Matter Robot Vacuum device type is tracked separately; the Valetudo path ships now (Phase 1b adapters), the Matter binding is a Phase 2 transport over this same engine."
+area     = "Valetudo SpeakerVolumeControlCapability, SpeakerTestCapability, KeyLockCapability"
+priority = "later"
+note     = "Small additions of the same kind as the carpet mode."
+
+[[unmapped]]
+area     = "Valetudo ObstacleAvoidanceControl, PetObstacleAvoidanceControl, CollisionAvoidantNavigationControl, CarpetSensorModeControl, CleanRouteControl, MopExtension*, MopTwist*, CameraLight*, FloorMaterialDirection* capabilities"
+priority = "later"
+note     = "Set once, on the page of the robot."
+
+[[unmapped]]
+area     = "Valetudo dock settings: auto-empty interval and duration, mop drying time and washing temperature, automatic drying"
+priority = "later"
+note     = "Set once, on the page of the robot."
+
+[[unmapped]]
+area     = "Valetudo TotalStatisticsCapability"
+priority = "later"
+note     = "The history of the home can add up the single cleanings."
+
+[[unmapped]]
+area     = "Valetudo ManualControlCapability, HighResolutionManualControlCapability"
+priority = "later"
+note     = "Driving by hand needs a page for it."
+
+[[unmapped]]
+area     = "Valetudo map editing: segments, virtual walls, mapping pass, reset, snapshots, annotations, obstacle images"
+priority = "won't-do"
+note     = "Valetudo's own page does that."
+
+[[unmapped]]
+area     = "Valetudo Wi-Fi, voice packs, timers, updater, logs, NTP, quirks"
+priority = "won't-do"
+note     = "The robot's own business. When the robot cleans is for the automations of the home."
+
+[[unmapped]]
+area     = "Valetudo network advertisement (mDNS `_valetudo._tcp`, SSDP)"
+priority = "later"
+note     = "cave-home-finder looks for devices. `Vacuums::found` takes what it finds."
+
+[[unmapped]]
+area     = "The angle of the robot, zones, walls and obstacles on the picture"
+priority = "later"
+note     = "The picture has the rooms, the way, the dock and the place of the robot."
+
+[[unmapped]]
+area     = "Vendor clouds (Roborock, Dreame, Viomi)"
+priority = "won't-do"
+note     = "ADR-017, Charter §9: no cloud."
+
+[[unmapped]]
+area     = "Putting Valetudo on a robot"
+priority = "won't-do"
+note     = "ADR-017: that is for the household to do."
+
+[[unmapped]]
+area     = "Matter robot vacuums"
+priority = "later"
+note     = "ADR-017, alternative (b): through cave-home-matter."
 
 # ---- spec_test (designed from domain semantics / fault taxonomy) -----------
+
+[[spec_test]]
+designed_for = "What the home shows of a robot, by its capabilities, and how it changes"
+ours         = "src/valetudo/tests/home.rs"
+
+[[spec_test]]
+designed_for = "Every command, those that fail, rooms by name, the quiet time"
+ours         = "src/valetudo/tests/commands.rs"
+
+[[spec_test]]
+designed_for = "Passwords, other robots at an address, robots that are found"
+ours         = "src/valetudo/tests/address.rs"
+
+[[spec_test]]
+designed_for = "Robots that go and come back, a home that starts again, the end"
+ours         = "src/valetudo/tests/away.rs"
+
+[[spec_test]]
+designed_for = "Answers and events that are slow, broken, too long or none"
+ours         = "src/valetudo/tests/odd.rs"
+
+[[spec_test]]
+designed_for = "The map, a house with thirty rooms, the picture"
+ours         = "src/valetudo/tests/maps.rs"
+
+[[spec_test]]
+designed_for = "Robots on a broker, and those that are seen both ways"
+ours         = "src/valetudo/tests/broker.rs"
+
+[[spec_test]]
+designed_for = "Rules from the text of an automations.yaml: it cleans when the last one has left"
+ours         = "src/valetudo/tests/rules.rs"
 
 [[spec_test]]
 designed_for = "Valid + rejected state transitions (start/pause/stop/return/spot from each state)"

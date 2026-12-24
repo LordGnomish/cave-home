@@ -85,7 +85,7 @@ pub use mailbox::Message;
 use mailbox::Slot;
 use outbox::{Full, Outbox, outbox};
 use saving::Saving;
-use seats::Seats;
+use seats::{Seats, Surplus};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io;
@@ -337,10 +337,10 @@ impl State {
         outbox: &Outbox,
         limits: Limits,
     ) -> Option<Registration> {
-        if let Some(reason) = limits.surplus.filter(|_| self.is_one_more(&connect)) {
+        if let Some(surplus) = limits.surplus.filter(|_| self.is_one_more(&connect)) {
             let _ = outbox.send(PacketV5::ConnAck(ConnAckV5 {
                 session_present: false,
-                reason_code: reason,
+                reason_code: surplus.reason,
                 properties: vec![],
             }));
             outbox.close();
@@ -794,7 +794,11 @@ impl Hub {
             if *self.stopping.borrow() {
                 return None;
             }
-            state.connect(connect, outbox, limits)
+            let registration = state.connect(connect, outbox, limits)?;
+            if let Some(surplus) = limits.surplus {
+                self.seats.has_its_place(surplus);
+            }
+            Some(registration)
         })
     }
 
@@ -1148,7 +1152,7 @@ struct Limits {
     connections: ConnectionLimits,
     /// Why the client of this connection is to be turned away, if there are too
     /// many ([`seats`]).
-    surplus: Option<ReasonCode>,
+    surplus: Option<Surplus>,
 }
 
 impl Limits {
@@ -1740,8 +1744,10 @@ impl Server {
     /// code 0x03, Server unavailable (3.1.1 §3.2.2.3). One that connects a second
     /// time takes the place of its first connection as always, so a device that
     /// has lost its connection finds its place before the server has noticed. Up
-    /// to 32 connections above the limit are heard out like that at a time; any
-    /// others are closed at once, without a packet.
+    /// to 32 connections above the limit are heard out like that at a time, and
+    /// one that has found its place is not among them any more; any others are
+    /// closed at once, without a packet. With those that are being closed there
+    /// are never more than twice as many as the limit, and these 32.
     ///
     /// The log has a line when the limit is reached, and not again until half of
     /// the connections were free. A [`LocalClient`] is no connection.
