@@ -8,7 +8,7 @@ use super::problem::{Problem, Problems, What};
 const MOST_LINES: usize = 500_000;
 
 /// The parameters that somebody asks for. The others are not kept.
-const PARAMETERS: [&str; 2] = ["TZID", "RANGE"];
+const PARAMETERS: [&str; 3] = ["TZID", "RANGE", "VALUE"];
 
 /// One line, `NAME;PARAMETER=value:value`, with those that continue it.
 #[derive(Debug, Clone)]
@@ -85,6 +85,8 @@ fn line(at: usize, text: &str) -> Option<Line> {
             // The first one counts.
             let is_there = |known: &str| parameters.iter().any(|(there, _)| *there == known);
             if let Some(known) = known.filter(|known| !is_there(known)) {
+                // Nearly every line has one or none, and there can be many lines.
+                parameters.reserve_exact(1);
                 parameters.push((*known, value.trim().trim_matches('"').to_owned()));
             }
         }

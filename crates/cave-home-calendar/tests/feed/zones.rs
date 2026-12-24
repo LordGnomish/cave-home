@@ -64,6 +64,26 @@ fn names_of_zones() -> TestResult {
     Ok(())
 }
 
+/// A length in hours is time that passes, and one in days goes by the clock. An
+/// end is what the clock shows.
+#[test]
+fn how_long_the_night_is_in_which_clocks_are_turned() -> TestResult {
+    let start = "DTSTART;TZID=Europe/Berlin:20271030T120000";
+    for (end, expected) in [
+        ("DURATION:PT24H", "2027-10-31T11:00:00+01:00"),
+        ("DURATION:P1D", "2027-10-31T12:00:00+01:00"),
+        (
+            "DTEND;TZID=Europe/Berlin:20271031T120000",
+            "2027-10-31T12:00:00+01:00",
+        ),
+    ] {
+        let calendar = calendar(&format!("BEGIN:VEVENT\n{start}\n{end}\nEND:VEVENT"))?;
+        let next = calendar.next(&clock("Europe/Berlin")?, datetime!(2027-01-01 0:00 UTC));
+        assert_eq!(next.ok_or("no event")?.end_text(), expected, "{end}");
+    }
+    Ok(())
+}
+
 /// `X-WR-TIMEZONE` is the zone of the times that name none.
 #[test]
 fn the_zone_of_a_whole_calendar() -> TestResult {
@@ -104,7 +124,7 @@ fn the_zone_of_a_whole_calendar() -> TestResult {
         let starts = found.iter().map(|line| {
             let mut words = line.split(' ');
             let start = words.next().unwrap_or_default().replace(":00:00+00:00", "");
-            format!("{start} {}", words.last().unwrap_or_default())
+            format!("{start} {}", words.next_back().unwrap_or_default())
         });
         Ok(starts.collect::<Vec<_>>())
     };

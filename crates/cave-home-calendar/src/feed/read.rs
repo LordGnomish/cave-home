@@ -12,6 +12,7 @@ use super::series::{Change, Lasts, Series, Status, Texts, Then};
 use super::when::{self, When, Whose};
 use super::zone::{self, Part, Zone};
 use super::{Calendar, MAX_BYTES};
+use jiff::civil::{Date, Time};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -83,10 +84,15 @@ pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
     let effort = Effort::new();
     let mut reader = Reader {
         zones,
+        own: Whose::Home,
         problems,
         effort,
         days: Some(MOST_DAYS),
     };
+    let zone = blocks.own.iter().find(|line| line.name == "X-WR-TIMEZONE");
+    if let Some(line) = zone {
+        reader.own = reader.zone(line, &lines::text(&line.value));
+    }
     let events = blocks.events.iter();
     let events = events.filter_map(|block| reader.event(block)).collect();
     let mut problems = reader.problems;
@@ -107,6 +113,35 @@ pub fn read(bytes: &[u8]) -> Result<Read, Problem> {
         },
         problems: problems.told(),
     })
+}
+
+/// `text` of `line`, but only the day if the line says that it has days. Some
+/// have a time behind it all the same.
+fn as_said<'t>(line: &Line, text: &'t str) -> &'t str {
+    let value = line.parameter("VALUE");
+    let is_day = value.is_some_and(|value| value.eq_ignore_ascii_case("DATE"));
+    let day = text.split(['T', 't']).next().filter(|_| is_day);
+    day.unwrap_or(text)
+}
+
+/// `end` for an event that begins at `start`: a day, or a time, as that one is.
+/// Some calendars mix the two.
+fn like(start: &When, end: When) -> When {
+    let wall = end.wall();
+    let next = |day: Date| day.tomorrow().unwrap_or(day);
+    match (start, &end) {
+        // Its last day counts, unless that one has only begun.
+        (When::Day(_), When::Time(..)) if wall.time() != Time::midnight() => {
+            When::Day(next(wall.date()))
+        }
+        (When::Day(_), When::Time(..)) => When::Day(wall.date()),
+        // Until that day begins. On the same one, until it is over.
+        (When::Time(..), When::Day(day)) if *day == start.wall().date() => {
+            start.at(next(*day).to_datetime(Time::midnight()))
+        }
+        (When::Time(..), When::Day(_)) => start.at(wall),
+        _ => end,
+    }
 }
 
 fn value<'l>(lines: &'l [Line], name: &str) -> Option<&'l str> {
@@ -188,6 +223,8 @@ struct Draft {
 struct Reader {
     /// `None` for one that nobody knows, which was told.
     zones: HashMap<String, Option<Arc<Zone>>>,
+    /// Whose clock shows the times that name no zone.
+    own: Whose,
     problems: Problems,
     effort: Effort,
     /// How many days can still be listed. `None` once somebody was told.
@@ -207,6 +244,14 @@ impl Reader {
     fn whose(&mut self, line: &Line) -> Whose {
         // It has no marks in front of its commas, but for some programs.
         let name = line.parameter("TZID").map(lines::text).unwrap_or_default();
+        if name.trim().is_empty() {
+            return self.own.clone();
+        }
+        self.zone(line, &name)
+    }
+
+    /// The clocks of the zone `name`, which is in `line`.
+    fn zone(&mut self, line: &Line, name: &str) -> Whose {
         let name = name.trim();
         if name.is_empty() {
             return Whose::Home;
@@ -231,7 +276,7 @@ impl Reader {
 
     fn when(&mut self, line: &Line) -> Result<When, LeftOut> {
         let whose = self.whose(line);
-        when::when(&line.value, &whose)
+        when::when(as_said(line, &line.value), &whose)
             .ok_or_else(|| self.tell(line, What::NoTime(cut(&line.value))))
     }
 
@@ -255,7 +300,7 @@ impl Reader {
                     self.tell(line, What::TooManyDays);
                     return every;
                 }
-                match read(text, &whose) {
+                match read(as_said(line, text), &whose) {
                     Some(one) => every.push(one),
                     None => drop(self.tell(line, What::NoDate(cut(text)))),
                 }
@@ -368,10 +413,7 @@ impl Reader {
     ) -> Result<Lasts, LeftOut> {
         if let Some(line) = end {
             let end = self.when(line)?;
-            if end.is_day() != start.is_day() {
-                return Err(self.tell(line, What::DayAndTime));
-            }
-            return Ok(Lasts::Until(end));
+            return Ok(Lasts::Until(like(start, end)));
         }
         let Some(line) = length else {
             return Ok(Lasts::Unsaid);

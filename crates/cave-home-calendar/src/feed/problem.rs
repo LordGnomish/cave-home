@@ -43,10 +43,6 @@ pub enum What {
     NoDate(String),
     #[error("`{0}` does not say how long the event takes, and the event is left out")]
     NoLength(String),
-    #[error(
-        "the event begins on a day and ends at a time, or the other way round, and is left out"
-    )]
-    DayAndTime,
     #[error("`{0}` does not say how the event repeats, and the event is left out")]
     NoRule(String),
     #[error("nobody knows the time zone `{0}`, and its times are taken for those of your home")]
