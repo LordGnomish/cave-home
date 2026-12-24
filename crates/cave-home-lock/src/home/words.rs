@@ -188,8 +188,14 @@ impl From<NotDone> for ControlError {
             | NotDone::NoBridge
             | NotDone::OutOfReach
             | NotDone::Ended => Self::Unreachable(why.to_string()),
-            NotDone::CannotDoThat => Self::NotSupported,
-            _ => Self::Unsuitable(why.to_string()),
+            NotDone::CannotDoThat | NotDone::NotFromHere => Self::NotSupported,
+            NotDone::NeedsCode | NotDone::WrongCode => Self::WrongCode(why.to_string()),
+            NotDone::TooManyCodes(_) => Self::NoCodeNow(why.to_string()),
+            NotDone::NotAllowedInTheApp
+            | NotDone::TooLate
+            | NotDone::WrongToken
+            | NotDone::Failed
+            | NotDone::Fault(_) => Self::NotDone(why.to_string()),
         }
     }
 }

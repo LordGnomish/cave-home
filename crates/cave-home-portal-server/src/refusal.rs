@@ -92,10 +92,10 @@ impl Refusal {
 /// What a person can do when `said` is the error of the device `id`. A service
 /// hands it on as text.
 ///
-/// Only the home itself says for sure that it was the code. What a lock says is
-/// about the code, the bolt, its batteries or the way to it, and there is no
-/// other mode or number that somebody could ask it for. A kind of [`ControlError`]
-/// for a code that the device does not take belongs here when the home has one.
+/// The home says for sure that it was the code, and so does a lock that has
+/// looked at it and has a kind of [`ControlError`] for that. What else a lock says
+/// is about the bolt, its batteries or the way to it, and there is no other mode
+/// or number that somebody could ask it for.
 fn meant(id: &str, said: &str) -> Problem {
     let is = |error: ControlError| said == error.to_string();
     let begins_with = |error: &ControlError| said.starts_with(&error.to_string());
@@ -104,7 +104,9 @@ fn meant(id: &str, said: &str) -> Problem {
         Problem::SilentDevice
     } else if begins_with(&NOT_DONE) {
         Problem::NotDone
-    } else if said == Code::UNSUITABLE {
+    } else if begins_with(&NO_CODE_NOW) {
+        Problem::TooManyCodes
+    } else if said == Code::UNSUITABLE || begins_with(&WRONG_CODE) {
         Problem::WrongCode
     } else if is_a_lock && said != Code::UNREADABLE_FORMAT && !is(ControlError::NotSupported) {
         Problem::NotDone
@@ -118,6 +120,10 @@ const NO_WAY: ControlError = ControlError::Unreachable(String::new());
 
 /// It was asked, and has not done it, for a reason that is still to come.
 const NOT_DONE: ControlError = ControlError::NotDone(String::new());
+
+/// The same for a code that is not the one, and for a device that takes none now.
+const WRONG_CODE: ControlError = ControlError::WrongCode(String::new());
+const NO_CODE_NOW: ControlError = ControlError::NoCodeNow(String::new());
 
 /// Tells the log why something was not done, now and then.
 pub struct Refusals {

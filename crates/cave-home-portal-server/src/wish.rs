@@ -83,9 +83,14 @@ pub async fn carry_out(
         }
         data["code"] = json!(code);
         let asked = action::call(home, &state.domain, service, data, &device.id);
-        return asked
-            .await
-            .map_err(|refusal| refusal.of_a_code(&device.id, code));
+        return asked.await.map_err(|refusal| {
+            let refusal = refusal.of_a_code(&device.id, code);
+            if refusal.problem == Problem::WrongCode && codes.has_had_enough(&device.id) {
+                // "Try again" would lead to nothing now.
+                return Refusal::no_more_codes(&device.id);
+            }
+            refusal
+        });
     }
     action::call(home, &state.domain, service, data, &device.id).await
 }

@@ -1389,9 +1389,9 @@ pub const NO_CODE_NOW: Words = Words {
 
 /// What to do then.
 pub const NO_CODE_NOW_NEXT: Words = Words {
-    en: "After five that did not work it waits for a minute. Then try again.",
-    de: "Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal.",
-    tr: "İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene.",
+    en: "After five that did not work it waits, a minute or longer. Then try again.",
+    de: "Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal.",
+    tr: "İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene.",
 };
 
 /// A page of before has sent a form that lets people in, without the question.

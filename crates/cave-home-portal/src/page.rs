@@ -668,6 +668,7 @@ impl Pages<'_> {
                 ("class", "tile scene"),
                 ("method", "post"),
                 ("action", action),
+                MOVES,
             ];
             markup.element("form", &attributes, |form| {
                 hidden_fields(form, run.kind.word());

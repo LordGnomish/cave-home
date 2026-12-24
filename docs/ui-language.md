@@ -278,7 +278,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
 | … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Lock: it has had five codes that did not work | Kilit şu anda kod kabul etmiyor | The lock takes no code at the moment | Das Schloss nimmt gerade keinen Code an |
-| … what to do | İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene. | After five that did not work it waits for a minute. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal. |
+| … what to do | İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene. | After five that did not work it waits, a minute or longer. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal. |
 | Garage, gate, door or lock: a page of before has not asked | Henüz bir şey açılmadı | Nothing has opened yet | Es wurde noch nichts geöffnet |
 | … what to do | Düğmeye bir kez daha bas ve soruyu yanıtla. | Press the button once more and answer the question. | Drücke den Knopf noch einmal und beantworte die Frage. |
 | … for somebody who sees the question | Önce soruyu yanıtla. | Answer the question first. | Beantworte zuerst die Frage. |

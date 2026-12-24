@@ -235,8 +235,8 @@ async fn after_five_codes_the_lock_waits() -> TestResult {
                 assert_eq!(answer.status, status, "{id} {number}: {answer:?}");
                 continue;
             }
-            if number == 4 && status == 303 {
-                // Nobody knows yet that this one did not work either.
+            if number == 4 && id != &door {
+                // Nobody has said that the code was wrong: it may be the bolt.
                 assert_eq!(answer.status, status, "{id} {number}: {answer:?}");
                 continue;
             }

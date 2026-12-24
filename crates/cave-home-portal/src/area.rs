@@ -52,11 +52,12 @@ impl Domain {
         Self::MediaPlayer,
     ];
 
-    /// Whether a device of this kind has a motor. It may answer when it is there,
-    /// and not when it begins to move.
+    /// Whether a device of this kind has a motor, or can move one, as a scene with
+    /// a lock in it. It may answer when that is there, and not when it begins to
+    /// move.
     #[must_use]
     pub const fn has_a_motor(self) -> bool {
-        matches!(self, Self::Lock | Self::Cover)
+        matches!(self, Self::Lock | Self::Cover | Self::Scene)
     }
 
     /// Whether a domain is something the resident *controls* (vs. only reads).
