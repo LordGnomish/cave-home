@@ -51,9 +51,21 @@ pub enum Command {
         wanted: Found,
         flags: Box<ConfigLayer>,
     },
-    /// Make the Hue bridge at `address` a part of the home.
+    /// Make the Hue bridge at `address` a part of the home, or one that is
+    /// found. With `ask_hue` it is Hue on the internet that is asked for it.
     PairHue {
-        address: String,
+        address: Option<String>,
+        ask_hue: bool,
+        flags: Box<ConfigLayer>,
+    },
+    /// List the Hue bridges in the network of the home.
+    FindHue {
+        ask_hue: bool,
+        flags: Box<ConfigLayer>,
+    },
+    /// Have the home forget a Hue bridge.
+    ForgetHue {
+        bridge: Option<String>,
         flags: Box<ConfigLayer>,
     },
     /// Give the home that runs an order: `words`, for the part `to`
@@ -336,15 +348,19 @@ enum Look {
     /// In a file of its own, if one is named.
     Rules,
     Settings,
-    /// At the bridge with the address that is named.
-    Bridge,
+    /// For a Hue bridge, or at the one with the address that is named.
+    Pair,
+    Find,
+    /// At the bridge that is named.
+    Forget,
 }
 
 /// `--data-dir`, which is that of `run`, and one file or none for the rules, or the
-/// address of a bridge.
+/// address or the digits of a bridge.
 fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
     let mut flags = ConfigLayer::empty(Layer::Flags);
     let mut file = None;
+    let mut ask_hue = false;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -353,29 +369,40 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
                     Look::Devices => "devices",
                     Look::Rules => "check-automations",
                     Look::Settings => "check-config",
-                    Look::Bridge => "hue",
+                    Look::Pair | Look::Find | Look::Forget => "hue",
                 };
                 return Ok(Command::Help {
                     topic: Some(topic.to_string()),
                 });
             }
             "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            "--ask-hue" if matches!(look, Look::Pair | Look::Find) => ask_hue = true,
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
-            other if matches!(look, Look::Rules | Look::Bridge) && file.is_none() => {
+            other if matches!(look, Look::Rules | Look::Pair | Look::Forget) && file.is_none() => {
                 file = Some(other.to_string());
             }
             other => return Err(ParseError::UnexpectedArgument(other.to_string())),
         }
+    }
+    if ask_hue && file.is_some() {
+        // Nobody has to be asked for an address that is there.
+        return Err(ParseError::UnexpectedArgument("--ask-hue".to_string()));
     }
     let flags = Box::new(flags);
     Ok(match look {
         Look::Devices => Command::Devices { flags },
         Look::Rules => Command::CheckAutomations { file, flags },
         Look::Settings => Command::CheckConfig { flags },
-        Look::Bridge => Command::PairHue {
-            address: file.ok_or(ParseError::MissingArgument("address of your Hue bridge"))?,
+        Look::Pair => Command::PairHue {
+            address: file,
+            ask_hue,
+            flags,
+        },
+        Look::Find => Command::FindHue { ask_hue, flags },
+        Look::Forget => Command::ForgetHue {
+            bridge: file,
             flags,
         },
     })
@@ -416,10 +443,14 @@ fn parse_found(rest: &[String]) -> Result<Command, ParseError> {
 
 fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
     let Some((sub, tail)) = rest.split_first() else {
-        return Err(ParseError::MissingArgument("hue action (pair)"));
+        return Err(ParseError::MissingArgument(
+            "hue action (pair, find or forget)",
+        ));
     };
     match sub.as_str() {
-        "pair" => parse_look(tail, Look::Bridge),
+        "pair" => parse_look(tail, Look::Pair),
+        "find" => parse_look(tail, Look::Find),
+        "forget" => parse_look(tail, Look::Forget),
         other if is_help_flag(other) => Ok(Command::Help {
             topic: Some("hue".to_string()),
         }),
@@ -869,17 +900,28 @@ cave-home found — see which new devices your home has found
 
 /// The page about a Hue bridge.
 const HUE_PAGE: &str = "\
-cave-home hue pair <address> — make your Hue bridge a part of your home
+cave-home hue pair — make your Hue bridge a part of your home
 
-  The address is the one your bridge has in your network, 192.0.2.20 for
-  example. The Hue app shows it. The command says when to press the big
-  button on the bridge.
+  The command looks for the bridge in your network and says when to press
+  the big button on it. If there are several, it asks for the number of one.
+  If it finds none, put the address behind the command, 192.0.2.20 for
+  example: the Hue app shows it.
 
   A minute later the lamps, sensors and buttons of the bridge are in your
   home, also if it is running. Its files are for the user it runs as: if the
   system started your home, put `sudo` in front.
 
+  A home can have several bridges. A new one never takes the place of
+  another one by itself.
+
+    hue find              show the bridges in your network
+    hue forget <digits>   have your home forget a bridge, by the last six
+                          digits of what is printed on it
+
   Options:
+    --ask-hue            have Hue on the internet say which bridges you have,
+                         for a network where none is found. Without it, nothing
+                         leaves your home.
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 ";
@@ -991,6 +1033,8 @@ cave-home — your home, in one place
     check-config       look for mistakes in the settings of your home
     found              see which new devices your home has found
     hue pair           make your Hue bridge a part of your home
+    hue find           show the Hue bridges in your network
+    hue forget         have your home forget a Hue bridge
     zigbee join        let a Zigbee device join your home
     zigbee devices     show your Zigbee devices
     zigbee remove      remove a Zigbee device
@@ -1649,6 +1693,8 @@ mod tests {
             "check-config",
             "found",
             "hue pair",
+            "hue find",
+            "hue forget",
             "config show",
             "backup",
             "restore",
@@ -1917,7 +1963,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 24] = [
+        let commands: [(&[&str], &str); 26] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -1926,6 +1972,8 @@ mod tests {
             (&["found"], "found"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
+            (&["hue", "find"], "hue"),
+            (&["hue", "forget"], "hue"),
             (&["zigbee"], "zigbee"),
             (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
@@ -2152,37 +2200,70 @@ mod tests {
     }
 
     #[test]
-    fn a_hue_bridge_is_paired_by_its_address() -> TestResult {
-        let command = |address: &str, data_dir: Option<&str>| {
+    fn a_hue_bridge_is_found_or_named_and_can_be_forgotten() -> TestResult {
+        let flags = |data_dir: Option<&str>| {
             let mut flags = ConfigLayer::empty(Layer::Flags);
             flags.data_dir = data_dir.map(str::to_string);
-            Command::PairHue {
-                address: address.to_string(),
-                flags: Box::new(flags),
-            }
+            Box::new(flags)
+        };
+        let pair = |address: Option<&str>, ask_hue, data_dir| Command::PairHue {
+            address: address.map(str::to_string),
+            ask_hue,
+            flags: flags(data_dir),
+        };
+        let find = |ask_hue, data_dir| Command::FindHue {
+            ask_hue,
+            flags: flags(data_dir),
+        };
+        let forget = |bridge: Option<&str>, data_dir| Command::ForgetHue {
+            bridge: bridge.map(str::to_string),
+            flags: flags(data_dir),
         };
         let parsed = |arguments: &[&str]| parse(&argv(&[&["hue"], arguments].concat()));
-        assert_eq!(
-            parsed(&["pair", "192.0.2.20"])?,
-            command("192.0.2.20", None)
-        );
-        assert_eq!(
-            parsed(&["pair", "--data-dir", "/srv/ch", "bridge"])?,
-            command("bridge", Some("/srv/ch"))
-        );
+        let folder = Some("/srv/ch");
         for (arguments, expected) in [
-            (&[][..], ParseError::MissingArgument("hue action (pair)")),
+            // Hue on the internet is asked only by whoever says so.
+            (&["pair"][..], pair(None, false, None)),
+            (&["pair", "--ask-hue"], pair(None, true, None)),
             (
-                &["pair"],
-                ParseError::MissingArgument("address of your Hue bridge"),
+                &["pair", "192.0.2.20"],
+                pair(Some("192.0.2.20"), false, None),
             ),
             (
-                &["pair", "a", "b"],
-                ParseError::UnexpectedArgument("b".to_string()),
+                &["pair", "--data-dir", "/srv/ch", "bridge"],
+                pair(Some("bridge"), false, folder),
+            ),
+            (&["find"], find(false, None)),
+            (
+                &["find", "--ask-hue", "--data-dir", "/srv/ch"],
+                find(true, folder),
+            ),
+            (&["forget"], forget(None, None)),
+            (
+                &["forget", "005301", "--data-dir", "/srv/ch"],
+                forget(Some("005301"), folder),
+            ),
+        ] {
+            assert_eq!(parsed(arguments)?, expected, "{arguments:?}");
+        }
+        let unexpected = |argument: &str| ParseError::UnexpectedArgument(argument.to_string());
+        for (arguments, expected) in [
+            (
+                &[][..],
+                ParseError::MissingArgument("hue action (pair, find or forget)"),
+            ),
+            (&["pair", "a", "b"], unexpected("b")),
+            (&["pair", "a", "--ask-hue"], unexpected("--ask-hue")),
+            (&["pair", "--ask-hue", "a"], unexpected("--ask-hue")),
+            (&["find", "a"], unexpected("a")),
+            (&["forget", "a", "b"], unexpected("b")),
+            (
+                &["forget", "--ask-hue"],
+                ParseError::UnknownFlag("--ask-hue".to_string()),
             ),
             (
-                &["forget"],
-                ParseError::UnknownCommand("hue forget".to_string()),
+                &["press"],
+                ParseError::UnknownCommand("hue press".to_string()),
             ),
         ] {
             assert_eq!(parsed(arguments).err(), Some(expected), "{arguments:?}");

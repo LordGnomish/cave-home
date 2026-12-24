@@ -236,8 +236,8 @@ corrected, that part of the file is as it was before.
 
 - **What else is at home**: `sudo cave-home found` says which new devices your home
   has noticed, and what to do with each ([more](docs/finding-devices.md)).
-- **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
-  with its address, and a press on its button when the command asks for it.
+- **[A Hue bridge](docs/devices/hue.md)** needs no line there: `sudo cave-home
+  hue pair`, and a press on its button when the command asks for it.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.

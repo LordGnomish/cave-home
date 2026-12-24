@@ -375,8 +375,8 @@ sun:
         "configuration.yaml, line 12: there is no section `automaton`; did you mean `automation`?",
         "configuration.yaml, line 16: what your home writes to the phones stands in a file of its \
          own, `notifications.yaml`, and not in `notify`",
-        "configuration.yaml, line 17: a Hue bridge needs nothing here: `cave-home hue pair` with \
-         its address makes it a part of your home",
+        "configuration.yaml, line 17: a Hue bridge needs nothing here: `cave-home hue pair` \
+         makes it a part of your home",
     ];
     let mut expected = lines(folder.path(), &mistakes);
     expected.extend(lines(
