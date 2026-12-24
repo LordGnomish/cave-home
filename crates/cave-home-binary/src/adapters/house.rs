@@ -29,13 +29,23 @@ pub fn block<'n>(node: &'n Node, what: &'static str, found: &'n Findings) -> Opt
     node.block(what, found)
 }
 
-/// The devices in a section, each with an address. Without anything below its name
+/// Whether there is nothing in the section `name`, whose content is `node`. That
+/// is told: somebody has forgotten the address, or has taken the last device out
+/// and left the name of the section.
+pub fn has_nothing(node: &Node, name: &str, found: &Findings) -> bool {
+    let has_nothing = matches!(node.value, Value::Nothing);
+    if has_nothing {
+        let what = format!("{NO_HOST}; if there is none any more, take `{name}:` out");
+        found.problem(&node.place, what);
+    }
+    has_nothing
+}
+
+/// The devices in the section `name`, each with an address. Without anything below its name
 /// the address is missing; an empty list is a home without such a device.
-pub fn devices<'r>(section: &Section<'r>) -> impl Iterator<Item = &'r Node> + use<'r> {
+pub fn devices<'r>(section: &Section<'r>, name: &str) -> impl Iterator<Item = &'r Node> + use<'r> {
     for node in &section.nodes {
-        if matches!(node.value, Value::Nothing) {
-            section.found.problem(&node.place, NO_HOST);
-        }
+        has_nothing(node, name, section.found);
     }
     let nodes = section.nodes.clone().into_iter();
     nodes.flat_map(Node::items)

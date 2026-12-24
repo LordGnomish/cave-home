@@ -692,7 +692,7 @@ enum Reconcile {
     /// The node kubelet: drives bound pods through the (mock) CRI to Running.
     Kubelet {
         node_name: String,
-        runtime: crate::lifecycle::PodRuntime,
+        runtime: Box<crate::lifecycle::PodRuntime>,
     },
     /// Validates the ingress routing table via the real traefik core.
     Traefik,
@@ -715,7 +715,7 @@ impl Reconcile {
             Component::Scheduler => Self::Scheduler(node.name),
             Component::Kubelet => Self::Kubelet {
                 node_name: node.name,
-                runtime: crate::lifecycle::PodRuntime::new(),
+                runtime: Box::default(),
             },
             Component::Traefik => Self::Traefik,
             Component::ServiceLb => Self::ServiceLb(node.internal_ip),
@@ -1293,9 +1293,9 @@ mod tests {
                 .map_err(|_| format!("component {id} did not stop within 1s"))?;
         }
 
-        let log = stop_log.lock().await;
+        let log = stop_log.lock().await.clone();
         assert_eq!(
-            *log,
+            log,
             vec!["c", "b", "a"],
             "components must stop in reverse bring-up order"
         );
