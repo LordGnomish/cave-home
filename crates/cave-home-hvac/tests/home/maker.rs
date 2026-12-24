@@ -2,7 +2,7 @@
 //! A heat pump by way of its maker.
 
 use crate::log::{Log, own};
-use crate::portal::{Mood, Portal, winter};
+use crate::portal::{Model, Mood, Portal, winter};
 use crate::support::{Changes, Hub, TestError, TestResult, quick, within};
 use cave_home_hvac::home::{
     HeatPumpConfig, HeatPumps, MakerPace, NoMaker, NotStarted, Pace, SignIn, SignInError, sign_out,
@@ -47,8 +47,13 @@ async fn sign_in(hub: &Hub, portal: &Portal) -> TestResult {
 }
 
 async fn signed_in() -> Result<(Hub, Portal), TestError> {
+    signed_in_to(winter()).await
+}
+
+/// The same, with this heat pump.
+pub async fn signed_in_to(model: Model) -> Result<(Hub, Portal), TestError> {
     let mut hub = Hub::empty().await?;
-    let portal = Portal::open(winter()).await?;
+    let portal = Portal::open(model).await?;
     // The calls in here are quicker than those of a house.
     let mut config = config(&hub, &portal);
     if let Some(maker) = &mut config.maker {

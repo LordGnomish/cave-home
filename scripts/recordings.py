@@ -5,6 +5,7 @@
     python3 -I scripts/recordings.py matter <core> <out> aqara_u200 ...
     python3 -I scripts/recordings.py hue <core> <out>
     python3 -I scripts/recordings.py shelly <core> <out> 2pm_gen3 ...
+    python3 -I scripts/recordings.py vicare <core> <out> Vitocal250A ...
 
 `<core>` is the unpacked source of a release, `<out>` the folder
 `tests/recordings/home-assistant` of a crate. For each recording it writes what
@@ -159,9 +160,35 @@ def shelly(core, out, names):
         write(out / f"shown/{name}.json", shown)
 
 
+# The place in the tests of Home Assistant's sensors: `model1` is the second device.
+VICARE_MODELS = {"Vitocal250A": "model1", "Vitocal222G_Vitovent300W": "model2"}
+
+
+def vicare(core, out, names):
+    """What the service of the maker answers about a heat pump, a line for each
+    feature, without what is the same in all of them."""
+    tests = core / "tests/components/vicare"
+    for name in names:
+        said = json.loads((tests / f"fixtures/{name}.json").read_text(encoding="utf-8"))
+        lines = []
+        for feature in said["data"]:
+            for field in ("apiVersion", "deviceId", "gatewayId", "timestamp", "uri"):
+                feature.pop(field, None)
+            for command in feature["commands"].values():
+                command.pop("uri", None)
+            lines.append(json.dumps(feature, ensure_ascii=False))
+        path = out / f"devices/{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"data": [\n' + ",\n".join(lines) + "\n]}\n", encoding="utf-8")
+        model = VICARE_MODELS[name]
+        shown = states(tests / "snapshots", "test_all_entities")
+        shown = {key: one for key, one in shown.items() if f".{model}_" in key}
+        write(out / f"shown/{name}.json", {k: v for k, v in shown.items() if k.startswith("sensor.")})
+
+
 def main():
     family, core, out, *names = sys.argv[1:]
-    {"hue": hue, "matter": matter, "shelly": shelly}[family](Path(core), Path(out), names)
+    {"hue": hue, "matter": matter, "shelly": shelly, "vicare": vicare}[family](Path(core), Path(out), names)
 
 
 if __name__ == "__main__":

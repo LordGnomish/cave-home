@@ -1271,9 +1271,10 @@ mod tests {
                 if last.is_some() && has_position {
                     continue;
                 }
-                let (state, last) = last.map_or((state.clone(), json!(null)), |(state, last)| {
-                    (json!(state), json!(last))
-                });
+                let (state, last) = last.map_or_else(
+                    || (state.clone(), json!(null)),
+                    |(state, last)| (json!(state), json!(last)),
+                );
                 let is_lost = state == "stopped" && last.is_null() && !has_position;
                 let shown = if is_lost { "unknown" } else { shown };
                 let mut status = json!({
@@ -1289,7 +1290,7 @@ mod tests {
                 let has = |name: &str| blind.attributes.get(name).cloned();
                 let is_closed = (shown != "unknown").then_some(shown == "closed");
                 assert_eq!(has("is_closed"), Some(json!(is_closed)));
-                let is_assumed = (!has_position).then(|| json!(true));
+                let is_assumed = (!has_position).then_some(json!(true));
                 assert_eq!(has("assumed_state"), is_assumed);
                 assert_eq!(has("supported_features"), Some(json!(features)));
                 let place = has_position.then(|| json!(40));
