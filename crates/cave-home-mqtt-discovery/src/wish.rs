@@ -6,6 +6,7 @@ use cave_home_hub::command::{
     Alarm, Code, Fan, Humidifier, LawnMower, Siren, Vacuum, Valve, WaterHeater,
 };
 use thiserror::Error;
+use time::{Date, OffsetDateTime, Time};
 
 /// What somebody wants of a thing.
 ///
@@ -74,6 +75,10 @@ pub enum Wish {
     },
     /// What is to stand on it.
     Text(String),
+    Date(Date),
+    Time(Time),
+    /// As the clocks of the home show it.
+    DateTime(OffsetDateTime),
     /// Begin with the latest version of its program.
     Install,
 }

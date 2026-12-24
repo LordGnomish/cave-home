@@ -175,6 +175,9 @@ fn wanted(command: Command) -> Result<Wish, ControlError> {
         Command::WaterHeater(heater) => Wish::WaterHeater(heater),
         Command::Alarm(alarm, code) => Wish::Alarm { alarm, code },
         Command::Text(text) => Wish::Text(text),
+        Command::Date(date) => Wish::Date(date),
+        Command::Time(time) => Wish::Time(time),
+        Command::DateTime(moment) => Wish::DateTime(moment),
         // No announcement says that it takes any other version, or that it
         // keeps what is there first.
         Command::Install(install) if install.version.is_none() && !install.backup => Wish::Install,

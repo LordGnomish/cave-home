@@ -62,6 +62,7 @@
 //! | `lock` | with a code, and opening the door |
 //! | `climate` | with one temperature or two, humidity, modes, presets, fan and swing |
 //! | `number`, `select`, `text` | everything |
+//! | `date`, `time`, `datetime` | as ISO 8601 writes them, with `timezone` |
 //! | `fan` | with speeds, presets, turning and direction |
 //! | `valve` | with a position |
 //! | `siren` | with tones, duration and volume |
@@ -180,7 +181,7 @@
 //!
 //! # What is not here
 //!
-//! The other kinds (`camera`, `date`, `infrared`, `time` and
+//! The other kinds (`camera`, `image`, `infrared`, `notify` and
 //! more), and what
 //! has no entity (`tag`). A rule cannot say `trigger: device` for a button yet;
 //! it waits for the event. Units of a sensor stay: a thermometer in degrees

@@ -29,6 +29,7 @@ pub mod update;
 pub mod vacuum;
 pub mod valve;
 pub mod water_heater;
+pub mod when;
 
 use crate::fields::{Fields, Problem};
 use crate::template::{NoResult, Said, Template, Variables};
@@ -39,7 +40,7 @@ use minijinja::Value;
 use regex::{Regex, RegexBuilder};
 use serde_json::Value as Json;
 use std::time::Instant;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime, Time};
 
 /// The most bytes of a word that a device says of itself. No state is longer.
 pub const LONGEST: usize = 255;
@@ -300,6 +301,9 @@ pub enum Thing {
     Update(update::Update),
     Scene(scene::Scene),
     LawnMower(lawn_mower::LawnMower),
+    Date(Box<when::When<Date>>),
+    Time(Box<when::When<Time>>),
+    DateTime(Box<when::When<OffsetDateTime>>),
 }
 
 /// The same for every kind.
@@ -329,6 +333,9 @@ macro_rules! each {
             Self::Update($kind) => $what,
             Self::Scene($kind) => $what,
             Self::LawnMower($kind) => $what,
+            Self::Date($kind) => $what,
+            Self::Time($kind) => $what,
+            Self::DateTime($kind) => $what,
         }
     };
 }
@@ -359,6 +366,9 @@ impl Thing {
             "update" => Self::Update(Kind::read(fields)?),
             "scene" => Self::Scene(Kind::read(fields)?),
             "lawn_mower" => Self::LawnMower(Kind::read(fields)?),
+            "date" => Self::Date(Box::new(Kind::read(fields)?)),
+            "time" => Self::Time(Box::new(Kind::read(fields)?)),
+            "datetime" => Self::DateTime(Box::new(Kind::read(fields)?)),
             _ => return Err(Problem::Kind),
         })
     }
@@ -388,6 +398,9 @@ impl Thing {
             "update" => "MQTT Update",
             "scene" => "MQTT Scene",
             "lawn_mower" => "MQTT Lawn Mower",
+            "date" => "MQTT Date",
+            "time" => "MQTT Time",
+            "datetime" => "MQTT Date/Time",
             _ => "MQTT Event",
         }
     }
@@ -430,7 +443,10 @@ impl Thing {
             | Self::Button(_)
             | Self::Update(_)
             | Self::Scene(_)
-            | Self::LawnMower(_) => &[],
+            | Self::LawnMower(_)
+            | Self::Date(_)
+            | Self::Time(_)
+            | Self::DateTime(_) => &[],
         }
     }
 
@@ -485,6 +501,9 @@ impl Thing {
             (Self::Text(now), Self::Text(before)) => now.take_over(before),
             (Self::Update(now), Self::Update(before)) => now.take_over(before),
             (Self::LawnMower(now), Self::LawnMower(before)) => now.take_over(before),
+            (Self::Date(now), Self::Date(before)) => now.take_over(before),
+            (Self::Time(now), Self::Time(before)) => now.take_over(before),
+            (Self::DateTime(now), Self::DateTime(before)) => now.take_over(before),
             // A button and a scene have nothing to remember, and the kind of a thing is a
             // part of its topic.
             _ => {}

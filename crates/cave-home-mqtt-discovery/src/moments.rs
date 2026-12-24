@@ -36,6 +36,11 @@ pub fn read(text: &str) -> Option<Moment> {
     })
 }
 
+/// The time in `text`, which can have an offset from UTC behind it.
+pub fn read_time(text: &str) -> Option<Time> {
+    time_of_day(offset(text)?.0.trim_end())
+}
+
 /// `12:30`, `12:30:15` or `12:30:15.25`.
 fn time_of_day(text: &str) -> Option<Time> {
     let (clock, fraction) = text.split_once('.').unwrap_or((text, "0"));
@@ -107,6 +112,23 @@ pub fn write(at: PrimitiveDateTime, offset: Option<UtcOffset>, digits: Digits) -
         format!("{sign}{:02}:{:02}", hours.abs(), minutes.abs())
     });
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}{offset}")
+}
+
+/// `day` as Python's `isoformat` writes it.
+pub fn write_day(day: Date) -> String {
+    let (year, month, day) = (day.year(), u8::from(day.month()), day.day());
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The same for `time`.
+pub fn write_time(time: Time) -> String {
+    let (hour, minute, second, micro) = time.as_hms_micro();
+    let fraction = if micro > 0 {
+        format!(".{micro:06}")
+    } else {
+        String::new()
+    };
+    format!("{hour:02}:{minute:02}:{second:02}{fraction}")
 }
 
 /// `at` in UTC, `None` if that is in no year with four digits.
