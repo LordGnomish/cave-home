@@ -25,7 +25,6 @@ use std::future::{Future, ready};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
@@ -272,7 +271,11 @@ impl Network {
             "Somebody is letting devices join at the moment. Wait until that is over, and try \
              again."
         })?;
-        let (_, mut events) = self.mesh.subscribe();
+        let (known, mut events) = self.mesh.subscribe();
+        let known = known
+            .into_iter()
+            .map(|(device, _)| (device.address, device));
+        let known: BTreeMap<Eui64, Device> = known.collect();
         let end = Instant::now() + OPEN;
         let opened = match &only {
             None => self.mesh.permit_join(OPEN).await,
@@ -298,19 +301,39 @@ impl Network {
                  says, not too far from the stick. Press Ctrl-C when all of them are there."
             )
         });
-        let before = self.mesh.newcomers();
         let mut seen: BTreeMap<Eui64, Seen> = BTreeMap::new();
         let mut look = interval(LOOK);
         loop {
-            let device = tokio::select! {
-                device = next(&mut events, end) => device,
+            let event = tokio::select! {
+                event = timeout_at(end, events.recv()) => event.ok().flatten(),
                 why = self.breaks_down() => return Err(why),
                 _ = look.tick() => {
-                    self.tell_of_slow_ones(&before, &mut seen, say);
+                    tell_of_slow_ones(&mut seen, say);
                     continue;
                 }
             };
-            let Some(device) = device else { break };
+            let device = match event {
+                None => break,
+                Some(MeshEvent::Joined(address)) => {
+                    // One that the home knows from before is told by its name.
+                    let before = seen.get(&address).and_then(|device| device.name.clone());
+                    let name = before.or_else(|| known.get(&address).map(called));
+                    // Once more, if it was set up before in the same minutes.
+                    if seen.get(&address).is_none_or(|device| device.is_ready) {
+                        seen.insert(address, Seen::new(name));
+                    }
+                    continue;
+                }
+                Some(MeshEvent::Device(device)) => device,
+                Some(_) => continue,
+            };
+            let was_ready = known
+                .get(&device.address)
+                .is_some_and(|known| known.stage == Stage::Configured);
+            if was_ready && !seen.contains_key(&device.address) {
+                // It can do something else than before, and has not joined.
+                continue;
+            }
             let is_ready = device.stage == Stage::Configured;
             let known = seen.entry(device.address);
             let known = known.or_insert_with(|| Seen::new(None));
@@ -319,6 +342,7 @@ impl Network {
             }
             if is_ready {
                 known.is_ready = true;
+                known.name = Some(called(&device));
                 say.say(self.found(&device).await);
                 let address = device.address;
                 if only.as_ref().is_some_and(|(only, _)| *only == address) {
@@ -329,33 +353,6 @@ impl Network {
             }
         }
         outcome(&seen)
-    }
-
-    /// Tells of those that take their time, each of them once.
-    fn tell_of_slow_ones(&self, before: &[Eui64], seen: &mut BTreeMap<Eui64, Seen>, say: &Say) {
-        for address in self.mesh.newcomers() {
-            if !before.contains(&address) {
-                seen.entry(address).or_insert_with(|| Seen::new(None));
-            }
-        }
-        for (address, device) in seen {
-            if device.is_ready || device.is_told {
-                continue;
-            }
-            let waited = device.since.elapsed();
-            match &device.name {
-                Some(name) if waited >= SOON => say.say(format!(
-                    "{name} has joined, and is still being set up. That can take a few minutes: \
-                     press its button now and then if it has a battery."
-                )),
-                None if waited >= SILENCE => say.say(format!(
-                    "A device has joined that has not said yet what it is ({address}). If nothing \
-                     more comes, bring it closer to the stick and reset it once more."
-                )),
-                _ => continue,
-            }
-            device.is_told = true;
-        }
     }
 
     /// What there is to say about a device that is set up. The home makes something
@@ -493,6 +490,28 @@ impl Network {
     }
 }
 
+/// Tells of those that take their time, each of them once.
+fn tell_of_slow_ones(seen: &mut BTreeMap<Eui64, Seen>, say: &Say) {
+    for (address, device) in seen {
+        if device.is_ready || device.is_told {
+            continue;
+        }
+        let waited = device.since.elapsed();
+        match &device.name {
+            Some(name) if waited >= SOON => say.say(format!(
+                "{name} has joined, and is still being set up. That can take a few minutes: \
+                 press its button now and then if it has a battery."
+            )),
+            None if waited >= SILENCE => say.say(format!(
+                "A device has joined that has not said yet what it is ({address}). If nothing \
+                 more comes, bring it closer to the stick and reset it once more."
+            )),
+            _ => continue,
+        }
+        device.is_told = true;
+    }
+}
+
 /// What has come of it when nobody can join any more.
 fn outcome(seen: &BTreeMap<Eui64, Seen>) -> Result<String, String> {
     let ready = seen.values().filter(|device| device.is_ready).count();
@@ -539,15 +558,6 @@ fn outcome(seen: &BTreeMap<Eui64, Seen>) -> Result<String, String> {
         Ok(said)
     } else {
         Err(said)
-    }
-}
-
-/// The next device that tells what it is, until `end`.
-async fn next(events: &mut UnboundedReceiver<MeshEvent>, end: Instant) -> Option<Device> {
-    loop {
-        if let MeshEvent::Device(device) = timeout_at(end, events.recv()).await.ok()?? {
-            return Some(device);
-        }
     }
 }
 

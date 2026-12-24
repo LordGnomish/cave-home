@@ -122,6 +122,8 @@ own and is not compared here.
 | A message to several people (there 2026.12.3) | only the log says who could not be told | the call does as well, after all the others have been told; the event of a button has the `person` in it | `notify/src/runtime/services.rs` |
 | `exclude` in `notify.send_message` (there 2026.12.3) | takes floors, labels and devices as well; says nothing of a name that is not there; a group is one more entity, and tells all of its own | those three are refused, the log names whoever is not there, and `notify.family` stands for its people: somebody who was to be left out would have the message | `notify/src/runtime/services.rs` |
 | Topics of the message server (there ntfy 2.39.0) | open, unless a setting says otherwise | closed: what the home writes is for one person | manifest of `notify` |
+| The energy of a day, a week or a month (there 2026.12.3), and a part of which nothing is known | the part counts as 0, and the sum is shown | the part is named and there is no sum; when one of the counters is new, all of them count from then on: a sum without the roof is not what the home has used | `energy/src/report.rs`, `binary/src/energies.rs` |
+| The same, and a battery behind the inverter of a roof | what it gives counts twice, as sun and as battery | it is taken out of what that inverter gives | `energy/src/report.rs` |
 | Weather without an answer (not in the program yet) | unavailable | the last forecast goes on, and `last_answer` says how old it is | `weather/src/weather.rs` |
 | The forecast of a day (not in the program yet) | the hour behind noon stands for the day | the afternoon does, and four smaller points of rain, extremes and hours | top of `weather/src/forecast.rs` |
 

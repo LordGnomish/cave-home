@@ -21,6 +21,7 @@ spec_sources     = [
     "home-assistant/core, homeassistant/components/sensor/recorder.py::reset_detected — when a counter has begun again",
     "home-assistant/core, homeassistant/components/{number,select}/__init__.py — the attributes of a number and of a select",
     "home-assistant/core, homeassistant/components/energy/data.py — which sensors stand for the grid, the roof and the battery",
+    "home-assistant/frontend 20261125.7 (Apache-2.0), src/data/energy.ts — how the energy of an hour is shared out",
     "Conservation of energy: what comes into the house goes somewhere",
 ]
 ported_at        = "2026-12-23"
@@ -28,12 +29,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 7 entries under [[mapped]], 8 under [[unmapped]].
-fill_ratio          = 0.47
-fill_ratio_basis    = "7 [[mapped]] of 15 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 8 entries under [[mapped]], 8 under [[unmapped]].
+fill_ratio          = 0.50
+fill_ratio_basis    = "8 [[mapped]] of 16 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.47 / (0.47 + (1-0.47)*(1-1.00))
+honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -56,6 +57,10 @@ ours     = "src/day.rs::Counter"
 [[mapped]]
 upstream = "homeassistant/components/sensor/const.py, components/{number,select}/__init__.py — classes, units, state classes and attributes"
 ours     = "src/shown.rs::{Kind,Board}"
+
+[[mapped]]
+upstream = "home-assistant-frontend 20261125.7 (Apache-2.0), src/data/energy.ts::{getSummedData,computeConsumptionData,computeConsumptionSingle} and the card for self-sufficiency; homeassistant/util/unit_conversion.py::EnergyConverter"
+ours     = "src/report.rs — a day, a week or a month from what the counters have counted. A battery behind the inverter of a roof is taken out of what that gives, and nothing is said about a house of which a part is not known; there Home Assistant counts 0"
 
 [[mapped]]
 spec = "One question to a device over HTTP/1.1, with a time, a size, and a name and a password"
@@ -93,9 +98,9 @@ priority = "phase-1b"
 note     = "A part without a counter is named as missing from the day. A sum of readings would be an estimate."
 
 [[unmapped]]
-area     = "Weeks, months and years"
+area     = "Years, and another day, week or month than the one it is"
 priority = "phase-1b"
-note     = "Long-term statistics belong to cave-home-history."
+note     = "src/report.rs works them out as well; the page does not ask for them yet."
 
 [[unmapped]]
 area     = "Other devices that are measured one by one, a heat pump say"
@@ -120,6 +125,10 @@ ours         = "tests/day.rs"
 [[spec_test]]
 designed_for = "The balance in a running home whose clock the test holds: noon, evening, a restart, midnight, a part that says nothing, a damaged file, and a rule from the text of a file that starts the washing machine after ten minutes"
 ours         = "tests/house.rs"
+
+[[spec_test]]
+designed_for = "Two houses over a change of the clocks, with a meter that is replaced, counters that begin each day at 0, say a little less or nothing for a while: every hour and every day as the recorder and the page of Home Assistant have it; 300 ways in which energy comes and goes in an hour"
+ours         = "tests/report.rs, tests/data/{energy.json,ask_home_assistant.py}"
 
 [[spec_test]]
 designed_for = "Setting a number, what is reported and what not, and answers over HTTP of every kind"
