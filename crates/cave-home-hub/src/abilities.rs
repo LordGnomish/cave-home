@@ -224,7 +224,7 @@ impl AbilitiesFile {
                 if !self.has_failed {
                     tracing::warn!(
                         target: "cave_home_hub",
-                        "what your devices can do is not saved ({error}): after a restart your \
+                        "what your devices can do is not saved ({error}) — after a restart your \
                          home knows it as soon as each of them has said it again"
                     );
                 }

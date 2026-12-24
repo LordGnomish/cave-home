@@ -206,7 +206,7 @@ impl Knx {
         // Nobody hears it if the home has been stopped before.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: LOG, "KNX has ended: {error}");
+            tracing::error!(target: LOG, "KNX has ended: {error} — start your home again");
         }
     }
 }

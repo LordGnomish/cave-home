@@ -244,7 +244,8 @@ impl Copies {
         if let Err(error) = started {
             tracing::error!(
                 target: "cave_home_backup",
-                "this computer cannot make a copy of your home at the moment ({error})"
+                "this computer cannot make a copy of your home at the moment ({error}) — try again \
+                 in a while"
             );
         }
         Running {

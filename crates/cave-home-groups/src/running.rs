@@ -214,7 +214,12 @@ impl Running {
         let added = match added {
             Ok(added) => added,
             Err(error) => {
-                tracing::error!(target: "cave_home_groups", "{}: {error}", thing.name);
+                tracing::error!(
+                    target: "cave_home_groups",
+                    "the group `{}` cannot be shown: {error} — start your home again, and update \
+                     it if that does not help",
+                    thing.name
+                );
                 return None;
             }
         };
@@ -335,7 +340,12 @@ impl Running {
             unit.entity.set_available(false)
         };
         if let Err(error) = done {
-            tracing::error!(target: "cave_home_groups", "{}: {error}", unit.id);
+            tracing::error!(
+                target: "cave_home_groups",
+                "the group `{}` cannot be shown: {error} — start your home again, and update it \
+                 if that does not help",
+                unit.id
+            );
         }
     }
 

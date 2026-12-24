@@ -567,7 +567,11 @@ impl FileReader {
             }
             Err(why) => {
                 let name = &self.name;
-                tracing::warn!(target: "cave_home_calendar", "the calendar `{name}` cannot be read: {why}");
+                tracing::warn!(
+                    target: "cave_home_calendar",
+                    "the calendar `{name}` cannot be read: {why} — look at the file, and at its \
+                     name in your settings"
+                );
                 None
             }
         }
@@ -719,7 +723,8 @@ impl Asker<'_> {
             if let Err(error) = put {
                 tracing::warn!(
                     target: "cave_home_calendar",
-                    "the calendar `{name}` cannot be kept for the next start of your home ({error})"
+                    "the calendar `{name}` cannot be kept for the next start of your home \
+                     ({error}) — make room on the disk, and make the folder writable for cave-home"
                 );
             }
             let Some(Read { calendar, problems }) = read else {

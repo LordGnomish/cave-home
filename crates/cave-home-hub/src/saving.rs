@@ -70,7 +70,8 @@ where
         if !has_failed {
             tracing::error!(
                 target: "cave_home_hub",
-                "the names and rooms are not saved yet: {error}"
+                "the names and rooms are not saved yet: {error} — make room on the disk, and make \
+                 the folder writable for cave-home"
             );
         }
         has_failed = true;
@@ -158,7 +159,8 @@ mod tests {
         for failures in [1, 200] {
             let (_, said) = save_with(failures).await;
             let expected = [
-                "the names and rooms are not saved yet: no 1",
+                "the names and rooms are not saved yet: no 1 — make room on the disk, and make \
+                 the folder writable for cave-home",
                 "the names and rooms are saved now",
             ];
             assert_eq!(said, expected, "after {failures}");

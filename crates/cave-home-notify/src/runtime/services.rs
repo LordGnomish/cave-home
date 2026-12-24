@@ -606,7 +606,8 @@ impl Data<'_> {
         drop(left_out);
         tracing::warn!(
             target: "cave_home_notify",
-            "a message for `{}` went out without its `{name}`: {why} (this is said once)",
+            "a message for `{}` went out without its `{name}`: {why} — look at the rule that \
+             sends it (this is said once)",
             self.person
         );
     }

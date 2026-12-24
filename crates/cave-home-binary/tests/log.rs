@@ -136,7 +136,8 @@ fn a_condition_without_an_answer_is_one_line_from_the_level_of_warnings_on() -> 
         house.press_the_button()?;
         house.press_the_button()
     };
-    let expected = "a condition has no answer and counts as not met (error: condition error: \
+    let expected = "a condition has no answer and counts as not met — look at how it is written \
+                    (error: condition error: \
                     the state of sensor.daylight is not numeric)";
     for level in [
         LogLevel::Warn,
@@ -196,7 +197,9 @@ fn a_rule_that_fails_is_a_line_at_every_level() -> TestResult {
     let house = House::with(Lamp::Unplugged)?;
     house.report("sensor.daylight", "7")?;
     house.press_the_button()?;
-    let expected = "automation actions failed (automation: Light on the stairs, error: \
+    let expected = "a step of the automation has failed, and what comes after it is left out — \
+                    look at \
+                    that step (automation: Light on the stairs, error: \
                     light.stairs: the device cannot be reached: nobody answers)";
     let mut said = Vec::new();
     while !said.iter().any(|line| line == expected) {

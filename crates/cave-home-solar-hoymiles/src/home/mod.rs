@@ -170,7 +170,10 @@ impl OpenDtu {
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: LOG, "the inverters have ended: {error}");
+            tracing::error!(
+                target: LOG,
+                "the inverters have ended: {error} — start your home again"
+            );
         }
     }
 }

@@ -285,7 +285,11 @@ impl Keeper {
         let unmark = move || {
             for id in ids {
                 if let Err(error) = pairing::unmark(&folder, &id) {
-                    tracing::warn!(target: "cave_home_hue", "a mark cannot be removed: {error}");
+                    tracing::warn!(
+                        target: "cave_home_hue",
+                        "what is left of a bridge that is gone cannot be removed ({error}) — make \
+                         the data folder writable for cave-home"
+                    );
                 }
             }
         };
@@ -324,7 +328,11 @@ impl Keeper {
         let connection = match made {
             Ok(connection) => connection,
             Err(error) => {
-                tracing::warn!(target: "cave_home_hue", "a bridge cannot be connected: {error}");
+                tracing::warn!(
+                    target: "cave_home_hue",
+                    "a Hue bridge cannot be connected: {error} — pair it again with `cave-home \
+                     hue pair`"
+                );
                 return false;
             }
         };

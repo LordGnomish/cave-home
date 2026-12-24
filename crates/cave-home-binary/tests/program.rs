@@ -2446,7 +2446,8 @@ fn what_a_part_of_the_home_says_is_in_the_log_like_every_other_line() -> TestRes
             with_a_full_disk(&command)
         })?;
         home.wait_for("not saved yet")?;
-        let line = "cave-home: the names and rooms are not saved yet: File too large (os error 27)";
+        let line = "cave-home: the names and rooms are not saved yet: File too large (os error \
+                    27) — make room on the disk, and make the folder writable for cave-home";
         assert_eq!(home.printed.last().map(String::as_str), Some(line));
         home.expect_healthy()?;
 

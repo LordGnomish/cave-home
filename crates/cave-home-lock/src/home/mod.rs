@@ -374,7 +374,10 @@ impl Nuki {
         let _ = stop.send(());
         for task in running {
             if let Err(error) = task.await {
-                tracing::error!(target: LOG, "a part of the locks has ended: {error}");
+                tracing::error!(
+                    target: LOG,
+                    "a part of the locks has ended: {error} — start your home again"
+                );
             }
         }
     }

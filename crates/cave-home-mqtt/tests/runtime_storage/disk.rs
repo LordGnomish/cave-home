@@ -179,8 +179,10 @@ async fn a_full_disk_is_said_once_and_the_home_goes_on() -> TestResult {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     let expected = format!(
-        "WARN what your devices say cannot be saved at the moment: your home goes on and tries \
-         again, but after a restart it would not know what has happened since file={file:?} \
+        "WARN what your devices say cannot be saved at the moment — make room on the disk: your \
+         home \
+         goes on and tries again, but after a restart it would not know what has happened since \
+         file={file:?} \
          error={}",
         io::Error::from(io::ErrorKind::StorageFull)
     );

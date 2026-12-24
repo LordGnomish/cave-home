@@ -285,7 +285,8 @@ impl Rule {
                     target: "cave_home_automation::engine",
                     automation = %self.id,
                     %error,
-                    "a variable has no answer, and the automation is not started"
+                    "a variable has no answer, and the automation is not started — look at its \
+                     `variables`"
                 );
                 None
             }
@@ -387,7 +388,9 @@ impl Rule {
                     target: "cave_home_automation::engine",
                     automation = %self.id,
                     %error,
-                    "automation actions failed"
+                    "a step of the automation has failed, and what comes after it is left out — \
+                     look at \
+                     that step"
                 );
                 automation.error_count += 1;
             }
@@ -427,7 +430,13 @@ impl Rule {
             let sm = &self.home.sm;
             let shown = sm.async_set_internal(entity_id, state.to_owned(), attributes, false, None);
             if let Err(error) = shown {
-                tracing::error!(target: "cave_home_automation::engine", %error);
+                tracing::error!(
+                    target: "cave_home_automation::engine",
+                    automation = %self.id,
+                    %error,
+                    "the automation works and cannot be shown — start your home again, and update \
+                     it if that does not help"
+                );
             }
         });
     }

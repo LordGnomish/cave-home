@@ -106,7 +106,12 @@ impl Shown {
                 Ok(has_changed) => outcome.has_changed |= has_changed,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
-                    tracing::warn!(target: "cave_home_hue", "`{}` is left out: {error}", thing.name);
+                    tracing::warn!(
+                        target: "cave_home_hue",
+                        "`{}` is left out: {error} — start your home again, and update it if that \
+                         does not help",
+                        thing.name
+                    );
                 }
             }
         }

@@ -98,7 +98,8 @@ impl Writer {
             (Some(stop), saved) => drop(stop.send(saved)),
             (None, Err(error)) => tracing::error!(
                 target: "cave_home_history",
-                "what happened last in your home is not in its history ({error})"
+                "what happened last in your home is not in its history ({error}) — make room on \
+                 the disk, and make the folder writable for cave-home"
             ),
             (None, Ok(())) => {}
         }
@@ -339,7 +340,8 @@ fn start_tidier(history: &Arc<History>) -> (SyncSender<Tidying>, Option<JoinHand
     if let Err(error) = &tidier {
         tracing::warn!(
             target: "cave_home_history",
-            "the history of your home cannot be put in order until the next start ({error})"
+            "the history of your home cannot be put in order ({error}) — your home does it \
+             after its next start"
         );
     }
     (sender, tidier.ok())
@@ -371,8 +373,8 @@ impl Trouble {
             ),
             Err(error) if !self.0 => tracing::warn!(
                 target: "cave_home_history",
-                "the history of your home cannot be written at the moment ({error}): it is tried \
-                 again"
+                "the history of your home cannot be written at the moment ({error}) — it is \
+                 tried again; if it stays like this, make the folder writable for cave-home"
             ),
             _ => {}
         }

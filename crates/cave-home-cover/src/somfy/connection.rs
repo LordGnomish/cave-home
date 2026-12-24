@@ -462,7 +462,10 @@ impl Connection {
             let failed = self.shared.runs.lock().goes_on(&id, progress);
             if let Some((url, why)) = failed {
                 let name = self.name(&url);
-                tracing::warn!(target: LOG, "`{name}` did not do what it was asked: {why}");
+                tracing::warn!(
+                    target: LOG,
+                    "`{name}` did not do what it was asked: {why} — look at it before you try again"
+                );
             }
         }
         if !gone.is_empty() {

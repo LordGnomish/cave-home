@@ -78,7 +78,8 @@ impl Durations {
         if let Err(error) = saving.map_err(io::Error::other).and_then(|saved| saved) {
             tracing::warn!(
                 target: LOG,
-                "how long your stations run could not be saved in `{}` ({error})",
+                "how long your stations run could not be saved in `{}` ({error}) — make room on \
+                 the disk, and make the folder writable for cave-home",
                 path.display()
             );
         }

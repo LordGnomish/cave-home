@@ -86,7 +86,8 @@ impl Subscriber for Log {
 /// The line for the device at `topic`.
 fn line(topic: &str, reason: &str) -> String {
     format!(
-        "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason}"
+        "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason} — \
+         look for an update of the device"
     )
 }
 

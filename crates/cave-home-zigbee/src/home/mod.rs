@@ -154,7 +154,10 @@ impl Zigbee {
         // Nobody hears it if it has ended already.
         let _ = self.stop.send(());
         if let Err(error) = self.running.await {
-            tracing::error!(target: "cave_home_zigbee", "the Zigbee devices ended: {error}");
+            tracing::error!(
+                target: "cave_home_zigbee",
+                "the Zigbee devices ended: {error} — start your home again"
+            );
         }
     }
 }
@@ -263,7 +266,11 @@ impl Adapter {
                 Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
-                    tracing::error!(target: "cave_home_zigbee", "{error}");
+                    tracing::error!(
+                        target: "cave_home_zigbee",
+                        "a Zigbee device cannot be shown: {error} — start your home again, and \
+                         update it if that does not help"
+                    );
                     continue;
                 }
             };

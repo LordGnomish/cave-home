@@ -96,7 +96,7 @@ pub(super) fn found(file: &str, found: &Found) {
             file,
             kept_as,
             %error,
-            "what your devices have said before the restart could not be read: your home \
+            "what your devices have said before the restart could not be read — your home \
              starts without it, and the old file has been kept"
         ),
         Found::Unreadable {
@@ -105,7 +105,7 @@ pub(super) fn found(file: &str, found: &Found) {
         } => tracing::warn!(
             file,
             %error,
-            "what your devices have said before the restart could not be read: your home \
+            "what your devices have said before the restart could not be read — your home \
              starts without it"
         ),
     }
@@ -116,8 +116,8 @@ pub(super) fn cannot_be_saved(file: &str, error: &io::Error) {
     tracing::warn!(
         file,
         %error,
-        "what your devices say cannot be saved at the moment: your home goes on and tries \
-         again, but after a restart it would not know what has happened since"
+        "what your devices say cannot be saved at the moment — make room on the disk: your home \
+         goes on and tries again, but after a restart it would not know what has happened since"
     );
 }
 

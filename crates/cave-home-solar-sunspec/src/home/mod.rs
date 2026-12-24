@@ -172,7 +172,10 @@ impl SunSpec {
         let _ = self.stop.send(());
         for place in self.running {
             if let Err(error) = place.await {
-                tracing::error!(target: LOG, "an inverter has ended: {error}");
+                tracing::error!(
+                    target: LOG,
+                    "an inverter has ended: {error} — start your home again"
+                );
             }
         }
     }

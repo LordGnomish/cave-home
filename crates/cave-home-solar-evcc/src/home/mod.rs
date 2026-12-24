@@ -163,7 +163,7 @@ impl Evcc {
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: LOG, "evcc has ended: {error}");
+            tracing::error!(target: LOG, "evcc has ended: {error} — start your home again");
         }
     }
 }

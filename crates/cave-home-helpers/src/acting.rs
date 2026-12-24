@@ -197,7 +197,7 @@ impl Running {
                 let name = &steps.name;
                 tracing::error!(
                     target: "cave_home_helpers",
-                    "the script `{name}` has ended early: {error}"
+                    "the script `{name}` has ended early: {error} — look at that step"
                 );
             }
             ran
@@ -326,7 +326,7 @@ impl Running {
         let calls = match calls {
             Ok(calls) => calls,
             Err(why) => {
-                tracing::warn!(target: "cave_home_helpers", "{why}");
+                tracing::warn!(target: "cave_home_helpers", "{why} — look at the scene");
                 return Ok(());
             }
         };

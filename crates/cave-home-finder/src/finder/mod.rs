@@ -184,7 +184,9 @@ impl Finder {
         let Self { commands, task, .. } = self;
         drop(commands);
         if let Err(error) = task.await {
-            tracing::error!(%error, "the finder has ended by itself");
+            tracing::error!(
+                "the search for new devices has ended: {error} — start your home again"
+            );
         }
     }
 }

@@ -120,7 +120,8 @@ impl Run {
                                 target: "cave_home_automation::script",
                                 automation = %self.name,
                                 %error,
-                                "a step has failed, and the rule goes on as it should"
+                                "a step has failed, and the rule goes on as it should — look at \
+                                 that step"
                             );
                         }
                     }
@@ -254,7 +255,7 @@ impl Run {
                 target: "cave_home_automation::script",
                 automation = %self.name,
                 %error,
-                "the data of an event have no answer and are left out"
+                "the data of an event have no answer and are left out — look at its `event_data`"
             );
             json!({})
         });

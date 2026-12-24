@@ -304,7 +304,11 @@ impl Place {
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
                     let name = one_line(&entity.name).unwrap_or_default();
-                    tracing::error!(target: LOG, "`{name}` is left out: {error}");
+                    tracing::error!(
+                        target: LOG,
+                        "`{name}` is left out: {error} — start your home again, and update it if \
+                         that does not help"
+                    );
                 }
             }
         }
