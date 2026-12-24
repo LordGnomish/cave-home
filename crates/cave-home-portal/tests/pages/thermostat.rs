@@ -5,9 +5,11 @@
 use crate::html::{self, Element};
 use crate::{TestResult, pages};
 use cave_home_portal::area::{Domain, Entity};
+use cave_home_portal::control::Wish;
 use cave_home_portal::label::Lang;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::warmth::Warm;
 use std::collections::BTreeSet;
 
 /// The features of a thermostat, as Home Assistant counts them.
@@ -235,6 +237,32 @@ fn the_slider_of_a_thermostat_has_its_limits_and_steps() -> TestResult {
     Ok(())
 }
 
+/// The home takes a temperature the way the page writes it, and only one that
+/// the thermostat can have.
+#[test]
+fn a_form_sets_what_the_thermostat_takes() -> TestResult {
+    let state = heater()
+        .with_number("min_temp", 16.0)
+        .with_number("max_temp", 30.0);
+    let read = |value: &str| match Wish::read(Domain::Climate, &state, "temperature", value) {
+        Some(Wish::Warmth(Warm::To(degrees))) => Ok(Some(degrees.to_string())),
+        None => Ok(None),
+        other => Err(format!("{value:?}: {other:?}")),
+    };
+    for value in ["16", "21.5", "21.25", "30"] {
+        assert_eq!(read(value)?.as_deref(), Some(value));
+    }
+    for value in ["15.99", "30.01", "-20", "1e9"] {
+        assert_eq!(read(value)?, None, "{value:?}");
+    }
+    for value in [
+        "", "21,5", "21.50", "+21.5", " 21.5", "021.5", "2.15e1", "21.456", "NaN",
+    ] {
+        assert_eq!(read(value)?, None, "{value:?}");
+    }
+    Ok(())
+}
+
 /// An air conditioner that heats below the first temperature and cools above the
 /// second one.
 #[test]
@@ -328,6 +356,13 @@ fn a_thermostat_offers_what_it_has_said_it_can_do() -> TestResult {
         (all(ONE_TEMPERATURE), &["mode", "temperature"]),
         (all(PRESET), &["mode", "programme"]),
         (all(FAN), &["fan_speed", "mode"]),
+        // It says between which two it stays, and not that it takes others.
+        (
+            all(0.0)
+                .with_number("target_temp_low", 19.0)
+                .with_number("target_temp_high", 24.0),
+            &["mode"],
+        ),
         // One mode is nothing to choose from.
         (heater().with_list("hvac_modes", ["heat"]), &["temperature"]),
         // It has not said how warm it is to be: many do not while they are off.
