@@ -42,11 +42,13 @@ mod sunspec;
 mod tasmota;
 mod unifi;
 mod vacuums;
+mod vicare;
 mod wled;
 mod zigbee;
 
 pub use finder::where_it_is_off;
 pub use unifi::to_ask as unifi_console;
+pub use vicare::{account, for_its_user, forget_the_account};
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -88,6 +90,7 @@ const ALL: &[Entry] = &[
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
     entry::<unifi::Console>(),
+    entry::<vicare::HeatPump>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),
@@ -139,6 +142,12 @@ trait Adapter: 'static {
         settings: &Self::Settings,
         with: &With,
     ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send;
+
+    /// What `cave-home check-config` says beside the mistakes: that somebody has to
+    /// do something so that it works, by what is in `folder`, the data folder.
+    fn advice(_: &Self::Settings, _folder: &Path) -> Option<String> {
+        None
+    }
 
     /// The home follows its rules from now on. It is told once, and one that
     /// starts later than the rules hears it right after its start.
@@ -223,6 +232,10 @@ const fn entry<A: Adapter>() -> Entry {
 /// An adapter that has read its sections, whichever it is.
 pub trait Part: Send {
     fn name(&self) -> &'static str;
+    /// See [`Adapter::advice`].
+    fn advice(&self, _folder: &Path) -> Option<String> {
+        None
+    }
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>>;
     /// The rules are there, and it runs.
     fn rules_are_there(&self);
@@ -240,6 +253,10 @@ struct Ready<A: Adapter> {
 impl<A: Adapter> Part for Ready<A> {
     fn name(&self) -> &'static str {
         A::NAME
+    }
+
+    fn advice(&self, folder: &Path) -> Option<String> {
+        A::advice(&self.settings, folder)
     }
 
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
@@ -431,7 +448,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 26] = [
+    const FINDS: [(&str, &[Kind]); 27] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -458,6 +475,7 @@ mod tests {
             "your UniFi console",
             &[Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell],
         ),
+        ("your heat pump", &[]),
         ("the forecast for your roofs", &[]),
         ("the energy of your home", &[]),
         ("the messages to your phones", &[]),
