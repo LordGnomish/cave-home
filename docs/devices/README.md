@@ -16,6 +16,7 @@ its name leads there.
 | KNX | `knx:` |
 | [Matter](matter.md) | nothing: `sudo cave-home matter add`, and the code on the box |
 | [Light strips with WLED](wled.md) | `wled:` |
+| [Shelly devices](shelly.md): relays, plugs, dimmers, blinds, meters, sensors | `shelly:` |
 | [Heat pumps of Viessmann](heat-pump.md) | `vicare:`, and `sudo cave-home vicare sign-in` once |
 | [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |

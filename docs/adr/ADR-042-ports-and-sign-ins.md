@@ -25,6 +25,8 @@ of the page is on every phone.
 | 6443 | this computer, 127.0.0.1 | programs on this computer, `kubectl` for example | the interface of the control plane, HTTP | `--port`, `--bind` |
 | 2586 | the network of the home | the ntfy app on the phones; only with a `notifications.yaml` | the interface of ntfy, HTTP | the port in its `address` |
 | UDP 5353 and 1900 | the network of the home, multicast | devices that announce themselves (docs/finding-devices.md) | mDNS, SSDP | `finder: false` ends it |
+| 8126 | the network of the home | sensors with a battery by Shelly, from the second generation on, which call the home when they wake up; only with `shelly:` in `configuration.yaml` | the interface of the maker over a WebSocket | the address: `--device-bind` |
+| UDP 5683 | the network of the home, also multicast | devices of the first generation by Shelly that tell of a change; only with `shelly:` | CoIoT, a form of CoAP | `coap_port` below `shelly:` |
 
 ### Who signs in
 
@@ -36,6 +38,11 @@ of the page is on every phone.
 
 A browser stays signed in until it was not used for 90 days, over restarts as
 well.
+
+Nobody signs in at 8126 and at UDP 5683: these devices have no name and no
+password for the home. What one of them says there is shown, and it can do nothing
+else. At 8126 only a device that says that it sleeps gets into the home; at 5683 only
+one whose address stands in the settings.
 
 ## Decision
 
@@ -67,6 +74,15 @@ well.
    goes through no service of somebody else (Charter §9).
 8. **A new port needs a row here**, in the pull request that opens it, and a
    reason why none of the others will do.
+9. **The devices by Shelly have two of their own**, which the home opens when they
+   stand in its settings. A sensor with a battery calls the home over a WebSocket
+   without a sign-in. Home Assistant takes it at the port of its page; here that
+   port is for people, asks for a sign-in and can insist on encryption. At 1883
+   MQTT is spoken, and the household would have to enter the sign-in for all
+   devices into each sensor. The number is our own: a sensor is told it with the
+   address. An older device tells of changes at 5683, and at another number only if
+   somebody sets it up. If one of the two is taken, the log says so, and everything
+   else goes on.
 
 Encrypted connections are the subject of ADR-037 (#122).
 

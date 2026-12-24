@@ -35,7 +35,8 @@ a rule yet, so today the files are the only way.
    `username`, `password`). Of our own are `calendar` in this form, `energy`,
    `esphome`, `evcc`, `finder`, `freeathome`, `opendtu`, `opengarage`,
    `opensprinkler`, `solar_forecast`, `somfy`, `sunspec`, `valetudo`, `zigbee`,
-   and the field `followed` of a person.
+   the devices below `shelly`, where Home Assistant has only `coap_port`, and
+   the field `followed` of a person.
 3. **They belong to the household, and the home only reads them.** It reads
    them once, at its start. What it learns by itself, names, rooms and
    pairings, is in files of its own (ADR-041). When the page can add a device

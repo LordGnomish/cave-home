@@ -46,6 +46,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `zigbee-network.json`, `zigbee-devices.json` | the key of the network and who is in it | 1 | Zigbee does not start, the files stay | the same |
 | `found-devices.json`, `ignored-devices.json` | what was found, and what is of no interest | 1 | put aside, and it begins anew | the same |
 | `opensprinkler.json` | how long a station of the garden runs | 1 | ten minutes again for each | the same |
+| `shelly.json` | what the Shelly sensors with a battery have said last | 1 | as if there was none: they say it again when they wake up | the same |
 | `energy.json`, `solar-forecast.json` | where the counters stood at midnight | none | — | the day begins anew |
 | `calendars-kept/` | the last answer of each calendar | none | — | as if there was none |
 | `notifications-accounts.json`, `notifications-sign-in.txt` | who signs in for messages; the passwords, told once | none | — | the messages do not start |
