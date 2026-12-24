@@ -382,6 +382,12 @@ mod tests {
             assert_eq!(step(&stick), Step::Page(ZIGBEE.to_owned()));
             stick.details = BTreeMap::from([("radio".to_owned(), "znp".to_owned())]);
             assert_eq!(step(&stick), Step::NotYet);
+            // The page says which ones fit.
+            for language in Language::ALL {
+                let todo = Notice::of(&stick, language, "").todo;
+                assert!(todo.contains(ZIGBEE), "{todo}");
+                assert!(!todo.contains(WHAT_IT_CAN), "{todo}");
+            }
         }
     }
 
