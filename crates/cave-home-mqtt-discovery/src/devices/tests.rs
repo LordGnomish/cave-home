@@ -107,10 +107,12 @@ struct Room {
 impl Room {
     fn new(home: Home) -> Result<Self, TestError> {
         let (sender, orders) = mpsc::channel(1);
+        let mut devices = Devices::new(home.clone(), "homeassistant".to_owned(), sender);
+        devices.locks = Some(true);
         Ok(Self {
             orders,
             runtime: tokio::runtime::Builder::new_current_thread().build()?,
-            devices: Devices::new(home.clone(), "homeassistant".to_owned(), sender),
+            devices,
             home,
             now: (Instant::now(), OffsetDateTime::now_utc()),
         })
@@ -912,6 +914,37 @@ fn a_home_has_so_many_devices() -> TestResult {
     plug(&mut room, "c", of("a"))?;
     plug(&mut room, "d", json!({}))?;
     assert_eq!(room.devices.held.len(), 3);
+    Ok(())
+}
+
+/// A device in a device is one of them, however many things it has.
+#[test]
+fn a_device_in_a_device_needs_room_in_the_home() -> TestResult {
+    let folder = Folder::new("devices-within")?;
+    let mut room = Room::new(folder.home()?)?;
+    let within = |id: &str| json!({ "device": { "identifiers": "box", "child_device": { "identifiers": id } } });
+    plug(&mut room, "a", within("a"))?;
+    for number in 3..MAX_DEVICES {
+        let info = DeviceInfo::default();
+        room.devices.count(Some(&number.to_string()), Some(&info));
+    }
+    plug(&mut room, "b", within("b"))?;
+    plug(&mut room, "c", within("c"))?;
+    plug(&mut room, "d", json!({ "device": { "identifiers": "d" } }))?;
+    let ids =
+        |room: &Room| -> Vec<String> { room.shown().into_iter().map(|shown| shown.id).collect() };
+    assert_eq!(ids(&room), ["switch.a", "switch.b"]);
+    // One more thing of the same, and one that changes to another device.
+    plug(&mut room, "e", within("a"))?;
+    plug(&mut room, "e", within("e"))?;
+    assert_eq!(room.device("switch.e").ok_or("no e")?.identifiers, ["a"]);
+    // The last thing of a device leaves room for another one.
+    plug(&mut room, "b", within("a"))?;
+    plug(&mut room, "c", within("c"))?;
+    assert_eq!(ids(&room), ["switch.a", "switch.b", "switch.c", "switch.e"]);
+    room.say("homeassistant/switch/c/config", "", false)?;
+    plug(&mut room, "d", within("d"))?;
+    assert_eq!(ids(&room), ["switch.a", "switch.b", "switch.d", "switch.e"]);
     Ok(())
 }
 

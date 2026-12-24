@@ -64,7 +64,7 @@ pub struct SmallEvcc {
 pub fn noon() -> Value {
     json!({
         "siteTitle": "Home",
-        "version": "0.310.0",
+        "version": "0.321.1",
         "forecast": { "solar": { "scale": 1.0 } },
         "grid": { "power": -320.4, "energy": 1200.5, "returnEnergy": 3400.25 },
         "pvPower": 6100,
@@ -242,6 +242,7 @@ impl Shared {
             let place = steps.next()?.parse::<usize>().ok()?.checked_sub(1)?;
             let key = match steps.next()? {
                 "mode" => "mode",
+                "alwayscharge" => "alwaysCharge",
                 "limitsoc" => "limitSoc",
                 "mincurrent" => "minCurrent",
                 "maxcurrent" => "maxCurrent",

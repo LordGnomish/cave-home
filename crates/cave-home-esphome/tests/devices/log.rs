@@ -6,6 +6,7 @@ use crate::node::{Setup, Wire};
 use crate::support::{Hub, Log, Scratch, TestError, TestResult, at, with_key};
 use cave_home_esphome::adapter::{DeviceConfig, MAX_THINGS, Password};
 use cave_home_esphome::messages::*;
+use serde_json::json;
 use tokio::net::TcpListener;
 
 const KEY: [u8; 32] = [65; 32];
@@ -65,7 +66,7 @@ async fn a_device_without_the_key_that_it_should_have() -> TestResult {
     let config = answering(|mut wire| async move {
         let hello = HelloResponse {
             api_version_major: 1,
-            api_version_minor: 14,
+            api_version_minor: 21,
             ..Default::default()
         };
         wire.send(&[hello.body()]).await
@@ -107,6 +108,52 @@ async fn a_device_with_another_password() -> TestResult {
     hub.stop().await
 }
 
+/// No lock with `ESPHome` that somebody has was ever recorded, so it is in the
+/// home only when somebody asks for it. One from before stays until somebody says
+/// no, because rules go by it. The rest of the device is there.
+#[tokio::test]
+async fn a_lock_is_left_out_unless_somebody_asks_for_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let lock = |key, name: &str| ListEntitiesLockResponse {
+        key,
+        object_id: name.into(),
+        name: name.into(),
+        ..Default::default()
+    };
+    let setup = setup().with(&lock(2, "gate")).with(&lock(3, "vault"));
+    let node = setup.plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    hub.until_it_is("lock.garage_gate", "unknown").await?;
+    hub.stop().await?;
+
+    let old = "the device at `127.0.0.1` has a lock that was in your home before, so it stays: locks \
+               with ESPHome have not been tried with a real one yet; write `locks: true` next to \
+               the address of the device if you want it, and `locks: false` if not";
+    let new = "the device at `127.0.0.1` has a lock, and your home does not show it: locks with \
+               ESPHome have not been tried with a real one yet; if you want it all the same, write \
+               `locks: true` next to the address of the device";
+    let all = ["lock.garage_gate", "lock.garage_vault", "switch.garage"];
+    for (locks, ids, said) in [
+        (None, &all[..], vec![old]),
+        // Those from before are not there any more.
+        (Some(false), &all[2..], vec![]),
+        (None, &all[2..], vec![new]),
+    ] {
+        let (log, _listening) = Log::new();
+        let config = DeviceConfig { locks, ..at(&node) };
+        let hub = Hub::start(&scratch, vec![config])?;
+        hub.until_it_is("switch.garage", "unknown").await?;
+        assert_eq!(hub.ids(), ids, "{locks:?}");
+        assert_eq!(log.lines(), said, "{locks:?}");
+        if ids.len() == 1 {
+            hub.call("lock.unlock", "all", json!({})).await?;
+            assert_eq!(node.commands_left(), 0);
+        }
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
 /// The address belongs to another device now.
 #[tokio::test]
 async fn a_device_that_does_not_belong_there() -> TestResult {
@@ -134,8 +181,9 @@ async fn a_device_that_does_not_belong_there() -> TestResult {
         assert_eq!(
             said(other).await?,
             "the device at `127.0.0.1` has another MAC address than the one you gave for it, so \
-             your home leaves it alone; check its address, and the MAC address if you have replaced \
-             the device"
+             your home leaves it alone; check its address; if you have replaced the device, write \
+             `mac: 00:00:5E:00:53:27` and `replaces: 00:00:5E:00:53:99` for it and start your home \
+             again"
         );
         let scratch = Scratch::new()?;
         let right = DeviceConfig {
@@ -150,6 +198,8 @@ async fn a_device_that_does_not_belong_there() -> TestResult {
     Ok(())
 }
 
+/// The home shows it once. That it is there twice is said a while later, because
+/// two devices may just be swapping their addresses.
 #[tokio::test]
 async fn a_device_that_is_there_twice() -> TestResult {
     let (log, _listening) = Log::new();
@@ -160,17 +210,29 @@ async fn a_device_that_is_there_twice() -> TestResult {
         ..at(&node)
     };
     let hub = Hub::start(&scratch, vec![at(&node), other])?;
-    let line = log.line(1).await?;
-    assert!(
-        line.ends_with(
-            "is a device that your home reaches at another address already; one of the two is \
-             enough"
-        ),
-        "{line}"
-    );
     hub.until_it_is("switch.garage", "unknown").await?;
+    node.is_heard().await?;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(hub.ids(), ["switch.garage"]);
+    assert_eq!(node.listeners(), 1);
+    assert_eq!(log.lines(), [""; 0]);
     hub.stop().await
+}
+
+/// It has no key, and nobody gave it one in time.
+#[tokio::test]
+async fn a_device_that_waits_for_nobody_any_more() -> TestResult {
+    let config =
+        answering(
+            |mut wire| async move { wire.send(&[DisconnectRequest { reason: 1 }.body()]).await },
+        )
+        .await?;
+    assert_eq!(
+        said(config).await?,
+        "the device at `127.0.0.1` speaks to nobody any more, because it has no key and the time \
+         to give it one is over; give it a key in its settings, or take it off power for a moment"
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -312,7 +374,6 @@ async fn a_device_that_says_something_strange_later() -> TestResult {
     hub.stop().await
 }
 
-/// Names in another alphabet: the ids of both are `___`.
 #[tokio::test]
 async fn two_things_that_cannot_be_told_apart() -> TestResult {
     let (log, _listening) = Log::new();
@@ -323,7 +384,8 @@ async fn two_things_that_cannot_be_told_apart() -> TestResult {
         name: name.into(),
         ..ListEntitiesSwitchResponse::default()
     };
-    let mut setup = setup().with(&door(2, "дом")).with(&door(3, "сад"));
+    let mut setup = setup().with(&door(2, "дом")).with(&door(3, "дом"));
+    setup = setup.with(&door(4, "дом")).with(&door(5, "сад"));
     setup.things.push((43, Vec::new()));
     let node = setup.plug_in().await?;
     let hub = Hub::start(&scratch, vec![at(&node)])?;
@@ -331,13 +393,13 @@ async fn two_things_that_cannot_be_told_apart() -> TestResult {
     assert_eq!(
         log.lines(),
         [
-            "two things of the device at `127.0.0.1` have names your home cannot tell apart, so \
-             it shows only one of them; give them names that differ in a letter from a to z or a \
-             digit",
+            "two things of the device at `127.0.0.1` have the same name, so your home shows only \
+             one of them; give them different names",
             "the device at `127.0.0.1` can do 1 more things that your home cannot show yet",
         ]
     );
-    assert_eq!(hub.ids().len(), 2);
+    // One without a name, the garden, and a house.
+    assert_eq!(hub.ids().len(), 3);
     hub.stop().await
 }
 

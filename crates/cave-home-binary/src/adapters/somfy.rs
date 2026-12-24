@@ -8,7 +8,9 @@ use crate::configuration::{HomeSettings, Reading, Section};
 use crate::log::log_line;
 use cave_home_configuration::{Block, Expected, Findings, Node, Value};
 use cave_home_cover::DeviceClass;
-use cave_home_cover::somfy::{self, PORT, SomfyConfig, SomfyStatus, Token, Wish, is_a_host};
+use cave_home_cover::somfy::{
+    self, PORT, SomfyConfig, SomfyError, SomfyStatus, Token, Wish, is_a_host,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -27,10 +29,15 @@ impl Adapter for Somfy {
     }
 
     async fn start(settings: &SomfyConfig, with: &With) -> Result<Self::Running, NotNow> {
+        let started = Self::Running::start(settings, &with.home);
+        let somfy = started.map_err(|error| match error {
+            // Somebody can put the file right while the home runs.
+            SomfyError::Stored { .. } => NotNow::Later(Some(error.to_string())),
+            error => NotNow::Never(error.to_string()),
+        })?;
+        // Not at each try before that.
         let line = format!("your home connects to your Somfy box at {}", settings.host);
         log_line(&with.hiding.without_secrets(&line));
-        let started = Self::Running::start(settings, &with.home);
-        let somfy = started.map_err(|error| NotNow::Never(error.to_string()))?;
         first_word(|| somfy.status() != SomfyStatus::Connecting).await;
         Ok(somfy)
     }
@@ -131,9 +138,15 @@ fn wishes(node: &Node, found: &Findings) -> BTreeMap<String, Wish> {
         });
         let words = DeviceClass::ALL.map(DeviceClass::word);
         let class = block.take("device_class", |node| node.to_word(&words));
+        let one_button = block.take("one_button", Node::to_bool);
         block.finish();
         let class = class.and_then(DeviceClass::from_word);
-        wishes.insert(field.name.trim().to_owned(), Wish { name, class });
+        let wish = Wish {
+            name,
+            class,
+            one_button: one_button.unwrap_or_default(),
+        };
+        wishes.insert(field.name.trim().to_owned(), wish);
     }
     wishes
 }
@@ -155,7 +168,7 @@ mod tests {
     fn a_box_has_an_address_and_a_token() -> TestResult {
         let (settings, told) = read(
             "somfy:\n  host: gateway-1234.local\n  port: 443\n  token: 0123456789\n  devices:\n    \
-             Store banne: {name: Terrace, device_class: Awning}\n    Moteur 3:\n",
+             Store banne: {name: Terrace, device_class: Awning}\n    Moteur 3:\n    Gate: {one_button: true}\n",
         )?;
         assert_eq!(told, [""; 0]);
         let settings = settings.ok_or("no box")?;
@@ -165,8 +178,14 @@ mod tests {
         let terrace = Wish {
             name: Some("Terrace".to_owned()),
             class: Some(DeviceClass::Awning),
+            one_button: false,
+        };
+        let gate = Wish {
+            one_button: true,
+            ..Wish::default()
         };
         let expected = [
+            ("Gate".to_owned(), gate),
             ("Moteur 3".to_owned(), Wish::default()),
             ("Store banne".to_owned(), terrace),
         ];

@@ -113,12 +113,14 @@ fn serve(listener: TcpListener, inside: Arc<Mutex<Inside>>) -> JoinHandle<()> {
             guests.spawn(async move {
                 let mut buffer = Vec::new();
                 while let Ok(Some(question)) = next(&mut stream, &mut buffer).await {
-                    let is_order = question.path.starts_with("/cc?");
+                    let is_order = question.path.starts_with("/cc");
                     let slow = inside.lock().slow;
                     let said = {
                         let mut inside = inside.lock();
                         if is_order {
-                            inside.orders.push(question.path.clone());
+                            let (method, path) = (&question.method, &question.path);
+                            let order = format!("{method} {path} {}", question.body);
+                            inside.orders.push(order.trim_end().to_owned());
                         }
                         let said = if is_order {
                             &inside.result

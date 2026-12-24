@@ -24,6 +24,8 @@ pub enum Problem {
     TooLong,
     /// It is a kind of thing the home does not have.
     Kind,
+    /// It is a lock, and nobody has asked for those.
+    Lock,
     /// This field has to be there.
     Missing(&'static str),
     /// This field has a value nobody can use.
@@ -62,6 +64,10 @@ impl fmt::Display for Problem {
             Self::NotReadable => f.write_str("what it says about itself cannot be read"),
             Self::TooLong => f.write_str("it says more about itself than the hub reads"),
             Self::Kind => f.write_str("your home has nothing of this kind yet"),
+            Self::Lock => f.write_str(
+                "locks that introduce themselves have not been tried with a real one yet; if you \
+                 want it all the same, write `locks: true` below `mqtt:` in configuration.yaml",
+            ),
             Self::Missing(field) => write!(f, "it does not say its `{field}`"),
             Self::Value(field) => write!(f, "nobody can use what it says for `{field}`"),
             Self::BrokenTemplate(field) => {

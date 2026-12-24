@@ -134,7 +134,7 @@
 //! | What | At most | Above it |
 //! |------|---------|----------|
 //! | things of one device | [`MAX_ENTITIES_OF_A_DEVICE`] | the next one is left out |
-//! | things, devices | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
+//! | things, devices with those in them | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
 //! | an announcement | 32 KiB for one thing, 256 KiB for a device | it is left out |
 //! | what all parts of a device have in common | 4 KiB, 16 topics that say whether they are there, 512 parts | it is left out |
 //! | what `~` puts into the topics of a thing | 64 KiB | it is left out |
