@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Homes with zones, people and their devices, and what the devices report.
 # `tools/compare.py` writes what Home Assistant shows after each step to
-# `homes.json`. What a home here does otherwise on purpose is said in the test
-# (`tests/home/compared.rs`), and has a row in
-# docs/adr/ADR-040-otherwise-than-home-assistant.md.
+# `homes.json`. What a home here does otherwise on purpose stands below `here`,
+# or in the test (`tests/home/compared.rs`) if it is so in every home, and has a
+# row in docs/adr/ADR-040-otherwise-than-home-assistant.md.
 #
 # A `phone` says where it is: a latitude, a longitude and how far off that may
-# be, in metres. One in the `network` is there or not.
+# be, in metres. One in the `network` is there or not. One that a `router` knows
+# is so as well, as long as that answers.
 
 - name: a zone in a zone
   place: [41.0, 29.0]
@@ -38,6 +39,37 @@
     - {who: phone, at: [41.0, 29.0, 20]}
     - {who: tablet, network: false}
     - {who: phone, at: [41.2, 29.0, 20]}
+- name: a router that does not answer
+  place: [41.0, 29.0]
+  zones:
+    - {name: Town, latitude: 41.01, longitude: 29.0, radius: 5000}
+  devices: {tablet: router}
+  people: {ada: [tablet]}
+  steps:
+    - {who: tablet, network: true}
+    # Ada has not left because of that, and does not come home after it.
+    - {who: tablet, answers: false, here: {passed: []}}
+    - {who: tablet, network: true}
+    - {who: tablet, answers: false, here: {passed: []}}
+    # She has left meanwhile.
+    - who: tablet
+      network: false
+      here:
+        passed:
+          - device_tracker.tablet leave zone.home
+          - device_tracker.tablet leave zone.town
+          - person.ada leave zone.home
+          - person.ada leave zone.town
+    - {who: tablet, answers: false}
+    # And she has come home.
+    - who: tablet
+      network: true
+      here:
+        passed:
+          - device_tracker.tablet enter zone.home
+          - device_tracker.tablet enter zone.town
+          - person.ada enter zone.home
+          - person.ada enter zone.town
 - name: the smallest zone is where somebody is
   place: [41.0, 29.0]
   zones:

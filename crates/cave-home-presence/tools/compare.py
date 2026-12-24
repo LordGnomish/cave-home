@@ -18,7 +18,8 @@ compare with that. CI does not run this.
     python3 crates/cave-home-presence/tools/compare.py
 
 `tools/home_assistant.py` says what it needs. What a home here does otherwise on
-purpose is said in the test that compares (`tests/home/compared.rs`).
+purpose stands in `homes.yaml`, below `here` in its step, or in the test that
+compares (`tests/home/compared.rs`).
 """
 
 import pathlib
@@ -169,7 +170,7 @@ async def home(case, loop, folder):
     ]
     await async_setup_component(hass, "device_tracker", {})
     await async_setup_component(hass, "person", {"person": persons})
-    kinds = {"phone": Phone, "network": InNetwork}
+    kinds = {"phone": Phone, "network": InNetwork, "router": InNetwork}
     devices = {name: kinds[kind](name) for name, kind in case["devices"].items()}
     await hass.data["device_tracker"].async_add_entities(list(devices.values()))
     zones = [state.entity_id for state in hass.states.async_all("zone")]
@@ -205,9 +206,10 @@ async def home(case, loop, folder):
     for step in case["steps"]:
         device = devices[step["who"]]
         Clock.now += timedelta(seconds=10)
+        device._attr_available = step.get("answers", True)
         if "at" in step:
             device._attr_latitude, device._attr_longitude, device._attr_location_accuracy = step["at"]
-        else:
+        elif "network" in step:
             device.is_there = step["network"]
         device.async_write_ha_state()
         await hass.async_block_till_done()

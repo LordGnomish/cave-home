@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Zones, and rules about who comes into one and goes out of it.
 
-use crate::support::{Rig, TOWER, TestResult, family, square, within};
+use crate::support::{Passed, Rig, TOWER, TestResult, add_tablet, family, square, within};
 use cave_home_hub::{Attributes, Command, NewEntity};
 use cave_home_presence::{PresenceConfig, Seen, Zone};
 use serde_json::json;
@@ -258,5 +258,98 @@ async fn a_state_that_is_not_known_is_in_no_zone() -> TestResult {
         rig.home.report(&car, state, there.clone())?;
     }
     assert!(within(rig.asked.recv()).await?.is_some());
+    rig.stop().await
+}
+
+const TABLET: &str = "device_tracker.tablet";
+
+/// Deniz has a tablet, which a router knows. The router says that it is in the
+/// network, or that it is not, and nothing about zones.
+fn with_a_router() -> Result<(Rig, Passed), crate::support::TestError> {
+    let mut config = config()?;
+    config.zones.truncate(2);
+    config.people[1].devices = vec![TABLET.to_owned()];
+    let rig = Rig::new(ISTANBUL, config, "")?;
+    assert_eq!(add_tablet(&rig.home, "tablet")?, TABLET);
+    let passed = Passed::listen(&rig.home);
+    Ok((rig, passed))
+}
+
+fn say(rig: &Rig, state: &str) -> TestResult {
+    let router = Attributes::from([("source_type".to_owned(), "router".into())]);
+    Ok(rig.home.report(TABLET, state, router)?)
+}
+
+/// What the bus says when the tablet and Deniz come (`enter`) or go (`leave`): the
+/// home is in the old town.
+fn both(how: &str) -> [String; 4] {
+    [
+        format!("{TABLET} {how} zone.home"),
+        format!("{TABLET} {how} zone.old_town"),
+        format!("person.deniz {how} zone.home"),
+        format!("person.deniz {how} zone.old_town"),
+    ]
+}
+
+/// Somebody comes and goes by the network of the home alone. It takes no position
+/// for a rule to hear of it.
+#[tokio::test]
+async fn somebody_comes_and_goes_by_the_network() -> TestResult {
+    let (rig, passed) = with_a_router()?;
+    // They may have been there all the time.
+    say(&rig, "home")?;
+    assert_eq!(passed.take(), [""; 0]);
+    say(&rig, "not_home")?;
+    assert_eq!(passed.take(), both("leave"));
+    say(&rig, "home")?;
+    assert_eq!(passed.take(), both("enter"));
+    rig.stop().await
+}
+
+/// While the router does not answer nobody leaves, and nobody comes home when it
+/// answers again. Whoever has come or gone meanwhile has done so then.
+#[tokio::test]
+async fn nobody_leaves_because_a_router_does_not_answer() -> TestResult {
+    let (rig, passed) = with_a_router()?;
+    let is_silent = || rig.home.set_available(TABLET, false);
+    say(&rig, "home")?;
+    is_silent()?;
+    assert_eq!(rig.state("person.deniz"), "unknown");
+    say(&rig, "home")?;
+    assert_eq!(passed.take(), [""; 0]);
+    is_silent()?;
+    assert_eq!(passed.take(), [""; 0]);
+    say(&rig, "not_home")?;
+    assert_eq!(passed.take(), both("leave"));
+    is_silent()?;
+    say(&rig, "home")?;
+    assert_eq!(passed.take(), both("enter"));
+    rig.stop().await
+}
+
+/// Where somebody was seen last is forgotten when they are not followed any more,
+/// also if nobody knows where they are at that moment.
+#[tokio::test]
+async fn where_somebody_was_last_is_forgotten_with_them() -> TestResult {
+    let deniz = "person.deniz";
+    let (rig, passed) = with_a_router()?;
+    let is_silent = || rig.home.set_available(TABLET, false);
+    say(&rig, "home")?;
+    rig.presence.follow(deniz, false)?;
+    say(&rig, "not_home")?;
+    let of_the_tablet = both("leave");
+    assert_eq!(passed.take(), of_the_tablet[..2]);
+    rig.presence.follow(deniz, true)?;
+    assert_eq!(rig.state(deniz), "not_home");
+    assert_eq!(passed.take(), [""; 0]);
+
+    say(&rig, "home")?;
+    assert_eq!(passed.take(), both("enter"));
+    is_silent()?;
+    rig.presence.follow(deniz, false)?;
+    rig.presence.follow(deniz, true)?;
+    say(&rig, "not_home")?;
+    assert_eq!(rig.state(deniz), "not_home");
+    assert_eq!(passed.take(), [""; 0]);
     rig.stop().await
 }

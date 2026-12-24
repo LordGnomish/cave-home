@@ -5,17 +5,19 @@
 //! The clock also goes on by itself, as fast as a real one, so nothing here
 //! depends on a single second.
 
+use cave_home_automation::automation::places::{EVENT_ZONE_ENTERED, EVENT_ZONE_LEFT};
 use cave_home_automation::place::Place;
 use cave_home_automation::rules::from_text;
 use cave_home_hub::{
-    BoxFuture, Clock, Command, Control, ControlError, Home, HomeConfig, NewEntity, TestClock,
+    BoxFuture, Clock, Command, Control, ControlError, Event, Home, HomeConfig, ListenerHandle,
+    NewEntity, TestClock,
 };
 use cave_home_presence::{Person, Phone, Presence, PresenceConfig, Seen};
 use serde_json::Value;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -213,6 +215,56 @@ pub fn add_lamp(home: &Home) -> Result<Asked, TestError> {
     };
     home.add_entity(lamp, Some(Arc::new(control)))?;
     Ok(asked)
+}
+
+/// A device that another adapter shows, one that knows whether it is in the network
+/// and no more.
+pub fn add_tablet(home: &Home, name: &str) -> Result<String, TestError> {
+    let tablet = NewEntity {
+        platform: "unifi".to_owned(),
+        unique_id: name.to_owned(),
+        domain: "device_tracker".to_owned(),
+        name: name.to_owned(),
+        device: None,
+    };
+    Ok(home.add_entity(tablet, None)?)
+}
+
+/// Who has come into a zone or gone out of one, by what the bus of the home says.
+pub struct Passed {
+    lines: Arc<Mutex<Vec<String>>>,
+    _listening: [ListenerHandle; 2],
+}
+
+impl Passed {
+    pub fn listen(home: &Home) -> Self {
+        let lines = Arc::<Mutex<Vec<String>>>::default();
+        let events = [(EVENT_ZONE_ENTERED, "enter"), (EVENT_ZONE_LEFT, "leave")];
+        let listening = events.map(|(event_type, how)| {
+            let lines = lines.clone();
+            let note = move |event: &Event| {
+                let [who, zone] = ["entity_id", "zone"].map(|name| event.data[name].as_str());
+                let line = who.zip(zone);
+                let line = line.map(|(who, zone)| format!("{who} {how} {zone}"));
+                let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                lines.extend(line);
+            };
+            home.bus().async_listen_dyn(event_type, Arc::new(note))
+        });
+        Self {
+            lines,
+            _listening: listening,
+        }
+    }
+
+    /// Everybody since the last look, in the order of the alphabet.
+    pub fn take(&self) -> Vec<String> {
+        let taken = self.lines.lock().map(|mut lines| {
+            lines.sort();
+            std::mem::take(&mut *lines)
+        });
+        taken.unwrap_or_default()
+    }
 }
 
 /// Has the home follow the rules in the text of an automations.yaml.
