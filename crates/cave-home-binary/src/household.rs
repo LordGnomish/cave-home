@@ -577,6 +577,7 @@ impl Household {
         // is heard of the devices from now on comes from the stop, and is no
         // reason to switch anything.
         if let Some(home) = &home {
+            automations::say_what_ends(home, log_line);
             home.stop_automations().await;
         }
         if let Some(counter) = counter {

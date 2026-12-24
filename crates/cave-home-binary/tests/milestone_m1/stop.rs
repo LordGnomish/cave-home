@@ -7,7 +7,7 @@
 
 use crate::address::own_address;
 use crate::browser::Phone;
-use crate::program::{Access, SignIn};
+use crate::program::{Access, Program, SignIn};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult, within};
 use crate::tasmota::{reading_lamp, wall_switch};
@@ -230,6 +230,57 @@ async fn a_rule_for_the_stop_reaches_its_lamp() -> TestResult {
     within("the stop of the hub", hub.running).await???;
     let lamp = lamp.wait_for_the_end().await?;
     assert!(!lamp.is_on, "nobody has told the lamp to go off");
+    Ok(())
+}
+
+/// A rule has switched the lamp on, and was to switch it off an hour later. It
+/// ends with the home, and whoever reads the log can look after the lamp.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_log_names_a_rule_that_ends_in_the_middle() -> TestResult {
+    let folder = Scratch::new()?;
+    let rule = r#"
+- alias: "Light for whoever comes in"
+  triggers:
+    - trigger: state
+      entity_id: switch.wall_switch
+      to: "on"
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: light.reading_lamp
+    - delay: "01:00:00"
+    - action: light.turn_off
+      target:
+        entity_id: light.reading_lamp
+"#;
+    let nobody = rule
+        .replace("comes in", "goes out")
+        .replace("wall", "other");
+    std::fs::write(
+        folder.path().join("automations.yaml"),
+        rule.to_owned() + &nobody,
+    )?;
+    let home = Program::run(folder.path(), &[]).await?;
+    let mut phone = Phone::new(home.page()?);
+    phone.sign_in(&home.for_people()?).await?;
+    let mut page = phone.leave_open().await?;
+    let access = home.for_devices()?;
+    let lamp = reading_lamp().plug_in(&access).await?;
+    let wall = wall_switch().plug_in(&access).await?;
+    phone.sees(&mut page, "Reading lamp", "Off").await?;
+    phone.sees(&mut page, "Wall switch", "Off").await?;
+    wall.press()?;
+    phone.sees(&mut page, "Reading lamp", "On").await?;
+    let printed = home.stop().await?;
+    let about: Vec<&String> = printed
+        .iter()
+        .filter(|line| line.contains("middle"))
+        .collect();
+    let [line] = about[..] else {
+        return Err(format!("{printed:#?}").into());
+    };
+    assert!(line.contains("\"Light for whoever comes in\""), "{line}");
+    assert!(lamp.wait_for_the_end().await?.is_on);
     Ok(())
 }
 
