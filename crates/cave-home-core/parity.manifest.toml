@@ -49,6 +49,14 @@ linux_min_kernel = "7.1"
 # source checkout, so the provenance is recorded as spec_sources naming that
 # contract. A specific upstream_sha will be pinned when the port moves to
 # verbatim line-by-line parity (tracked as ongoing under [ratios]).
+#
+# upstream_release is the release with which the names, ids and rooms are compared
+# (tools/compare.py; a test fails when the answers are from another one). The
+# registries of devices and entities are compared in cave-home-hub, which has them
+# in the running home and follows the same release. The state machine, the bus, the
+# services, rules, templates and settings here are in no running home: that has
+# those of cave-home-automation, cave-home-hub and cave-home-configuration, and
+# they are compared there.
 spec_sources     = [
     "home-assistant/core homeassistant/core.py — public class surface: Context, Event, EventOrigin, State, EventBus, StateMachine, ServiceRegistry, ServiceCall, Service",
     "home-assistant/core homeassistant/const.py — MATCH_ALL, EVENT_STATE_CHANGED, EVENT_SERVICE_REGISTERED, EVENT_SERVICE_REMOVED, EVENT_HOMEASSISTANT_* tokens",
@@ -225,6 +233,10 @@ ours         = "src/state_machine.rs::tests"
 designed_for = "ServiceRegistry: register/has_service/remove round-trip + empty-domain pruning, re-register overwrites and returns previous, malformed-name rejection, services snapshot + per-domain listing, EVENT_SERVICE_REGISTERED/REMOVED fired (and not fired on no-op remove); ServiceCall validates names + threads Context/data (ServiceRegistry registry contract)"
 ours         = "src/service.rs::tests"
 
+[[spec_test]]
+designed_for = "The ids of 69 names, more than 5000 letters and signs of many alphabets, which letters are the same but for their size, and rooms that are added, renamed and taken away, as Home Assistant has them (tests/compared/names.yaml)"
+ours         = "src/compared.rs"
+
 # ---- no-backcompat (Charter §8) ---------------------------------------------
 # Recorded explicitly so the stance is auditable: this crate tracks HA core's
 # current stable behaviour only. No pre-async (pre-0.x) HA core model and no
@@ -266,8 +278,12 @@ upstream = "homeassistant/helpers/entity.py::Entity + DeviceInfo + EntityCategor
 ours     = "src/entity.rs"
 
 [[foundation_mapped]]
-upstream = "homeassistant/helpers/area_registry.py::AreaRegistry + helpers/normalized_name_base_registry.py::normalize_name (2026.5.2)"
-ours     = "src/area_registry.rs"
+upstream = "homeassistant/helpers/area_registry.py::AreaRegistry + helpers/normalized_name_base_registry.py::normalize_name"
+ours     = "src/area_registry.rs. A room that is called by a picture alone is refused, where it is `unknown` there"
+
+[[foundation_mapped]]
+upstream = "homeassistant/util/__init__.py::{slugify,ensure_unique_string} — with python-slugify and the table of text-unidecode"
+ours     = "src/util.rs. A few signs that are not in that table are known here, and HTML entities are not read"
 
 [[foundation_mapped]]
 upstream = "homeassistant/helpers/device_registry.py::DeviceRegistry"

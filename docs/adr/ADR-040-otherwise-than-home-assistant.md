@@ -57,7 +57,8 @@ own and is not compared here.
 | The file with names and rooms is damaged | put aside, and the home begins with none | the start ends with a sentence: the rules go by the ids in it | `hub/src/storage.rs` |
 | A write that fails | left to the next change | tried again until it is done, at most a minute apart: a power failure would take the change | `hub/src/saving.rs` |
 | `homeassistant_start` and `homeassistant_started` | when all parts are set up | 10 seconds after the start: nobody here says that all devices have answered | `hub/src/rules.rs` |
-| Ids from names with rare signs | what the table does not know is left out | the table knows a few more (`₺` is `tl`) | `core/src/util.rs` |
+| Ids from names with rare signs (there 2026.12.3) | what the table does not know separates, and `&amp;` is `&` | the table knows a few more (`₺` is `tl`), and `&amp;` is what stands there | `core/src/util.rs` |
+| A name without a letter or a digit, a picture say (there 2026.12.3) | the id is `unknown`, and that of the next one `unknown_2` | a room needs a letter or a digit, because rules and people call it by its name; the id of a thing is made of what its adapter calls it: with `unknown_2` it would go by who comes first | `hub/src/{known,error}.rs` |
 
 ### Services
 

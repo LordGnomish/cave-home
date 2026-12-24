@@ -22,16 +22,18 @@ use unicode_normalization::UnicodeNormalization;
 /// underscores are trimmed. An input without a letter or a digit slugs to the
 /// empty string.
 ///
-/// Home Assistant uses python-slugify 8 and text-unidecode for this. Two rules
-/// of the first are here as well: a comma between two digits is left out, so
-/// that `4,5` is `45`, and so is a printed apostrophe, while that of a
-/// typewriter separates. The table of the second is `deunicode`, which has a
-/// few signs more (`₺` is `tl`); in the letters of the living European
-/// languages the two are the same. HTML entities are not read.
+/// Home Assistant uses python-slugify and text-unidecode for this. Two rules of
+/// the first are here as well: a comma between two digits is left out, so that
+/// `4,5` is `45`, and so is a printed apostrophe, while that of a typewriter
+/// separates. The table of the second is `deunicode`, and `in_ascii` has what is
+/// otherwise in it: every letter and sign that Home Assistant knows is the same
+/// here (`tools/compare.py`). A few that it does not know, which separate there,
+/// are known here: `₺` is `tl`. HTML entities are not read.
 #[must_use]
 pub fn slugify(value: &str) -> String {
-    let ascii: String = value.nfkd().map(in_ascii).collect();
-    // From the table: `in_ascii` leaves none of the typewriter's.
+    let separated = value.chars().map(|c| if c == '\'' { ' ' } else { c });
+    let ascii: String = separated.nfkd().map(in_ascii).collect();
+    // Printed ones, and those that are in the table.
     let ascii = ascii.replace('\'', "");
     let bytes = ascii.as_bytes();
     let is_digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
@@ -59,14 +61,78 @@ pub fn slugify(value: &str) -> String {
 /// space for what separates, and nothing for a mark on another character.
 fn in_ascii(c: char) -> &'static str {
     match c {
-        // The apostrophe of a typewriter, and arrows, ornaments and pictures.
-        // The table has names for some of these, Home Assistant has none.
-        '\'' | '\u{2190}'..='\u{2bff}' => " ",
-        // Most of the pictures. Letters from up here that somebody uses are
-        // variants of others, and have been turned into those before.
-        '\u{10000}'.. => "",
+        _ if is_left_out(c) => "",
+        // These look like letters.
+        '↷' | '↺' | '▼' | '▽' | '▾' | '▿' => "v",
+        '╳' => "x",
+        '◯' => "o",
+        // Other arrows, lines and pictures. The table has names for some of these,
+        // Home Assistant has none.
+        '\u{2190}'..='\u{2bff}' => " ",
+        // Chinese ones that can be read in two ways.
+        '么' => "Yao ",
+        '什' => "Shi ",
+        '价' => "Jie ",
+        '旅' => "Lu ",
+        '术' => "Zhu ",
         _ => deunicode_char(c).unwrap_or_default(),
     }
+}
+
+/// Whether `c` is nothing in an id of Home Assistant, whatever the table has for it.
+const fn is_left_out(c: char) -> bool {
+    matches!(
+        c,
+        // Marks and letters in Cyrillic, Hebrew, Arabic, Bengali, Oriya, Lao and
+        // Khmer, the ring on `ぱ`, and the dot between two Japanese words.
+        '\u{483}'
+            | '\u{5be}'
+            | '\u{5c1}'
+            | '\u{5c4}'
+            | '\u{653}'
+            | '\u{670}'
+            | '\u{674}'
+            | '\u{6d0}'
+            | '\u{6d1}'
+            | '\u{9fa}'
+            | '\u{b35}'
+            | '\u{b70}'
+            | '\u{eae}'
+            | '\u{eb1}'
+            | '\u{17cb}'
+            | '\u{17d0}'
+            | '\u{3035}'
+            | '\u{303e}'
+            | '\u{303f}'
+            | '\u{309a}'
+            | '\u{30fb}'
+            // Signs that are made of letters, and those for what cannot be seen.
+            | '℄'
+            | '℈'
+            | '℔'
+            | '℗'
+            | '℘'
+            | '℞'
+            | '℟'
+            | '℣'
+            | '℥'
+            | '℧'
+            | '℩'
+            | '℮'
+            | 'Ⅎ'
+            | '℺'
+            | '\u{2400}'..='\u{2426}'
+            | '\u{2440}'..='\u{244a}'
+            // Weather, stars, telephones, scissors and other ornaments.
+            | '\u{2600}'..='\u{2613}'
+            | '\u{2619}'..='\u{2671}'
+            | '\u{2701}'..='\u{275e}'
+            | '\u{2761}'..='\u{27af}'
+            | '\u{27b1}'..='\u{27be}'
+            // Most of the pictures. Letters from up here that somebody uses are
+            // variants of others, and have been turned into those before.
+            | '\u{10000}'..
+    )
 }
 
 /// Port of `homeassistant.util.ensure_unique_string`.
@@ -107,9 +173,8 @@ mod tests {
         assert_eq!(slugify("---"), "");
     }
 
-    /// What Home Assistant makes of these names: python-slugify 8.0.4 with
-    /// text-unidecode 1.3, asked on 2026-12-23. A home that moves here keeps
-    /// the ids its automations go by.
+    /// What Home Assistant makes of these names. A home that moves here keeps the
+    /// ids its automations go by. Many more are in `compared.rs`.
     #[test]
     fn slugify_writes_letters_of_every_alphabet_in_ascii() {
         for (name, slug) in [

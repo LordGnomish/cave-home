@@ -740,8 +740,9 @@ fn areas_from(stored: &[StoredRoom]) -> Option<AreaRegistry> {
 
 /// The part of an entity id behind the dot, for one that is new: from its
 /// name, or from its platform and its unique id when the name has no letter
-/// and no digit that an id may have. That is what Home Assistant does
-/// (`helpers/entity_registry.py`, `util/__init__.py`).
+/// and no digit that an id may have. That is what Home Assistant does with one
+/// without a name (`helpers/entity_registry.py`). One that is called by a picture
+/// is `unknown` there, and the next one `unknown_2`.
 pub fn object_id(name: &str, platform: &str, unique_id: &str) -> String {
     [name, &format!("{platform} {unique_id}")]
         .into_iter()

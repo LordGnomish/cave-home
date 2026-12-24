@@ -46,9 +46,9 @@ pub struct AreaEntry {
 /// `"BÜRO"` are one name, `"Büro"` and `"Buro"` are two, and so are `"1. Kat"`
 /// and `"-1. Kat"`, whose ids differ only in a number.
 ///
-/// Port of `homeassistant.helpers.normalized_name_base_registry.normalize_name`
-/// (release 2026.5.2), which is `name.casefold().replace(" ", "")`. A letter
-/// that is made small, large and small again is what `casefold` makes of it,
+/// Port of `homeassistant.helpers.normalized_name_base_registry.normalize_name`,
+/// which is `name.casefold().replace(" ", "")`. A letter that is made small, large
+/// and small again is what `casefold` makes of it (`tools/compare.py`),
 /// `ß` is `ss` for instance, but for the `ı` of Turkish: it is small, and its
 /// large letter is also that of `i`.
 #[must_use]

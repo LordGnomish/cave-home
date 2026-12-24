@@ -12,7 +12,8 @@
 # below with an ADR-009 disposition.
 #
 # Port method: spec-based / clean-room. HA core has NO `unifi_talk` integration
-# (home-assistant/core@456202325ac48549bd3c895dc3e69ecd3e2ba6a4, tag 2026.5.2),
+# (home-assistant/core, tag 2026.12.3: of UniFi it has unifi, unifi_access,
+# unifi_direct, unifi_discovery and unifiprotect),
 # so there is no upstream line-by-line source to read. ADR-009 §4 caps this
 # crate's parity at "whatever Ubiquiti exposes"; the call-control DOMAIN MODEL
 # below is implemented from first principles + the public, vendor-neutral
