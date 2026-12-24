@@ -121,9 +121,9 @@ async fn what_is_too_large_or_no_form_is_not_taken() -> TestResult {
         assert_eq!(house.deliver(WORD, body).await?.0, 400);
     }
     let mut client = Client::connect(house.hub.address).await?;
-    let head = format!("POST /api/webhook/{WORD} HTTP/1.1\r\nHost: hub\r\n");
-    let head = head + "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
-    client.send(head).await?;
+    let start = format!("POST /api/webhook/{WORD} HTTP/1.1\r\nHost: hub\r\n");
+    let start = start + "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
+    client.send(start).await?;
     assert_eq!(client.answer().await?.status, 400);
     assert_eq!(heard.count(), 0);
     house.hub.stop().await
@@ -172,9 +172,9 @@ async fn a_station_speaks_plainly_in_every_home() -> TestResult {
     assert_eq!(house.send("GET /", "").await?.0, 307);
     let body = "a=1";
     let mut client = Client::connect(house.hub.address).await?;
-    let head = format!("POST /api/webhook/{WORD} HTTP/1.1\r\nHost: weather.example.com\r\n");
-    let head = head + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n";
-    client.send(format!("{head}\r\n{body}")).await?;
+    let start = format!("POST /api/webhook/{WORD} HTTP/1.1\r\nHost: weather.example.com\r\n");
+    let start = start + "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n";
+    client.send(format!("{start}\r\n{body}")).await?;
     assert_eq!(client.answer().await?.status, 200);
     assert_eq!(heard.count(), 1);
     house.hub.stop().await

@@ -27,6 +27,11 @@ impl Form {
         Self::from_text(&content.await.ok()??)
     }
 
+    /// All of it, in the order in which it has come.
+    pub fn fields(&self) -> &[(String, String)] {
+        &self.0
+    }
+
     /// The value of the field `name`, `None` if there is none or more than
     /// one.
     pub fn field(&self, name: &str) -> Option<&str> {
