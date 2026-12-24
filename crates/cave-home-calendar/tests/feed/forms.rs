@@ -109,7 +109,7 @@ fn days_times_and_lengths_that_are_mixed_up() -> TestResult {
             "2027-01-05 2027-01-07 ",
         ),
         (
-            "DTSTART:20270104\nRRULE:FREQ=DAILY\nEXDATE;VALUE=DATE:20270104T000000",
+            "DTSTART:20270104\nRRULE:FREQ=DAILY\nEXDATE;VALUE=DATE:20270104T090000",
             "2027-01-05 2027-01-06 ",
         ),
     ] {
