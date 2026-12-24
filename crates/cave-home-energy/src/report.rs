@@ -13,8 +13,9 @@ use crate::house::EnergyConfig;
 use std::collections::BTreeMap;
 
 /// What the counters have counted, in kWh, by the sensor and by when the hour or
-/// the day began, in milliseconds since 1970. A counter of which nothing is known
-/// is not in it. One that is known and has nothing here has counted nothing: an
+/// the day began, in milliseconds since 1970.
+///
+/// A counter of which nothing is known is not in it. One that is known and has nothing here has counted nothing: an
 /// inverter at night.
 pub type Measured = BTreeMap<String, BTreeMap<i64, f64>>;
 
