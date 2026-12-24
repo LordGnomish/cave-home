@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sun over places from Tromsø to Ushuaia, compared with `astral` 2.2,
-//! which Home Assistant 2026.5.2 calculates with.
+//! which Home Assistant calculates with.
 //!
 //! `year.txt` has a line for every day of 2021 and every place: the seconds
 //! from midnight UTC to dawn, sunrise, noon, sunset, dusk and midnight, `-` for

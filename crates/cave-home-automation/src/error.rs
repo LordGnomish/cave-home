@@ -2,13 +2,13 @@
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Error types — port of `homeassistant/exceptions.py`.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/exceptions.py`
+//! # Upstream: `homeassistant/exceptions.py`
 
 use thiserror::Error;
 
 /// Top-level error type for the cave-home automation engine.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/exceptions.py::HomeAssistantError`
+/// # Upstream: `homeassistant/exceptions.py::HomeAssistantError`
 #[derive(Debug, Error)]
 pub enum HassError {
     /// Entity ID does not match `<domain>.<object_id>` shape.

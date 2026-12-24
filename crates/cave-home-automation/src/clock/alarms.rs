@@ -20,7 +20,7 @@
 //! - It has been set back by a day or more: what it showed until then was
 //!   nonsense, and so nothing has rung yet.
 //!
-//! In Home Assistant, release 2026.5.2, each time has a timer of its own
+//! In Home Assistant, each time has a timer of its own
 //! (`_TrackUTCTimeChange` and `_TrackPointUTCTime`, `helpers/event.py`). When
 //! the clock is set back it behaves in the same way, however far that is. It
 //! does not notice that a clock is set forward: what is due then starts later

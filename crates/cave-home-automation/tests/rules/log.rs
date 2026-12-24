@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the log says about a trigger that has no answer. The rule does not
 //! start, and whoever looks for the reason finds it. Home Assistant writes the
-//! same warnings (`triggers/numeric_state.py` and `components/template/trigger.py`
-//! of release 2026.5.2), at every change; here one is enough until the trigger
+//! same warnings (`triggers/numeric_state.py` and `components/template/trigger.py`), at every change; here one is enough until the trigger
 //! has an answer again, because a template is asked at every change of anything
 //! in the home.
 

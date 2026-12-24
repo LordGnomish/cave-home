@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Automation engine — port of
-//! `homeassistant/components/automation/__init__.py`.
+//! `homeassistant/components/automation/entity.py`.
 //!
 //! Wiring (one per automation):
 //! - each trigger listens to the event bus, or waits for the clock of the home
@@ -16,7 +16,7 @@
 //! step when the rule is turned off, or when its handle is dropped because it
 //! is taken away or another one takes its place.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py`
+//! # Upstream: `homeassistant/components/automation/entity.py`
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -44,7 +44,7 @@ use crate::template::Variables;
 
 /// YAML-equivalent declaration of a single automation rule.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::CONF_AUTOMATION`
+/// # Upstream: `homeassistant/components/automation/entity.py::CONF_AUTOMATION`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutomationConfig {
     /// Stable id — what refers to this automation.
@@ -79,7 +79,7 @@ const fn yes_default() -> bool {
 
 /// Live record of a registered automation.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::AutomationEntity`
+/// # Upstream: `homeassistant/components/automation/entity.py::AutomationEntity`
 #[derive(Debug, Clone, Serialize)]
 pub struct Automation {
     pub config: AutomationConfig,
@@ -93,7 +93,7 @@ pub struct Automation {
 /// `name` and, in a home that [names one](AutomationEngine::with_entity_ids),
 /// the `entity_id` that stands for it.
 ///
-/// # Upstream: `homeassistant/components/automation/__init__.py`
+/// # Upstream: `homeassistant/components/automation/entity.py`
 pub const EVENT_AUTOMATION_TRIGGERED: &str = "automation_triggered";
 
 /// Handle returned from [`AutomationEngine::register`]. Once it is dropped the
@@ -115,7 +115,7 @@ impl Drop for AutomationHandle {
 
 /// The automation runtime.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::AutomationManager`
+/// # Upstream: `homeassistant/components/automation/entity.py::AutomationManager`
 pub struct AutomationEngine(Arc<Shared>);
 
 /// What the engine shares with its handles and services.
@@ -300,7 +300,7 @@ impl AutomationEngine {
     /// runtime for one that goes by the clock. The automation that had
     /// this id stays the one it was then.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::async_setup_entry`
+    /// # Upstream: `homeassistant/components/automation/services.py_entry`
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
         let shared = &self.0;
         if config.plan.is_none() {
@@ -359,7 +359,7 @@ impl AutomationEngine {
     /// What it is doing ends, before its next step at the latest, and a trigger
     /// that waits for what has to last does not wait any longer.
     ///
-    /// # Upstream: `homeassistant/components/automation/__init__.py::async_turn_off`
+    /// # Upstream: `homeassistant/components/automation/entity.py::async_turn_off`
     #[must_use]
     pub fn disable(&self, id: &str) -> bool {
         let rule = self.0.rule(id);
@@ -423,7 +423,7 @@ impl AutomationEngine {
     /// There is no such automation, it is at work already and cannot begin once
     /// more, a step has failed, somebody has ended it, or the home has stopped.
     ///
-    /// # Upstream: `homeassistant/components/automation/__init__.py::async_trigger`
+    /// # Upstream: `homeassistant/components/automation/entity.py::async_trigger`
     pub async fn run_manual(
         &self,
         id: &str,

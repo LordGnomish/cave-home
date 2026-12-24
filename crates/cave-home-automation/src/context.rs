@@ -2,14 +2,14 @@
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Causal `Context` — ported from `homeassistant/core.py`.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Context`
+//! # Upstream: `homeassistant/core.py::Context`
 
 use serde::{Deserialize, Serialize};
 
 /// The context that triggered something — every state change, every
 /// service call, every event carries one.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Context`
+/// # Upstream: `homeassistant/core.py::Context`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Context {
     /// ULID-style monotonic identifier; the Python implementation uses
@@ -26,7 +26,7 @@ pub struct Context {
 impl Context {
     /// New `Context` with a freshly-generated id.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Context.__init__`
+    /// # Upstream: `homeassistant/core.py::Context.__init__`
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -66,7 +66,7 @@ impl Default for Context {
 impl PartialEq for Context {
     /// Equality is by `id` alone — matches HA core's `Context.__eq__`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Context.__eq__`
+    /// # Upstream: `homeassistant/core.py::Context.__eq__`
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
     }

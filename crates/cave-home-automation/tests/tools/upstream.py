@@ -7,7 +7,7 @@ Each file `name.txt` in the folder has several courses, and the answers go to
 `name.json` next to it. `read` below says what the lines mean; the Rust test
 `tests/rules/courses.rs` reads the same files.
 
-It wants an environment with `homeassistant==2026.5.2`, `time-machine` and what
+It wants an environment with `homeassistant`, `time-machine` and what
 the components ask for (see README.md). Time does not pass by itself: the loop
 puts its clock forward whenever nothing is left to do.
 """
@@ -89,7 +89,8 @@ async def home_of(course, folder):
     from homeassistant.core import CoreState, HomeAssistant
     from homeassistant.helpers import (
         area_registry, category_registry, condition, device_registry, entity, entity_registry,
-        floor_registry, issue_registry, label_registry, restore_state, translation, trigger,
+        floor_registry, frame, issue_registry, label_registry, restore_state, template, translation,
+        trigger,
     )
     from homeassistant.setup import async_setup_component
 
@@ -103,12 +104,14 @@ async def home_of(course, folder):
     loader.async_setup(hass)
     entity.async_setup(hass)
     translation.async_setup(hass)
-    for registry in (area_registry, category_registry, device_registry, entity_registry,
-                     floor_registry, issue_registry, label_registry):
-        if hasattr(registry, "async_setup") and registry is device_registry:
-            registry.async_setup(hass)
-        await registry.async_load(hass)
-    await restore_state.async_load(hass)
+    frame.async_setup(hass)
+    template.async_setup(hass)
+    device_registry.async_setup(hass)
+    # Together, because they wait for one another.
+    await asyncio.gather(hass.config_entries.async_initialize(), *(registry.async_load(hass) for registry in (
+        area_registry, category_registry, device_registry, entity_registry, floor_registry,
+        issue_registry, label_registry, restore_state,
+    )))
     # Triggers and conditions such as `light.turned_on` have to be asked for.
     from homeassistant.components.labs.const import LABS_DATA
     from homeassistant.components.labs.models import LabsData, LabsStoreData

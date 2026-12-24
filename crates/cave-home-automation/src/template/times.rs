@@ -82,6 +82,16 @@ pub fn register(env: &mut Environment<'static>, home: &Home) {
         Ok(span.map_or_else(|| Value::from(()), |span| Value::from_object(Span(span))))
     });
 
+    env.add_test("timedelta", |value: Value| {
+        value.downcast_object_ref::<Span>().is_some()
+    });
+    both(env, "timedelta_string", &["precision"], |value, given| {
+        let Some(span) = value.downcast_object_ref::<Span>() else {
+            return Ok(value.clone());
+        };
+        Ok(Value::from(in_words(span.0.abs(), units_in(given))))
+    });
+
     register_readers(env, home);
     register_texts(env, home);
 }
@@ -194,14 +204,19 @@ fn register_texts(env: &mut Environment<'static>, home: &Home) {
             if span < Duration::ZERO {
                 return Ok(value.clone());
             }
-            let units = given
-                .get("precision")
-                .as_ref()
-                .and_then(super::numbers::place);
-            let units = units.and_then(|units| usize::try_from(units).ok());
-            Ok(Value::from(in_words(span, units.unwrap_or(1))))
+            Ok(Value::from(in_words(span, units_in(given))))
         });
     }
+}
+
+/// How many units a time has in words (`precision`): one if nobody says so, and
+/// with 0 all of them.
+fn units_in(given: &Given) -> usize {
+    let units = given.get("precision");
+    let units = units.as_ref().and_then(super::numbers::place);
+    units
+        .and_then(|units| usize::try_from(units).ok())
+        .unwrap_or(1)
 }
 
 /// The point in time `value` seconds after the beginning of 1970, if it is a

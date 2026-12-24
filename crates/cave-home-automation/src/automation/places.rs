@@ -232,9 +232,9 @@ fn needs_the_zone(zone: &str, sm: &StateMachine) -> HassResult<()> {
 /// In the far north and south there are days on which the sun does not rise or
 /// not set. A bound that is not there today is not met, neither by `after` nor
 /// by `before`. The night, `after: sunset` with `before: sunrise`, is then what
-/// is left of it: all day if the sun is below the horizon at noon as well. Home Assistant,
-/// release 2026.5.2, means to say no on such a day
-/// (`components/sun/condition.py`), and ends in an error.
+/// is left of it: all day if the sun is below the horizon at noon as well. In Home
+/// Assistant it is no then (`components/sun/condition.py`), also at noon in the
+/// polar night.
 ///
 /// # Errors
 /// The home does not know where it is, or one of the bounds is a time of day.
@@ -320,7 +320,7 @@ pub(super) fn is_inside(entity_id: &str, zones: &[String], sm: &StateMachine) ->
     trouble.map_or(Ok(false), |why| Err(HassError::ConditionError(why)))
 }
 
-/// `components/zone/condition.py::zone`, release 2026.5.2.
+/// # Upstream: `homeassistant/components/zone/condition.py::zone`
 fn is_in(entity_id: &str, zone: &str, sm: &StateMachine) -> Result<bool, String> {
     let zone_state = sm
         .get(zone)
@@ -331,6 +331,12 @@ fn is_in(entity_id: &str, zone: &str, sm: &StateMachine) -> Result<bool, String>
     let is_silent = |state: &State| [STATE_UNAVAILABLE, STATE_UNKNOWN].contains(&&*state.state);
     if is_silent(&state) || zone_state.state == STATE_UNAVAILABLE {
         return Ok(false);
+    }
+    // Somebody who watches over the zones says in which of them they are.
+    if matches!(&*state.domain, "person" | "device_tracker") {
+        if let Some(zones) = state.attributes.get("in_zones").and_then(Value::as_array) {
+            return Ok(zones.iter().any(|one| one == zone));
+        }
     }
     let number = |name: &str| state.attributes.get(name).and_then(Value::as_f64);
     let point = number("latitude").zip(number("longitude"));

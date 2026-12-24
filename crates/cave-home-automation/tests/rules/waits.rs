@@ -80,7 +80,7 @@ fn home_with(steps: Vec<Action>) -> Result<Home, Box<dyn std::error::Error>> {
 /// turn, and it knows that the button has been let go. It is the same when the
 /// wait stands at the beginning of a block: in Home Assistant a rule gets as
 /// far as its first wait before the next message is read
-/// (`create_eager_task` in `Script.async_run`, release 2026.5.2).
+/// (`create_eager_task` in `Script.async_run`).
 #[tokio::test(start_paused = true)]
 async fn a_change_right_behind_the_first_is_not_missed() -> TestResult {
     let toggle = || call("light", "toggle");

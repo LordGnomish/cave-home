@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What templates give, compared with release 2026.5.2 of Home Assistant: the
+//! What templates give, compared with Home Assistant: the
 //! templates are ours (`answers/templates.txt`), and the answers are what the
 //! release gave to each of them (`answers/upstream.txt`, written by
 //! `tests/tools/answers.py`).

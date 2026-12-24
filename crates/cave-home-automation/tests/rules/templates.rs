@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Templates give the answers they give in Home Assistant. Each answer here is
-//! the one of release 2026.5.2, which was asked with the same states.
+//! the one, which was asked with the same states.
 
 use std::time::Instant;
 

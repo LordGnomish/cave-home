@@ -7,7 +7,7 @@
 //! `time_pattern`, homeassistant (start/stop). How a trigger goes to work is
 //! in `watch.rs`.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/homeassistant/triggers/`
+//! # Upstream: `homeassistant/components/homeassistant/triggers/`
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +24,7 @@ use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State};
 ///
 /// Phase 1 covers the seven mandated platforms from `parity.manifest.toml`.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/homeassistant/triggers/`
+/// # Upstream: `homeassistant/components/homeassistant/triggers/`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "platform", rename_all = "snake_case")]
 pub enum Trigger {
@@ -254,7 +254,7 @@ fn daily(at: &str, days: &[Weekday]) -> HassResult<Times> {
 }
 
 /// The times of a `time_pattern` trigger. Units below one that is given are 0
-/// (`async_attach_trigger` in `time_pattern.py` of release 2026.5.2).
+/// (`async_attach_trigger` in `time_pattern.py`).
 fn pattern(hours: Option<&str>, minutes: Option<&str>, seconds: Option<&str>) -> HassResult<Times> {
     let minutes = minutes.or_else(|| hours.map(|_| "0"));
     let seconds = seconds.or_else(|| minutes.map(|_| "0"));
@@ -350,7 +350,7 @@ fn numeric_state_trigger_matches(
 /// `unavailable` or `unknown`, is inside no bounds. Anything else that is not a
 /// number is an error.
 ///
-/// # Upstream: `homeassistant/helpers/condition.py::async_numeric_state`
+/// # Upstream: `homeassistant/helpers/condition/conditions.py::async_numeric_state`
 pub(crate) fn is_within(
     entity_id: &str,
     state: &str,

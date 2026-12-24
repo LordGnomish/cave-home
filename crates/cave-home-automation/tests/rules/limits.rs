@@ -62,8 +62,7 @@ async fn a_value_beyond_the_limit_when_the_rule_is_added_has_not_crossed_it() ->
 }
 
 /// A sensor that is gone has no value on either side; when it is back above
-/// the limit, that counts (as in `triggers/numeric_state.py` of release
-/// 2026.5.2, where `unavailable` and `unknown` do not match the limits).
+/// the limit, that counts (as in `triggers/numeric_state.py`, where `unavailable` and `unknown` do not match the limits).
 #[tokio::test]
 async fn a_sensor_that_comes_back_above_the_limit_starts_the_rule() -> TestResult {
     let mut home = Home::with(&["notify.me"])?;

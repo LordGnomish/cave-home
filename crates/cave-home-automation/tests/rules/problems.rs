@@ -1373,3 +1373,49 @@ fn what_is_asked_before_anything_happens() {
         "1 rules"
     );
 }
+
+/// What Home Assistant refuses since release 2026.12, and what it does not take
+/// any more and a home here does.
+#[test]
+fn since_release_2026_12() {
+    let since = "`for` does not go together with a state that another entity says; leave out `for`, \
+                 or write the state itself";
+    let since = format!("line 9, rule \"A\": {since}");
+    check(
+        &[
+            (
+                "condition: state\nentity_id: climate.a\nattribute: hvac_action\nstate: idle\nfor: 5",
+                "line 10, rule \"A\": `attribute` and `for` do not go together; keep one of the two",
+            ),
+            (
+                "condition: state\nentity_id: light.a\nstate: input_text.a\nfor: 5",
+                &since,
+            ),
+            (
+                "condition: state\nentity_id: light.a\nstate: input.a\nfor: 5",
+                "1 rules",
+            ),
+        ],
+        told_of_condition,
+    );
+    check(
+        &[(
+            "stop: a\nerror: true\nresponse_variable: b",
+            "line 8, rule \"A\": `error` and `response_variable` do not go together; keep one of \
+             the two",
+        )],
+        told_of_step,
+    );
+    let older = [
+        "battery.low",
+        "battery.not_low",
+        "lawn_mower.docked",
+        "schedule.turned_off",
+        "update.update_became_available",
+        "vacuum.docked",
+    ];
+    for name in older {
+        let text = format!("trigger: {name}\ntarget: {{ entity_id: light.a }}");
+        assert_eq!(told_of_trigger(&text), "1 rules", "{name}");
+    }
+}

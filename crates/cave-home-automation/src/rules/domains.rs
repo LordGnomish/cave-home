@@ -8,7 +8,7 @@
 //!
 //! # Upstream: `homeassistant/components/*/{trigger,condition}.py`, as far as
 //!   they are made by `make_entity_*_trigger` and `make_entity_state_condition`
-//!   of `homeassistant/helpers/{trigger,condition}.py`
+//!   of `homeassistant/helpers/{trigger,condition}`
 
 use serde_json::{Value as Json, json};
 
@@ -34,8 +34,8 @@ air_quality.smoke_detected binary_sensor:smoke - - on
 alarm_control_panel.armed alarm_control_panel - arming,disarmed,disarming,pending,triggered armed_away,armed_custom_bypass,armed_home,armed_night,armed_vacation
 alarm_control_panel.disarmed alarm_control_panel - - disarmed
 alarm_control_panel.triggered alarm_control_panel - - triggered
-battery.low binary_sensor:battery - - on
-battery.not_low binary_sensor:battery - - off
+battery.became_low binary_sensor:battery - - on
+battery.no_longer_low binary_sensor:battery - - off
 battery.started_charging binary_sensor:battery_charging - - on
 battery.stopped_charging binary_sensor:battery_charging - - off
 climate.started_cooling climate hvac_action - cooling
@@ -51,9 +51,10 @@ humidifier.turned_off humidifier - - off
 humidifier.turned_on humidifier - - on
 illuminance.cleared binary_sensor:light - - off
 illuminance.detected binary_sensor:light - - on
-lawn_mower.docked lawn_mower - - docked
+lawn_mower.became_idle lawn_mower - - idle
 lawn_mower.errored lawn_mower - - error
 lawn_mower.paused_mowing lawn_mower - - paused
+lawn_mower.returned_to_dock lawn_mower - - docked
 lawn_mower.started_mowing lawn_mower - - mowing
 lawn_mower.started_returning lawn_mower - - returning
 light.turned_off light - - off
@@ -75,7 +76,7 @@ occupancy.cleared binary_sensor:occupancy - - off
 occupancy.detected binary_sensor:occupancy - - on
 remote.turned_off remote - - off
 remote.turned_on remote - - on
-schedule.turned_off schedule - - off
+schedule.block_ended schedule - - off
 siren.turned_off siren - - off
 siren.turned_on siren - - on
 switch.turned_off switch,input_boolean - - off
@@ -85,14 +86,16 @@ timer.finished timer last_transition - finished
 timer.paused timer last_transition - paused
 timer.restarted timer last_transition - restarted
 timer.started timer last_transition - started
-update.update_became_available update - - on
-vacuum.docked vacuum - - docked
+update.became_available update - - on
 vacuum.errored vacuum - - error
 vacuum.paused_cleaning vacuum - - paused
+vacuum.returned_to_dock vacuum - - docked
 vacuum.started_cleaning vacuum - - cleaning
 vacuum.started_returning vacuum - - returning
 valve.closed valve is_closed false true
 valve.opened valve is_closed true false
+vibration.cleared binary_sensor:vibration - - off
+vibration.detected binary_sensor:vibration - - on
 water_heater.turned_off water_heater - - off
 water_heater.turned_on water_heater - off *";
 
@@ -128,6 +131,7 @@ illuminance.is_detected binary_sensor:light - - on
 illuminance.is_not_detected binary_sensor:light - - off
 lawn_mower.is_docked lawn_mower - - docked
 lawn_mower.is_encountering_an_error lawn_mower - - error
+lawn_mower.is_idle lawn_mower - - idle
 lawn_mower.is_mowing lawn_mower - - mowing
 lawn_mower.is_paused lawn_mower - - paused
 lawn_mower.is_returning lawn_mower - - returning
@@ -169,7 +173,20 @@ vacuum.is_paused vacuum - - paused
 vacuum.is_returning vacuum - - returning
 valve.is_closed valve is_closed - true
 valve.is_open valve is_closed - false
+vibration.is_detected binary_sensor:vibration - - on
+vibration.is_not_detected binary_sensor:vibration - - off
 water_heater.is_off water_heater - - off";
+
+/// Triggers that had another name before release 2026.12, which Home Assistant
+/// does not take any more. A home here does: they mean the same.
+const RENAMED: [(&str, &str); 6] = [
+    ("battery.low", "battery.became_low"),
+    ("battery.not_low", "battery.no_longer_low"),
+    ("lawn_mower.docked", "lawn_mower.returned_to_dock"),
+    ("schedule.turned_off", "schedule.block_ended"),
+    ("update.update_became_available", "update.became_available"),
+    ("vacuum.docked", "vacuum.returned_to_dock"),
+];
 
 pub(super) const TRIGGER: Shape = Shape {
     part: Part::Trigger(None),
@@ -183,7 +200,7 @@ pub(super) const TRIGGER: Shape = Shape {
         "options",
     ],
     older: &[("platform", "trigger")],
-    no_effect: &[],
+    no_effect: &["note"],
     not_yet: &[],
 };
 
@@ -191,7 +208,7 @@ pub(super) const CONDITION: Shape = Shape {
     part: Part::Condition(None),
     fields: &["condition", "target", "options", "enabled"],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -205,6 +222,7 @@ const AIM: Shape = Shape {
         ("device_id", NotYet::Target("device_id")),
         ("floor_id", NotYet::Target("floor_id")),
         ("label_id", NotYet::Target("label_id")),
+        ("exclude", NotYet::Target("exclude")),
     ],
 };
 
@@ -240,7 +258,8 @@ fn line<'l>(list: &'l str, name: &str) -> Option<Line<'l>> {
 }
 
 pub(super) fn trigger(name: &str) -> Option<Line<'static>> {
-    line(TRIGGERS, name)
+    let renamed = RENAMED.iter().find(|(old, _)| *old == name);
+    line(TRIGGERS, renamed.map_or(name, |(_, new)| new))
 }
 
 pub(super) fn condition(name: &str) -> Option<Line<'static>> {
@@ -285,7 +304,9 @@ impl Line<'_> {
 
 impl Reader<'_> {
     pub(super) fn domain_trigger(&mut self, given: &Given<'_>) -> Read<Watched> {
-        const WORDS: [&str; 3] = ["any", "first", "last"];
+        // The last two are the names of the first and the third from before
+        // release 2026.12.
+        const WORDS: [&str; 5] = ["each", "first", "all", "any", "last"];
         let name = Spot::from(self.need(given, "trigger")?);
         let name = self.word(name)?.to_owned();
         let aim = self.aim_of(given, trigger(&name));
@@ -296,7 +317,7 @@ impl Reader<'_> {
             aim: aim?,
             which: match word {
                 "first" => Which::First,
-                "last" => Which::Last,
+                "all" | "last" => Which::Last,
                 _ => Which::Any,
             },
             lasting,

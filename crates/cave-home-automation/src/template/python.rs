@@ -7,7 +7,7 @@
 //! Python understand differently from the engine. What Python refuses is an
 //! error here as well: a condition with an error is not met.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/extensions/{type_cast,math,state}.py`
+//! # Upstream: `homeassistant/helpers/template/extensions/{type_cast,math,state}.py`
 
 use std::cmp::Ordering;
 

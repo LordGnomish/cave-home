@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The condition `time`: hours and days as the clock of the home shows them
-//! (`time` in `helpers/condition.py`, release 2026.5.2).
+//! (`time` in `helpers/condition/conditions.py`).
 
 use std::sync::Arc;
 

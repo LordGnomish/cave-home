@@ -457,16 +457,16 @@ impl Reader<'_> {
     }
 
     /// The template in `enabled`, if one says whether this part counts.
-    pub(super) fn enabled(&mut self, given: &Given<'_>) -> Read<Option<String>> {
+    pub(super) fn enabled(&mut self, given: &Given<'_>, asked: Asked) -> Read<Option<String>> {
         let field = given.get("enabled");
-        let enabled = field.map(|field| self.enabled_in(field.into()));
+        let enabled = field.map(|field| self.enabled_in(field.into(), asked));
         enabled.unwrap_or(Ok(None))
     }
 
-    pub(super) fn enabled_in(&mut self, spot: Spot<'_>) -> Read<Option<String>> {
+    pub(super) fn enabled_in(&mut self, spot: Spot<'_>, asked: Asked) -> Read<Option<String>> {
         match &spot.node.value {
             Value::Text { text, .. } if is_template(text) => {
-                self.template(spot, "enabled", Asked::Before).map(Some)
+                self.template(spot, "enabled", asked).map(Some)
             }
             _ => Ok(None),
         }

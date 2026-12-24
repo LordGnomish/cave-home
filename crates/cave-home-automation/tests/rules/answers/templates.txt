@@ -294,3 +294,46 @@
 {{ device_attr('light.hall', 'manufacturer') }} {{ device_attr('light.hall', 'none') }}
 {{ is_device_attr('light.hall', 'model', 'M1') }}
 {{ device_entities(device_id('light.hall')) }}
+# of release 2026.12
+{{ timedelta(seconds=3661) | timedelta_string }}
+{{ timedelta_string(timedelta(days=2, hours=3, minutes=4), 2) }}
+{{ timedelta(seconds=59) | timedelta_string(precision=3) }}
+{{ timedelta(hours=-1) | timedelta_string }}
+{{ timedelta(0) | timedelta_string }}
+{{ 'x' | timedelta_string }}
+{{ timedelta(days=400) | timedelta_string(0) }}
+{{ timedelta(days=364, hours=23, minutes=59) | timedelta_string }}
+{{ timedelta(days=364) | timedelta_string(2) }}
+{{ timedelta(days=59, hours=13) | timedelta_string(1) }}
+{{ timedelta(1) is timedelta }}
+{{ 5 is timedelta }}
+{{ now() is timedelta }}
+{{ time_since(now() - timedelta(minutes=59, seconds=40)) }}
+{{ time_since(now() - timedelta(hours=1, minutes=30, seconds=31), 2) }}
+{{ time_until(now() + timedelta(days=364, hours=23)) }}
+{{ relative_time(now() - timedelta(seconds=119)) }}
+{{ relative_time(now() - timedelta(days=360)) }}
+{{ -0.0000000000000001 | wrap(0, 10) }}
+{{ 10 | wrap(0, 10) }}
+{{ 3 | wrap(10, 0) }}
+{{ -5 | remap(0, 10, 0, 100, edges='mirror') }}
+{{ -15 | remap(0, 10, 0, 100, edges='mirror') }}
+{{ 25 | remap(0, 10, 0, 100, edges='mirror') }}
+{{ 7 | remap(0, 10, 0, 0.7, steps=3, edges='clamp') }}
+{{ 0 | log(10, 'none') }}
+{{ 5 | log(1, 'none') }}
+{{ 5 | log(0, 'none') }}
+{{ 1e400 | round(0, default='none') }}
+{{ 1e400 | sin('none') }}
+{{ 1e18 | timestamp_custom('%Y', default='none') }}
+{{ 1e18 | timestamp_local('none') }}
+{{ 1e18 | timestamp_utc('none') }}
+{{ 1e18 | as_datetime('none') }}
+{{ [1, 2, 3, 4, 5] | shuffle(0) == [1, 2, 3, 4, 5] | shuffle(0) }}
+{{ merge_response({'calendar.a': {'events': [{'x': 1}]}, 'calendar.b': {'y': 2}}) }}
+{{ merge_response({'calendar.b': {'y': 2}, 'calendar.a': {'events': [{'x': 1}]}}) }}
+{{ [nan] | to_json }}
+{{ {'b': 1, 'a': 2} | to_json(sort_keys=true, ensure_ascii=true) }}
+{{ as_datetime('2026-01-02T03:04:05+01:02:03') }}
+{{ as_timestamp('2026-01-02T03:04:05+0100') }}
+{{ strptime('2026', '%Y').year }}
