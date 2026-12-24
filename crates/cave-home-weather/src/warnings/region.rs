@@ -154,7 +154,7 @@ mod tests {
         let service = Url::parse("https://example.org/ows")?;
         for (region, filter) in [
             ("711000101", "WARNCELLID='711000101'"),
-            (" Iphofen ", "NAME='Iphofen' OR KURZNAME='Iphofen'"),
+            (" Zwiesel ", "NAME='Zwiesel' OR KURZNAME='Zwiesel'"),
             // It stays a name, whatever is in it.
             (
                 "O'x' OR '1'='1",
@@ -204,11 +204,11 @@ mod tests {
         for wrong in ["", "  ", "a\nb", &"a".repeat(201)] {
             assert_eq!(Region::new(wrong), Err(WeatherError::Region), "{wrong:?}");
         }
-        assert_eq!(format!("{:?}", Region::new("Iphofen")), "Ok(Region(..))");
+        assert_eq!(format!("{:?}", Region::new("Zwiesel")), "Ok(Region(..))");
     }
 
     #[test]
-    fn what_is_found() -> TestResult {
+    fn what_is_found() {
         let answer = |regions: &[(&str, &str)]| {
             let one = |(id, name): &(&str, &str)| {
                 format!(r#"{{"properties": {{"WARNCELLID": {id}, "NAME": "{name}"}}}}"#)
@@ -231,6 +231,5 @@ mod tests {
         assert_eq!(found("1", &[("null", "x")]), None);
         assert_eq!(found("1", &[(r#""a'b""#, "x")]), None);
         assert_eq!(found("1", &[("1", "")]), None);
-        Ok(())
     }
 }

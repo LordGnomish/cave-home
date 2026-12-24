@@ -11,7 +11,7 @@
 //! use cave_home_weather::warnings::{Region, Warnings, WarningsConfig};
 //!
 //! # async fn run(home: Home) -> Result<(), Box<dyn std::error::Error>> {
-//! let config = WarningsConfig::new(vec![Region::new("Iphofen")?]);
+//! let config = WarningsConfig::new(vec![Region::new("Zwiesel")?]);
 //! let warnings = Warnings::start(config, home).await?;
 //! // … and before the home stops:
 //! warnings.stop().await;

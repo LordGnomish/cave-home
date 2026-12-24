@@ -332,7 +332,7 @@ async fn the_page_has_the_name_that_the_household_has_given_its_home() -> TestRe
 /// of them stays. With a slip in its name nobody knows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_home_that_wants_no_warnings() -> TestResult {
-    let folder = home_with(&[(FILE, "dwd_weather_warnings: {region_identifier: Iphofen}\n")])?;
+    let folder = home_with(&[(FILE, "dwd_weather_warnings: {region_identifier: Zwiesel}\n")])?;
     let folder = folder.path();
     let (told, code) = check(folder)?;
     assert_eq!(code, 0, "{told:?}");

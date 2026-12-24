@@ -9,7 +9,7 @@ data folder of your home:
 
 ```yaml
 dwd_weather_warnings:
-  region_identifier: Iphofen
+  region_identifier: Zwiesel
 ```
 
 `region_identifier` is the name of your town or district, of a lake or of a part
@@ -20,7 +20,7 @@ weather service. For more than one region, write them as a list:
 
 ```yaml
 dwd_weather_warnings:
-  - region_identifier: 809675139
+  - region_identifier: 809276148
   - region_identifier: Forggensee
 ```
 
@@ -38,6 +38,9 @@ Zwiesel` they are
 | `sensor.stadt_zwiesel_current_warning_level` | the highest level of the warnings that there are now, also when what they are about begins a little later |
 | `sensor.stadt_zwiesel_advance_warning_level` | the same for a first word about severe weather that may come in the next days |
 
+In a home in German they end with `_aktuelle_warnstufe` and `_vorab_warnstufe`,
+and in Turkish with `_gecerli_uyari_duzeyi` and `_on_uyari_duzeyi`.
+
 | Level | |
 | ----- | --- |
 | 0 | no warning |
@@ -50,6 +53,9 @@ The sensors also say what the warnings are about. `warning_1_headline`,
 `warning_1_description` and `warning_1_instruction` are the words of the weather
 service, in German. `level_name` and `warning_1_about` say in a few words, in the
 language of your home, how high the level is and what the first warning is about.
+
+Some warnings hold only above a height, in the mountains say. The level does not
+know that, and the description says it.
 
 `levels` has the highest level for each kind of weather: `WIND`, `RAIN`, `HAIL`,
 `THUNDERSTORM`, `SNOWFALL`, `SNOWDRIFT`, `FOG`, `FROST`, `SLIPPERINESS`, `THAW`,

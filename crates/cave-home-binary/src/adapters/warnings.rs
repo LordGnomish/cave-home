@@ -80,7 +80,7 @@ fn regions(section: &Section<'_>) -> Vec<Region> {
 /// A name, or a number with or without quotes.
 fn region(node: &Node) -> Result<Region, Expected> {
     let expected =
-        Expected::Said("the name or the number of a region, such as `Iphofen` or `809675139`");
+        Expected::Said("the name or the number of a region, such as `Zwiesel` or `809276148`");
     Region::new(node.to_text()?).map_err(|_| expected)
 }
 
@@ -108,17 +108,17 @@ mod tests {
     fn regions_of_a_household() -> TestResult {
         for (text, expected) in [
             (
-                "dwd_weather_warnings:\n  region_identifier: Iphofen\n",
-                &["Iphofen"][..],
+                "dwd_weather_warnings:\n  region_identifier: Zwiesel\n",
+                &["Zwiesel"][..],
             ),
             (
-                "dwd_weather_warnings: {region_identifier: 809675139}\n",
-                &["809675139"],
+                "dwd_weather_warnings: {region_identifier: 809276148}\n",
+                &["809276148"],
             ),
             (
-                "dwd_weather_warnings:\n  - region_identifier: \"809675139\"\n  \
+                "dwd_weather_warnings:\n  - region_identifier: \"809276148\"\n  \
                  - region_identifier: Forggensee\n",
-                &["809675139", "Forggensee"],
+                &["809276148", "Forggensee"],
             ),
         ] {
             let regions = expected.iter().map(|region| Region::new(region));
@@ -148,9 +148,9 @@ mod tests {
 dwd_weather_warnings:
   - {region_identifier: \"\"}
   - {region_identifier: [1]}
-  - {region_name: Iphofen}
-  - {region_identifier: Iphofen}
-  - {region_identifier: Iphofen}
+  - {region_name: Zwiesel}
+  - {region_identifier: Zwiesel}
+  - {region_identifier: Zwiesel}
   - {region_identifier: Forggensee, region_device_tracker: device_tracker.phone}
 ";
         let (settings, told) = read(text)?;
@@ -159,7 +159,7 @@ dwd_weather_warnings:
             told,
             [
                 "line 2: `region_identifier` needs the name or the number of a region, such as \
-                 `Iphofen` or `809675139`, not ``",
+                 `Zwiesel` or `809276148`, not ``",
                 "line 3: `region_identifier` needs a text, not a list",
                 "line 4: a region needs `region_identifier`",
                 "line 4: `region_name` is not a field of a region",

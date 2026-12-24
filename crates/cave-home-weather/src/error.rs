@@ -19,8 +19,8 @@ pub enum WeatherError {
     #[error("the address of a weather service has to begin with `https://`")]
     Service,
     #[error(
-        "a region has a name or a number of the German weather service, such as `Iphofen` or \
-         `809675139`"
+        "a region has a name or a number of the German weather service, such as `Zwiesel` or \
+         `809276148`"
     )]
     Region,
     /// The program has called it from outside of its Tokio runtime.

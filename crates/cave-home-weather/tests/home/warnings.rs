@@ -274,16 +274,21 @@ async fn a_warning_that_is_over() -> TestResult {
     Ok(())
 }
 
-/// The end is between two questions, and nobody has to ask for it.
+/// The end is between two questions, and nobody has to ask for it, nor wait until
+/// the home looks at its clock the next time.
 #[tokio::test]
 async fn an_end_between_two_questions() -> TestResult {
     let mut soon = warning("Severe", "WIND", "54", (5, None));
-    soon["properties"]["EXPIRES"] = json!("2027-01-05T06:05:00Z");
+    soon["properties"]["EXPIRES"] = json!("2027-01-05T06:05:40Z");
     let server = Service::new(&[old_town()], &[soon]).server().await?;
     let rig = Rig::new(&server).await?;
     rig.until(NOW, "3").await?;
     rig.hands.pass(minutes(5));
-    rig.until(NOW, "0").await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(state(&rig.home, NOW), "3");
+    rig.hands.pass(Duration::from_secs(40));
+    // Without that it would be twenty seconds later.
+    tokio::time::timeout(Duration::from_secs(10), rig.until(NOW, "0")).await??;
     assert_eq!(server.count(), 2);
     rig.stop().await?;
     Ok(())
@@ -431,14 +436,17 @@ async fn a_region_that_is_gone() -> TestResult {
     let rig = Rig::new(&server).await?;
     rig.until(NOW, "0").await?;
     service.knows(&[]);
-    for _ in 0..25 {
+    let mut quarters = 0;
+    // The last of the four questions which region that is.
+    while !server.last().contains("warngebiete_kueste") {
+        quarters += 1;
+        assert!(quarters < 110, "nobody asks for the region any more");
         let asked = server.count();
-        rig.hands.pass(minutes(60));
+        rig.hands.pass(minutes(15));
         server.until_asked(asked + 1).await?;
-        if state(&rig.home, NOW) == "unavailable" {
-            break;
-        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    assert!(quarters > 90, "{quarters}");
     rig.until(NOW, "unavailable").await?;
     rig.stop().await?;
     Ok(())
