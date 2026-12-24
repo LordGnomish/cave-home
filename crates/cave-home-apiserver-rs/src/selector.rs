@@ -670,6 +670,9 @@ mod tests {
         ("=web", None),
         ("a b", None),
         ("app=-x", None),
+        ("app=x-", None),
+        ("app!=x-", None),
+        ("app-", None),
         (
             "app=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             Some(&[]),

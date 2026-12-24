@@ -2042,6 +2042,13 @@ mod tests {
             let request = req_body("PATCH", &format!("{TEXTS}/i"), MERGE, patch)?;
             assert_eq!(handle(&mut reg, &request).status, status, "{patch}");
         }
+        let there = handle(&mut reg, &get(&format!("{TEXTS}/i"))?).body;
+        let there = String::from_utf8(there)?;
+        for (data, status) in [(r#"{"a":"c"}"#, 422), (r#"{"a":"b"}"#, 200)] {
+            let put = there.replacen(r#"{"a":"b"}"#, data, 1);
+            let request = req_body("PUT", &format!("{TEXTS}/i"), "application/json", &put)?;
+            assert_eq!(handle(&mut reg, &request).status, status, "{put}");
+        }
         made(
             &mut reg,
             PODS,

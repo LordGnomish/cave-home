@@ -143,4 +143,10 @@
         r#"{"imagePullSecrets":[{"name":"y"}],"secrets":[{"name":"b"}]}"#,
         r#"{"imagePullSecrets":[{"name":"y"}],"secrets":[{"name":"b"},{"name":"a"}]}"#,
     ),
+    (
+        "configmaps",
+        r#"{"metadata":{"finalizers":["example.org/a","example.org/b"]}}"#,
+        r#"{"metadata":{"finalizers":["example.org/b","example.org/c"]}}"#,
+        r#"{"metadata":{"finalizers":["example.org/a","example.org/b","example.org/c"]}}"#,
+    ),
 ]

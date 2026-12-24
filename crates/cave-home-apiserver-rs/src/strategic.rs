@@ -297,10 +297,8 @@ fn in_order(merged: Vec<Value>, order: &[Value], before: &[Value], merge: Merge)
     let mut sorted = Vec::new();
     for item in named {
         let own = place(before, &item);
-        let comes_first = |other: &Value| {
-            let other = place(before, other);
-            other.is_some() && own.is_some() && other < own
-        };
+        // All the others were there before. One that is new comes before them.
+        let comes_first = |other: &Value| place(before, other) < own;
         while let Some(other) = others.next_if(comes_first) {
             sorted.push(other);
         }
@@ -328,7 +326,7 @@ mod tests {
 
     /// A resource, what is there, a patch, and what is there then. Each of them
     /// is what a kube-apiserver 1.38.0 makes of it, without the defaults it adds.
-    const CASES: [(&str, &str, &str, &str); 24] = include!("strategic/cases.in");
+    const CASES: [(&str, &str, &str, &str); 25] = include!("strategic/cases.in");
 
     #[test]
     fn a_patch_does_what_it_does_in_kubernetes() -> TestResult {
