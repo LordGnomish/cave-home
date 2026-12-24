@@ -1630,3 +1630,103 @@ fn a_device_with_many_slow_parts_does_not_hold_up_the_others() -> TestResult {
     assert!(time < LONGEST_FOR_A_MESSAGE * 5, "{time:?}");
     Ok(())
 }
+
+/// A choice of the device `device` between so many words, a megabyte in the
+/// memory of the hub.
+fn choice(room: &mut Room, device: &str, name: &str, words: usize) -> TestResult {
+    let words: Vec<String> = (0..words).map(|number| format!("{number:x}")).collect();
+    let says = json!({
+        "command_topic": "c", "options": words, "name": null, "unique_id": name,
+        "default_entity_id": format!("select.{name}"), "device": { "identifiers": device },
+    });
+    let topic = format!("homeassistant/select/{device}/{name}/config");
+    room.say(&topic, &says.to_string(), false)
+}
+
+/// How many words `entity_id` has to choose from.
+fn words(room: &Room, entity_id: &str) -> usize {
+    let state = room.home.states().get(entity_id);
+    let options = state.and_then(|state| state.attributes.get("options").cloned());
+    options
+        .as_ref()
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+/// Fill a home with choices of many devices.
+fn fill(room: &mut Room) -> TestResult {
+    for number in 0..80 {
+        choice(
+            room,
+            &format!("d{}", number / 8),
+            &format!("c{number}"),
+            3000,
+        )?;
+    }
+    Ok(())
+}
+
+/// What all announcements take together has an end, and a device has a part of
+/// it.
+#[test]
+fn there_is_room_for_so_many_bytes() -> TestResult {
+    let folder = Folder::new("bytes")?;
+    let mut room = Room::new(folder.home()?)?;
+    for number in 0..40 {
+        choice(&mut room, "one", &format!("c{number}"), 3000)?;
+    }
+    let of_one = room.shown().len();
+    assert!((10..20).contains(&of_one), "{of_one}");
+    fill(&mut room)?;
+    let of_all = room.shown().len();
+    assert!((50..70).contains(&of_all), "{of_all}");
+    // A small one still has its place where a large one has none.
+    plug(&mut room, "small", json!({}))?;
+    assert!(room.home.states().get("switch.small").is_some());
+    // What is there does not grow, and can become smaller. There is room then.
+    choice(&mut room, "one", "c0", 6000)?;
+    assert_eq!(words(&room, "select.c0"), 3000);
+    choice(&mut room, "one", "c0", 2)?;
+    assert_eq!(words(&room, "select.c0"), 2);
+    choice(&mut room, "one", "c39", 2500)?;
+    assert_eq!(words(&room, "select.c39"), 2500);
+    Ok(())
+}
+
+/// A change that has to wait takes its room as well.
+#[test]
+fn what_waits_has_no_more_room_than_the_rest() -> TestResult {
+    let folder = Folder::new("bytes-waiting")?;
+    let mut room = Room::new(folder.home()?)?;
+    fill(&mut room)?;
+    for words in 0..30 {
+        choice(&mut room, "d0", "c0", 10 + words)?;
+    }
+    assert_eq!(words(&room, "select.c0"), 28);
+    choice(&mut room, "d0", "c0", 7000)?;
+    room.wait(Duration::from_secs(60))?;
+    assert_eq!(words(&room, "select.c0"), 39);
+    Ok(())
+}
+
+/// Whatever has filled the home since the start, those from before come back.
+#[test]
+fn there_is_room_for_what_the_home_knows() -> TestResult {
+    let folder = Folder::new("bytes-known")?;
+    let home = folder.home()?;
+    let mut room = Room::new(home.clone())?;
+    for number in 0..12 {
+        choice(&mut room, "old", &format!("old{number}"), 3000)?;
+    }
+    assert_eq!(room.shown().len(), 12);
+    // The adapter starts anew.
+    let mut room = Room::new(home)?;
+    fill(&mut room)?;
+    let before = room.shown().len();
+    for number in 0..12 {
+        choice(&mut room, "old", &format!("old{number}"), 3000)?;
+    }
+    assert_eq!(words(&room, "select.old11"), 3000);
+    assert_eq!(room.shown().len(), before);
+    Ok(())
+}

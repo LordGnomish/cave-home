@@ -524,3 +524,37 @@ async fn a_device_that_takes_too_long_is_named_once() -> TestResult {
     log.take(0).await?;
     hub.stop().await
 }
+
+/// One line for a device there is no room for, however many things it has, and
+/// each at a topic of its own.
+#[tokio::test]
+async fn a_device_there_is_no_room_for_is_named_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("large").await?;
+    let words: Vec<String> = (0..3000).map(|number| format!("{number:x}")).collect();
+    for name in ["one", "two"] {
+        for number in 0..30 {
+            let says = json!({
+                "command_topic": "c", "options": words, "unique_id": format!("{name}{number}"),
+                "name": null, "device": { "identifiers": name, "name": name },
+            });
+            let topic = format!("homeassistant/select/{name}{number}/config");
+            device.say(&topic, says).await?;
+        }
+        let lines = log.take(1).await?;
+        assert!(
+            lines[0].starts_with(&format!("the device at `homeassistant/select/{name}")),
+            "{lines:?}"
+        );
+        assert!(
+            lines[0].ends_with(": your hub has no room left for all that it says about itself"),
+            "{lines:?}"
+        );
+    }
+    device.say(&place("reading"), lamp("reading")).await?;
+    hub.until_it_is("light.hall_reading", "unavailable").await?;
+    log.take(0).await?;
+    hub.stop().await
+}
