@@ -8,6 +8,7 @@ mod scratch;
 
 use address::own_address;
 use cave_home_binary::sign_in::FILE_NAME;
+use cave_home_binary::system;
 use ports::free_port;
 use scratch::Scratch;
 use std::fs;
@@ -921,7 +922,8 @@ fn run_starts_the_home_and_keeps_it_running_until_it_is_told_to_stop() -> TestRe
 }
 
 /// Everything a person reads, for a home that starts for the first time, and
-/// for one that has started before. It is about what to do next, in the words
+/// for one that has started before. On a computer whose Linux is older than what
+/// a home is made for, that is one line of it. It is about what to do next, in the words
 /// of the home, and fits on one screen.
 #[test]
 fn what_a_person_reads_from_the_start_to_the_stop() -> TestResult {
@@ -960,6 +962,10 @@ fn what_a_person_reads_from_the_start_to_the_stop() -> TestResult {
             "your devices are disconnected".to_owned(),
             "home stopped cleanly".to_owned(),
         ];
+        let mut expected = expected.to_vec();
+        if let Some(remark) = system::remark(&system::release()) {
+            expected.insert(1, remark);
+        }
         let printed = home.stop()?;
         let mut printed = printed.iter().map(String::as_str);
         assert_eq!(printed.next(), Some(&*expected[0]));
