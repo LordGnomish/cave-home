@@ -5,7 +5,10 @@
 //! can be slow, damaged, stuck or pulled out if a test wants that. It uses no
 //! code of `cave-home-zwave`, so that a mistake there is not made here as well.
 
+mod device;
 mod frame;
+mod secret;
 mod stick;
 
-pub use stick::{Air, Comeback, Fault, Stick, World};
+pub use device::{ACCESS_CONTROL, AUTHENTICATED, Device, LEGACY, Oddity, Said, UNAUTHENTICATED};
+pub use stick::{Air, Comeback, Fault, Manner, Stick, World};
