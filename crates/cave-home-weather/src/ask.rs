@@ -30,19 +30,26 @@ pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 /// How often the service can send the home on to another address.
 const MOST_WAYS: usize = 5;
 
-/// The address at which the forecast for `place` is.
-///
-/// This is where the place leaves the house: rounded to two decimals of a
-/// degree, and the height to 50 metres. Nobody on the way hears it, so there has
+/// The address of a service. Nobody on the way hears what is asked, so there has
 /// to be `https`, but for a service on this computer.
-pub fn address(service: &str, place: &Place) -> Result<Url, WeatherError> {
-    let mut url = Url::parse(service).map_err(|_| WeatherError::Service)?;
+pub fn service(service: &str) -> Result<Url, WeatherError> {
+    let url = Url::parse(service).map_err(|_| WeatherError::Service)?;
     let host = url.host_str().ok_or(WeatherError::Service)?;
     let number: Result<IpAddr, _> = host.trim_matches(['[', ']']).parse();
     let is_here = host == "localhost" || number.is_ok_and(|address| address.is_loopback());
-    if !(url.scheme() == "https" || url.scheme() == "http" && is_here) {
-        return Err(WeatherError::Service);
+    if url.scheme() == "https" || url.scheme() == "http" && is_here {
+        Ok(url)
+    } else {
+        Err(WeatherError::Service)
     }
+}
+
+/// The address at which the forecast for `place` is.
+///
+/// This is where the place leaves the house: rounded to two decimals of a
+/// degree, and the height to 50 metres.
+pub fn address(service: &str, place: &Place) -> Result<Url, WeatherError> {
+    let mut url = self::service(service)?;
     let degrees = |number: f64| {
         let text = format!("{number:.2}");
         if text == "-0.00" {

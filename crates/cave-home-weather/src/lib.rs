@@ -74,6 +74,7 @@ mod forecast;
 mod kept;
 mod pace;
 mod service;
+pub mod warnings;
 mod weather;
 
 pub use error::WeatherError;

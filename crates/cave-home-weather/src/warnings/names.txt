@@ -1,0 +1,69 @@
+# The kinds of warnings by their number (`II` in the CAP profile 2.1.14 of the
+# German weather service, sections 3.1.1 to 3.1.5), in plain words. The words are
+# ours. `ahead` are those of a first word about severe weather to come, which has
+# numbers of its own.
+11|Böen an der Küste|strong gusts at the coast|kıyıda kuvvetli rüzgâr
+12|stürmischer Wind an der Küste|gale at the coast|kıyıda fırtınamsı rüzgâr
+13|Sturm an der Küste|storm at the coast|kıyıda fırtına
+14|starker Wind auf See|strong wind at sea|denizde kuvvetli rüzgâr
+15|Sturm auf See|storm at sea|denizde fırtına
+16|schwerer Sturm auf See|severe storm at sea|denizde şiddetli fırtına
+22|Frost|frost|don
+31|Gewitter|thunderstorms|gök gürültülü sağanak
+33|starkes Gewitter mit Sturmböen|heavy thunderstorms with storm gusts|fırtınalı kuvvetli gök gürültülü sağanak
+34|starkes Gewitter mit Starkregen|heavy thunderstorms with heavy rain|şiddetli yağmurlu kuvvetli gök gürültülü sağanak
+36|starkes Gewitter mit Sturmböen und Starkregen|heavy thunderstorms with storm gusts and heavy rain|fırtına ve şiddetli yağmurlu kuvvetli gök gürültülü sağanak
+38|starkes Gewitter mit Sturmböen, Starkregen und Hagel|heavy thunderstorms with storm gusts, heavy rain and hail|fırtına, şiddetli yağmur ve dolulu kuvvetli gök gürültülü sağanak
+40|schweres Gewitter mit Orkanböen|severe thunderstorms with hurricane-force gusts|kasırga gücünde rüzgârlı şiddetli gök gürültülü sağanak
+41|schweres Gewitter mit extremen Orkanböen|extreme thunderstorms with extreme hurricane-force gusts|çok şiddetli kasırga rüzgârlı gök gürültülü sağanak
+42|schweres Gewitter mit heftigem Starkregen|severe thunderstorms with very heavy rain|çok şiddetli yağmurlu gök gürültülü sağanak
+44|schweres Gewitter mit Orkanböen und heftigem Starkregen|severe thunderstorms with hurricane-force gusts and very heavy rain|kasırga gücünde rüzgâr ve çok şiddetli yağmurlu gök gürültülü sağanak
+45|schweres Gewitter mit extremen Orkanböen und heftigem Starkregen|extreme thunderstorms with extreme hurricane-force gusts and very heavy rain|çok şiddetli kasırga rüzgârı ve çok şiddetli yağmurlu gök gürültülü sağanak
+46|schweres Gewitter mit heftigem Starkregen und Hagel|severe thunderstorms with very heavy rain and hail|çok şiddetli yağmur ve dolulu gök gürültülü sağanak
+48|schweres Gewitter mit Orkanböen, heftigem Starkregen und Hagel|severe thunderstorms with hurricane-force gusts, very heavy rain and hail|kasırga gücünde rüzgâr, çok şiddetli yağmur ve dolulu gök gürültülü sağanak
+49|schweres Gewitter mit extremen Orkanböen, heftigem Starkregen und Hagel|extreme thunderstorms with extreme hurricane-force gusts, very heavy rain and hail|çok şiddetli kasırga rüzgârı, çok şiddetli yağmur ve dolulu gök gürültülü sağanak
+51|Windböen|wind gusts|kuvvetli rüzgâr
+52|Sturmböen|gale-force gusts|fırtına
+53|schwere Sturmböen|storm-force gusts|kuvvetli fırtına
+54|orkanartige Böen|violent storm gusts|çok şiddetli fırtına
+55|Orkanböen|hurricane-force gusts|kasırga gücünde rüzgâr
+56|extreme Orkanböen|extreme hurricane-force gusts|çok şiddetli kasırga rüzgârı
+57|starker Wind am See|strong wind at the lake|gölde kuvvetli rüzgâr
+58|Sturm am See|storm at the lake|gölde fırtına
+59|Nebel|fog|sis
+61|Starkregen|heavy rain|şiddetli yağmur
+62|heftiger Starkregen|very heavy rain|çok şiddetli yağmur
+63|Dauerregen|persistent rain|sürekli yağmur
+64|ergiebiger Dauerregen|heavy persistent rain|bol ve sürekli yağmur
+65|extrem ergiebiger Dauerregen|extremely heavy persistent rain|aşırı bol ve sürekli yağmur
+66|extrem heftiger Starkregen|extremely heavy rain|aşırı şiddetli yağmur
+70|leichter Schneefall|light snowfall|hafif kar yağışı
+71|Schneefall|snowfall|kar yağışı
+72|starker Schneefall|heavy snowfall|yoğun kar yağışı
+73|extrem starker Schneefall|extremely heavy snowfall|aşırı yoğun kar yağışı
+74|Schneeverwehungen|snow drifts|kar savrulması
+75|starke Schneeverwehungen|heavy snow drifts|yoğun kar savrulması
+76|extrem starke Schneeverwehungen|extremely heavy snow drifts|aşırı yoğun kar savrulması
+79|schwingende Stromleitungen|swinging power lines|sallanan elektrik hatları
+82|strenger Frost|severe frost|şiddetli don
+84|Glätte|slippery ground|kaygan zemin
+85|Glatteis|black ice|gizli buzlanma
+86|extremes Glatteis|extreme black ice|aşırı gizli buzlanma
+87|verbreitet Glätte|widespread slippery ground|yaygın kaygan zemin
+88|Tauwetter|thaw|kar erimesi
+89|starkes Tauwetter|heavy thaw|hızlı kar erimesi
+90|Gewitter|thunderstorms|gök gürültülü sağanak
+91|starkes Gewitter|heavy thunderstorms|kuvvetli gök gürültülü sağanak
+92|schweres Gewitter|severe thunderstorms|şiddetli gök gürültülü sağanak
+93|extremes Gewitter|extreme thunderstorms|çok şiddetli gök gürültülü sağanak
+95|schweres Gewitter mit extrem heftigem Starkregen und Hagel|extreme thunderstorms with extremely heavy rain and hail|aşırı şiddetli yağmur ve dolulu gök gürültülü sağanak
+96|extremes Gewitter mit Orkanböen, extrem heftigem Starkregen und Hagel|extreme thunderstorms with hurricane-force gusts, extremely heavy rain and hail|kasırga gücünde rüzgâr, aşırı şiddetli yağmur ve dolulu gök gürültülü sağanak
+246|starke UV-Strahlung|strong UV radiation|yüksek UV ışınımı
+247|starke Hitze|strong heat|kuvvetli sıcak
+248|extreme Hitze|extreme heat|aşırı sıcak
+ahead 40|schweres Gewitter|severe thunderstorms|şiddetli gök gürültülü sağanak
+ahead 55|Orkanböen|hurricane-force gusts|kasırga gücünde rüzgâr
+ahead 65|heftiger oder ergiebiger Regen|very heavy or persistent rain|çok şiddetli veya sürekli yağmur
+ahead 75|starker Schneefall oder Schneeverwehungen|heavy snowfall or snow drifts|yoğun kar yağışı veya kar savrulması
+ahead 85|Glatteis|black ice|gizli buzlanma
+ahead 89|starkes Tauwetter|heavy thaw|hızlı kar erimesi

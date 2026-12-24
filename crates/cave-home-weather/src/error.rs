@@ -18,6 +18,11 @@ pub enum WeatherError {
     NoPlace,
     #[error("the address of a weather service has to begin with `https://`")]
     Service,
+    #[error(
+        "a region has a name or a number of the German weather service, such as `Iphofen` or \
+         `809675139`"
+    )]
+    Region,
     /// The program has called it from outside of its Tokio runtime.
     #[error("your home could not begin to look after the weather")]
     NoRuntime,

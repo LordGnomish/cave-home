@@ -76,7 +76,7 @@ impl Shelf {
 
 /// Write a file so that whoever reads it finds the whole one, or the one from
 /// before.
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let new = path.with_extension("new");
     match fs::remove_file(&new) {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
