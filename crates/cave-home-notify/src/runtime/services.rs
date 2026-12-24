@@ -740,9 +740,31 @@ impl Data<'_> {
         (!text.is_empty()).then_some(text)
     }
 
+    /// Whether it is to come through the quiet hours of the phone: the channel of
+    /// an Android phone for that, or a critical sound or level of an iPhone.
+    fn is_alarm(&self) -> bool {
+        let channel = self.text("channel");
+        let push = self.fields.get("push").unwrap_or(&Value::Null);
+        let is_critical = match &push["sound"]["critical"] {
+            Value::Bool(is) => *is,
+            Value::Number(number) => number.as_f64().is_some_and(|number| number > 0.0),
+            _ => false,
+        };
+        is_critical
+            || push["interruption-level"] == "critical"
+            || matches!(
+                channel.as_deref(),
+                Some("alarm_stream" | "alarm_stream_max")
+            )
+    }
+
     /// The first word there is for how urgent it is: that of ntfy or of an
-    /// Android phone, and that of an iPhone.
+    /// Android phone, and that of an iPhone. An alarm is one whatever else is said:
+    /// `priority: high` stands beside it for the way to the phone.
     fn priority(&self) -> Option<Priority> {
+        if self.is_alarm() {
+            return Some(Priority::Max);
+        }
         let level = self
             .fields
             .get("push")
@@ -759,7 +781,6 @@ impl Data<'_> {
             "normal" | "active" => Some(Priority::Default),
             "passive" => Some(Priority::Low),
             "time-sensitive" => Some(Priority::High),
-            "critical" => Some(Priority::Max),
             word => settings::priority(word),
         };
         if priority.is_none() {

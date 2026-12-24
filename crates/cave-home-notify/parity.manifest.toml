@@ -148,7 +148,7 @@ upstream = "companion.home-assistant.io, Actionable notifications; homeassistant
 ours     = "src/runtime/services.rs, src/runtime/notifications.rs. `person` is an addition: who has pressed it"
 
 [[mapped]]
-upstream = "companion.home-assistant.io, Notifications — tag, clear_notification, priority, importance, interruption-level, url, clickAction, image"
+upstream = "companion.home-assistant.io, Notifications — tag, clear_notification, priority, importance, interruption-level, url, clickAction, image; Critical notifications — channel alarm_stream and alarm_stream_max, push.sound.critical"
 ours     = "src/runtime/services.rs::Data"
 
 [[mapped]]

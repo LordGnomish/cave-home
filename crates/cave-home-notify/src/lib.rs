@@ -89,6 +89,13 @@
 //! ends after three hours, or when the hub starts anew. Until then whoever has the
 //! message can fetch it.
 //!
+//! What nobody may miss, such as smoke, water or the alarm of the house, has the
+//! priority 5, which is also what `channel: alarm_stream`,
+//! `push: {sound: {critical: 1}}` and `push: {interruption-level: critical}` mean.
+//! The app rings for longer then. It comes through the quiet hours (`Do Not
+//! Disturb`) of an Android phone if its owner allows that for the priority 5 in the
+//! settings of the app: the hub cannot do it for them, so try it once.
+//!
 //! A button with an `action` and a `title` answers: when it is pressed the
 //! event `mobile_app_notification_action` is fired with the `action`, the `tag`
 //! and the `action_data` of the message, and with the `person` who pressed it.
