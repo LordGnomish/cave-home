@@ -480,6 +480,7 @@ fn what_the_home_does_not_have_is_not_on_the_page() -> TestResult {
         dashboard: &dashboard,
         states: &states,
         mode: ViewMode::default(),
+        has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
     });
     assert!(!page.contains("gone"));
@@ -511,6 +512,7 @@ fn nothing_for_developers_is_on_the_page_of_a_household() -> TestResult {
                 dashboard,
                 states: &states,
                 mode,
+                has_energy: false,
                 device_sign_in: DEVICE_SIGN_IN,
             })
         };
