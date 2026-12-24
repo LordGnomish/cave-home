@@ -249,6 +249,139 @@ async fn a_home_is_what_its_files_say() -> TestResult {
     Ok(())
 }
 
+/// What is about one thing stands in one file: the kitchen and the garden have their
+/// own, and the rules of the others stay in `automations.yaml`.
+const IN_PACKAGES: [(&str, &str); 4] = [
+    (
+        FILE,
+        "\
+homeassistant:
+  name: Our home
+  latitude: 48.21
+  longitude: 16.3702
+  time_zone: Europe/Vienna
+  packages: !include_dir_named packages
+
+input_boolean:
+  guests:
+    name: Guests
+",
+    ),
+    (
+        "automations.yaml",
+        "\
+- alias: Good night
+  triggers:
+    - trigger: time
+      at: \"23:00\"
+  actions:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.guests
+",
+    ),
+    (
+        "packages/kitchen.yaml",
+        "\
+timer:
+  tea:
+    duration: \"00:04:00\"
+
+input_boolean:
+  tea_is_ready:
+    name: The tea is ready
+
+automation:
+  - alias: Tea
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.tea
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.tea_is_ready
+",
+    ),
+    (
+        "packages/garden/field.yaml",
+        "zone:\n  name: Field\n  latitude: 48.3\n  longitude: 16.4\n  radius: 50\n",
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_in_packages() -> TestResult {
+    let folder = home_with(&IN_PACKAGES)?;
+    let path = folder.path();
+    let all_right = "{}/configuration.yaml is all right, with 2 rules. Your home reads it when it \
+                     starts.";
+    assert_eq!(check(path)?, (lines(path, &[all_right]), 0));
+    let started = [
+        "your home has the settings in {}/configuration.yaml",
+        "your home follows 2 rules from {}/configuration.yaml",
+    ];
+    assert_eq!(said(path).await?, lines(path, &started));
+    let known = || says(&["devices", "--data-dir", &path.to_string_lossy()]);
+    let ids = [
+        "input_boolean.guests",
+        "input_boolean.tea_is_ready",
+        "timer.tea",
+        "zone.field",
+    ];
+    for id in ids {
+        assert!(known()?.contains(id), "{id}: {}", known()?);
+    }
+
+    // A slip in a package is one of its section, and the message names the file.
+    let (name, kitchen) = IN_PACKAGES[2];
+    write(&folder, name, &kitchen.replace("duration", "durration"))?;
+    let slip = "packages/kitchen.yaml, line 3: timer \"tea\": `durration` is not a setting of a \
+                timer; did you mean `duration`?";
+    let expected = [slip, "your home would go on with `timer` as it was before"];
+    assert_eq!(check(path)?, (lines(path, &expected), 1));
+
+    // Nobody can tell what is in a home with a package that cannot be read.
+    write(&folder, name, &kitchen.replace("name: The", "name: \"The"))?;
+    let expected = [
+        "packages/kitchen.yaml, line 7: a quotation mark opens here and does not close",
+        "your home would go on with the settings it had before, kept in \
+         {}/configuration.last-good.yaml",
+    ];
+    assert_eq!(check(path)?, (lines(path, &expected), 1));
+    let said = said(path).await?;
+    assert!(
+        said.iter().any(|line| line.contains("follows 2 rules")),
+        "{said:#?}"
+    );
+    for id in ids {
+        assert!(known()?.contains(id), "{id}: {}", known()?);
+    }
+    Ok(())
+}
+
+/// A package cannot say what the home is called, and that is told.
+#[test]
+fn a_package_does_not_speak_for_the_home() -> TestResult {
+    let folder = home_with(&[
+        (
+            FILE,
+            "homeassistant: {name: Our home, packages: {hall: !include hall.yaml}}\n",
+        ),
+        (
+            "hall.yaml",
+            "homeassistant: {name: Hall}\ncounter: {visits: {}}\n",
+        ),
+    ])?;
+    let expected = [
+        "hall.yaml, line 1: `homeassistant` does nothing in a package; what your home is called \
+         and where it is stands in configuration.yaml",
+        "{}/configuration.yaml is all right, with no rules. Your home reads it when it starts.",
+    ];
+    assert_eq!(check(folder.path())?, (lines(folder.path(), &expected), 0));
+    Ok(())
+}
+
 /// A calendar in the folder, and one on a server that does not answer, whose
 /// address nobody says.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
