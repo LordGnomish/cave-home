@@ -116,7 +116,7 @@ pub struct Counter {
     /// and tell once an hour or once a day.
     #[serde(default)]
     changed: i64,
-    /// What it said before it fell, until it is there again, or else 0.
+    /// What it said before it fell, until it goes up again, or else 0.
     #[serde(default)]
     peak: f64,
 }
@@ -141,6 +141,10 @@ impl Counter {
             return;
         }
         let now = now.unix_timestamp();
+        if self.changed == 0 {
+            // It comes from a file that does not say it yet.
+            self.changed = self.heard;
+        }
         let possible = |since: i64| {
             let time = Duration::seconds(now.saturating_sub(since).max(0));
             EACH_HOUR.mul_add(time.as_seconds_f64() / 3600.0, AT_ONCE)
@@ -162,9 +166,8 @@ impl Counter {
             if step > possible(self.changed) || (is_back && step > AT_ONCE) {
                 self.base += step;
             }
-            if is_back {
-                self.peak = 0.0;
-            }
+            // One that goes up from below has begun a new count.
+            self.peak = 0.0;
             self.last = value;
             self.changed = now;
         }

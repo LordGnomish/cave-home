@@ -224,6 +224,8 @@ struct Device {
     /// How often in a row it has refused to say a part of it.
     refusals: u32,
     is_said: bool,
+    /// Whether what it was taken for before is out of the home.
+    is_tidy: bool,
 }
 
 /// Everything behind one address.
@@ -322,6 +324,7 @@ impl Station {
                 Some(device) => Device {
                     info,
                     found,
+                    is_tidy: false,
                     ..device
                 },
                 None => Device {
@@ -333,6 +336,7 @@ impl Station {
                     misses: 0,
                     refusals: 0,
                     is_said: false,
+                    is_tidy: false,
                 },
             });
         }
@@ -426,6 +430,9 @@ impl Station {
                 let mut strings = decode_strings(&values).unwrap_or_default();
                 flows = found.flows_among(&mut strings);
                 things.strings(&strings);
+                if let Some(flows) = &flows {
+                    things.flows(flows, strings.len());
+                }
             }
         }
         if let Some(block) = found.meter() {
@@ -438,7 +445,6 @@ impl Station {
                 let mut says = decode_battery(block.model, &values).map_err(strange)?;
                 if let Some(flows) = &flows {
                     says.power_w = says.power_w.or_else(|| flows.power_w());
-                    things.flows(flows);
                 }
                 things.battery(&says);
             }
@@ -481,6 +487,10 @@ impl Station {
         device.last = said.shown;
         device.misses = 0;
         device.is_said = false;
+        if !said.no_strings.is_empty() && !device.is_tidy {
+            self.remove(&said.no_strings)?;
+            device.is_tidy = true;
+        }
         Ok(())
     }
 
@@ -492,6 +502,22 @@ impl Station {
                 let state = shown.state.as_deref();
                 let more = shown.more.clone();
                 self.board.show(info, &shown.thing, state, more)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Take everything whose id begins like one of these out of the home, also
+    /// what it knows from an earlier start.
+    fn remove(&self, beginnings: &[String]) -> Result<(), Refused> {
+        for entity in self.board.home().own_entities(PLATFORM) {
+            let id = entity.unique_id();
+            if beginnings.iter().any(|begins| id.starts_with(begins)) {
+                match entity.remove() {
+                    // Somebody has done that already.
+                    Err(Refused::Removed(_)) => {}
+                    answer => answer?,
+                }
             }
         }
         Ok(())

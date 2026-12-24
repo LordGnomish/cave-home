@@ -17,11 +17,13 @@ const LONG: usize = 8;
 
 /// Words that a person may call a secret and that say nothing: they stand in
 /// half of all messages.
-const HARMLESS: [&str; 12] = [
+const HARMLESS: [&str; 14] = [
     "admin",
+    "bridge",
     "cave-home",
     "false",
     "home",
+    "hub",
     "localhost",
     "no",
     "off",

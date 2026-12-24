@@ -17,10 +17,7 @@
 [crate]
 name             = "cave-home-solar-sunspec"
 upstream_repo    = "SunSpec Alliance public information-model specification"
-upstream_release = "home-assistant/core 2026.12.3"
-# The definitions of the models have no releases. This is the day on which they
-# were compared last.
-upstream_read_at = "2026-12-23"
+upstream_release = "sunspec/models v2026-04-20, home-assistant/core 2026.12.3"
 port_method      = "spec-based"
 upstream_license = "Apache-2.0"
 spec_sources     = [

@@ -33,6 +33,7 @@ sunspec:
 An inverter with one address needs no list: `sunspec:` with `host:` below it is
 enough. An address stands there once, with all its `units`. Whoever has no
 inverter any more takes the line `sunspec:` out as well.
+
 A battery that is connected to a Fronius needs nothing more. It shows up with
 what it gives and takes, and with two counters: one for what came out of it, and
 one for what went into it. The section `energy` takes these three, with `behind`
@@ -73,7 +74,9 @@ opendtu: the password of its page
 ```
 
 With the password your home can also set how much an inverter may give at most.
-The inverter forgets that in the night. Without the password your home reads
+The inverter forgets that in the night. OpenDTU has changed how the limit is
+set in its version 25.9.11, and this has not been tried with a newer one: if it
+does not take a limit, your home says so. Without the password your home reads
 only, as long as OpenDTU lets everybody look. `port` is `80`, and
 `scan_interval` is `10`. More than one OpenDTU is a list, as above.
 

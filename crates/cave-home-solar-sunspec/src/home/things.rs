@@ -64,6 +64,8 @@ pub struct Things {
     pub has_nothing_to_do: bool,
     /// Whether the device has said all of it, and refused nothing.
     pub is_whole: bool,
+    /// The beginnings of the ids of strings that are none, but its battery.
+    pub no_strings: Vec<String>,
 }
 
 impl Things {
@@ -74,6 +76,7 @@ impl Things {
             shown: Vec::new(),
             has_nothing_to_do: false,
             is_whole: true,
+            no_strings: Vec::new(),
         }
     }
 
@@ -196,7 +199,11 @@ impl Things {
     }
 
     /// What went into the battery and came out of it.
-    pub fn flows(&mut self, flows: &Flows) {
+    /// `count` strings are in front of these two.
+    pub fn flows(&mut self, flows: &Flows, count: usize) {
+        let key = &self.key;
+        let none = [count + 1, count + 2].map(|number| format!("{key}_string_{number}_"));
+        self.no_strings = none.to_vec();
         for (id, name, flow) in [
             ("battery_energy", BATTERY_GIVEN, &flows.given),
             ("battery_return_energy", BATTERY_TAKEN, &flows.taken),

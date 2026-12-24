@@ -14,10 +14,11 @@
 name             = "cave-home-solar-hoymiles"
 upstream_repo    = "lumapu/ahoy (AhoyDTU) + tbnobody/OpenDTU (reference only, GPL-3.0)"
 upstream_license = "GPL-3.0-only"
-upstream_release = "home-assistant/core 2026.12.3"
-# The documentation of OpenDTU has no release of its own. This is the day on
-# which its pages were compared last; they said to be of 6 March 2025.
-upstream_read_at = "2026-12-23"
+# Of OpenDTU the notes of its releases were read up to this one, and the pages of
+# its documentation, which are of 6 March 2025. The notes of v25.9.11 say that
+# /api/limit/config takes other parameters, and not which; no page says it. The
+# adapter for ioBroker (MIT, 4.1.1 of November 2026) sends the ones sent here.
+upstream_release = "tbnobody/OpenDTU v26.11.11 (notes of the releases), home-assistant/core 2026.12.3"
 port_method      = "clean-room"
 spec_sources     = [
     "Hoymiles HM/HMS/HMT NRF24L01 / CMT2300A radio framing — public reverse-engineered protocol description (inverter-serial addressing, command opcodes, numbered multi-fragment responses)",
@@ -26,6 +27,8 @@ spec_sources     = [
     "CRC-16/Modbus parameters (poly 0x8005 reflected, init 0xFFFF) — public CRC parameter catalogue",
     "Hoymiles HM-300/350/400/600/700/800/1200/1500 public product datasheets — panel (DC channel) counts per family",
     "OpenDTU documentation, Web API (https://www.opendtu.solar/firmware/web_api/) — /api/livedata/status with and without ?inv=, /api/limit/config, who may read and write",
+    "OpenDTU, notes of the releases from v25.4.2 to v26.11.11 (https://github.com/tbnobody/OpenDTU/releases) — what has changed at the web interface",
+    "ioBroker.opendtu 4.1.1 (https://github.com/iobroker-community-adapters/ioBroker.opendtu, MIT) — the parameters of a limit that a newer program of others sends",
     "OpenDTU documentation, MQTT topics (https://www.opendtu.solar/firmware/mqtt_topics/) — what the names mean and their units; limits that are kept over the night and those that are not",
     "home-assistant/core, homeassistant/components/{sensor,binary_sensor,number} — classes, units and attributes",
     "AhoyDTU public API documentation (endpoint/field semantics only — README + JSON shape, NOT source)",
