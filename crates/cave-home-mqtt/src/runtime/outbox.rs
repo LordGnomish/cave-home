@@ -22,19 +22,81 @@
 //! under one lock with the count; the two marks that are no packets
 //! ([`ConnMsg::V311`], [`ConnMsg::Close`]) enter it at most once each for a
 //! connection.
+//!
+//! # Too late
+//!
+//! A message can say how long it is worth something (Message Expiry Interval, 5.0
+//! §3.3.2.3.3). One at `QoS` 0 whose time is over while others stand in front of
+//! it is not written any more, so that a lamp which has been slow does not hear
+//! an order that nobody expects any more. A message at `QoS` 1 or 2 is under way
+//! for its session as soon as it is here, and comes again on the next connection
+//! if it is not acknowledged. It is written, and says how much of its time is
+//! left, like every other one (`[MQTT-3.3.2-6]`).
 
 use super::ConnMsg;
+use crate::broker::expiry::{interval, set_time_left};
 use crate::memory::{self, allocation, binary, properties, text};
+use crate::packet::QoS;
 use crate::v5::packet::{PacketV5, PublishV5, SubscriptionV5};
 use crate::v5::reason::ReasonCode;
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
+use tokio::time::Instant;
 
 /// One value in the channel, and what it has been counted as.
 struct Queued {
     message: ConnMsg,
     bytes: Bytes,
+    /// When the time of a message is over that others stand in front of. What
+    /// nothing stands in front of is written at once.
+    expires: Option<Instant>,
+}
+
+impl Queued {
+    fn of(packet: PacketV5, bytes: Bytes, has_to_wait: bool) -> Self {
+        let lifetime = match &packet {
+            PacketV5::Publish(message) if has_to_wait => interval(&message.properties),
+            _ => None,
+        };
+        let lifetime = lifetime.map(|seconds| Duration::from_secs(seconds.into()));
+        Self {
+            message: ConnMsg::Packet(Box::new(packet)),
+            bytes,
+            expires: lifetime.and_then(|lifetime| Instant::now().checked_add(lifetime)),
+        }
+    }
+
+    /// What is no packet.
+    const fn mark(message: ConnMsg) -> Self {
+        Self {
+            message,
+            bytes: Bytes::NONE,
+            expires: None,
+        }
+    }
+
+    /// What there is to be written of it now. `None` for a message at `QoS` 0 whose
+    /// time is over.
+    fn in_time(self) -> Option<ConnMsg> {
+        let Self {
+            mut message,
+            expires,
+            ..
+        } = self;
+        if let (Some(expires), ConnMsg::Packet(packet)) = (expires, &mut message) {
+            if let PacketV5::Publish(message) = &mut **packet {
+                let now = Instant::now();
+                if message.qos == QoS::AtMostOnce && expires <= now {
+                    return None;
+                }
+                let (expires, now) = (expires.into_std(), now.into_std());
+                set_time_left(&mut message.properties, Some(expires), Some(now));
+            }
+        }
+        Some(message)
+    }
 }
 
 /// What a packet has been counted as: no more than 4 GiB, which no packet comes
@@ -76,6 +138,13 @@ struct Account {
     offered: usize,
     /// The connection is being closed: nothing more is taken.
     closed: bool,
+}
+
+impl Account {
+    /// Whether the writer has still something to write.
+    const fn is_busy(&self) -> bool {
+        self.bytes > 0 || self.offered > 0
+    }
 }
 
 struct Shared {
@@ -187,11 +256,8 @@ impl Outbox {
         if account.offered > 0 && bytes.count() > room {
             return false;
         }
+        let queued = Queued::of(packet, bytes, account.is_busy());
         account.offered = account.offered.saturating_add(bytes.count());
-        let queued = Queued {
-            message: ConnMsg::Packet(Box::new(packet)),
-            bytes,
-        };
         account.closed = self.queue.send(queued).is_err();
         true
     }
@@ -200,7 +266,6 @@ impl Outbox {
     /// waits.
     fn queue_within(&self, limit: usize, packet: PacketV5) -> Result<(), Full> {
         let bytes = Bytes::of(&packet, false);
-        let message = ConnMsg::Packet(Box::new(packet));
         let mut account = self.shared.account();
         if account.closed {
             return Ok(());
@@ -209,9 +274,10 @@ impl Outbox {
             self.close_account(&mut account);
             return Err(Full);
         }
+        let queued = Queued::of(packet, bytes, account.is_busy());
         account.bytes = account.bytes.saturating_add(bytes.count());
         // The writer has ended when the channel takes nothing.
-        if self.queue.send(Queued { message, bytes }).is_err() {
+        if self.queue.send(queued).is_err() {
             account.closed = true;
         }
         drop(account);
@@ -223,10 +289,7 @@ impl Outbox {
     pub(super) fn speaks_v311(&self) {
         let account = self.shared.account();
         if !account.closed {
-            let _ = self.queue.send(Queued {
-                message: ConnMsg::V311,
-                bytes: Bytes::NONE,
-            });
+            let _ = self.queue.send(Queued::mark(ConnMsg::V311));
         }
     }
 
@@ -243,10 +306,7 @@ impl Outbox {
             return;
         }
         account.closed = true;
-        let _ = self.queue.send(Queued {
-            message: ConnMsg::Close,
-            bytes: Bytes::NONE,
-        });
+        let _ = self.queue.send(Queued::mark(ConnMsg::Close));
         self.shared.closing.notify_one();
     }
 
@@ -260,21 +320,30 @@ impl Outbox {
 
 impl Inbox {
     /// The next value for the writer; `None` when no [`Outbox`] is left.
-    /// The packet the writer took before counts as written from here on.
+    /// The packet the writer took before counts as written from here on. What is
+    /// [too late](self#too-late) is passed over.
     pub(super) async fn recv(&mut self) -> Option<ConnMsg> {
-        self.written();
-        let queued = self.queue.recv().await?;
-        self.writing = queued.bytes;
-        Some(queued.message)
+        loop {
+            self.written();
+            let queued = self.queue.recv().await?;
+            self.writing = queued.bytes;
+            if let Some(message) = queued.in_time() {
+                return Some(message);
+            }
+        }
     }
 
     /// [`Self::recv`] without waiting.
     #[cfg(test)]
     pub(super) fn try_recv(&mut self) -> Result<ConnMsg, mpsc::error::TryRecvError> {
-        self.written();
-        let queued = self.queue.try_recv()?;
-        self.writing = queued.bytes;
-        Ok(queued.message)
+        loop {
+            self.written();
+            let queued = self.queue.try_recv()?;
+            self.writing = queued.bytes;
+            if let Some(message) = queued.in_time() {
+                return Ok(message);
+            }
+        }
     }
 
     /// Take the packet the writer took last out of the count.
@@ -304,8 +373,8 @@ impl Inbox {
 /// a queued value in the bookkeeping of the channel as well (about a byte).
 ///
 /// A packet without a buffer of its own, such as a PINGRESP or an
-/// acknowledgement without properties, counts as 256 bytes on a 64-bit
-/// target: 24 for its place in the channel, 200 for the packet and 32 for
+/// acknowledgement without properties, counts as 272 bytes on a 64-bit
+/// target: 40 for its place in the channel, 200 for the packet and 32 for
 /// its allocation.
 pub(super) fn memory_of(packet: &PacketV5) -> usize {
     let buffers = match packet {
@@ -427,7 +496,7 @@ mod tests {
         // The number the documentation gives. A PINGRESP is two bytes on
         // the wire; that is no measure of what it takes while it waits.
         if cfg!(target_pointer_width = "64") {
-            assert_eq!(BARE, 256);
+            assert_eq!(BARE, 272);
         }
     }
 

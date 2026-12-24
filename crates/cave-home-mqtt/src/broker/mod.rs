@@ -14,7 +14,7 @@
 
 pub mod auth;
 mod away;
-mod expiry;
+pub(crate) mod expiry;
 pub mod hooks;
 pub mod kept;
 pub mod outgoing;

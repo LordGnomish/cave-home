@@ -1276,6 +1276,9 @@ impl Limits {
 /// out of reach for some minutes does not hear afterwards what it was told
 /// before.
 ///
+/// The system takes no more than 16 KiB that it has not sent yet. Everything else
+/// waits in the queue of the connection, where a message can still be left out.
+///
 /// # When a session ends
 ///
 /// The session of a client, with its subscriptions and the messages at `QoS`
@@ -1311,8 +1314,9 @@ impl Limits {
 /// message is not sent any more to a client that was away or slow, and it is
 /// not stored any more as the retained message of its topic. Every message
 /// with an interval says how much of it is left. One that has been sent
-/// already comes again however old it is (`[MQTT-4.3.3-7]`). Messages of 3.1.1
-/// clients do not expire, and to them the interval is not sent.
+/// already comes again however old it is (`[MQTT-4.3.3-7]`), and one at `QoS` 1 or
+/// 2 has been sent as soon as it is in the queue of the connection. Messages of
+/// 3.1.1 clients do not expire, and to them the interval is not sent.
 ///
 /// # The log
 ///
@@ -1516,7 +1520,7 @@ impl Server {
     /// its length on the wire: its place in the queue, the packet, and the
     /// buffers of its topic name, payload and properties, each allocation
     /// with 32 bytes on top. A packet without such buffers, a PINGRESP for
-    /// one, counts as 256 bytes on a 64-bit target; a payload sent to
+    /// one, counts as 272 bytes on a 64-bit target; a payload sent to
     /// several subscribers is counted in full for each. The packet the
     /// writer is writing stays counted until it is written. Its encoded
     /// form, which exists for that time, is not counted.

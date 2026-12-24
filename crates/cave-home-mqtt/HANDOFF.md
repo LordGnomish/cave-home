@@ -524,6 +524,40 @@ property Server Keep Alive, 5.0 §3.2.2.3.14), so the value of the client
 applies (5.0 `[MQTT-3.2.2-22]`), up to 65 535 seconds — a period of 27
 hours, 18 minutes and 22.5 seconds.
 
+**A connection that stalls.** `Server::with_delivery_timeout(duration)`,
+default `DEFAULT_DELIVERY_TIMEOUT` = 20 seconds (`runtime/line.rs`). What the
+writer of a connection has written is the system's. It tries again until the
+device has acknowledged it, by itself for about a quarter of an hour (tcp(7),
+`tcp_retries2`), and nobody can take it back. A lock that is back in the Wi-Fi
+after five minutes would hear "unlock" then. The Keep Alive ends such a
+connection as well, but after one and a half times what the client has named.
+
+| the device | the connection |
+|---|---|
+| is out of reach for a moment, or does not read for one | goes on; the device hears everything |
+| acknowledges nothing for 20 seconds, or has no room for what is there | has ended with what was on its way in it. The broker hears of a lost connection as always: Will published, session kept or discarded, the client identifier can connect again |
+| says nothing, and there is nothing for it | goes on, for as long as the Keep Alive allows |
+
+What was decided where the standards leave room:
+
+- *A server may end it earlier than the Keep Alive does.* 3.1.1 §3.1.2.10 lets
+  it do that at any time with a client that does not respond, and 5.0 §3.1.2.10
+  leaves it reasons of its own.
+- *The system keeps the time* (`TCP_USER_TIMEOUT`), which alone knows what the
+  device has acknowledged. The option is on the socket, so it is the same for TCP,
+  TLS and WebSocket. It can take a second more to notice. Where the system is
+  not Linux, it has a time of its own.
+- *20 seconds* are six attempts for a device that changes to another access
+  point, and less than the half minute the home gives a lock to answer.
+- *It is no promise that something arrives, and none that it does not.* A message
+  at QoS 0 arrives once or not at all (§4.3.1 in both). One at QoS 1 or 2 that has
+  not been acknowledged has to come again on the next connection of its session,
+  however late that is (§4.4 `[MQTT-4.4.0-1]` in both). What opens something is
+  therefore sent at QoS 0.
+
+The pins are `tests/runtime_stalled/`: devices of both versions on every
+listener, whose connections stall for real, out of reach or without reading.
+
 **What waits for a connection.** Every packet the broker addresses to a
 client waits in a queue until the connection's writer has written it: the
 messages of its subscriptions and the answers to its own packets
@@ -537,17 +571,21 @@ The limit is on memory, not on bytes on the wire (`outbox::memory_of`):
 
 | what is counted | bytes (64-bit target) |
 |---|---|
-| the place of the packet in the queue | 24 |
+| the place of the packet in the queue | 40 |
 | the packet, which is allocated on its own | 200 + 32 |
 | a topic name, another string, a list (properties, reason codes, topic filters) | its capacity + 32 |
 | a payload, other binary data | its length + 64 |
 
 A PINGRESP or an acknowledgement without properties therefore counts as
-256 bytes, not as its 2 or 4 bytes on the wire. The 32 bytes for each
+272 bytes, not as its 2 or 4 bytes on the wire. The 32 bytes for each
 allocation are an upper estimate of what the allocator adds. A payload
 that goes to several subscribers is one buffer in memory and is counted in
 full for each of them. A packet stays counted until it has been written.
-Not counted: the encoded form of the one packet a writer is writing.
+Not counted: the encoded form of the one packet a writer is writing, and what the
+system has. It takes no more than 16 KiB that it has not sent
+(`TCP_NOTSENT_LOWAT`). By itself Linux takes megabytes for a client that does not
+read, 2.8 MB on the loopback interface, and what the system has cannot be left out
+any more.
 
 | a packet for a connection | what happens |
 |---|---|
@@ -793,6 +831,14 @@ Interval has passed, a message is not sent to a client for which it still
 waits, and is not stored any more as a retained message. One that is sent has
 the received value minus the whole seconds it has waited. At the limit on what
 waits, what has expired takes nobody's room, and it is not counted as dropped.
+
+| where a message waits | when its time is over |
+|---|---|
+| in the session: its client is away, or has enough under way (QoS 1, 2) | it is not sent (`broker/outgoing.rs`) |
+| as the retained message of its topic | nobody gets it any more (`broker/retain.rs`) |
+| for the connection, behind something else, at QoS 0 | it is not written (`runtime/outbox.rs`) |
+| the same at QoS 1, 2 | it is written, with 0 as what is left. It is under way for the session since it is there, and comes again if it is not acknowledged |
+| on its way in the network | it cannot be taken back; the connection ends after 20 seconds (see **A connection that stalls**) |
 
 **The time.** `Hub::enter`, through which everything goes that is done with the
 broker, tells it the time first. So a session whose end has come is never found
