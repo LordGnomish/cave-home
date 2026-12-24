@@ -35,12 +35,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 17 [[spec_section]] entries that run, 5 [[model_only]]
-# and 19 [[unmapped]] in this file.
-fill_ratio          = 0.41
-fill_ratio_basis    = "17 [[spec_section]] of 41 [[spec_section]] + [[model_only]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 18 [[spec_section]] entries that run, 5 [[model_only]]
+# and 20 [[unmapped]] in this file.
+fill_ratio          = 0.42
+fill_ratio_basis    = "18 [[spec_section]] of 43 [[spec_section]] + [[model_only]] + [[unmapped]] entries in this file"
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.41 / (0.41 + (1-0.41)*(1-1.00))
+honest_ratio        = 1.00  # 0.42 / (0.42 + (1-0.42)*(1-1.00))
 test_port_ratio     = 0.0   # clean-room: tests are written from the documents, none is ported
 
 # ---- spec_section (runs, and is tested as `tried` says) ----------------------
