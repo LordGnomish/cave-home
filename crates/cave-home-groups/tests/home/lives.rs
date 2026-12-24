@@ -134,20 +134,92 @@ async fn a_group_can_have_the_name_of_a_member() -> TestResult {
     lived.stop().await
 }
 
-/// Two sums that are made of one another would grow for ever.
+/// Two sums that are made of one another would grow for ever. The file does not
+/// show that when one of them has kept its id with another name.
 #[tokio::test]
 async fn groups_that_are_in_one_another_are_left_out() -> TestResult {
-    let text = "\
+    let text = |name: &str, member: &str| {
+        format!(
+            "\
 sensor:
-  - {platform: group, type: sum, name: One, entities: [sensor.other, sensor.x], ignore_non_numeric: true}
-  - {platform: group, type: sum, name: Other, entities: [sensor.one, sensor.x], ignore_non_numeric: true}
-  - {platform: group, type: sum, name: Third, entities: [sensor.x]}
-";
-    let lived = Lived::new(text, &json!({"sensor.x": {"state": "1"}}))?;
+  - {{platform: group, type: sum, unique_id: one, name: {name}, entities: [{member}, sensor.x], \
+             ignore_non_numeric: true}}
+  - {{platform: group, type: sum, name: Other, entities: [sensor.one, sensor.x], \
+             ignore_non_numeric: true}}
+  - {{platform: group, type: sum, name: Third, entities: [sensor.x]}}
+"
+        )
+    };
+    let members = json!({"sensor.x": {"state": "1"}});
+    let lived = Lived::new(&text("One", "sensor.y"), &members)?;
+    assert_eq!(lived.state("sensor.other").as_deref(), Some("2.0"));
+    let lived = lived
+        .restart(&text("First", "sensor.other"), &members)
+        .await?;
     lived.becomes("sensor.x", "2", &json!({}))?;
     let states = ["sensor.one", "sensor.other", "sensor.third"].map(|id| lived.state(id));
     let states = states.map(Option::unwrap_or_default);
     assert_eq!(states, ["unavailable", "unavailable", "2.0"]);
+    lived.stop().await
+}
+
+/// Twenty in one another go on together. What is above them is left out, also if
+/// nobody could see that in one of the files.
+#[tokio::test]
+async fn more_than_twenty_groups_in_one_another_are_left_out() -> TestResult {
+    let lights = (1..=15).map(|number| {
+        let inner = if number == 1 {
+            "a".to_owned()
+        } else {
+            format!("l_{}", number - 1)
+        };
+        format!("  - {{platform: group, name: L {number}, entities: light.{inner}}}\n")
+    });
+    let old = (16..=24).map(|number| {
+        let inner = if number == 16 { "light" } else { "group" };
+        format!("  l_{number}: {{entities: {inner}.l_{}}}\n", number - 1)
+    });
+    let config = |text: String| read(&text).map_err(|told| told.join("\n"));
+    let config = config(format!("light:\n{}", lights.collect::<String>()))?
+        .and(config(format!("group:\n{}", old.collect::<String>()))?);
+    let lived = Lived::new("", &lamps("off"))?;
+    let groups = cave_home_groups::Groups::start(config, &lived.home)?;
+    lived.becomes(
+        "light.a",
+        "on",
+        &json!({"supported_color_modes": ["onoff"]}),
+    )?;
+    let states = [
+        "light.l_15",
+        "group.l_16",
+        "group.l_20",
+        "group.l_21",
+        "group.l_24",
+    ];
+    let states = states.map(|id| lived.state(id).unwrap_or_default());
+    assert_eq!(states, ["on", "on", "on", "unavailable", "unavailable"]);
+    lived
+        .call("light.turn_off", json!({"entity_id": "group.l_20"}))
+        .await?;
+    let asked = lived.diary.take();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].0, "light.a");
+
+    // Neither on top of them nor between them.
+    let told = "one of more than 20 groups in one another";
+    for (group, inner) in [("top", "group.l_20"), ("l_16", "group.other")] {
+        let other = json!({"object_id": "other", "entities": ["light.l_15"]});
+        lived.call("group.set", other).await?;
+        let before = lived.attribute(&format!("group.{group}"), "entity_id");
+        let set = json!({"object_id": group, "add_entities": [inner]});
+        let error = lived.call("group.set", set).await.err().unwrap_or_default();
+        assert!(error.contains(told), "{error}");
+        assert_eq!(
+            lived.attribute(&format!("group.{group}"), "entity_id"),
+            before
+        );
+    }
+    groups.stop();
     lived.stop().await
 }
 

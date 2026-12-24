@@ -8,7 +8,7 @@ use crate::yaml::Value;
 use serde_json::json;
 
 /// From nought on.
-const COUNT: (i64, i64) = (0, i64::MAX);
+const STEP: (i64, i64) = (0, i64::MAX);
 const ANY: (i64, i64) = (i64::MIN, i64::MAX);
 
 pub const KIND: Kind = Kind {
@@ -26,8 +26,8 @@ pub const KIND: Kind = Kind {
             };
             let (minimum, maximum) = (limit("minimum"), limit("maximum"));
             let settings = Settings {
-                initial: block.whole("initial", COUNT, found).unwrap_or(0),
-                step: block.whole("step", COUNT, found).unwrap_or(1),
+                initial: block.whole("initial", ANY, found).unwrap_or(0),
+                step: block.whole("step", STEP, found).unwrap_or(1),
                 restore: block.yes_or_no("restore", found).unwrap_or(true),
                 minimum,
                 maximum,
@@ -40,8 +40,7 @@ pub const KIND: Kind = Kind {
         service!("decrement"),
         service!("reset"),
         service!("set_value", ["value"], |given| {
-            let read = |value: &_| value::whole(value).filter(|number| *number >= 0);
-            let value = needed(given, "value", "a whole number from 0 on", read)?;
+            let value = needed(given, "value", "a whole number", value::whole)?;
             Ok(data([("value", json!(value))]))
         }),
     ],

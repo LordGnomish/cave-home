@@ -5,7 +5,8 @@
 //! begins, a timer for the fan in the bathroom, a scene for the film, a script
 //! for leaving the house: they exist only in software, and rules use them
 //! everywhere. They are written as in the `configuration.yaml` of Home
-//! Assistant and behave as they do there, release 2026.5.2.
+//! Assistant and behave as they do there; `parity.manifest.toml` says in which
+//! release.
 //!
 //! ```no_run
 //! use cave_home_helpers::{Config, Helpers, Text};
@@ -89,8 +90,8 @@
 //! - `on` where a text belongs, and `5:00` for a length of time, could mean two
 //!   things, and the person is asked for quotes.
 //! - A weekly plan sees within a minute that somebody has set the clock.
-//! - `script.turn_on` of a script that runs already, and cannot run once more,
-//!   returns at once and not when that run ends.
+//! - A text whose `pattern` nobody can read is a mistake in the file. There every
+//!   call for it is an error.
 //! - Scripts that begin one another a hundred times in five seconds do so
 //!   without a wait, and end with a line in the log. There they go on for ever.
 //! - A scene that `scene.create` has made is still there after a

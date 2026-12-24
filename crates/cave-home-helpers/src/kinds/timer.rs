@@ -128,19 +128,13 @@ impl Timer {
         };
         let end = later(end, duration);
         let left = end - now.second();
-        if let Some(remaining) = self.remaining.filter(|left| !left.is_zero()) {
-            if left > self.duration {
-                let longest = written(self.duration);
-                return Err(format!(
-                    "it cannot run longer than {longest}, which it was started with"
-                ));
-            }
-            if (remaining + duration).is_negative() {
-                return Err("it does not have as much time left".to_owned());
-            }
+        let remaining = self.remaining.filter(|left| !left.is_zero());
+        if remaining.is_some_and(|left| (left + duration).is_negative()) {
+            return Err("it does not have as much time left".to_owned());
         }
         self.end = Some(end);
         self.remaining = Some(left);
+        self.duration = self.duration.max(left);
         // As in Home Assistant this is no transition.
         Ok(Done {
             write: true,

@@ -145,9 +145,7 @@ impl<'n> Block<'n> {
     /// `mdi:lamp`
     pub fn icon(&self, found: &mut Findings) -> Option<String> {
         let kind = "a picture like `mdi:lamp`";
-        self.read("icon", kind, found, |value| {
-            value::text(value).filter(|icon| icon.contains(':'))
-        })
+        self.read("icon", kind, found, value::icon)
     }
 
     pub fn one_of(

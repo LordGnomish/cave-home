@@ -51,6 +51,21 @@ If the server does not answer, your home goes by what it has read last, also
 after a restart, and tries again later. A calendar in your own network can have
 an address with `http://`. Such an address is not protected on its way.
 
+## Several calendars as one
+
+A group has the events of all calendars in it, so that one rule can go by all of
+them:
+
+```yaml
+calendar:
+  - platform: group
+    name: Everything
+    entities: [calendar.family, calendar.bins]
+```
+
+`calendar.everything` shows what goes on or comes next in any of them. A group
+can have other groups in it.
+
 ## Rules
 
 On the evening before the bins are collected, at seven:

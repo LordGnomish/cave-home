@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Homes with helpers, and what happens in them. `tools/compare.py` writes what
-# Home Assistant shows after each step to `helpers.json`.
+# Home Assistant shows after each step to `helpers.json`. What a home here does
+# otherwise on purpose stands below `here`, and has a row in
+# docs/adr/ADR-040-otherwise-than-home-assistant.md.
 
 # ---- input_boolean
 - name: a switch is off until somebody turns it
@@ -45,6 +47,8 @@
 - {name: a switch needs yes or no, config: "input_boolean: {a: {initial: maybe}}"}
 - {name: a switch has no colour, config: "input_boolean: {a: {colour: red}}"}
 - {name: a picture has a colon, config: "input_boolean: {a: {icon: lamp}}"}
+- {name: a picture has no blank in it, config: "input_boolean: {a: {icon: 'mdi: lamp'}}"}
+- {name: a picture with blanks around it, config: "input_boolean: {a: {icon: '  mdi:lamp '}}"}
 - {name: a key has small letters, config: "input_boolean: {Guests: {}}"}
 - {name: a key has no two lines in a row, config: "input_boolean: {a__b: {}}"}
 
@@ -98,7 +102,20 @@
     counter.too_little: {state: "-2"}
   steps:
     - {call: counter.increment, for: counter.below}
-- {name: a counter begins at nought at least, config: "counter: {a: {initial: -1}}"}
+- name: a counter can be below nought
+  config: |
+    counter:
+      floors: {initial: -3, minimum: -5, step: 2}
+      was: {}
+  before:
+    counter.was: {state: "-2"}
+  steps:
+    - {call: counter.decrement, for: counter.floors}
+    - {call: counter.set_value, for: counter.floors, data: {value: -4}}
+    - {call: counter.set_value, for: counter.floors, data: {value: -3}}
+    - {call: counter.set_value, for: counter.floors, data: {value: -6}}
+    - {call: counter.reset, for: counter.floors}
+- {name: the steps of a counter are not negative, config: "counter: {a: {step: -1}}"}
 - {name: a counter has whole numbers, config: "counter: {a: {step: two}}"}
 - {name: a counter leaves out what is behind the point, config: "counter: {a: {initial: 2.9}}"}
 
@@ -143,6 +160,49 @@
     input_number.beyond: {state: "11.0"}
     input_number.begins: {state: "7.0"}
     input_number.strange: {state: unknown}
+- name: a number in small steps
+  config: |
+    input_number:
+      little: {min: 0, max: 1, step: 0.1}
+      large: {min: 0, max: 1.0e+17}
+  steps:
+    - {call: input_number.increment, for: input_number.little}
+    - {call: input_number.increment, for: input_number.little}
+    - {call: input_number.increment, for: input_number.little}
+    - {call: input_number.decrement, for: input_number.little}
+    - {call: input_number.set_value, for: input_number.little, data: {value: 0.1234567890123456789}}
+    - {call: input_number.set_value, for: input_number.large, data: {value: 1000000000000000}}
+    - {call: input_number.set_value, for: input_number.large, data: {value: 12345678901234567}}
+    - {call: input_number.set_value, for: input_number.large, data: {value: 100000}}
+- name: numbers of a kind
+  config: |
+    input_number:
+      warm: {name: Warm, min: 40, max: 90.5, step: 0.5, unit_of_measurement: "°F", device_class: temperature}
+      cold: {min: -10.55, max: 10, unit_of_measurement: "°C", device_class: temperature}
+      star: {min: 2500, max: 30000, unit_of_measurement: K, device_class: temperature}
+      power: {min: 0, max: 5, unit_of_measurement: kW, device_class: Power}
+      factor: {min: 0, max: 1, device_class: power_factor}
+      money: {min: 0, max: 100, unit_of_measurement: EUR, device_class: monetary}
+      plain: {min: 40, max: 90, unit_of_measurement: "°F"}
+  steps:
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 21}}
+    - {call: input_number.increment, for: input_number.warm}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 21.33}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 4.4}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 4.3}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 32.5}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 32.6}}
+    - {call: input_number.decrement, for: input_number.warm}
+    - {call: input_number.set_value, for: input_number.plain, data: {value: 50}}
+    - {restart: 5}
+    - reload: |
+        input_number:
+          warm: {name: Warm, min: 40, max: 70, step: 0.5, unit_of_measurement: "°F", device_class: temperature, initial: 50}
+    - {restart: 5, config: "input_number: {warm: {min: 40, max: 70, unit_of_measurement: °F}}"}
+- {name: a number has a unit of its kind, config: "input_number: {a: {min: 1, max: 2, device_class: power, unit_of_measurement: h}}"}
+- {name: a power has a unit, config: "input_number: {a: {min: 1, max: 2, device_class: power}}"}
+- {name: a kind of number that there is not, config: "input_number: {a: {min: 1, max: 2, device_class: loudness}}"}
+- {name: a moment is no number, config: "input_number: {a: {min: 1, max: 2, device_class: timestamp}}"}
 - {name: a number needs limits, config: "input_number: {a: {min: 1}}"}
 - {name: the limits of a number are two, config: "input_number: {a: {min: 1, max: 1}}"}
 - {name: a number begins between its limits, config: "input_number: {a: {min: 1, max: 2, initial: 3}}"}
@@ -229,6 +289,36 @@
     input_text.too_long: {state: milk}
     input_text.begins: {state: milk}
     input_text.strange: {state: unknown}
+- name: a text has a pattern
+  config: |
+    input_text:
+      code: {pattern: "[0-9]{4}$"}
+      begins: {pattern: "[0-9]{4}"}
+      other: {pattern: "a", initial: b}
+      ahead: {pattern: "(?=.*[0-9]).{3,}"}
+      umlaut: {pattern: "\\w+$", initial: süß}
+  before:
+    input_text.code: {state: "12345"}
+    input_text.begins: {state: "12345"}
+    input_text.other: {state: "abc"}
+  steps:
+    - {call: input_text.set_value, for: input_text.code, data: {value: "1234"}}
+    - {call: input_text.set_value, for: input_text.code, data: {value: "12345"}}
+    - {call: input_text.set_value, for: input_text.begins, data: {value: "123"}}
+    - {call: input_text.set_value, for: input_text.ahead, data: {value: "abc"}}
+    - {call: input_text.set_value, for: input_text.ahead, data: {value: "ab1"}}
+    - reload: |
+        input_text:
+          code: {pattern: "[a-z]*$", initial: q}
+          begins: {pattern: "[a-z]+$"}
+          ahead: {pattern: "[a-z]+", min: 4}
+    - {restart: 1, config: "input_text: {code: {pattern: '[a-z]*$'}, begins: {}, ahead: {}}"}
+- name: a pattern that nobody can read
+  config: "input_text: {a: {pattern: '('}}"
+  steps:
+    - {call: input_text.set_value, for: input_text.a, data: {value: x}}
+  # A mistake in the file. There every call is an error.
+  here: refused
 - {name: a text is not longer than a state, config: "input_text: {a: {max: 256}}"}
 - {name: a text has two modes, config: "input_text: {a: {mode: letter}}"}
 - {name: the limits of a text are in order, config: "input_text: {a: {min: 5, max: 4}}"}
@@ -284,6 +374,12 @@
     input_datetime.has_no_date: {state: "2026-04-05 07:45:10"}
     input_datetime.begins: {state: "07:45:00"}
     input_datetime.strange: {state: unknown}
+- name: moments with an offset of seconds
+  zone: Europe/Istanbul
+  config: |
+    input_datetime:
+      a: {has_date: true, has_time: true, initial: "2026-03-05 07:30:00+01:56:56"}
+      b: {has_date: true, has_time: true, initial: "2026-03-05T07:30:00.5-03"}
 - {name: a date or a time, config: "input_datetime: {a: {name: A}}"}
 - {name: a time begins with a time, config: "input_datetime: {a: {has_time: true, initial: soon}}"}
 - {name: a date begins with a date, config: "input_datetime: {a: {has_date: true, initial: '10:00'}}"}
@@ -375,6 +471,13 @@
     - {pass: 1}
     - {call: timer.start, for: timer.is_paused}
     - {pass: 20}
+- name: a timer that is taken out while it runs
+  config: "timer: {a: {duration: 60}, b: {}}"
+  steps:
+    - {call: timer.start, for: timer.a}
+    - {pass: 10}
+    - {reload: "timer: {b: {}}"}
+    - {pass: 60}
 - name: somebody sets the clock while a timer runs
   config: |
     timer:
@@ -456,11 +559,73 @@
     - {pass: 1800}
     - {pass: 3600}
     - {pass: 5400}
+- name: the night in which the clocks go back
+  zone: Europe/Berlin
+  at: "2025-10-25T23:50:00+00:00"
+  config: |
+    schedule:
+      a: {name: A, sunday: [{from: "02:15", to: "02:45"}, {from: "05:00", to: "06:00"}]}
+      b: {name: B, sunday: [{from: "01:55", to: "02:30"}]}
+      c: {name: C, sunday: [{from: "02:30", to: "03:30"}]}
+  steps: [{pass: 300}, {pass: 1200}, {pass: 900}, {pass: 900}, {pass: 300}, {pass: 600}, {pass: 900}, {pass: 900}, {pass: 900}, {pass: 900}, {pass: 1800}, {pass: 3600}, {pass: 3600}, {pass: 1800}]
+- name: the clocks have gone back an hour ago
+  zone: Europe/Berlin
+  at: "2025-10-26T01:05:00+00:00"
+  config: |
+    schedule:
+      a: {name: A, sunday: [{from: "02:15", to: "02:45"}]}
+  steps: [{pass: 600}, {pass: 1800}, {pass: 900}]
 - {name: a plan needs a name, config: "schedule: {a: {monday: []}}"}
 - {name: a plan goes forward, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '09:00'}]}}"}
 - {name: the times of a plan do not overlap, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '12:00'}, {from: '11:00', to: '13:00'}]}}"}
 - {name: a time in a plan has an end, config: "schedule: {a: {name: A, monday: [{from: '10:00'}]}}"}
 - {name: data of a plan is simple, config: "schedule: {a: {name: A, monday: [{from: '10:00', to: '11:00', data: {a: [1]}}]}}"}
+
+# ---- all of them
+- name: a home stands still for half a minute
+  zone: Europe/Berlin
+  config: |
+    input_boolean: {a: {}, begins: {initial: true}}
+    input_button: {bell: {}}
+    input_number:
+      a: {min: 0, max: 10}
+      begins: {min: 0, max: 10, initial: 4}
+      warm: {min: 40, max: 90, step: 0.5, unit_of_measurement: "°F", device_class: temperature}
+    input_select: {a: {options: [x, y, z]}}
+    input_text: {a: {}, empty: {}}
+    input_datetime: {time: {has_time: true}, both: {has_date: true, has_time: true}}
+    counter: {a: {initial: -1}, forgets: {restore: false}}
+    timer:
+      goes_on: {duration: 100, restore: true}
+      is_over: {duration: 20, restore: true}
+      waits: {duration: 60, restore: true}
+      longer: {duration: 60, restore: true}
+      forgets: {duration: 100}
+    schedule: {work: {name: Work, monday: [{from: "11:00", to: "11:01"}]}}
+    scene: [{name: Film, entities: {input_boolean.a: "on"}}]
+  steps:
+    - {call: input_boolean.turn_on, for: input_boolean.a}
+    - {call: input_boolean.turn_off, for: input_boolean.begins}
+    - {call: input_button.press, for: input_button.bell}
+    - {call: input_number.set_value, for: input_number.a, data: {value: 7.25}}
+    - {call: input_number.set_value, for: input_number.begins, data: {value: 7.25}}
+    - {call: input_number.set_value, for: input_number.warm, data: {value: 21}}
+    - {call: input_number.increment, for: input_number.warm}
+    - {call: input_select.select_option, for: input_select.a, data: {option: z}}
+    - {call: input_text.set_value, for: input_text.a, data: {value: milk}}
+    - {call: input_text.set_value, for: input_text.empty, data: {value: ""}}
+    - {call: input_datetime.set_datetime, for: input_datetime.time, data: {time: "07:30"}}
+    - {call: input_datetime.set_datetime, for: input_datetime.both, data: {datetime: "2026-05-01 07:30:10"}}
+    - {call: counter.decrement, for: [counter.a, counter.forgets]}
+    - {call: timer.start, for: all}
+    - {pass: 10}
+    - {call: timer.pause, for: timer.waits}
+    - {call: timer.change, for: timer.longer, data: {duration: 60}}
+    - {call: scene.turn_on, for: scene.film}
+    - {restart: 30}
+    - {pass: 25}
+    - {pass: 35}
+    - {pass: 40}
 
 # ---- scene
 - name: scenes know when they were turned on

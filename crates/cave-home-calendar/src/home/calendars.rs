@@ -4,6 +4,7 @@
 
 use super::address::{Address, mark};
 use super::fetch::{self, Answer, Failure, Marks};
+use super::group;
 use super::kept::{Kept, Shelf};
 use super::service::{answer, get_events, said_later};
 use super::{CalendarConfig, CalendarError, CalendarsConfig, OFTEN, Source};
@@ -13,6 +14,7 @@ use cave_home_hub::{Attributes, CalendarEvent, Clock, ControlError, Home, NewEnt
 use parking_lot::Mutex;
 use reqwest::Client;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Read as _};
@@ -67,7 +69,7 @@ struct Inner {
 struct Known {
     config: CalendarConfig,
     entity: OwnEntity,
-    /// `None` until somebody has been able to read it.
+    /// `None` until somebody has been able to read it, and always for a group.
     calendar: Mutex<Option<Arc<Calendar>>>,
     shown: Mutex<Option<View>>,
 }
@@ -217,9 +219,10 @@ impl cave_home_hub::Calendars for Rules {
     ) -> Option<Vec<CalendarEvent>> {
         let inner = self.0.upgrade()?;
         let mut known = inner.known.iter();
-        let known = known.find(|known| known.entity.id().as_deref() == Some(entity_id))?;
-        let calendar = known.calendar.lock().clone()?;
-        let events = calendar.events(inner.home.clock(), from, to, MOST);
+        let known = known.find(|known| known.is(entity_id))?;
+        let events = inner
+            .read(known)?
+            .events(inner.home.clock(), from, to, MOST);
         let event = |event: &Event| CalendarEvent {
             start: event.start,
             end: event.end,
@@ -272,7 +275,7 @@ impl Inner {
                 let gone = || ControlError::Unreachable("nobody has read it yet".to_owned());
                 let calendars = calendars.ok_or_else(gone)?;
                 let known = calendars.known.iter().find(|known| known.config.id == id);
-                let calendar = known.and_then(|known| known.calendar.lock().clone());
+                let calendar = known.and_then(|known| calendars.read(known));
                 let calendar = calendar.ok_or_else(gone)?;
                 let clock = calendars.home.clock().clone();
                 drop(calendars);
@@ -287,12 +290,31 @@ impl Inner {
         Ok((inner, all))
     }
 
+    /// What there is of `known`: what somebody has read last, or that of all in
+    /// the group, also through others, each once. `None` if there is nothing yet.
+    fn read(&self, known: &Known) -> Option<group::Read> {
+        let mut seen = BTreeSet::new();
+        let (mut next, mut found) = (vec![known], Vec::new());
+        while let Some(known) = next.pop() {
+            if !seen.insert(known.config.id.as_str()) {
+                continue;
+            }
+            if let Source::Group(ids) = &known.config.source {
+                let one = |id: &String| self.known.iter().find(|known| known.is(id));
+                next.extend(ids.iter().rev().filter_map(one));
+            } else {
+                found.extend(known.calendar.lock().clone());
+            }
+        }
+        group::Read::of(found)
+    }
+
     /// Show what the calendars say at this moment. Returns how long that stays
     /// so.
     async fn look(&self) -> Duration {
         let mut pause = LOOK;
         for known in &self.known {
-            let Some(calendar) = known.calendar.lock().clone() else {
+            let Some(calendar) = self.read(known) else {
                 continue;
             };
             let clock = self.home.clock();
@@ -309,10 +331,16 @@ impl Inner {
                 let left = Duration::try_from(edge - now).unwrap_or_default();
                 pause = pause.min(left);
             }
-            let view = View::of(next.as_ref(), now);
-            self.home
-                .bus()
-                .in_turn(&mut || known.show(&calendar, &view));
+            let mut view = View::of(next.as_ref(), now);
+            if let Source::Group(ids) = &known.config.source {
+                view.attributes.insert("entity_id".to_owned(), json!(ids));
+            }
+            self.home.bus().in_turn(&mut || {
+                // There may be a newer one, and somebody looks at that soon.
+                if self.read(known).is_some_and(|newest| newest.is(&calendar)) {
+                    known.show(&view);
+                }
+            });
         }
         pause
     }
@@ -331,16 +359,12 @@ impl Inner {
 }
 
 impl Known {
-    /// Show `view`, which is of `calendar`, unless there is a newer one.
-    fn show(&self, calendar: &Arc<Calendar>, view: &View) {
-        let is_newest = self
-            .calendar
-            .lock()
-            .as_ref()
-            .is_some_and(|newest| Arc::ptr_eq(newest, calendar));
-        if !is_newest {
-            return;
-        }
+    /// Whether it is `entity_id` in the home.
+    fn is(&self, entity_id: &str) -> bool {
+        self.entity.id().as_deref() == Some(entity_id)
+    }
+
+    fn show(&self, view: &View) {
         let before = self.shown.lock().replace(view.clone());
         if before.as_ref() != Some(view) {
             let state = if view.is_on { "on" } else { "off" };
@@ -461,12 +485,15 @@ async fn follow(calendars: Weak<Inner>, place: usize, found: Found) {
             };
             asker.follow(calendars, place, every, found.pause).await;
         }
+        // Those in it are followed.
+        Source::Group(_) => {}
     }
 }
 
 /// What there is of the calendar at the start.
 fn first_look(config: &CalendarConfig, shelf: &Shelf, clock: &Clock) -> Found {
     match &config.source {
+        Source::Group(_) => Found::default(),
         Source::File(path) => {
             let mut reader = FileReader {
                 name: config.name.clone(),

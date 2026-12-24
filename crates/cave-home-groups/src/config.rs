@@ -4,10 +4,11 @@
 use crate::combine::old::Old;
 use crate::combine::{Calculation, Mode, Sensor};
 use crate::messages::Messages;
-use crate::units::Units;
-use cave_home_configuration::{Block, Expected, Field, Findings, Node, Value};
+use crate::nested::{MOST, Nested};
+use cave_home_configuration::{Block, Expected, Field, Findings, Node, Place, Value};
 use cave_home_core::util::slugify;
-use std::collections::BTreeSet;
+use cave_home_hub::units::{Units, is_known};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The platform that a group has in the section of its kind.
 pub const PLATFORM: &str = "group";
@@ -20,6 +21,8 @@ pub struct Config {
     pub(crate) messages: Vec<Messages>,
     /// The sections of which nobody knows what is in them.
     pub(crate) not_read: BTreeSet<String>,
+    /// Where each group stands in the file.
+    places: BTreeMap<String, Place>,
 }
 
 /// One of them.
@@ -48,7 +51,8 @@ pub enum Kind {
         mode: Mode,
         device_class: Option<String>,
     },
-    Cover,
+    /// Blinds, and what they are (`device_class`).
+    Cover(Option<&'static str>),
     Valve,
     Fan,
     Lock,
@@ -173,31 +177,49 @@ pub fn sections() -> [&'static str; 11] {
     DOMAINS.each_ref().map(|domain| domain.name)
 }
 
-/// Whether a group `id` with `members` is in itself, where `of` says what is in
-/// the others.
-pub fn is_in_itself(
-    id: &str,
-    members: &[String],
-    of: impl Fn(&str) -> Option<Vec<String>>,
-) -> bool {
-    let (mut next, mut seen) = (members.to_vec(), BTreeSet::new());
-    while let Some(member) = next.pop() {
-        if member == id {
-            return true;
-        }
-        let more = of(&member).unwrap_or_default();
-        if seen.insert(member) {
-            next.extend(more);
-        }
-    }
-    false
-}
-
 /// The platform of `item`, one thing in the section of a kind.
 #[must_use]
 pub fn platform(item: &Node) -> Option<&str> {
     item.field("platform")?.to_text().ok()
 }
+
+/// What a group of blinds can be of (`device_class`).
+const BLINDS: [&str; 10] = [
+    "awning", "blind", "curtain", "damper", "door", "garage", "gate", "shade", "shutter", "window",
+];
+
+/// What something is that is on or off (`device_class`).
+const ON_OR_OFF: [&str; 29] = [
+    "battery",
+    "battery_charging",
+    "carbon_monoxide",
+    "cold",
+    "connectivity",
+    "door",
+    "garage_door",
+    "gas",
+    "glass_break",
+    "heat",
+    "light",
+    "lock",
+    "moisture",
+    "motion",
+    "moving",
+    "occupancy",
+    "opening",
+    "plug",
+    "power",
+    "presence",
+    "problem",
+    "running",
+    "safety",
+    "smoke",
+    "sound",
+    "tamper",
+    "update",
+    "vibration",
+    "window",
+];
 
 const STATE_CLASSES: [&str; 4] = [
     "measurement",
@@ -230,6 +252,7 @@ impl Config {
         }
         self.messages.append(&mut other.messages);
         self.not_read.append(&mut other.not_read);
+        self.places.append(&mut other.places);
         self
     }
 
@@ -243,6 +266,52 @@ impl Config {
     fn count_of_old(&self) -> usize {
         let is_old = |thing: &&Thing| matches!(thing.kind, Kind::Old(_));
         self.things.iter().filter(is_old).count()
+    }
+
+    /// All of a section has been read: tells `found` what is wrong with its groups
+    /// together, also with those of `others`, which are of other sections. Nobody
+    /// can find out what one is that is in itself, and there is an end to how many
+    /// can be in one another.
+    pub fn finish(&self, others: &Self, found: &Findings) {
+        let mut nested = Nested::default();
+        for config in [self, others] {
+            for thing in &config.things {
+                nested.add(thing.id(), thing.members.clone());
+            }
+            for one in &config.messages {
+                nested.add(one.id(), one.members());
+            }
+        }
+        let tell = |id: &str, what: String| {
+            if let Some(place) = self.places.get(id) {
+                found.problem(place, what);
+            }
+        };
+        let circles: BTreeSet<&str> = nested.circles().into_iter().collect();
+        // Of messages that go round, the last one in the file is told.
+        let mut before = Nested::default();
+        for one in &self.messages {
+            let id = one.id();
+            before.add(id.clone(), one.members());
+            if circles.contains(id.as_str()) && before.is_in_itself(&id) {
+                let what = format!("`{id}` writes to itself, perhaps through another group");
+                tell(&id, what);
+            }
+        }
+        for thing in &self.things {
+            let id = thing.id();
+            if circles.contains(id.as_str()) {
+                let what = format!("`{id}` is in itself, perhaps through another group");
+                tell(&id, what);
+            }
+        }
+        for id in nested.first_too_many() {
+            let what = format!(
+                "`{id}` is the outermost of more than {MOST} groups in one another; a home takes \
+                 {MOST} at most"
+            );
+            tell(&id, what);
+        }
     }
 
     /// Reads the section `group:` in `nodes`. What is wrong is told to `found`,
@@ -263,27 +332,6 @@ impl Config {
                 self.read_old(entry, found);
             }
         }
-        self.tell_circles(nodes, found);
-    }
-
-    /// A group that is in itself, also through others, is a mistake: nobody could
-    /// tell what it is.
-    fn tell_circles(&self, nodes: &[&Node], found: &Findings) {
-        let members = |id: &str| {
-            let group = self.things.iter().find(|thing| thing.id() == id);
-            group.map(|group| group.members.clone())
-        };
-        let entries = nodes.iter().flat_map(|node| match &node.value {
-            Value::Fields(entries) => entries.as_slice(),
-            _ => &[],
-        });
-        for entry in entries {
-            let id = format!("{PLATFORM}.{}", slugify(&entry.name));
-            if is_in_itself(&id, &members(&id).unwrap_or_default(), members) {
-                let what = format!("`{id}` is in itself, perhaps through another group");
-                found.problem(&entry.place, what);
-            }
-        }
     }
 
     fn read_old(&mut self, entry: &Field, found: &Findings) {
@@ -293,11 +341,8 @@ impl Config {
             found.problem(&entry.place, what);
             return;
         }
-        if self
-            .things
-            .iter()
-            .any(|thing| thing.id() == format!("group.{key}"))
-        {
+        let id = format!("{PLATFORM}.{key}");
+        if self.places.contains_key(&id) {
             let what = format!("there is a group `{key}` already");
             found.problem(&entry.place, what);
             return;
@@ -335,6 +380,7 @@ impl Config {
         } else {
             thing.members = members(&entry.value, &[], such_as, found);
         }
+        self.places.insert(id, entry.place.clone());
         self.things.push(thing);
     }
 
@@ -392,7 +438,7 @@ impl Config {
                 named
             }
         };
-        self.things.push(Thing {
+        let thing = Thing {
             domain: domain.name,
             key,
             object_id,
@@ -400,7 +446,9 @@ impl Config {
             icon,
             members,
             kind,
-        });
+        };
+        self.places.entry(thing.id()).or_insert(place);
+        self.things.push(thing);
     }
 
     /// Reads `item`, one thing of the platform `group` in the section `notify`:
@@ -412,24 +460,27 @@ impl Config {
                 found.problem(&item.place, what);
                 return;
             }
-            let to = |name: &str| {
-                let one = self.messages.iter().find(|one| one.name == name);
-                one.map(Messages::names)
-            };
-            if is_in_itself(&messages.name, &messages.names(), to) {
-                let name = &messages.name;
-                let what =
-                    format!("`notify.{name}` writes to itself, perhaps through another group");
-                found.problem(&item.place, what);
-            }
+            self.places.insert(messages.id(), item.place.clone());
             self.messages.push(messages);
         }
     }
 }
 
 impl Thing {
+    /// The id it has in a home without others. One that is called like something
+    /// in it, a lamp say, leaves the id to that.
     pub fn id(&self) -> String {
-        format!("{}.{}", self.domain, self.object_id)
+        format!("{}.{}", self.domain, self.new_object_id())
+    }
+
+    /// What is behind the point in the id of a new one.
+    pub fn new_object_id(&self) -> String {
+        let id = format!("{}.{}", self.domain, self.object_id);
+        if self.domain != PLATFORM && self.members.contains(&id) {
+            format!("{}_2", self.object_id)
+        } else {
+            self.object_id.clone()
+        }
     }
 }
 
@@ -451,6 +502,18 @@ fn icon(block: &Block<'_>) -> Option<String> {
         let expected = Expected::Said("a picture such as `mdi:lamp`");
         icon.contains(':').then_some(icon).ok_or(expected)
     })
+}
+
+/// The word in `node` for what something is, in small letters.
+fn class(
+    node: &Node,
+    is_known: impl Fn(&str) -> bool,
+    such_as: &'static str,
+) -> Result<String, Expected> {
+    let word = text(node).map_err(|_| Expected::Said(such_as))?;
+    let word = word.to_lowercase();
+    let is_known = is_known(&word);
+    is_known.then_some(word).ok_or(Expected::Said(such_as))
 }
 
 fn mode(block: &Block<'_>) -> Mode {
@@ -488,9 +551,15 @@ fn kind(domain: &str, block: &Block<'_>) -> Option<Kind> {
         "switch" => Kind::Switch(mode(block)),
         "binary_sensor" => Kind::Binary {
             mode: mode(block),
-            device_class: block.take("device_class", text),
+            device_class: block.take("device_class", |node| {
+                let such_as = "a kind of what is on or off, such as `window`";
+                class(node, |word| ON_OR_OFF.contains(&word), such_as)
+            }),
         },
-        "cover" => Kind::Cover,
+        "cover" => {
+            let device_class = block.take("device_class", |node| node.to_word(&BLINDS));
+            Kind::Cover(device_class)
+        }
         "valve" => Kind::Valve,
         "fan" => Kind::Fan,
         "lock" => Kind::Lock,
@@ -500,7 +569,9 @@ fn kind(domain: &str, block: &Block<'_>) -> Option<Kind> {
         _ => {
             let words = Calculation::ALL.map(|(word, _)| word);
             let word = block.needed("type", |node| node.to_word(&words));
-            let device_class = block.take("device_class", text);
+            let device_class = block.take("device_class", |node| {
+                class(node, is_known, "a kind of sensor, such as `temperature`")
+            });
             let units = device_class.as_deref().and_then(Units::of);
             let unit = block.take("unit_of_measurement", |node| {
                 let unit = text(node)?;

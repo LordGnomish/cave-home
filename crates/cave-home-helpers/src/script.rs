@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `script`: steps that are run when somebody asks for them
 //! (`components/script/__init__.py` and the class `Script` in
-//! `helpers/script.py`, release 2026.5.2).
+//! `helpers/script.py`).
 //!
 //! The steps are run by cave-home-automation. Here is decided how often a
 //! script runs at the same time, and who waits for whom.
@@ -305,7 +305,8 @@ impl Script {
         } = self.settings;
         let name = &self.settings.steps.name;
         // As in Home Assistant this is said in any case.
-        let events = vec![("script_started", data([("name", json!(name))]))];
+        let told = data([("name", json!(name)), ("item_id", json!(self.key))]);
+        let events = vec![("script_started", told)];
         let refused = Done {
             events,
             ..Done::default()

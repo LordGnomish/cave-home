@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `group:`, and the platform `group` in the sections of the kinds that have it,
-//! as in Home Assistant 2026.5.2 ([`cave_home_groups`]).
+//! as in Home Assistant ([`cave_home_groups`]).
 //!
 //! In the section of a kind, `light:` say, there can be things of other platforms.
 //! This home has none of these yet, and says so.
@@ -10,7 +10,6 @@ use crate::Component;
 use crate::configuration::{HomeSettings, Reading, Section, elsewhere};
 use cave_home_groups::{Config, PLATFORM, platform, sections};
 use std::future::ready;
-use std::iter::once;
 
 pub struct Groups;
 
@@ -24,15 +23,22 @@ impl Adapter for Groups {
     type Running = cave_home_groups::Groups;
 
     fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Config> {
-        let mut all = Config::default();
-        for name in once(GROUP).chain(sections()).chain([NOTIFY]) {
-            match reading.section(name, |section| Some(groups(name, section))) {
-                Some(config) => all = all.and(config),
-                None if reading.is_in_doubt(name) => all.is_not_read(name),
-                None => {}
+        let mut read = |name, others: &Config| {
+            let config = reading.section(name, |section| Some(groups(name, section, others)));
+            let is_not_read = config.is_none() && reading.is_in_doubt(name);
+            let mut config = config.unwrap_or_default();
+            if is_not_read {
+                config.is_not_read(name);
             }
+            config
+        };
+        let mut others = Config::default();
+        for name in sections().into_iter().chain([NOTIFY]) {
+            others = others.and(read(name, &Config::default()));
         }
-        Some(all)
+        // What stands in `group:` can have groups of all other sections in it, and
+        // none of these has one of `group:`.
+        Some(read(GROUP, &others).and(others))
     }
 
     fn start(
@@ -48,10 +54,12 @@ impl Adapter for Groups {
     }
 }
 
-fn groups(name: &'static str, section: &Section<'_>) -> Config {
+/// What is in the section `name`, where `others` are the groups of other sections.
+fn groups(name: &'static str, section: &Section<'_>, others: &Config) -> Config {
     let (mut config, found) = (Config::default(), section.found);
     if name == GROUP {
         config.read_groups(&section.nodes, found);
+        config.finish(others, found);
         return config;
     }
     let mut has_any = false;
@@ -79,6 +87,7 @@ fn groups(name: &'static str, section: &Section<'_>) -> Config {
             found.note(&node.place, elsewhere(NOTIFY).unwrap_or_default());
         }
     }
+    config.finish(others, found);
     config
 }
 
@@ -137,6 +146,35 @@ switch: {platform: group, name: Plugs, entities: [switch.a]}
             ]
         );
         assert_eq!(ids, ["group.family", "switch.plugs"]);
+        Ok(())
+    }
+
+    /// Fifteen lamps in one another, and ten of anything around them.
+    #[test]
+    fn there_is_an_end_to_groups_in_one_another_through_all_sections() -> TestResult {
+        let inner = |number: usize| match number {
+            1 => "light.hall".to_owned(),
+            2..=16 => format!("light.l_{}", number - 1),
+            _ => format!("group.l_{}", number - 1),
+        };
+        let group = |number: usize| match number {
+            1..=15 => {
+                let id = inner(number);
+                format!("  - {{platform: group, name: L {number}, entities: {id}}}\n")
+            }
+            _ => format!("  l_{number}: {{entities: {}}}\n", inner(number)),
+        };
+        let lights: String = (1..=15).map(group).collect();
+        let others: String = (16..=25).map(group).collect();
+        let (ids, told) = read(&format!("group:\n{others}light:\n{lights}"))?;
+        assert_eq!(
+            told,
+            [
+                "line 7: `group.l_21` is the outermost of more than 20 groups in one another; a \
+                 home takes 20 at most"
+            ]
+        );
+        assert_eq!(ids.len(), 15);
         Ok(())
     }
 

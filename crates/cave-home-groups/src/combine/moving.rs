@@ -25,11 +25,33 @@ fn features(members: &Members<'_>, groups: &[u32]) -> u32 {
     groups.iter().filter(any).fold(0, |all, group| all | group)
 }
 
-pub fn cover(members: &Members<'_>) -> Shown {
+/// Where those that can do `feature` are on the whole, from 0 to 100. It is 0 only
+/// if all of them are there: one that is open a little is not closed.
+fn position(members: &Members<'_>, feature: u32, name: &str) -> Option<Value> {
+    let members = members.that_can(feature.into());
+    let mean = members.mean(name)?;
+    let is_any_open = || members.numbers(name).iter().any(|position| *position > 0.0);
+    let is_nearly_closed = mean.as_f64() == Some(0.0) && is_any_open();
+    Some(if is_nearly_closed { json!(1) } else { mean })
+}
+
+/// The speeds that any of them has, in the order in which they say them.
+fn speeds<'m>(members: &Members<'m>) -> Vec<&'m str> {
+    let mut speeds = Vec::new();
+    for all in members.values("supported_speeds") {
+        for speed in all.as_array().into_iter().flatten() {
+            if let Some(speed) = speed.as_str().filter(|speed| !speeds.contains(speed)) {
+                speeds.push(speed);
+            }
+        }
+    }
+    speeds
+}
+
+pub fn cover(members: &Members<'_>, class: Option<&str>) -> Shown {
     let known = members.are_known(Mode::Any);
     let is_closed = is_closed(members);
-    let position = |feature: u32, name| members.that_can(feature.into()).mean(name);
-    let features = features(
+    let mut features = features(
         members,
         &[
             cover::OPEN | cover::CLOSE,
@@ -40,6 +62,11 @@ pub fn cover(members: &Members<'_>) -> Shown {
             cover::SET_TILT_POSITION,
         ],
     );
+    let speeds = speeds(members);
+    if !speeds.is_empty() {
+        features |= cover::SPEED;
+    }
+    let has_slats = features & cover::SET_TILT_POSITION != 0;
     Shown {
         is_available: members.is_available(),
         state: known.then(|| state(members, is_closed)),
@@ -48,12 +75,19 @@ pub fn cover(members: &Members<'_>) -> Shown {
             ("is_closed", known.then(|| json!(is_closed))),
             (
                 "current_position",
-                position(cover::SET_POSITION, "current_position"),
+                position(members, cover::SET_POSITION, "current_position"),
             ),
             (
                 "current_tilt_position",
-                position(cover::SET_TILT_POSITION, "current_tilt_position"),
+                position(members, cover::SET_TILT_POSITION, "current_tilt_position"),
             ),
+            ("device_class", class.map(Value::from)),
+            (
+                "supported_speeds",
+                (!speeds.is_empty()).then(|| json!(speeds)),
+            ),
+            ("open_tilt_position", has_slats.then(|| json!(100))),
+            ("closed_tilt_positions", has_slats.then(|| json!([0]))),
         ]),
     }
 }

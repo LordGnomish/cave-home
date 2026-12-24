@@ -11,11 +11,12 @@
 //! |---|---|
 //! | `on` | an event goes on |
 //! | `off` | none does; the attributes are those of the next one |
-//! | `unavailable` | nobody has been able to read the calendar yet |
+//! | `unavailable` | nobody has been able to read the calendar yet, or any in a group |
 //!
 //! The attributes are `message`, `all_day`, `start_time`, `end_time`, `location`
 //! and `description`. Rules go by a calendar with `trigger: calendar`, and the
-//! service `calendar.get_events` answers with the events of some time.
+//! service `calendar.get_events` answers with the events of some time. Several of
+//! them can be one more, a group, which has the events of all.
 //!
 //! ```no_run
 //! use cave_home_calendar::home::{
@@ -64,6 +65,7 @@ mod calendars;
 mod config;
 mod error;
 mod fetch;
+mod group;
 mod kept;
 mod service;
 

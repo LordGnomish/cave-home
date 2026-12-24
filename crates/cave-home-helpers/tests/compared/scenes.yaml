@@ -87,6 +87,21 @@
     cover.old: {state: open, current_position: 60}
     cover.old_simple: closed
     cover.wrong: half
+- name: slats that only know positions
+  there:
+    cover.opens: {state: closed, attributes: {current_position: 0, current_tilt_position: 0, supported_features: 143}}
+    cover.opens_in_the_middle: {state: closed, attributes: {current_position: 0, current_tilt_position: 0, supported_features: 143, open_tilt_position: 50, closed_tilt_positions: [0, 100]}}
+    cover.closes: {state: open, attributes: {current_position: 100, current_tilt_position: 50, supported_features: 143}}
+    cover.closes_above: {state: open, attributes: {current_position: 100, current_tilt_position: 50, supported_features: 143, open_tilt_position: 0, closed_tilt_positions: [100]}}
+    cover.is_told_where: {state: open, attributes: {current_position: 100, current_tilt_position: 50, supported_features: 143, open_tilt_position: 0, closed_tilt_positions: [100]}}
+    cover.has_both: {state: open, attributes: {current_position: 100, current_tilt_position: 50, supported_features: 255, open_tilt_position: 0, closed_tilt_positions: [100]}}
+  scene:
+    cover.opens: open
+    cover.opens_in_the_middle: {state: open, current_position: 80}
+    cover.closes: closed
+    cover.closes_above: closed
+    cover.is_told_where: {state: closed, current_tilt_position: 30}
+    cover.has_both: closed
 - name: fans and heating
   there:
     fan.a: {state: "off"}

@@ -58,6 +58,8 @@ pub fn call(command: Command) -> Option<Call> {
             .with_some("transition", transition.map(|time| time.as_secs_f64()))
             .with_some("flash", flash.map(word)),
         Command::Cover(command) => cover(command),
+        // Whoever does not know the speed moves as it likes.
+        Command::CoverAtSpeed(command, speed) => cover(command).with("speed", speed),
         Command::Valve(command) => match command {
             Valve::Open => Call::new("open_valve", valve::OPEN),
             Valve::Close => Call::new("close_valve", valve::CLOSE),

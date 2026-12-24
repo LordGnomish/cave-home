@@ -17,7 +17,7 @@ adr         = "ADR-035"
 # `tools/compare.py` asks.
 [package.metadata.upstream]
 repo    = "home-assistant/core"
-release = "2026.5.2"
+release = "2026.12.3"
 subpath = "homeassistant/components"
 
 [dependencies]
@@ -27,6 +27,9 @@ cave-home-automation = { path = "../cave-home-automation" }
 cave-home-core       = { path = "../cave-home-core" }
 # The home all of this is in.
 cave-home-hub        = { path = "../cave-home-hub" }
+# The patterns of texts, written for the `re` of Python, as in the templates of
+# cave-home-automation. Only `src/kinds/text.rs` knows it.
+fancy-regex = { version = "0.22", default-features = false, features = ["std", "unicode"] }
 # Several devices are asked at the same time.
 futures = "0.3"
 # Reads YAML into events that know their lines; the reader of rules in

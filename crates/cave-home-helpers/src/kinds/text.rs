@@ -4,10 +4,15 @@
 use super::{Data, Done, Form, Helper, Kind, Saved, UNKNOWN, attributes, data, needed, service};
 use crate::value;
 use crate::when::Now;
+use fancy_regex::{Regex, RegexBuilder};
 use serde_json::json;
 
 /// The longest state there is.
 const LONGEST: i64 = 255;
+
+/// How many steps back a pattern may take before a text does not fit it. For one
+/// that a person has written for a short text it is far more than enough.
+const STEPS_BACK: usize = 1_000_000;
 
 pub const KIND: Kind = Kind {
     domain: "input_text",
@@ -36,6 +41,13 @@ pub const KIND: Kind = Kind {
                     .unwrap_or("text"),
             };
             let line = |name| block.get(name).map_or(block.line, |(line, _)| line);
+            if let Some(pattern) = &settings.pattern {
+                if search_for(pattern).is_none() {
+                    let what = "`pattern` has to be a regular expression, and nobody can read \
+                                this one";
+                    found.tell(line("pattern"), what);
+                }
+            }
             if min > max {
                 found.tell(
                     line("min"),
@@ -44,7 +56,7 @@ pub const KIND: Kind = Kind {
             } else if settings
                 .initial
                 .as_ref()
-                .is_some_and(|text| !settings.takes(text))
+                .is_some_and(|text| !settings.has_length_of(text))
             {
                 let what = format!("`initial` has to have from {min} to {max} characters");
                 found.tell(line("initial"), what);
@@ -66,17 +78,58 @@ pub struct Settings {
     /// What it is after every start; without it, what it was before.
     initial: Option<String>,
     unit: Option<String>,
-    /// For whoever shows a field to write in. As in Home Assistant, a service
-    /// takes no notice of it.
+    /// The regular expression that a text has to begin with.
     pattern: Option<String>,
     mode: &'static str,
 }
 
 impl Settings {
-    fn takes(&self, text: &str) -> bool {
+    fn has_length_of(&self, text: &str) -> bool {
         let length = i64::try_from(text.chars().count()).unwrap_or(i64::MAX);
         (self.min..=self.max).contains(&length)
     }
+
+    /// Whether it can be `text`, or why not.
+    fn check(&self, text: &str) -> Result<(), String> {
+        if !self.has_length_of(text) {
+            let Self { min, max, .. } = self;
+            return Err(format!("it has to have from {min} to {max} characters"));
+        }
+        let pattern = self.pattern.as_deref().and_then(search_for);
+        // One that takes too long to find out does not fit.
+        let fits = |pattern: Regex| pattern.is_match(text).unwrap_or(false);
+        let is_right = pattern.is_none_or(fits);
+        is_right.then_some(()).ok_or_else(|| {
+            let pattern = self.pattern.as_deref().unwrap_or_default();
+            format!("it does not begin with what its pattern `{pattern}` asks for")
+        })
+    }
+
+    /// `initial`, if it can be that.
+    fn begins_with(&self) -> Option<String> {
+        let initial = self.initial.clone()?;
+        match self.check(&initial) {
+            Ok(()) => Some(initial),
+            Err(why) => {
+                tracing::warn!(
+                    target: "cave_home_helpers",
+                    "the `initial` of a text was not taken: {why}"
+                );
+                None
+            }
+        }
+    }
+}
+
+/// What finds `pattern` at the beginning of a text (`re.match`), if it is one.
+fn search_for(pattern: &str) -> Option<Regex> {
+    let build = |pattern: &str| {
+        let mut builder = RegexBuilder::new(pattern);
+        builder.backtrack_limit(STEPS_BACK).build().ok()
+    };
+    // By itself first: with brackets around it, more could be one.
+    build(pattern)?;
+    build(&format!(r"\A(?:{pattern})"))
 }
 
 pub struct Text {
@@ -85,9 +138,9 @@ pub struct Text {
 }
 
 impl Text {
-    pub fn new(settings: Settings) -> Self {
+    pub const fn new(settings: Settings) -> Self {
         Self {
-            text: settings.initial.clone(),
+            text: None,
             settings,
         }
     }
@@ -112,10 +165,9 @@ impl Helper for Text {
     }
 
     fn begin(&mut self, saved: Option<&Saved>, _now: &Now) -> Done {
-        if self.text.is_none() {
-            let saved = saved.map(|saved| saved.state.clone());
-            self.text = saved.filter(|text| self.settings.takes(text));
-        }
+        let saved = saved.map(|saved| saved.state.clone());
+        let saved = saved.filter(|text| self.settings.check(text).is_ok());
+        self.text = self.settings.begins_with().or(saved);
         Done::written()
     }
 
@@ -123,18 +175,18 @@ impl Helper for Text {
         if let super::Settings::Text(settings) = settings {
             self.settings = settings.clone();
         }
+        let is_wrong = |text: &String| self.settings.check(text).is_err();
+        if self.text.as_ref().is_some_and(is_wrong) {
+            self.text = self.settings.begins_with();
+        }
         Done::written()
     }
 
     fn serve(&mut self, _service: &str, data: &Data, _now: &Now) -> Result<Done, String> {
         let text = data.get("value").and_then(value::text).unwrap_or_default();
-        let Settings { min, max, .. } = self.settings;
-        if !self.settings.takes(&text) {
+        if let Err(why) = self.settings.check(&text) {
             // In Home Assistant this is a line in the log and no error.
-            tracing::warn!(
-                target: "cave_home_helpers",
-                "a text was not taken: it has to have from {min} to {max} characters"
-            );
+            tracing::warn!(target: "cave_home_helpers", "a text was not taken: {why}");
             return Ok(Done::default());
         }
         self.text = Some(text);

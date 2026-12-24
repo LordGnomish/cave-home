@@ -41,19 +41,23 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 22 entries under [[mapped]] and [[spec_section]], 11
+# Counted, not estimated: 23 entries under [[mapped]] and [[spec_section]], 11
 # under [[unmapped]].
-fill_ratio              = 0.67
-fill_ratio_basis        = "22 [[mapped]] and [[spec_section]] of 33 entries with [[unmapped]] in this file"
+fill_ratio              = 0.68
+fill_ratio_basis        = "23 [[mapped]] and [[spec_section]] of 34 entries with [[unmapped]] in this file"
 test_port_ratio         = 0.0   # clean-room: tests designed from the RFC worked examples, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition + note
-honest_ratio            = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+honest_ratio            = 1.00  # 0.68 / (0.68 + (1-0.68)*(1-1.00))
 
 # ---- mapped (Home Assistant 2026.12.3, behaviour) -----------------------------
 
 [[mapped]]
 upstream = "homeassistant/components/calendar/entity.py::CalendarEntity (state, state_attributes)"
 ours     = "src/home/calendars.rs::View — `on` while an event goes on, else `off` with the next one of the coming five years (365 days for a remote calendar there)"
+
+[[mapped]]
+upstream = "homeassistant/components/group/calendar.py::CalendarGroup"
+ours     = "src/home/{group,calendars}.rs — compared by tools/compare.py of cave-home-groups (tests/compared)"
 
 [[mapped]]
 upstream = "homeassistant/components/calendar/services.py::async_get_events_service"
