@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod airgradient;
 mod announced;
 mod calendars;
 mod ecowitt;
@@ -86,6 +87,7 @@ const ALL: &[Entry] = &[
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<ecowitt::WeatherStations>(),
+    entry::<airgradient::AirMonitors>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),

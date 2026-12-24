@@ -19,6 +19,9 @@ airgradient:
 | `name` | what you call it, the room for example. Without it, it has the name of its model |
 | `scan_interval` | how many seconds your home waits before it asks again; 60 without it |
 
+Your home finds such a monitor by itself, if it introduces itself in your network:
+`sudo cave-home found` shows the line to write, with its address.
+
 Give the monitor a fixed address in your router, so that it is still there next month.
 
 ## What is in your home

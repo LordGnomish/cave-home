@@ -142,6 +142,7 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::Wled, Some(ip)) => Step::Line(wled(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
+        (Kind::AirMonitor, Some(ip)) => Step::Line(airgradient(found, ip)),
         (Kind::SolarInverter, Some(ip)) => Step::Line(sunspec(found, ip)),
         (Kind::RobotVacuum, _) => Step::Page(ROBOT_VACUUMS.to_owned()),
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _)
@@ -191,6 +192,13 @@ fn wled(found: &Found, ip: IpAddr) -> String {
     let port = other_port(found, 80).map_or_else(String::new, |port| format!(":{port}"));
     let name = section_name(found);
     format!("wled {name}: {ip}{port}")
+}
+
+/// The same for a monitor for the air.
+fn airgradient(found: &Found, ip: IpAddr) -> String {
+    let port = other_port(found, 80).map_or_else(String::new, |port| format!(", port: {port}"));
+    let name = section_name(found);
+    format!("airgradient {name}: {{host: {ip}{port}}}")
 }
 
 /// The port of a device, if it is not the `usual` one, which need not be there.
