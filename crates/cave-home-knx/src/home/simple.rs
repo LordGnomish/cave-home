@@ -2,8 +2,8 @@
 //! Things with one value: switches, sensors and scenes
 //! (`components/knx/{switch,sensor,binary_sensor,scene}.py`, release 2026.5.2).
 
-use super::point::{Heard, Point, Say, bit, byte, say_bit, say_byte};
-use super::thing::{Answer, Refusal, Thing, Wish, attributes, on_or_off};
+use super::point::{Content, Heard, Point, Say, bit, byte, say_bit, say_byte};
+use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes, on_or_off};
 use crate::dpt::dpt17;
 use crate::installation::{Groups, Sync};
 use crate::value::{Reading, ValueType};
@@ -50,16 +50,14 @@ impl Thing for Switch {
         self.value.question(Sync::DEFAULT).into_iter().collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, is_own: bool, _now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, voice: Voice, _now: Instant) -> Heard {
         let mut heard = self.value.hear(telegram);
-        let asked = telegram.service == GroupService::Read && self.answers && !is_own;
+        let asked = telegram.service == GroupService::Read && self.answers && !voice.is_own();
         if let (true, Some(to), Some(value)) = (asked, self.value.target(), self.value.value) {
             if to.raw() == telegram.destination.raw() {
                 heard.say.push(Say {
-                    to,
                     service: GroupService::Response,
-                    value: say_bit(value),
-                    counts: false,
+                    ..Say::write(to, say_bit(value))
                 });
             }
         }
@@ -82,7 +80,7 @@ impl Thing for Switch {
         Ok(vec![Say::write(to, say_bit(is_on != self.invert))])
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.value.value = None;
     }
 }
@@ -128,7 +126,7 @@ impl Thing for Sensor {
             .collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, _now: Instant) -> Heard {
         let mut heard = Heard::default();
         if telegram.service != GroupService::Read {
             if let Ok(value) = self.kind.read(&telegram.payload) {
@@ -154,7 +152,7 @@ impl Thing for Sensor {
         (Some(value.to_string()), shown)
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.value = None;
     }
 }
@@ -204,7 +202,7 @@ impl Thing for BinarySensor {
         self.value.question(self.sync).into_iter().collect()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, now: Instant) -> Heard {
         let heard = self.value.hear(telegram);
         if heard.news() {
             self.source = Some(telegram.source);
@@ -232,7 +230,7 @@ impl Thing for BinarySensor {
         Vec::new()
     }
 
-    fn forget(&mut self) {
+    fn forget(&mut self, _now: Instant) {
         self.value.value = None;
         self.reset_at = None;
         self.source = None;
@@ -268,7 +266,7 @@ impl Thing for Scene {
         Vec::new()
     }
 
-    fn hear(&mut self, telegram: &GroupTelegram, _is_own: bool, _now: Instant) -> Heard {
+    fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, _now: Instant) -> Heard {
         let mut heard = Heard::default();
         if telegram.service == GroupService::Read {
             return heard;
@@ -298,11 +296,11 @@ impl Thing for Scene {
         let number = dpt17::encode(self.number).map_err(|_| Refusal::NotSupported)?;
         let to = self.to.first().ok_or(Refusal::NotSupported)?;
         match wish {
-            Wish::Activate => Ok(vec![Say::each(to, say_byte(number))]),
+            Wish::Activate => Ok(vec![Say::some(Content::Each, to, say_byte(number))]),
             _ => Err(Refusal::NotSupported),
         }
     }
 
     /// When it was called is no less true without the bus.
-    fn forget(&mut self) {}
+    fn forget(&mut self, _now: Instant) {}
 }
