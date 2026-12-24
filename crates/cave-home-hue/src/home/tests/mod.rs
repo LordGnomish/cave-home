@@ -10,6 +10,7 @@ mod home_assistant;
 mod house;
 mod lamps;
 mod pairing;
+mod recorded;
 mod removed;
 mod scenes;
 mod sensors;

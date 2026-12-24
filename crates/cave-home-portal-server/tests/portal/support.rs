@@ -2,7 +2,7 @@
 //! What the tests share: a data folder, and a home with its Portal in it.
 
 use crate::client::{Browser, Client};
-use cave_home_hub::command::Lock;
+use cave_home_hub::command::{Fan, Lock};
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
@@ -112,6 +112,8 @@ pub fn settings(folder: &Path) -> (PortalConfig, Lines) {
 pub enum Does {
     /// It does it and reports its new state.
     AsAsked,
+    /// It says that it was asked, and nothing else ever.
+    Silently,
     /// It does not, for this reason.
     Nothing(&'static ControlError),
     /// It has no answer, not even that.
@@ -130,13 +132,14 @@ impl Control for Device {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
             let state = match command {
-                Command::TurnOn(_) => "on",
-                Command::TurnOff(_) => "off",
+                Command::TurnOff(_) | Command::Fan(Fan::Off) => "off",
+                Command::TurnOn(_) | Command::Fan(_) => "on",
                 Command::Cover(_) => "open",
                 Command::Lock(Lock::Lock, _) => "locked",
                 Command::Lock(..) => "unlocked",
                 Command::Climate(_) => "heat",
                 Command::Activate(_) => "2026-12-24T08:00:00+00:00",
+                Command::MediaPlayer(_) => "playing",
                 _ => return Err(ControlError::NotSupported),
             };
             let _ = self.asked.send(command);
@@ -147,6 +150,7 @@ impl Control for Device {
                     }
                     Ok(())
                 }
+                Does::Silently => Ok(()),
                 Does::Nothing(reason) => Err(reason.clone()),
                 Does::NotAnswer => std::future::pending().await,
             }

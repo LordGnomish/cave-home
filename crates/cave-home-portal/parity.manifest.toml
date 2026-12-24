@@ -39,7 +39,7 @@ spec_sources     = [
     "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list, error-message style)",
     "WCAG 2.2, level AA (contrast 1.4.3 and 1.4.11, state not by colour alone 1.4.1, reflow at 320 px 1.4.10, visible focus 2.4.7 and 2.4.11, target size 2.5.8)",
     "WHATWG HTML (forms, server-sent events) and Fetch; Content Security Policy Level 3; RFC 3986, RFC 8259",
-    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20260429.4 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{cover,light,lock}.ts, src/dialogs/more-info/controls/more-info-{cover,light}.ts, src/components/ha-control-slider.ts), core 2026.5.2 (components/{binary_sensor,cover,light,lock,sensor})",
+    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20261125.7 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{climate,cover,fan,light,lock,media-player,sensor}.ts, src/dialogs/more-info/controls/more-info-{climate,cover,fan,light,lock,media_player}.ts, src/components/ha-control-slider.ts, src/components/entity/ha-entity-toggle.ts, src/state-control/climate/ha-state-control-climate-temperature.ts), core 2026.12.3 (components/{binary_sensor,climate,cover,fan,light,lock,media_player,sensor})",
     "EN 12464-1: from how many kelvin on light looks warm, neither, or cool",
     "MDN browser-compat-data 8.1.14 (CC0-1.0): since when browsers have what the script and the style sheet use",
     "Web engines of televisions: webostv.developer.lge.com 'Web API and Web Engine', developer.samsung.com 'Web Engine Specifications'",
@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 286   # 109 unit + 175 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 299   # 110 unit + 187 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -83,7 +83,7 @@ spec = "Raw entity (domain+state+attributes) → grandma-friendly tile: name, hu
 ours = "src/viewmodel.rs::{tile,Tile,EntityState,Action,ActionKind}"
 
 [[mapped]]
-spec = "States as Home Assistant means them (ADR-035, decision 4): a door or a lock on its way, a lock that is jammed, what on and off mean for each class of sensor, a player that is paused, small amounts"
+spec = "States as Home Assistant means them (ADR-035, decision 4): a door or a lock on its way, a lock that is jammed, what on and off mean for each class of sensor, a player that plays or waits, small amounts, and when something was or will be"
 ours = "src/viewmodel.rs + src/words.rs"
 
 [[mapped]]
@@ -107,7 +107,7 @@ spec = "Sentences of the pages in EN/DE/TR (docs/ui-language.md, 'Words on the p
 ours = "src/words.rs"
 
 [[mapped]]
-spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for twelve problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
+spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for fourteen problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
 ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
 
 [[mapped]]
@@ -115,15 +115,15 @@ spec = "The way back from a form that a browser has sent by itself: the page it 
 ours = "src/page.rs::Pages::refused + src/page/{names,sign_out}.rs"
 
 [[mapped]]
-spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. A lock that wants a code (code_format): a field for it, which no browser keeps. A thermostat: how warm it is and is to be, one temperature or two, half a degree with one press, by its limits and steps, and lists for its mode, its programmes and its fan. Every part is a form and works without a script; a form can ask for exactly what the page offers"
-ours = "src/page/{device,warmth}.rs + src/control.rs::{Control,Wish} + src/warmth.rs::{Warmth,Dial} + src/moment.rs::Moment"
+spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. A lock that wants a code (code_format): a field for it, which no browser keeps; one that can be locked without a code has the button for that. A thermostat: how warm it is and is to be, one temperature or two, half a degree with one press, by its limits and steps, and lists for its mode, its programmes and its fan. A fan: a button for each of a few speeds, a list for some and a slider for many, and the list of its programmes. Something that plays: what it plays and by whom, the buttons of a remote control, how loud, silence, and where the sound comes from. Every part is a form and works without a script; a form can ask for exactly what the page offers"
+ours = "src/page/{device,player,warmth}.rs + src/control.rs::{Control,Wish} + src/player.rs::Volume + src/warmth.rs::{Warmth,Dial} + src/moment.rs::Moment"
 
 [[mapped]]
 spec = "The page of a room: everything in it, with events of its own. One button for all lights and one for all blinds, in a room and in the home, from two of a kind on. If something would close that has not said that it covers a window (the device classes awning, damper, door, garage, gate, window, or none at all), the button asks first and names it, also when it has not said how it is, and the answer says what was named. A room with nothing in it is at the end of the home and can be removed"
 ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
 
 [[mapped]]
-spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate or without one, every lock, and a scene of the household that opens one of these. One sentence with the name and the room, or the names of what a scene opens, behind the button of the tile and of the page of the device, and no slider. A scene of a bridge does not say what is in it and runs at once. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute"
+spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate or without one, every lock, and a scene of the household that opens one of these. One sentence with the name and the room, or the names of what a scene opens, behind the button of the tile and of the page of the device, and neither a slider nor slats. The button stays where it is when the question opens. On its page one that can stop on its way has a second answer, a little: ten percent, as long as that opens it. A scene of a bridge does not say what is in it and runs at once. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute. While a lock or a cover has not answered the page says that it is moving"
 ours = "src/viewmodel.rs::asks_first + src/page/question.rs + src/serving.rs::field::SURE + assets/portal.js"
 
 [[mapped]]
@@ -167,9 +167,19 @@ priority = "phase-1b"
 note     = "ADR-019: battery_charging, connectivity, plug, power, running and update say 'On' and 'Off'. Home Assistant has a pair of words for each but power."
 
 [[unmapped]]
+area     = "How fast a cover moves, and the angle of its slats"
+priority = "phase-1b"
+note     = "ADR-019: Home Assistant has the attributes supported_speeds, tilt_start_angle and tilt_end_angle for them. No device of the home says them yet. The page has one button for each direction and no picture of the slats."
+
+[[unmapped]]
+area     = "The name of a device in front of the name that somebody has given one of its parts"
+priority = "permanent"
+note     = "Home Assistant shows 'Hall sensor Reading lamp' for a part that somebody has called 'Reading lamp' (helpers/entity_registry.py, async_get_legacy_friendly_name). The page has one field for a name, and what somebody writes into it is what every page shows."
+
+[[unmapped]]
 area     = "HTML for the models that have none yet"
 priority = "phase-1b"
-note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the volume of a speaker, the speed of a fan, and the humidity and the swing of an air conditioner, and no line of the last day."
+note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the humidity and the swing of an air conditioner, and for the way a fan turns and swings. A player has none for its place in a track, the order of its list, its sound modes, the media it could play and the players that play together. No page has a line of the last day."
 
 [[unmapped]]
 area     = "Live entity-state streaming"

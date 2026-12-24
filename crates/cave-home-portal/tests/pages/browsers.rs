@@ -29,7 +29,7 @@ const KNOWN: [&str; 3] = [
      createElement credentials data dataset Date document documentElement \
      DOMParser entries EventSource every fetch filter firstElementChild \
      floor focus forEach form FormData get getAttribute getAttributeNames \
-     getBoundingClientRect getDate getElementById has hasAttribute id \
+     getBoundingClientRect getElementById has hasAttribute id \
      includes indexOf innerHeight innerHTML join JSON key lang length location Map map Math max method min \
      nodeName nodeValue now Number ok once onerror onmessage onopen OPEN \
      open parse parseFromString pathname performance persisted \
@@ -425,7 +425,9 @@ fn a_device_that_does_not_do_it_is_spoken_of() -> TestResult {
         .ok_or("nobody waits for the device")?;
     let (expect, _) = expect.split_once("\n  };").ok_or("no end")?;
     assert!(expect.contains("body.dataset.unheard"), "{expect}");
-    assert!(expect.contains("}, inTime)"), "{expect}");
+    // A motor has its time.
+    let time = "form.dataset.moves ? onTheWay : inTime)";
+    assert!(expect.contains(time), "{expect}");
     assert!(
         expect.contains("dataset.connection !== \"open\""),
         "{expect}"

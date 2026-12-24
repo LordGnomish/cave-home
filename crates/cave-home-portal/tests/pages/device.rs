@@ -139,7 +139,7 @@ fn words_of(words: &[&str]) -> BTreeSet<String> {
 
 // ---- what is offered -------------------------------------------------------
 
-/// Home Assistant, frontend 20260429.4, src/data/light.ts.
+/// Home Assistant, frontend, src/data/light.ts.
 #[test]
 fn a_light_offers_what_it_has_said_it_can_do() -> TestResult {
     let (bright, white, colour) = ("brightness", "white", "colour");
@@ -188,9 +188,8 @@ fn a_light_offers_what_it_has_said_it_can_do() -> TestResult {
     Ok(())
 }
 
-/// Home Assistant, frontend 20260429.4, src/data/cover.ts. What a cover can do
-/// that does not say so is a rule of its core, release 2026.5.2
-/// (`CoverEntity.supported_features`).
+/// Home Assistant, frontend, src/data/cover.ts. What a cover can do that does not
+/// say so is a rule of its core (`CoverEntity.supported_features`).
 #[test]
 fn a_cover_offers_what_it_has_said_it_can_do() -> TestResult {
     let moves = ["open", "stop", "close"];
@@ -241,10 +240,14 @@ fn a_cover_offers_what_it_has_said_it_can_do() -> TestResult {
 #[test]
 fn other_devices_have_the_button_of_their_tile_and_no_more() -> TestResult {
     for domain in Domain::ALL {
-        if matches!(domain, Domain::Light | Domain::Cover) {
+        let has_a_page_of_its_own = matches!(
+            domain,
+            Domain::Light | Domain::Cover | Domain::Fan | Domain::MediaPlayer
+        );
+        if has_a_page_of_its_own {
             continue;
         }
-        // A thermostat and a speaker with everything Home Assistant has.
+        // A thermostat with everything Home Assistant has.
         let state = EntityState::on_off("on")
             .with_number("current_temperature", 20.0)
             .with_number("supported_features", 4095.0)
@@ -569,14 +572,25 @@ fn a_slider_is_where_the_device_says_it_is() -> TestResult {
 }
 
 /// A handle stands somewhere on its slider even if nobody knows where it
-/// belongs. Then it does not look like the others.
+/// belongs. Then it does not look like the others, and it does not say the
+/// number where it stands to somebody who cannot see that.
 #[test]
 fn a_slider_says_that_nobody_knows_where_it_is() -> TestResult {
     let unknown = |domain, state: &EntityState, id: &str| -> Result<bool, String> {
-        let panel = panel(domain, state, Lang::En)?;
-        let slider = field_of(&panel, id)?;
-        assert!(slider.get("value").is_some());
-        Ok(slider.get("data-unknown").is_some())
+        let mut looks_so = BTreeSet::new();
+        for (lang, says) in Lang::ALL
+            .into_iter()
+            .zip(["Unknown", "Unbekannt", "Bilinmiyor"])
+        {
+            let panel = panel(domain, state, lang)?;
+            let slider = field_of(&panel, id)?;
+            assert!(slider.get("value").is_some());
+            let is_unknown = slider.get("data-unknown").is_some();
+            let said = slider.get("aria-valuetext") == Some(says);
+            assert_eq!(said, is_unknown, "{id} {lang:?}");
+            looks_so.insert(is_unknown);
+        }
+        Ok(looks_so.contains(&true))
     };
     assert!(!unknown(Domain::Light, &lamp(), "white")?);
     // It shows a colour, so it has no white.
@@ -600,7 +614,8 @@ fn a_slider_says_off_for_a_light_that_is_off_alone() -> TestResult {
     for (state, says) in [("off", Some("Off")), ("on", None), ("unknown", None)] {
         let panel = panel(Domain::Light, &light(state, &["brightness"]), Lang::En)?;
         let slider = field_of(&panel, "brightness")?;
-        assert_eq!(slider.get("aria-valuetext"), says, "{state}");
+        let said = slider.get("aria-valuetext");
+        assert_eq!(said, says.or(Some("Unknown")), "{state}");
         assert_eq!(slider.get("data-unknown").is_none(), says.is_some());
         let level = panel.all_with_class("level");
         let level = level.first().ok_or("no place for it")?.words();
@@ -928,8 +943,9 @@ fn the_effects_are_a_list_with_the_one_that_plays() -> TestResult {
 
 // ---- a cover ---------------------------------------------------------------
 
-/// `canOpen`, `canClose` and `canStop` of src/data/cover.ts. A button that does
-/// nothing at the moment is there and says so.
+/// `canOpen`, `canClose` and `canStop` of Home Assistant (frontend,
+/// `src/data/cover.ts`). A button that does nothing at the moment is there and
+/// says so.
 #[test]
 fn the_buttons_of_a_cover_say_what_they_would_do() -> TestResult {
     let at = |state: &str, position: Option<f64>| {
@@ -941,7 +957,8 @@ fn the_buttons_of_a_cover_say_what_they_would_do() -> TestResult {
     };
     let guess = |state: &str| at(state, None).with_string("assumed_state", "yes");
     for (state, opens, closes) in [
-        (at("open", None), false, true),
+        // Nobody knows how far it is open, and that may be a little.
+        (at("open", None), true, true),
         (at("closed", None), true, false),
         (at("opening", None), false, true),
         (at("closing", None), true, false),
@@ -972,8 +989,36 @@ fn the_buttons_of_a_cover_say_what_they_would_do() -> TestResult {
             assert_eq!(wish.is_done(&state), !does_something, "{word} {state:?}");
         }
     }
-    for (tilt, opens, closes) in [(0.0, true, false), (40.0, true, true), (100.0, false, true)] {
-        let state = EntityState::on_off("closed").with_number("tilt_position", tilt);
+    // Everything else is asked for however it is.
+    assert!(!Wish::Position(Part::Cover, 40).is_done(&blind()));
+    assert!(!Wish::Brightness(40).is_done(&lamp()));
+    Ok(())
+}
+
+/// Slats are open at 100 and closed at 0, if the blind does not say something
+/// else: many are level in the middle, and closed when they are turned to either
+/// side (`isFullyOpenTilt` and `isFullyClosedTilt` in the same file).
+#[test]
+fn slats_are_open_where_the_blind_says_so() -> TestResult {
+    let in_the_middle = (Some(50.0), &["0", "100"][..]);
+    let the_other_way = (Some(0.0), &["100"][..]);
+    for (tilt, (open_at, closed_at), opens, closes) in [
+        (0.0, (None, &[][..]), true, false),
+        (40.0, (None, &[]), true, true),
+        (100.0, (None, &[]), false, true),
+        (0.0, in_the_middle, true, false),
+        (40.0, in_the_middle, true, true),
+        (50.0, in_the_middle, false, true),
+        (100.0, in_the_middle, true, false),
+        (0.0, the_other_way, false, true),
+        (100.0, the_other_way, true, false),
+    ] {
+        let mut state = a_blind("closed")
+            .with_number("tilt_position", tilt)
+            .with_list("closed_tilt_positions", closed_at.iter().copied());
+        if let Some(open_at) = open_at {
+            state = state.with_number("open_tilt_position", open_at);
+        }
         let panel = panel(Domain::Cover, &state, Lang::En)?;
         for (word, wish, does_something) in [
             ("open_slats", Wish::Open(Part::Slats), opens),
@@ -984,14 +1029,11 @@ fn the_buttons_of_a_cover_say_what_they_would_do() -> TestResult {
             assert_eq!(
                 button.get("aria-disabled").is_none(),
                 does_something,
-                "{word} {tilt}"
+                "{word} {tilt} {open_at:?}"
             );
             assert_eq!(wish.is_done(&state), !does_something, "{word} {tilt}");
         }
     }
-    // Everything else is asked for however it is.
-    assert!(!Wish::Position(Part::Cover, 40).is_done(&blind()));
-    assert!(!Wish::Brightness(40).is_done(&lamp()));
     Ok(())
 }
 
@@ -1054,6 +1096,13 @@ fn a_page_says_since_when() -> TestResult {
             "Last change: 21 December, 9:30",
             "Letzte Änderung: 21. Dezember, 9:30",
             "Son değişiklik: 21 Aralık, 9:30",
+        ),
+        // The clock may have been set back since.
+        (
+            moment(-1, 2026, 12, 24, 6, 5),
+            "Last change: tomorrow, 6:05",
+            "Letzte Änderung: morgen, 6:05",
+            "Son değişiklik: yarın, 6:05",
         ),
         // The new year is nothing special,
         (
