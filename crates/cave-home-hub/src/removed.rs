@@ -113,6 +113,12 @@ impl Removed {
         note(&mut self.devices, device);
     }
 
+    /// Whether something is remembered of this entity.
+    pub fn has_entity(&self, domain: &str, platform: &str, unique_id: &str) -> bool {
+        let mut entities = self.entities.iter();
+        entities.any(|one| one.is(domain, platform, unique_id))
+    }
+
     /// What is remembered of this entity. It comes into the home again, so it
     /// is not remembered any more.
     pub fn take_entity(
