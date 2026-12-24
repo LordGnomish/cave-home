@@ -2,7 +2,7 @@
 //! Time zones by their names and as calendars describe them, and the nights in
 //! which clocks are turned.
 
-use crate::support::{TestResult, calendar, clock, line, shown};
+use crate::support::{TestResult, calendar, clock, line, shown, text};
 use cave_home_calendar::feed::Calendar;
 use time::macros::datetime;
 
@@ -61,6 +61,96 @@ fn names_of_zones() -> TestResult {
         "2027-07-01T09:00:00+00:00",
         "it says itself that it is that of Greenwich"
     );
+    Ok(())
+}
+
+/// `X-WR-TIMEZONE` is the zone of the times that name none.
+#[test]
+fn the_zone_of_a_whole_calendar() -> TestResult {
+    let events = "BEGIN:VEVENT
+        SUMMARY:none
+        DTSTART:20270105T090000
+        DURATION:PT1H
+        RRULE:FREQ=DAILY;COUNT=5
+        EXDATE:20270106T090000
+        RDATE:20270120T090000
+        UID:1
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:moved
+        RECURRENCE-ID:20270107T090000
+        DTSTART:20270107T120000
+        DTEND:20270107T130000
+        UID:1
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:its
+        DTSTART;TZID=Asia/Tokyo:20270201T090000
+        DTEND;TZID=Asia/Tokyo:20270201T100000
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:greenwich
+        DTSTART:20270202T090000Z
+        DTEND:20270202T100000Z
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:day
+        DTSTART:20270203
+        END:VEVENT";
+    let shown = |zones: &str| -> Result<_, Box<dyn std::error::Error>> {
+        let calendar = calendar(&format!("{zones}{events}"))?;
+        let from = datetime!(2027-01-01 0:00 UTC);
+        let found = shown(&calendar, "UTC", from, datetime!(2028-01-01 0:00 UTC))?;
+        let starts = found.iter().map(|line| {
+            let mut words = line.split(' ');
+            let start = words.next().unwrap_or_default().replace(":00:00+00:00", "");
+            format!("{start} {}", words.last().unwrap_or_default())
+        });
+        Ok(starts.collect::<Vec<_>>())
+    };
+    let with = |hour: &str, moved: &str| {
+        [
+            format!("2027-01-05T{hour} none"),
+            format!("2027-01-07T{moved} moved"),
+            format!("2027-01-08T{hour} none"),
+            format!("2027-01-09T{hour} none"),
+            format!("2027-01-20T{hour} none"),
+            "2027-02-01T00 its".to_owned(),
+            "2027-02-02T09 greenwich".to_owned(),
+            "2027-02-03 day".to_owned(),
+        ]
+    };
+    assert_eq!(shown("")?, with("09", "12"));
+    assert_eq!(shown("X-WR-TIMEZONE:\n")?, with("09", "12"));
+    assert_eq!(shown("X-WR-TIMEZONE:UTC\n")?, with("09", "12"));
+    let new_york = with("14", "17");
+    assert_eq!(shown("X-WR-TIMEZONE:America/New_York\n")?, new_york);
+    let windows = shown("X-WR-TIMEZONE:Eastern Standard Time\n")?;
+    assert_eq!(windows, new_york);
+    let described = format!("{DESCRIBED}X-WR-TIMEZONE:Our place\n");
+    assert_eq!(shown(&described)?, with("08", "11"));
+    Ok(())
+}
+
+/// When nobody knows it, that is told once, and the times are those of the home.
+#[test]
+fn a_whole_calendar_in_a_zone_that_nobody_knows() -> TestResult {
+    let events = "BEGIN:VEVENT\nDTSTART:20270105T090000\nDTEND:20270105T100000\nEND:VEVENT";
+    let calendar = text(&format!("X-WR-TIMEZONE:Mars/Olympus\n{events}"));
+    let read = Calendar::read(calendar.as_bytes())?;
+    let told: Vec<String> = read.problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        told,
+        [
+            "line 2: nobody knows the time zone `Mars/Olympus`, and its times are taken for those \
+             of your home"
+        ]
+    );
+    let next = read
+        .calendar
+        .next(&clock("Europe/Istanbul")?, datetime!(2027-01-01 0:00 UTC));
+    let next = next.ok_or("no event")?;
+    assert_eq!(next.start_text(), "2027-01-05T09:00:00+03:00");
     Ok(())
 }
 
