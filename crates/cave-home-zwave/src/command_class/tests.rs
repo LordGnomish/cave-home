@@ -442,6 +442,11 @@ fn an_error_says_what_was_wrong() {
         Command::decode(&[0x20]),
         Err(ZwaveError::Truncated { need: 2, got: 1 })
     );
+    let none = ZwaveError::OutOfRange {
+        field: "setpoint_types",
+        value: 0,
+    };
+    assert_eq!(Command::decode(&[0x43, 0x05, 0x00]), Err(none));
 }
 
 #[test]
@@ -533,6 +538,7 @@ fn a_number_is_what_its_unit_says() -> TestResult {
 fn on_is_all_of_it() {
     assert_eq!(dim(SWITCH_ON).to_value(), Some(Value::Level(99)));
     assert_eq!(dim(0xFE).to_value(), None);
+    assert_eq!(dim(100).to_value(), None);
     assert_eq!(dim(99).to_value(), Some(Value::Level(99)));
 }
 
