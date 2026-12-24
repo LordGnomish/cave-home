@@ -332,12 +332,12 @@ upstream  = "https://github.com/Hypfer/Valetudo"
 release   = "2026.12.0"
 licence   = "Apache-2.0"
 copyright = "2018 Sören Beye"
-read_for  = ["cave-home-vacuum"]
+read_for  = ["cave-home-finder", "cave-home-vacuum"]
 
 [[source]]
 name      = "ezsp"
 upstream  = "https://crates.io/crates/ezsp"
-release   = "1.2.3"
+release   = "24.0.0"
 licence   = "MIT"
 copyright = "2024 Paulmann Licht GmbH"
 text      = "ezsp.txt"
