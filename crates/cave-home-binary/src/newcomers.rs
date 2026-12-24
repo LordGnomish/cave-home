@@ -1,10 +1,88 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the finder has found, for the page of the home.
+//!
+//! The page has words of the home only, so here each [`Kind`] becomes something a
+//! family knows, and each step what a person has to do.
+
+use cave_home_finder::{Found, Kind, Language, Notice, Standing, Step, saved};
+use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
+use std::io;
+use std::path::Path;
+
+/// What is new in the home with its data in `folder`, if it `looks` around at all.
+///
+/// # Errors
+/// The list cannot be read, as a sentence for the person at the hub.
+pub fn look(folder: &Path, looks: bool) -> io::Result<Search> {
+    if !looks {
+        return Ok(Search::Off);
+    }
+    let found = saved::list(folder);
+    let found = found.map_err(|error| io::Error::other(error.message(Language::English)))?;
+    Ok(found.map_or(Search::NotYet, |found| Search::Found(in_order(&found))))
+}
+
+/// What is new of `found`: first what somebody can bring in.
+fn in_order(found: &[Found]) -> Vec<NewDevice> {
+    let mut new: Vec<NewDevice> = found.iter().filter_map(newcomer).collect();
+    new.sort_by(|one, other| {
+        let place = |of: &NewDevice| (of.needs == Needs::NewerHub, of.sort, of.name.clone());
+        place(one).cmp(&place(other))
+    });
+    new
+}
+
+/// `found` for the page, `None` if it is nothing new.
+fn newcomer(found: &Found) -> Option<NewDevice> {
+    if found.standing != Standing::New || !found.kind.can_be_taken_in() {
+        return None;
+    }
+    Some(NewDevice {
+        sort: sort(found.kind),
+        name: found.name.clone().or_else(|| found.model.clone()),
+        needs: needs(found),
+    })
+}
+
+const fn sort(kind: Kind) -> Sort {
+    match kind {
+        Kind::HueBridge => Sort::HueBridge,
+        Kind::Wled => Sort::Lights,
+        Kind::FreeAtHome | Kind::KnxGateway => Sort::Building,
+        Kind::SolarInverter => Sort::Inverter,
+        Kind::RobotVacuum => Sort::RobotVacuum,
+        Kind::UnifiDoorbell => Sort::Doorbell,
+        Kind::UnifiCamera => Sort::Camera,
+        Kind::UnifiConsole | Kind::UnifiNetwork => Sort::NetworkDevice,
+        Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick | Kind::ThreadStick | Kind::ZWaveStick => {
+            Sort::RadioStick
+        }
+        // They do not say whether they are a lamp or a socket.
+        _ => Sort::Device,
+    }
+}
+
+fn needs(found: &Found) -> Needs {
+    match Notice::of(found, Language::English, "").step {
+        Step::NotYet | Step::Nothing => Needs::NewerHub,
+        Step::AtDevice(address) => Needs::ItsSettings(address),
+        // The only one with a command is a bridge, which has a button.
+        Step::Command(_) => Needs::Button,
+        Step::Line(_) if found.details.contains_key("needs_key") => Needs::Key,
+        Step::Line(_) => Needs::Nothing,
+        Step::Page(_) => match found.kind {
+            Kind::FreeAtHome | Kind::UnifiConsole | Kind::UnifiCamera | Kind::UnifiDoorbell => {
+                Needs::SignIn
+            }
+            _ => Needs::Nothing,
+        },
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cave_home_finder::{Found, Place, Standing};
+    use cave_home_finder::Place;
     use std::collections::BTreeMap;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;

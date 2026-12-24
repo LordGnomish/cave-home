@@ -29,12 +29,13 @@ use crate::log::{hide, log_line};
 use crate::memory::Memory;
 use crate::messaging::{Messaging, MessagingConfig, Ports};
 use crate::network::{Addresses, Host, Known, Place};
+use crate::newcomers;
 use crate::orders::{self, Counter, Orders};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{
-    DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
+    DeviceAccess, Entrance, HubAddress, Log, NewDevices, Portal, PortalConfig, PreparedPortal,
 };
 use std::future::Future;
 use std::io;
@@ -127,6 +128,8 @@ struct Core {
     parts: Vec<Box<dyn Part>>,
     /// The address of this computer for the phones of the family.
     address: String,
+    /// Whether it looks for new devices.
+    looks_around: bool,
 }
 
 /// What device messaging starts with.
@@ -306,7 +309,9 @@ impl PreparedHousehold {
             log_line(&line);
         }
         let encryption = household.encryption.as_deref();
-        household.page = page.map(|page| page.start(home, encryption));
+        let (folder, looks_around) = (core.folder, core.looks_around);
+        let new_devices = NewDevices::new(move || newcomers::look(&folder, looks_around));
+        household.page = page.map(|page| page.start(home, encryption, new_devices));
         household
     }
 }
@@ -323,10 +328,14 @@ impl Core {
     ) -> Self {
         let is_there = |part| connected_devices || part != Component::Integrations;
         let parts = adapters::read(&mut reading, about, is_there);
+        // Asked of `reading` a second time, a mistake would be told twice.
+        let mut again = Reading::of(reading.folder());
+        let looks_around = connected_devices && adapters::looks(&mut again, address);
         Self {
             home: home.with_clock(about.clock()),
             name: about.name.clone(),
             folder: reading.folder().to_owned(),
+            looks_around,
             settings: reading.finish(),
             parts,
             address: address.to_owned(),
@@ -517,10 +526,16 @@ impl Page {
 
     /// Show `home`, and say where, and where the sign-in for the family is. What
     /// that is, is not said.
-    fn start(self, home: &Home, encryption: Option<&Encryption>) -> Portal {
+    fn start(
+        self,
+        home: &Home,
+        encryption: Option<&Encryption>,
+        new_devices: NewDevices,
+    ) -> Portal {
         let sign_in = self.portal.sign_in();
         let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
         let portal = self.portal.with_entrance(self.entrance);
+        let portal = portal.with_new_devices(new_devices);
         let page = portal.start(self.listener, home.clone());
         log_line(&where_it_is);
         let line = where_the_page_is(&self.place, &self.others);

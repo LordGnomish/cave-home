@@ -16,7 +16,7 @@ use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::Sessions;
-use crate::settings::{DeviceAccess, HubAddress, Log, PortalConfig};
+use crate::settings::{DeviceAccess, HubAddress, Log, NewDevices, PortalConfig};
 use crate::sign_in::SignIn;
 use crate::site::Site;
 use crate::socket;
@@ -52,6 +52,7 @@ pub struct PreparedPortal {
     file: KeptFile,
     kept: Kept,
     entrance: Entrance,
+    new_devices: NewDevices,
 }
 
 /// The running Portal.
@@ -94,6 +95,7 @@ impl PreparedPortal {
             file,
             kept,
             entrance: Entrance::default(),
+            new_devices: NewDevices::default(),
         })
     }
 
@@ -101,6 +103,15 @@ impl PreparedPortal {
     /// any name.
     pub fn with_entrance(self, entrance: Entrance) -> Self {
         Self { entrance, ..self }
+    }
+
+    /// Have its page about new devices show what this says. Without it the page says
+    /// that nobody looks for any.
+    pub fn with_new_devices(self, new_devices: NewDevices) -> Self {
+        Self {
+            new_devices,
+            ..self
+        }
     }
 
     /// The sign-in for the people of the home: where its file is, and whether
@@ -137,6 +148,7 @@ impl PreparedPortal {
             file,
             kept,
             entrance,
+            new_devices,
         } = self;
         let streams = Arc::new(Streams::default());
         let changes = Arc::new(Changes::default());
@@ -163,6 +175,7 @@ impl PreparedPortal {
                 hub_address: HubAddress::new(device_sign_in.address),
                 device_name: device_sign_in.name,
                 password_file: device_sign_in.password_file,
+                new_devices,
                 home,
                 changes,
                 streams,

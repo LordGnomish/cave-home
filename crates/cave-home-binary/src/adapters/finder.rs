@@ -110,6 +110,15 @@ fn look_around(wanted: &Wanted, with: &With) -> Result<Option<Running>, NotNow> 
     Ok(Some(Running { finder, telling }))
 }
 
+/// Whether a home with these settings looks around, when its page is at `address`.
+pub fn looks(reading: &mut Reading, address: &str) -> bool {
+    match LooksAround::read(reading, &HomeSettings::default()) {
+        None | Some(Wanted::Nothing) => false,
+        Some(Wanted::Usual) => !is_for_this_computer(address),
+        Some(Wanted::Only(_)) => true,
+    }
+}
+
 /// Where the settings in `folder` say that the home does not look around, if they
 /// do.
 #[must_use]

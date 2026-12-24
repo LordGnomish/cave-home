@@ -136,9 +136,18 @@ impl Refusals {
 
     /// Say why `refusal` was one, unless that was said a moment ago.
     pub fn tell(&self, refusal: &Refusal) {
-        let Some(reason) = &refusal.reason else {
-            return;
-        };
+        if let Some(reason) = &refusal.reason {
+            self.say(reason, words::button_did_not_work);
+        }
+    }
+
+    /// Say why the page about new devices has nothing to show, unless that was said a
+    /// moment ago.
+    pub fn no_new_devices(&self, reason: &str) {
+        self.say(reason, words::cannot_say_what_is_new);
+    }
+
+    fn say(&self, reason: &str, sentence: fn(&str) -> String) {
         let reason = in_a_line(reason);
         let now = Instant::now();
         let is_recent = |at: Instant| now.saturating_duration_since(at) < BETWEEN_LINES;
@@ -149,7 +158,7 @@ impl Refusals {
         }
         said.push((reason.clone(), now));
         drop(said);
-        self.log.line(&words::button_did_not_work(&reason));
+        self.log.line(&sentence(&reason));
     }
 }
 

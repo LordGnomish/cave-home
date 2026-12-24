@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The page about what the hub has found and is not in the home yet.
+
+use super::{ANY_DIRECTION, DeviceSignIn, Pages, is_unseen};
+use crate::html::Markup;
+use crate::newcomer::{Needs, NewDevice, Search};
+use crate::serving;
+use crate::words::{self, Words};
+
+/// What the page about new devices shows.
+#[derive(Clone, Copy)]
+pub struct NewDevicesView<'a> {
+    pub search: &'a Search,
+    /// For devices that sign in by themselves.
+    pub device_sign_in: DeviceSignIn<'a>,
+}
+
+impl Pages<'_> {
+    /// The page about what the hub has found: what each device is, and what somebody
+    /// has to do for it.
+    #[must_use]
+    pub fn new_devices(&self, view: &NewDevicesView<'_>) -> String {
+        let says = |words: Words| words.text(self.lang);
+        let title = format!("{} – {}", says(words::NEW_DEVICES), self.theme.brand);
+        self.card(&title, |main| {
+            main.text_in("h1", &[], says(words::NEW_DEVICES));
+            let found = match view.search {
+                Search::Off => Err(words::DOES_NOT_LOOK),
+                Search::NotYet => Err(words::STILL_LOOKING),
+                Search::Found(found) if found.is_empty() => Err(words::NOTHING_NEW),
+                Search::Found(found) => Ok(found),
+            };
+            match found {
+                Ok(found) => self.found(main, found, view.device_sign_in),
+                Err(why) => main.text_in("p", &[("class", "next")], says(why)),
+            }
+            let back = [("class", "back"), ("href", serving::HOME)];
+            main.text_in("a", &back, says(words::BACK_HOME));
+        })
+    }
+
+    fn found(&self, main: &mut Markup, found: &[NewDevice], sign_in: DeviceSignIn<'_>) {
+        main.element("ul", &[("role", "list"), ("class", "found")], |list| {
+            for device in found {
+                list.element("li", &[], |li| self.new_device(li, device));
+            }
+        });
+        let any = |is_it: fn(&Needs) -> bool| found.iter().any(|one| is_it(&one.needs));
+        if any(|needs| matches!(needs, Needs::ItsSettings(_))) {
+            main.text_in("p", &[], words::STEP_ENTER.text(self.lang));
+            self.what_a_device_needs(main, sign_in);
+        }
+        if any(Needs::is_added_at_the_hub) {
+            let who = words::WHO_ADDS_THEM.text(self.lang);
+            main.text_in("p", &[("class", "next")], who);
+        }
+    }
+
+    fn new_device(&self, li: &mut Markup, device: &NewDevice) {
+        let sort = device.sort.words().text(self.lang);
+        let name = device.name.as_deref();
+        let name = name.filter(|name| !name.chars().all(is_unseen));
+        li.text_in("h2", &[], sort);
+        if let Some(name) = name {
+            li.text_in("p", &[ANY_DIRECTION], name);
+        }
+        if let Some(needs) = device.needs.words() {
+            li.text_in("p", &[], needs.text(self.lang));
+        }
+        if let Needs::ItsSettings(address) = &device.needs {
+            li.element("a", &[("href", address)], |a| {
+                a.text(words::ITS_SETTINGS.text(self.lang));
+                // In a list of all links this is that of one device.
+                a.element("span", &[("class", "unseen")], |span| {
+                    span.text(": ");
+                    super::name_in(span, name.unwrap_or(sort));
+                });
+            });
+        }
+    }
+
+    /// The link to the page.
+    pub(super) fn way_to_new_devices(&self, main: &mut Markup) {
+        main.element("p", &[("class", "to-new-devices")], |p| {
+            let link = [("href", serving::NEW_DEVICES)];
+            p.text_in("a", &link, words::NEW_DEVICES.text(self.lang));
+        });
+    }
+}
