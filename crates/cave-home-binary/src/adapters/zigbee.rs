@@ -316,7 +316,8 @@ impl Network {
                 None => break,
                 Some(MeshEvent::Joined(address)) => {
                     // One that the home knows from before is told by its name.
-                    let name = known.get(&address).map(called);
+                    let before = seen.get(&address).and_then(|device| device.name.clone());
+                    let name = before.or_else(|| known.get(&address).map(called));
                     // Once more, if it was set up before in the same minutes.
                     if seen.get(&address).is_none_or(|device| device.is_ready) {
                         seen.insert(address, Seen::new(name));
@@ -341,6 +342,7 @@ impl Network {
             }
             if is_ready {
                 known.is_ready = true;
+                known.name = Some(called(&device));
                 say.say(self.found(&device).await);
                 let address = device.address;
                 if only.as_ref().is_some_and(|(only, _)| *only == address) {
