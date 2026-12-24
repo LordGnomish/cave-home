@@ -84,6 +84,39 @@ Upstream stays current. We don't pin an integration to an old
 upstream version "because that's what works locally". If the upstream
 we track tags a new stable, we adopt it.
 
+The release that a crate follows stands in its `parity.manifest.toml`:
+`upstream_repo` names the projects, `upstream_release` their releases
+(`"example/lamps 3.0.1, example/heating 5.2.0"`), and remarks go in
+brackets. Where the newest release of a project is asked for stands in
+[`docs/upstream/newest.toml`](docs/upstream/newest.toml). The workflow
+"upstream versions" compares the two every day, and it is red when a
+crate of the program is behind for more than 21 days. To see it here:
+
+    python3 -I scripts/upstream-versions.py
+
+To raise a release:
+
+1. **Read what changed** between the two releases, in the files that the
+   manifest names as its sources. Each change is taken over with a test,
+   or stands under `[[unmapped]]` with its reason.
+2. **Replay the comparisons.** Where a crate has programs that ask the
+   upstream itself (`tests/tools/`, `tools/compare.py`), run them against
+   the new release and keep the new answers. The tests that fail now are
+   the work.
+3. **Then change the number**, everywhere in the manifest.
+
+Never the number alone: it says that somebody has read the new release.
+If a crate has to stay behind for a while, `newest.toml` takes an
+exception with a reason and an end date.
+
+The Rust libraries in our `Cargo.toml` files go by the same rule and
+stand in the second table of that workflow. Newer ones come as pull
+requests of Renovate on Monday mornings (`renovate.json`), each step that
+needs work alone. Cargo takes the small steps by itself, because there is
+no `Cargo.lock` here, as far as the Rust that `Cargo.toml` promises can
+build them; the table names what it leaves. A release waits three days
+first, because one that is withdrawn is withdrawn early.
+
 ## No backcompat
 
 cave-home assumes (Charter §6.2 + §8, ADR-003):
