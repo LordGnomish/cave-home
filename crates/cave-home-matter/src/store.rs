@@ -292,6 +292,7 @@ pub(crate) struct Unwritten {
 
 impl Unwritten {
     /// The error for a file that was not written for this `reason`.
+    #[cfg(feature = "hub")]
     pub(crate) fn unwritten(&self, reason: io::Error) -> StoreError {
         let path = self.folder.join(FILE_NAME);
         StoreError::NotSaved { path, reason }
