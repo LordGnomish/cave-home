@@ -37,7 +37,7 @@ impl View {
             } else if is_a_device(&state.entity_id) {
                 let room = home.entities().area_of(&state.entity_id);
                 shown.add_unshown(Unshown {
-                    name: state.name().to_owned(),
+                    name: state.name(),
                     room: room.map(|room| room.name),
                 });
             }
@@ -93,7 +93,7 @@ pub fn alarms(home: &Home, changes: &Changes) -> Vec<Alarm> {
     let dangers = changes.dangers().into_iter();
     dangers
         .filter_map(|(id, danger)| {
-            let name = home.states().get(&id)?.name().to_owned();
+            let name = home.states().get(&id)?.name();
             let room = home.entities().area_of(&id).map(|room| room.name);
             Some(Alarm {
                 danger,
@@ -166,8 +166,7 @@ fn lets_in(home: &Home, scene: &State) -> Vec<String> {
     ids.filter_map(|id| {
         let domain = kind(id)?;
         let state = home.states().get(id)?;
-        viewmodel::is_an_entrance(domain, &reported(domain, &state))
-            .then(|| state.name().to_owned())
+        viewmodel::is_an_entrance(domain, &reported(domain, &state)).then(|| state.name())
     })
     .collect()
 }

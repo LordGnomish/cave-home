@@ -10,7 +10,7 @@ use crate::words;
 
 /// The id of its place, and what the events about it are for. No device has an
 /// id without a dot.
-pub(crate) const ALARM: &str = "alarm";
+pub const ALARM: &str = "alarm";
 
 impl Pages<'_> {
     /// What the pages say about [`Pages::alarms`], in one element. That is empty

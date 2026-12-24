@@ -123,15 +123,23 @@ spec = "The page of a room: everything in it, with events of its own. One button
 ours = "src/page/room.rs::RoomView + src/together.rs::{Together,Kinds,is_blind}"
 
 [[mapped]]
-spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate, and every lock. One sentence with the name and the room, behind the button of the tile and of the page of the device, and no slider. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute"
+spec = "What people come in by asks before it opens: a cover of the device class door, garage or gate or without one, every lock, and a scene of the household that opens one of these. One sentence with the name and the room, or the names of what a scene opens, behind the button of the tile and of the page of the device, and no slider. A scene of a bridge does not say what is in it and runs at once. To close, to lock and to stop is one press. With the script a question comes into sight when it opens below the edge of the screen, a double tap neither answers nor closes it, and it closes by itself when nobody has answered for a minute"
 ours = "src/viewmodel.rs::asks_first + src/page/question.rs + src/serving.rs::field::SURE + assets/portal.js"
+
+[[mapped]]
+spec = "Smoke, gas that burns, carbon monoxide and water (the device classes smoke, gas, carbon_monoxide and moisture of a binary sensor) stand above everything on the page of the home, of a room and of a device, the one that leaves least time first, with the name and the room of the sensor and what to do, until the sensor says that it is over. The page for signing in has nothing of it"
+ours = "src/alarm.rs + src/page/alarm.rs + src/live.rs::alarm_changed + assets/portal.{css,js}"
+
+[[mapped]]
+spec = "What is not as it should be: a device that has said nothing since the home was started says so, and what stands in the home and has no tile yet is named at the end of the page of the home"
+ours = "src/page.rs::Pages::{status,unshown} + src/area.rs::Unshown + src/viewmodel.rs::UNHEARD"
 
 [[mapped]]
 spec = "Another name for a device or a room, another room or a new one for a device and what belongs to it, and signing out here or everywhere. All of it are forms that leave the page. Whoever writes is not disturbed while the page renews itself, and what is open stays open"
 ours = "src/page/names.rs + src/page/sign_out.rs + src/serving.rs::{RENAME,LONGEST_NAME,SignOut} + assets/portal.js"
 
 [[mapped]]
-spec = "Sliders for a finger, a key and without a script: a button for the next ten at each end; a light follows the finger, one call after the other and three a second at most; a cover is asked when the finger lets go, and a key that is held down counts when it is let go. A slider stays under the finger and is where the device says it is two seconds later"
+spec = "Sliders for a finger, a key and without a script: a button for the next ten at each end; a light follows the finger, one call after the other and three a second at most; a cover is asked when the finger lets go, and a key that is held down counts when it is let go. A slider stays under the finger and is where the device says it is two seconds later, or after ten if the device says nothing: then the page says that it has not reacted, as it does after a button"
 ours = "assets/portal.js + src/page/device.rs"
 
 [[mapped]]
