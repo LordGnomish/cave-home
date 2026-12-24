@@ -26,8 +26,6 @@ const NAME: &str = "CAVE_HOME_OPTIONS";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trouble {
     Unreadable(ErrorKind),
-    /// This remark can take the options with it.
-    Remark(String),
     /// One of the options is not right.
     Option(ParseError),
     /// It is right, and does not start a home.
@@ -38,11 +36,6 @@ impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreadable(reason) => write!(f, "the file cannot be read ({reason})"),
-            Self::Remark(remark) => write!(
-                f,
-                "the remark `{remark}` ends with a `\\`, and with that the line below it may not \
-                 count: leave the `\\` out"
-            ),
             Self::Option(error) => error.fmt(f),
             Self::NotForAHome(option) => write!(f, "`{option}` starts no home: leave it out"),
         }
@@ -70,9 +63,6 @@ pub fn read(path: &Path) -> Result<Option<ConfigLayer>, Trouble> {
 /// # Errors
 /// The home would not start with it.
 pub fn in_text(text: &str) -> Result<ConfigLayer, Trouble> {
-    if let Some(remark) = remark_that_goes_on(text) {
-        return Err(Trouble::Remark(remark.to_owned()));
-    }
     let words: Vec<String> = std::iter::once("run".to_owned())
         .chain(words_in(text))
         .collect();
@@ -85,20 +75,6 @@ pub fn in_text(text: &str) -> Result<ConfigLayer, Trouble> {
         }
         Err(error) => Err(Trouble::Option(error)),
     }
-}
-
-/// A remark that ends with a backslash, right before the options. systemd took
-/// the next line for a part of it before version 254, and Debian 12 has 252.
-fn remark_that_goes_on(text: &str) -> Option<&str> {
-    let mut lines = text
-        .split('\n')
-        .map(|line| line.trim_start_matches(is_space));
-    let mut before = lines.next()?;
-    lines.find_map(|line| {
-        let remark = std::mem::replace(&mut before, line);
-        let goes_on = remark.starts_with(['#', ';']) && remark.ends_with('\\');
-        (goes_on && line.starts_with(NAME)).then_some(remark)
-    })
 }
 
 /// Whether there is space at `c` for systemd. One that a web page has put

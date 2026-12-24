@@ -2,7 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 set -e
 
-if [ "$1" = purge ]; then
+# Whether somebody has a unit of their own with another program, one that runs
+# the home without this package. It has the same name and the same folder.
+own_unit=/etc/systemd/system/cave-home.service
+is_run_by_another() {
+    [ -f "$own_unit" ] && ! grep -q '^ExecStart=[^/]*/usr/bin/cave-home\( \|$\)' "$own_unit"
+}
+
+if [ "$1" = purge ] && is_run_by_another; then
+    echo "Nothing of your home was deleted, because it can still run without this package:"
+    echo "$own_unit starts it, and you have set that up by hand. Your home is in"
+    echo "/var/lib/cave-home, with its passwords, and its settings are in"
+    echo "/etc/default/cave-home. If nobody needs them, delete them yourself."
+elif [ "$1" = purge ]; then
     # The home, its settings and whether it starts with the computer. The user
     # stays: its number must not go to somebody else while a file has it.
     # Another disk that is mounted in the folder keeps its files, and the

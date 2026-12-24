@@ -85,18 +85,14 @@ for line in "${!limits[@]}"; do
     grep --quiet "^$line=" "$unit" || fail "the unit has no line $line"
     sed "/^$line=/d" "$unit" > /tmp/without
     got=$(reached /tmp/without)
-    if [ "$got" = "the probe is done" ] && [[ $line == NoNewPrivileges || $line == RestrictRealtime ]]; then
-        # Two lines do not show everywhere what they do. What would the
-        # program reach in a unit without any limits?
+    if [ "$got" = "the probe is done" ] && [ "$line" = RestrictRealtime ]; then
+        # What would the program reach in a unit without any limits?
         grep -E '^(\[|User=|SupplementaryGroups=|StateDirectory=|Type=|ExecStart=)' "$unit" > /tmp/bare
-        if grep --quiet --line-regexp "${limits[$line]}" <<<"$(reached /tmp/bare)"; then
-            # Debian 12: its systemd sets NoNewPrivileges for the other lines.
-            echo "    $line: cannot ${limits[$line]}, and other lines see to that as well"
-        else
+        if ! grep --quiet --line-regexp "${limits[$line]}" <<<"$(reached /tmp/bare)"; then
             # Kernels with CONFIG_RT_GROUP_SCHED.
             echo "    $line: NOT PROVED, this kernel refuses it to everybody"
+            continue
         fi
-        continue
     fi
     grep --quiet --line-regexp "${limits[$line]}" <<<"$got" \
         || fail "without $line it still cannot ${limits[$line]}: $got"

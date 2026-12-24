@@ -69,6 +69,8 @@ The line takes the newest file of cave-home from that folder and installs it.
 At the end it says that your home is installed. If it also says that a download
 was done "unsandboxed", that is all right.
 
+If this computer has no internet, see [Without the internet](#without-the-internet).
+
 ## See that it runs
 
 ```sh
@@ -249,8 +251,11 @@ sudo systemctl start cave-home
 ```
 
 The home that was there before is not deleted. It is in a folder next to yours,
-with its passwords, and the second line says in which one. Delete that folder
-when everything works.
+with its passwords. The second line says in which one, and shows the command that
+deletes it: use that when everything works.
+
+If you have a file `cave-home-backup.tar.gz` from an earlier time, see
+[A copy from before these](backup.md#a-copy-from-before-these).
 
 ## Remove it
 
@@ -284,11 +289,40 @@ and not by a person.
 2. Click on the first line of the list. At the bottom of the page that opens,
    click on `package-arm64`, or on `package-amd64` for a small PC.
 3. Open the file from the folder Downloads and unpack it into the same folder.
-   What comes out ends in `.deb`.
+   What comes out ends in `.deb`. The file `SHA256SUMS` next to it is for a stick,
+   see [Without the internet](#without-the-internet).
 
 Then go on with [Install it](#install-it), or with [Update it](#update-it) if
 your home runs already. A release that comes later is an update as well,
 if its number is higher than the one your home has.
+
+## Without the internet
+
+Your home can be installed without it, and never asks for it. On a computer that
+has the internet, [get the file](#get-the-file), and the file `SHA256SUMS` from the
+same place. Copy both to a USB stick, and plug it into the computer of your home.
+This line shows the folder of the stick:
+
+```sh
+ls -d /media/*/*
+```
+
+Write that in the lines below, in the place of `/media/stick`, with the marks around
+it if there are any. This one looks whether the file has arrived whole:
+
+```sh
+cd /media/stick && sha256sum --check --ignore-missing SHA256SUMS
+```
+
+It says the name of the file, and `OK` behind it. If it says anything else, copy
+both files once more. Then install it:
+
+```sh
+sudo apt install "$(ls -t /media/stick/cave-home_*.deb | head -n 1)"
+```
+
+That one file is enough: what else it needs is part of every Debian and
+Raspberry Pi OS that starts. An update goes the same way.
 
 ## On a small PC
 
@@ -310,10 +344,14 @@ sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.ta
 
 ## When something is wrong
 
-- **`No such file or directory`**: the file is not in the folder Downloads, and
-  nothing was installed. Look for it in the browser, below its downloads. Your
-  folder for downloads may have another name, `İndirilenler` for example: write
-  that one in the command.
+- **`No such file or directory`, while you install**: the file is not in the
+  folder Downloads, and nothing was installed. Look for it in the browser, below
+  its downloads. Your folder for downloads may have another name, `İndirilenler`
+  for example: write that one in the command.
+- **`No such file or directory`, with a USB stick**: the stick is not plugged in,
+  or its folder has another name than the one in your command. `restore` also
+  says then that a copy cannot be read. Nothing was changed. Pull the stick out,
+  plug it in again, wait a moment, and look for its folder once more.
 - **The file is for another system (`arm64` or `amd64`)**: the card has a
   system with 32 bits, or you have the file for the other kind of computer.
 - **The log says that a network port is already in use**: another program on
