@@ -139,11 +139,10 @@ socket2    = { version = "0.6", features = ["all"] }
 # baseline). `ring` is the offline crypto provider — matching cave-home-unifi —
 # so no aws-lc-sys C/network build is pulled in.
 rustls         = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-rustls-pemfile = { version = "2", optional = true }
 
 [features]
 # Serve the apiserver over HTTPS (and, with a client CA configured, mTLS).
-tls = ["dep:rustls", "dep:rustls-pemfile"]
+tls = ["dep:rustls"]
 
 [dev-dependencies]
 # A lamp with Matter that tells everybody on this computer that it is there.
@@ -162,7 +161,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 futures-util = "0.3"
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14.7", default-features = false, features = ["ring", "pem"] }
 # A phone and a device that encrypt their connections.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
