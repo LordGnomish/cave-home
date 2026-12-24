@@ -39,7 +39,7 @@ serde_json = { version = "1", optional = true }
 thiserror  = { version = "2", optional = true }
 tokio      = { version = "1", features = ["macros", "net", "rt", "sync", "time"], optional = true }
 # The version cave-home-mqtt has.
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"], optional = true }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 tracing    = { version = "0.1", optional = true }
 
 [dev-dependencies]

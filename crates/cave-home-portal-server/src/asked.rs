@@ -5,8 +5,10 @@
 //! the buttons of the tiles and those for everything of one kind, a device has
 //! what can be set on it, and a device and a room have a name.
 
+use crate::codes::Codes;
 use crate::form::Form;
 use crate::refusal::Refusal;
+use crate::wish::Asked;
 use crate::{action, names, together, wish};
 use cave_home_hub::Home;
 use cave_home_portal::page::Problem;
@@ -25,11 +27,16 @@ pub enum Done {
     Removed,
 }
 
-/// Do what `form` asks for on `page`.
+/// Do what `form` asks for on `page`. `codes` are those that the locks have had.
 ///
 /// # Errors
 /// Why it was not done.
-pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done, Refusal> {
+pub async fn carry_out(
+    home: &Home,
+    codes: &Codes,
+    page: &Address,
+    form: &Form,
+) -> Result<Done, Refusal> {
     let field = |name: &str| form.field(name).unwrap_or_default();
     let (device, word) = (field(field::ENTITY), field(field::ACTION));
     let (room, one_device) = match page {
@@ -51,8 +58,14 @@ pub async fn carry_out(home: &Home, page: &Address, form: &Form) -> Result<Done,
     }
     let is_sure = field(field::SURE) == YES;
     if one_device.is_some() {
-        let (value, code) = (field(field::VALUE), field(field::CODE));
-        wish::carry_out(home, device, word, value, code, is_sure).await?;
+        let asked = Asked {
+            word,
+            value: field(field::VALUE),
+            other: field(field::OTHER),
+            code: field(field::CODE),
+            is_sure,
+        };
+        wish::carry_out(home, codes, device, &asked).await?;
     } else if let Some(what) = Together::from_word(word) {
         together::carry_out(home, room, what, &form.values(field::NAMED)).await?;
     } else {

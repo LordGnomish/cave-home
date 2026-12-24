@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of local-path-provisioner (Apache-2.0): copyright the authors of local-path-provisioner
 //! `local_path_provisioner` — the in-process port of K3s's bundled storage
 //! provisioner (rancher/local-path-provisioner v0.0.36, Apache-2.0).
 //!
@@ -40,8 +42,8 @@
 //!   and affinity, then retain-vs-teardown by reclaim policy.
 //! - [`metrics`] — the observability descriptors (PV count by status,
 //!   provisioning latency, reconcile error rate).
-//! - [`report`] — the PV/PVC view-model rows that `cavectl orchestration
-//!   storage` and the Portal Storage surface render.
+//! - [`report`] — the PV/PVC view-model rows for the Portal Storage surface.
+//!   Nothing shows them yet.
 //!
 //! Like the rest of this crate it is **infrastructure**, hidden from end users
 //! (Charter §6.3, ADR-007): no user-facing strings, no i18n.

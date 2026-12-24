@@ -27,7 +27,10 @@ pub enum NotDone {
     Enough(String),
     #[error("the maker of the heat pump cannot be reached — try it again in a few minutes")]
     MakerAway,
-    #[error("your home is not signed in with the maker of the heat pump — sign in again")]
+    #[error(
+        "your home is not signed in with the maker of the heat pump — sign in again \
+         with `cave-home vicare sign-in`"
+    )]
     NotSignedIn,
     #[error("your home does not listen to the heat pump any more")]
     Ended,
@@ -43,6 +46,8 @@ impl From<NotDone> for ControlError {
         match why {
             NotDone::CannotDoThat => Self::NotSupported,
             NotDone::Unsuitable(why) => Self::Unsuitable(why),
+            // It is there, and it is the home that does not want to.
+            why @ NotDone::Enough(_) => Self::Unsuitable(why.to_string()),
             other => Self::Unreachable(other.to_string()),
         }
     }
@@ -52,7 +57,9 @@ impl From<ControlError> for NotDone {
     fn from(why: ControlError) -> Self {
         match why {
             ControlError::NotSupported => Self::CannotDoThat,
-            ControlError::Unsuitable(why) | ControlError::Unreachable(why) => Self::Unsuitable(why),
+            ControlError::Unsuitable(why)
+            | ControlError::Unreachable(why)
+            | ControlError::NotDone(why) => Self::Unsuitable(why),
         }
     }
 }

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Files that only their owner can read, and that are whole after a power cut.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read as _, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// No file of this adapter is longer.
@@ -13,11 +13,8 @@ const LONGEST: u64 = 64 * 1024;
 pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {
     let unfinished = unfinished(path);
     remove(&unfinished)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&unfinished)?;
+    // Also if somebody signs in with `sudo`: it belongs to whoever the folder does.
+    let mut file = cave_home_files::create(&unfinished)?;
     let written = file
         .write_all(content)
         .and_then(|()| file.sync_all())

@@ -182,3 +182,75 @@ async fn devices_of_other_homes_take_no_room() -> TestResult {
     let lamp = Device::start(lamp.stop().await?, &house.network).await?;
     until(|| lamp.is_watched()).await
 }
+
+/// Only the devices of the home are remembered, however many names there are.
+#[tokio::test]
+async fn names_nobody_has_added_take_no_room() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let (_socket, address) = silent().await?;
+    let there = members(&house).pop().ok_or("nobody is there")?;
+    let home = there.instance.split('-').next().ok_or("no home")?;
+    for number in 0..1100 {
+        let other = Announcement {
+            instance: format!("{home}-{number:016X}"),
+            addresses: vec![address],
+            text: [].into(),
+        };
+        house.network.announce(Kind::Member, other);
+    }
+    assert_eq!(members(&house), std::slice::from_ref(&there));
+    // Another one can still come, and one that goes is not remembered.
+    let _other = Device::start(Memory::lamp()?, &house.network).await?;
+    house.matter.add(DIGITS).await?;
+    assert_eq!(members(&house).len(), 2);
+    house.matter.remove(LAMP).await?;
+    assert!(!lamp.is_member());
+    let left = members(&house);
+    assert_eq!(left.len(), 1);
+    assert_ne!(left[0].instance, there.instance);
+    house.network.announce(Kind::Member, there);
+    assert_eq!(members(&house).len(), 1);
+    // The same after a restart.
+    let house = house.restart().await?;
+    assert_eq!(members(&house).len(), 1);
+    Ok(())
+}
+
+/// The lamp moves while it is called where it is not, and before anybody has
+/// noticed that it has gone.
+#[tokio::test]
+async fn a_lamp_that_moves_is_called_there_at_once() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let there = members(&house).pop().ok_or("nobody is there")?;
+    let mut sockets = Vec::new();
+    for _ in 0..4 {
+        sockets.push(silent().await?);
+    }
+    let addresses = sockets.iter().map(|(_, address)| *address).collect();
+    house.network.announce(
+        Kind::Member,
+        Announcement {
+            addresses,
+            ..elsewhere(there, sockets[0].1)
+        },
+    );
+    let mut bytes = [0; 2048];
+    let calls = async {
+        let all = sockets.iter().map(|(socket, _)| socket);
+        for socket in all {
+            if tokio::time::timeout(Duration::from_secs(2), socket.recv_from(&mut bytes))
+                .await
+                .is_ok()
+            {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(calls.await, "nobody has called there");
+    let lamp = Device::start(lamp.stop().await?, &house.network).await?;
+    let begin = Instant::now();
+    until(|| lamp.is_watched()).await?;
+    assert!(begin.elapsed() < Duration::from_secs(5));
+    Ok(())
+}

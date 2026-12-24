@@ -24,6 +24,10 @@ const MOST_ROWS: usize = 400_000;
 /// some ten thousand.
 const MOST_POINTS: usize = 200_000;
 
+/// How many layers, and how many pieces of the way, are read. A flat has some
+/// dozen rooms, and each of these needs room of its own.
+const MOST_PIECES: usize = 1000;
+
 /// A row of pixels: where it begins, and how many there are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row {
@@ -131,7 +135,7 @@ impl Map {
             return Err("the map has no scale".to_owned());
         }
         let rows = wire.layers.iter().map(|layer| layer.rows.len() / 3);
-        if rows.sum::<usize>() > MOST_ROWS {
+        if rows.sum::<usize>() > MOST_ROWS || wire.layers.len() > MOST_PIECES {
             return Err("the map is too large".to_owned());
         }
         let mut map = Self {
@@ -176,7 +180,8 @@ impl Map {
             }
         }
         let ways = wire.entities.iter().filter(|entity| entity.kind == "path");
-        if ways.map(|way| way.points.len() / 2).sum::<usize>() > MOST_POINTS {
+        let points = ways.clone().map(|way| way.points.len() / 2);
+        if points.sum::<usize>() > MOST_POINTS || ways.count() > MOST_PIECES {
             return Err("the map is too large".to_owned());
         }
         for entity in wire.entities {
@@ -296,5 +301,19 @@ mod tests {
         let one_more = json!({"type": "path", "points": [1, 2]});
         let long = read(&map(json!([way, one_more, way])));
         assert_eq!(long, Err("the map is too large".to_owned()));
+    }
+
+    /// A flat has some dozen of them.
+    #[test]
+    fn a_map_has_so_many_pieces() {
+        let layer = json!({"type": "wall", "compressedPixels": [1, 1, 1]});
+        let way = json!({"type": "path", "points": [1, 1]});
+        for (count, is_a_map) in [(1000, true), (1001, false)] {
+            let layers = json!({"pixelSize": 5, "layers": vec![&layer; count]});
+            let ways = json!({"pixelSize": 5, "entities": vec![&way; count]});
+            for map in [layers, ways] {
+                assert_eq!(read(&map).is_ok(), is_a_map, "{count}");
+            }
+        }
     }
 }

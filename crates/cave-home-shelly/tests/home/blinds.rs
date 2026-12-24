@@ -31,10 +31,7 @@ async fn a_blind_has_a_position_and_slats() -> TestResult {
             "current_position": 30, "current_tilt_position": 50, "friendly_name": "Bedroom",
         })
     );
-    assert_eq!(
-        hub.state("sensor.bedroom_energy").as_deref(),
-        Some("0.0120")
-    );
+    assert_eq!(hub.state("sensor.bedroom_energy").as_deref(), Some("0.012"));
     // Somebody closes it at the wall. The device tells only when it begins and
     // when it ends, so it is asked in between.
     blind.changes("cover:0", json!({"state": "closing"}));

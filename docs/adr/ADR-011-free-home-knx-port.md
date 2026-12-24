@@ -8,6 +8,27 @@ Created: 2026-05-15
 Supersedes: —
 Superseded by: —
 
+**Note** — 2026-12-24, autopilot, pending founder ratification. What is
+built is not in every point what the sentences below say. They stay as they
+are; on main (`0d40697f6`) it is this:
+
+- Home Assistant has no integration `free_at_home`. free@home was written from
+  the maker's documentation of its local interface, and after three projects
+  under MIT, `local-abbfreeathome` 3.14.1 and `local-abbfreeathome-hass` 1.21.0
+  among them: the same behaviour, not line by line (#66, #153).
+- It is in two crates. `cave-home-free-home` knows what functions and datapoints
+  mean, `cave-home-freeathome` is the way to the access point and the things in
+  the home (ADR-046, decision 5).
+- `cave-home-knx` does what the integration `knx` of Home Assistant and `xknx`
+  do, in the releases that its `parity.manifest.toml` names. Both were read, and
+  it was written anew (#67, #94). What is different on purpose stands in ADR-040.
+- There is no gateway like KNXd. Its source was not opened.
+- Both are a part of `cave-home run`. They were tested with an access point and
+  an interface written for the tests, and not yet with real ones.
+
+Whether "read, and written anew" is to be the way for these crates is asked in
+ADR-047.
+
 ## Context
 
 **Busch-Jaeger free@home** is the dominant building-automation

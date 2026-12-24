@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Entity state machine — port of `homeassistant/core.py::State` /
 //! `StateMachine`.
 //!
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::OffsetDateTime;
 
+use crate::automation::circles::Switched;
 use crate::calendar::Calendars;
 use crate::clock::Clock;
 use crate::context::Context;
@@ -338,6 +340,7 @@ pub struct StateMachine {
     clock: Clock,
     templates: Templates,
     places: OnceLock<Box<dyn Places>>,
+    switched: Switched,
     calendars: RwLock<Option<Arc<dyn Calendars>>>,
 }
 
@@ -393,6 +396,7 @@ impl StateMachine {
             clock,
             templates: Templates::new(),
             places: OnceLock::new(),
+            switched: Switched::default(),
             calendars: RwLock::default(),
         }
     }
@@ -416,6 +420,11 @@ impl StateMachine {
 
     pub(crate) fn places(&self) -> Option<&dyn Places> {
         self.places.get().map(|places| &**places)
+    }
+
+    /// What rules have switched lately.
+    pub(crate) const fn switched(&self) -> &Switched {
+        &self.switched
     }
 
     pub(crate) const fn templates(&self) -> &Templates {

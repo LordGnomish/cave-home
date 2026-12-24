@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Automation engine — port of
 //! `homeassistant/components/automation/__init__.py`.
 //!
@@ -46,7 +47,7 @@ use crate::template::Variables;
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::CONF_AUTOMATION`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutomationConfig {
-    /// Stable id — what cavectl + portal use to refer to this automation.
+    /// Stable id — what refers to this automation.
     pub id: String,
     /// User-facing alias ("Akşam Lambaları").
     #[serde(default)]
@@ -217,8 +218,9 @@ impl Shared {
                 return;
             };
             begun = if skip_condition || rule.is_met(&variables) {
+                let behind = self.sm.switched().behind_context(&self.sm, &context);
                 let context = Context::with_links(None, Some(context.id.clone()));
-                let begun = rule.begin(context, variables, tell.take());
+                let begun = rule.begin(context, variables, tell.take(), &behind);
                 begun.map(|()| true).map_err(|no| match no {
                     No::Off => error("unknown automation"),
                     No::Running | No::Beginning | No::Full => {

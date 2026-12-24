@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/models/scene.py
+// Source: home-assistant-libs/aiohue aiohue/v2/models/scene.py
 //! v2 Scene resource. Mirrors `aiohue.v2.models.scene`.
 //!
 //! Reference: <https://developers.meethue.com/develop/hue-api-v2/api-reference/#resource_scene>
@@ -52,9 +53,8 @@ pub enum SceneRecallAction {
 }
 
 impl SceneRecallAction {
-    /// Parse a CLI-friendly token into a recall action. Mirrors the
-    /// `OpMode::from_cli` contract the Tesla adapter exposes to `cavehomectl`,
-    /// so the CLI and the crate agree on the vocabulary.
+    /// The action a word stands for, as [`Self::as_str`] writes it. The Tesla
+    /// adapter reads its modes in the same way (`OpMode::from_cli`).
     #[must_use]
     pub fn from_cli(token: &str) -> Option<Self> {
         match token.trim().to_ascii_lowercase().as_str() {

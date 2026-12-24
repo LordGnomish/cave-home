@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of connectedhomeip (Apache-2.0): copyright 2020-2024 Project CHIP Authors, 2013-2018 Nest Labs, Inc., 2019 Google LLC
 //! Matter onboarding payload — QR code + manual pairing code parser.
 //!
 //! # Upstream: project-chip/connectedhomeip@5bb5c9e2:src/setup_payload/
@@ -12,8 +13,8 @@
 //! ## Grandma-friendly UX note (Charter §6.3, ADR-007)
 //! Users never see "discriminator" / "passcode" / "VID/PID" in the UI:
 //! - Portal **"Matter cihazı ekle"** scans QR via the phone camera.
-//! - cavectl **`matter pair --code <QR or 11/21-digit>`** accepts either
-//!   form and routes it through this parser.
+//! - Whoever cannot scan it types the 11 or 21 digits next to it; this parser
+//!   reads either form.
 
 use crate::error::{MatterError, Result};
 use crate::num::{low_u8, low_u16};

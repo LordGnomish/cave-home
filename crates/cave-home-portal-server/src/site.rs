@@ -8,6 +8,7 @@ mod sign_out;
 use crate::answer::{self, Answer};
 use crate::asked::{self, Done};
 use crate::changes::Changes;
+use crate::codes::Codes;
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
@@ -17,7 +18,7 @@ use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn, Way};
 use crate::settings::HubAddress;
-use crate::sign_in::{self, People, SignIn};
+use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
 use crate::view::View;
@@ -28,7 +29,6 @@ use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
 use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
-use cave_home_sign_in::Purpose;
 use hyper::body::Incoming;
 use hyper::header::{ACCEPT, HOST};
 use hyper::{HeaderMap, Method, Request, StatusCode};
@@ -54,6 +54,8 @@ pub struct Site {
     pub tries: Tries,
     pub origins: Origins,
     pub refusals: Refusals,
+    /// How many codes each lock has had.
+    pub codes: Codes,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -141,8 +143,8 @@ impl Site {
         if self.find(reader.cookies.clone()).is_some() {
             return answer::see_other(serving::HOME);
         }
-        let name = People::USER_NAME;
-        let entry = reader.message.and_then(Message::entry);
+        let name = self.sign_in.name();
+        let entry = reader.message.and_then(|message| message.entry(name));
         reader.entrance(StatusCode::OK, entry.unwrap_or(Entry::First { name }))
     }
 
@@ -225,7 +227,7 @@ impl Site {
         let Some(form) = form(request, &[signed_in.cookie]).await else {
             return reader.refused(Problem::OldPage, &path);
         };
-        match asked::carry_out(&self.home, &page, &form).await {
+        match asked::carry_out(&self.home, &self.codes, &page, &form).await {
             Ok(done) => {
                 if done != Done::Asked {
                     self.streams.home_has_changed();
@@ -268,7 +270,7 @@ impl Site {
             // A browser that keeps no cookies would not bring the message to
             // the next page either, so this one has it.
             if reader.cookies.is_empty() {
-                let name = People::USER_NAME;
+                let name = self.sign_in.name();
                 return reader.entrance(StatusCode::FORBIDDEN, Entry::NoCookie { name });
             }
             return answer::sign_in_once_more(Message::Failed);
@@ -386,16 +388,18 @@ fn host<B>(request: &Request<B>) -> Option<&str> {
     hosts.next().is_none().then_some(host)
 }
 
-/// Where a device finds the hub, when somebody has the page open at `host`:
-/// there as well, if that is an address of the network. `known` is what the hub
-/// itself takes for its address, perhaps with a port, and is right for a name,
-/// which a device may not know, and for a browser on the hub.
+/// Where a device finds the hub, when somebody has the page open at `host`: at
+/// `known`, as the log says, perhaps with a port. The reader can have come
+/// through a tunnel, or to another address than the one that is for devices.
+///
+/// A hub that does not know its address has only a name there, which a device may
+/// not know. Then it is the address of the reader, if that is one in the network.
 fn found_at(host: &str, known: &str) -> String {
-    // `2001:db8::7` has colons, and no port.
-    let port = match known.rsplit_once(':') {
-        Some((_, port)) if known.parse::<IpAddr>().is_err() => port.parse().ok(),
-        _ => None,
-    };
+    if known.parse::<IpAddr>().is_ok() || known.parse::<SocketAddr>().is_ok() {
+        return known.to_owned();
+    }
+    let port = known.rsplit_once(':');
+    let port = port.and_then(|(_, port)| port.parse().ok());
     let address = host.parse().map(|host: SocketAddr| host.ip());
     let address = address.or_else(|_| host.trim_matches(['[', ']']).parse());
     match address {
@@ -425,14 +429,19 @@ mod tests {
     #[test]
     fn a_port_for_the_devices_stays_with_the_address() {
         for (host, known, expected) in [
-            ("192.0.2.50:8123", "192.0.2.7:1884", "192.0.2.50:1884"),
-            ("[2001:db8::5]:8123", "192.0.2.7:1884", "[2001:db8::5]:1884"),
-            ("[2001:db8::5]", "[2001:db8::7]:1884", "[2001:db8::5]:1884"),
-            ("192.0.2.50:8123", "2001:db8::7", "192.0.2.50"),
+            ("192.0.2.50:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
+            ("[2001:db8::5]:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
+            ("[2001:db8::5]", "[2001:db8::7]:1884", "[2001:db8::7]:1884"),
+            ("192.0.2.50:8123", "2001:db8::7", "2001:db8::7"),
             ("hub:8123", "192.0.2.7:1884", "192.0.2.7:1884"),
             // The hub does not know its address.
             ("192.0.2.50:8123", "raspberrypi", "192.0.2.50"),
             ("192.0.2.50:8123", "raspberrypi:1884", "192.0.2.50:1884"),
+            (
+                "[2001:db8::5]:8123",
+                "raspberrypi:1884",
+                "[2001:db8::5]:1884",
+            ),
             ("localhost:8123", "raspberrypi:1884", "raspberrypi:1884"),
         ] {
             assert_eq!(found_at(host, known), expected);

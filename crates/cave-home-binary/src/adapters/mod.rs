@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod announced;
 mod calendars;
 mod energy;
 mod esphome;
@@ -30,6 +31,7 @@ mod history;
 mod house;
 mod hue;
 mod knx;
+mod matter;
 mod messages;
 mod nuki;
 mod opendtu;
@@ -39,8 +41,15 @@ mod presence;
 mod somfy;
 mod sunspec;
 mod tasmota;
+mod unifi;
 mod vacuums;
+mod vicare;
+mod wled;
 mod zigbee;
+
+pub use finder::where_it_is_off;
+pub use unifi::to_ask as unifi_console;
+pub use vicare::{account, for_its_user, forget_the_account};
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -66,9 +75,13 @@ const ALL: &[Entry] = &[
     entry::<calendars::Calendars>(),
     entry::<tasmota::Tasmota>(),
     entry::<nuki::Nuki>(),
+    // Behind them: what both know is found by the one that knows more about it.
+    entry::<announced::Announced>(),
     entry::<hue::Hue>(),
     entry::<knx::Knx>(),
+    entry::<matter::MatterDevices>(),
     entry::<zigbee::ZigbeeStick>(),
+    entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
@@ -78,6 +91,8 @@ const ALL: &[Entry] = &[
     entry::<opengarage::OpenGarage>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
+    entry::<unifi::Console>(),
+    entry::<vicare::HeatPump>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),
@@ -129,6 +144,12 @@ trait Adapter: 'static {
         settings: &Self::Settings,
         with: &With,
     ) -> impl Future<Output = Result<Self::Running, NotNow>> + Send;
+
+    /// What `cave-home check-config` says beside the mistakes: that somebody has to
+    /// do something so that it works, by what is in `folder`, the data folder.
+    fn advice(_: &Self::Settings, _folder: &Path) -> Option<String> {
+        None
+    }
 
     /// The home follows its rules from now on. It is told once, and one that
     /// starts later than the rules hears it right after its start.
@@ -189,12 +210,16 @@ impl AtHome {
 
 /// An adapter in the list of all of them.
 struct Entry {
+    #[cfg(test)]
+    name: &'static str,
     component: Component,
     read: fn(&mut Reading, &HomeSettings) -> Option<Box<dyn Part>>,
 }
 
 const fn entry<A: Adapter>() -> Entry {
     Entry {
+        #[cfg(test)]
+        name: A::NAME,
         component: A::COMPONENT,
         read: |reading, home| {
             let settings = A::read(reading, home)?;
@@ -209,6 +234,10 @@ const fn entry<A: Adapter>() -> Entry {
 /// An adapter that has read its sections, whichever it is.
 pub trait Part: Send {
     fn name(&self) -> &'static str;
+    /// See [`Adapter::advice`].
+    fn advice(&self, _folder: &Path) -> Option<String> {
+        None
+    }
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>>;
     /// The rules are there, and it runs.
     fn rules_are_there(&self);
@@ -226,6 +255,10 @@ struct Ready<A: Adapter> {
 impl<A: Adapter> Part for Ready<A> {
     fn name(&self) -> &'static str {
         A::NAME
+    }
+
+    fn advice(&self, folder: &Path) -> Option<String> {
+        A::advice(&self.settings, folder)
     }
 
     fn start<'p>(&'p mut self, with: &'p With) -> BoxFuture<'p, Result<(), NotNow>> {
@@ -405,12 +438,80 @@ fn about(name: &str, started: &Result<(), NotNow>, told: &mut Option<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cave_home_finder::{Found, Kind, Language, Notice, Standing, Step};
     use cave_home_hub::HomeConfig;
+    use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Mutex, PoisonError};
     use tokio::time::advance;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// What the finder finds for each adapter. A new one has its line here, and
+    /// its step in `cave_home_finder::Notice`: until then a person reads of the
+    /// device that the home cannot take it in yet.
+    const FINDS: [(&str, &[Kind]); 28] = [
+        ("the history of your home", &[]),
+        ("the sun, the zones and the people of your home", &[]),
+        ("the calendars of your home", &[]),
+        ("your devices with Tasmota", &[Kind::Tasmota]),
+        ("your Nuki locks", &[]),
+        ("your devices that introduce themselves", &[]),
+        ("your Hue bridge", &[Kind::HueBridge]),
+        ("your KNX installation", &[Kind::KnxGateway]),
+        ("Matter", &[Kind::MatterToAdd]),
+        (
+            "your Zigbee stick",
+            &[Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick],
+        ),
+        ("your light strips", &[Kind::Wled]),
+        ("your OpenSprinkler", &[]),
+        ("your inverters and meters with SunSpec", &[]),
+        ("evcc with your wallboxes", &[]),
+        ("your inverters behind OpenDTU", &[]),
+        ("your ESPHome devices", &[Kind::EspHome]),
+        ("your Somfy box", &[]),
+        ("your garage door", &[]),
+        ("your free@home system", &[Kind::FreeAtHome]),
+        ("your robot vacuums", &[]),
+        (
+            "your UniFi console",
+            &[Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell],
+        ),
+        ("your heat pump", &[]),
+        ("the forecast for your roofs", &[]),
+        ("the energy of your home", &[]),
+        ("the messages to your phones", &[]),
+        ("the part with your timers, scenes and scripts", &[]),
+        ("the part with your groups", &[]),
+        ("the search for new devices", &[]),
+    ];
+
+    #[test]
+    fn whatever_the_home_can_take_in_has_a_step_that_leads_there() -> TestResult {
+        let names: Vec<_> = ALL.iter().map(|entry| entry.name).collect();
+        assert_eq!(names, FINDS.map(|(name, _)| name));
+        let address = "192.0.2.21:80".parse()?;
+        for kind in Kind::ALL {
+            let found = Found {
+                id: "a:1".to_owned(),
+                kind,
+                name: None,
+                model: None,
+                unique_id: "1".to_owned(),
+                place: cave_home_finder::Place::Network(vec![address]),
+                details: BTreeMap::new(),
+                also: Vec::new(),
+                standing: Standing::New,
+                is_here: true,
+            };
+            let step = Notice::of(&found, Language::English, "").step;
+            let leads_there = !matches!(step, Step::NotYet | Step::Nothing);
+            let has_an_adapter = FINDS.iter().any(|(_, kinds)| kinds.contains(&kind));
+            assert_eq!(leads_there, has_an_adapter, "{kind:?}: {step:?}");
+        }
+        Ok(())
+    }
 
     /// What has happened, and when, in seconds from the start of the test.
     #[derive(Clone)]

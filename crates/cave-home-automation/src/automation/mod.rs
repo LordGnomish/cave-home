@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Automation engine — port of
 //! `homeassistant/components/automation/__init__.py` plus the
 //! associated triggers / conditions / actions modules.
@@ -7,6 +8,7 @@
 
 pub(crate) mod cause;
 pub(crate) mod checks;
+pub(crate) mod circles;
 pub mod conditions;
 pub mod engine;
 mod lists;

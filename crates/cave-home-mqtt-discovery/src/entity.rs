@@ -5,9 +5,11 @@
 
 use crate::classes;
 use crate::fields::{Fields, Problem, needed};
+use crate::kinds::trigger;
 use crate::kinds::{Around, Look, Thing, Told};
 use crate::template::{Said, Template};
 use crate::text;
+use crate::weight::{Room, is_of_a_password};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::{Attributes, DeviceInfo};
 use cave_home_mqtt::broker::topic::topic_matches;
@@ -26,6 +28,8 @@ const LONGEST_NAME: usize = 64;
 /// of that kind a device has.
 const LONGEST_ID: usize = 255;
 pub const MAX_NAMES: usize = 8;
+/// The most topics that say whether a thing is there.
+pub const MAX_PRESENCES: usize = 16;
 /// The most attributes a device can give a thing by itself, and the most bytes
 /// all of them can have.
 const MAX_ATTRIBUTES: usize = 128;
@@ -52,6 +56,14 @@ const HOME_ATTRIBUTES: [&str; 18] = [
     "unique_id",
     "unit_of_measurement",
 ];
+
+/// The words for the encoding in which a device speaks: UTF-8, as Python calls
+/// it.
+const ENCODINGS: [&str; 4] = ["utf-8", "utf8", "utf_8", "u8"];
+
+/// The words at the beginning of the topics of devices that a part of the home
+/// speaks to itself, each with the name of that part: locks of Nuki.
+const WITH_A_PART: [&str; 1] = ["nuki"];
 
 /// Which of several topics counts for whether a thing is there.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,31 +151,66 @@ pub struct Description {
     /// What its id in the home is made of, if it is not its name.
     pub object_id: Option<String>,
     pub device: Option<DeviceInfo>,
+    /// The device that one is a part of, if it is.
+    pub parent: Option<DeviceInfo>,
+    /// The part of the home that has such devices already, by the topics on
+    /// which this one speaks and listens.
+    pub left_to: Option<&'static str>,
     /// Whether the household should see it without asking for it.
     pub is_wanted: bool,
 }
 
+impl Description {
+    /// The device it introduced itself with, which can hold others.
+    pub fn whole_device(&self) -> Option<&DeviceInfo> {
+        self.parent.as_ref().or(self.device.as_ref())
+    }
+
+    /// Whether the device it belongs to is such a one, or the one that holds it.
+    pub fn is_of(&self, is_such: impl Fn(&DeviceInfo) -> bool) -> bool {
+        self.device.iter().chain(&self.parent).any(is_such)
+    }
+}
+
 impl Entity {
-    /// Read the announcement `fields` of a thing in `domain`.
+    /// Read the announcement `fields` of a thing of the kind `component`.
     ///
     /// # Errors
     /// It cannot be shown as it is announced.
-    pub fn read(domain: &str, fields: Fields<'_>) -> Result<Self, Problem> {
-        let thing = Thing::read(domain, fields)?;
-        let device = fields.fields("device")?.map(device).transpose()?;
+    pub fn read(component: &str, fields: Fields<'_>) -> Result<Self, Problem> {
+        let thing = Thing::read(component, fields)?;
+        let is_trigger = component == "device_automation";
+        let (device, parent) = devices(fields, is_trigger)?;
         if let Some(origin) = fields.fields("origin")? {
             check_origin(origin)?;
         }
         let encoding = fields.text_or("encoding", "utf-8")?;
-        if !["utf-8", "utf8"].contains(&&*encoding.to_lowercase()) {
+        if !ENCODINGS.contains(&&*encoding.to_lowercase()) {
             return Err(Problem::Value("encoding"));
         }
-        fields.one_of("entity_category", &["config", "diagnostic"])?;
+        let category = fields.one_of("entity_category", &["config", "diagnostic"])?;
+        // What only says something sets nothing.
+        if category == Some("config") && ["binary_sensor", "sensor"].contains(&component) {
+            return Err(Problem::Value("entity_category"));
+        }
+        fields.is("visible_by_default", true)?;
+        check_expiry(fields)?;
         let icon = fields.text("icon")?;
         if icon.as_ref().is_some_and(|icon| !icon.contains(':')) {
             return Err(Problem::Value("icon"));
         }
-        let own_name = own_name(domain, fields)?;
+        let (own_name, unique_id) = if is_trigger {
+            let (name, id) = trigger::names(fields)?;
+            // Other devices have the same ones.
+            let whose = device.as_ref().and_then(device_key).unwrap_or_default();
+            let id = format!("{id} of {whose}");
+            if id.len() > 2 * LONGEST_ID {
+                return Err(Problem::Value("type"));
+            }
+            (Some(name), Some(id))
+        } else {
+            (own_name(component, fields)?, unique_id(fields)?)
+        };
         let device_name = device.as_ref().and_then(|device| device.name.clone());
         let name = match (device_name, own_name.clone()) {
             (Some(device), Some(own)) => format!("{device} {own}"),
@@ -176,14 +223,16 @@ impl Entity {
             thing,
             own_name: own_name.unwrap_or_default(),
             description: Description {
-                domain: domain.to_owned(),
-                unique_id: unique_id(fields)?,
+                domain: if is_trigger { "event" } else { component }.to_owned(),
+                unique_id,
                 name: one_line(&name, 2 * LONGEST_NAME),
                 object_id: object_id
                     .and_then(|id| Some(id.split_once('.')?.1.to_owned()))
                     .map(|id| one_line(&id, 2 * LONGEST_NAME))
                     .filter(|id| !id.is_empty()),
                 device,
+                parent,
+                left_to: left_to(fields),
                 is_wanted: fields.is("enabled_by_default", true)?,
             },
             presences,
@@ -295,13 +344,17 @@ impl Entity {
         let own = self.thing.own_attributes();
         let is_free = |name: &str| !HOME_ATTRIBUTES.contains(&name) && !own.contains(&name);
         let mut bytes = 0_usize;
+        let mut room = Room::new();
         self.attributes = object
             .iter()
-            .filter(|(name, _)| is_free(name))
+            .filter(|(name, value)| is_free(name) && !is_of_a_password(name, value))
             .take(MAX_ATTRIBUTES)
             .take_while(|(name, value)| {
-                bytes = bytes.saturating_add(name.len() + size(value));
-                bytes <= MAX_ATTRIBUTE_BYTES
+                // Of something long this one looks only at the beginning.
+                room.takes(name, value) && {
+                    bytes = bytes.saturating_add(name.len() + size(value));
+                    bytes <= MAX_ATTRIBUTE_BYTES
+                }
             })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
@@ -330,7 +383,10 @@ impl Entity {
             .collect();
         for (name, value) in [("icon", &self.icon), ("entity_picture", &self.picture)] {
             if let Some(value) = value {
-                attributes.insert(name.to_owned(), value.clone().into());
+                // An update can have said another picture since.
+                attributes
+                    .entry(name.to_owned())
+                    .or_insert_with(|| value.clone().into());
             }
         }
         View::There(state.unwrap_or_else(|| "unknown".to_owned()), attributes)
@@ -393,6 +449,28 @@ impl Entity {
     }
 }
 
+/// What a device is known by: its first identifier, or its first connection.
+pub fn device_key(device: &DeviceInfo) -> Option<String> {
+    let mut names = device.identifiers.iter().chain(&device.connections);
+    names.next().map(|(kind, name)| format!("{kind} {name}"))
+}
+
+/// The part of the home for a device with one of its topics, for its state or
+/// for commands, below a word of [`WITH_A_PART`] and the number of a device. That
+/// part knows nothing else below this word, so the rest is shown from here.
+fn left_to(fields: Fields<'_>) -> Option<&'static str> {
+    let is_topic = |name: &str| name.ends_with("topic") && !name.starts_with("availability");
+    let is_number = |word: &str| word.bytes().all(|sign| sign.is_ascii_hexdigit());
+    let topics = fields.0.iter().filter(|(name, _)| is_topic(name));
+    let mut topics = topics.filter_map(|(_, topic)| topic.as_str());
+    topics.find_map(|topic| {
+        let mut words = topic.split('/');
+        let part = words.next()?;
+        words.next().filter(|word| is_number(word))?;
+        WITH_A_PART.into_iter().find(|known| *known == part)
+    })
+}
+
 fn unique_id(fields: Fields<'_>) -> Result<Option<String>, Problem> {
     let id = fields.text("unique_id")?.filter(|id| !id.is_empty());
     if id.as_ref().is_some_and(|id| id.len() > LONGEST_ID) {
@@ -422,7 +500,15 @@ fn own_name(domain: &str, fields: Fields<'_>) -> Result<Option<String>, Problem>
     }
     let class = fields.get("device_class").and_then(Value::as_str);
     let class = class.map(str::to_lowercase).filter(|class| {
-        ["sensor", "binary_sensor", "button", "number", "event"].contains(&domain)
+        [
+            "sensor",
+            "binary_sensor",
+            "button",
+            "number",
+            "event",
+            "update",
+        ]
+        .contains(&domain)
             && class != "enum"
     });
     Ok(Some(class.map_or_else(
@@ -446,7 +532,11 @@ fn presences(fields: Fields<'_>) -> Result<(Mode, Vec<Presence>), Problem> {
     if let Some(topic) = fields.heard_on("availability_topic")? {
         presences.push(Presence::read(fields, topic, "availability_template")?);
     }
-    for entry in fields.list("availability").unwrap_or_default() {
+    let entries = fields.list("availability").unwrap_or_default();
+    if entries.len() > MAX_PRESENCES {
+        return Err(Problem::Value("availability"));
+    }
+    for entry in entries {
         let entry = entry.as_object().map(Fields);
         let entry = entry.ok_or(Problem::Value("availability"))?;
         let known = [
@@ -479,7 +569,70 @@ pub fn check_origin(origin: Fields<'_>) -> Result<(), Problem> {
     Ok(())
 }
 
-/// The device a thing belongs to (`MQTT_ENTITY_DEVICE_INFO_SCHEMA`).
+/// Look at how long a message for the device counts: whole seconds, or days,
+/// hours, minutes and seconds (`valid_message_expiry_interval`). Nothing is done
+/// with it: the broker inside the hub gives a message to a device at once.
+fn check_expiry(fields: Fields<'_>) -> Result<(), Problem> {
+    let name = "message_expiry_interval";
+    let is_time = match fields.get(name) {
+        None | Some(Value::Bool(_)) => true,
+        Some(Value::Object(parts)) => {
+            let parts = Fields(parts);
+            let known = ["days", "hours", "minutes", "seconds", "milliseconds"];
+            let mut seconds = 0.0;
+            for (part, length) in known.into_iter().zip([86400.0, 3600.0, 60.0, 1.0, 0.001]) {
+                let given = parts.number(part).map_err(|_| Problem::Value(name))?;
+                seconds = given.unwrap_or(0.0).mul_add(length, seconds);
+            }
+            let is_known = parts.0.keys().all(|part| known.contains(&&**part));
+            !parts.0.is_empty() && is_known && seconds >= 0.0
+        }
+        Some(value) => value.as_i64().is_some_and(|seconds| seconds >= 0),
+    };
+    if is_time {
+        Ok(())
+    } else {
+        Err(Problem::Value(name))
+    }
+}
+
+/// The device a thing belongs to, and the one that is a part of, if it is.
+fn devices(
+    fields: Fields<'_>,
+    is_trigger: bool,
+) -> Result<(Option<DeviceInfo>, Option<DeviceInfo>), Problem> {
+    let Some(given) = fields.fields("device")? else {
+        return Ok((None, None));
+    };
+    let Some(within) = given.fields("child_device")?.filter(|_| !is_trigger) else {
+        return Ok((Some(device(given)?), None));
+    };
+    let mut outer = given.0.clone();
+    outer.remove("child_device");
+    let outer = device(Fields(&outer))?;
+    if !fields.has("unique_id") {
+        return Err(Problem::Missing("unique_id"));
+    }
+    if within
+        .0
+        .keys()
+        .any(|name| !["identifiers", "name"].contains(&&**name))
+    {
+        return Err(Problem::Value("child_device"));
+    }
+    let inner = device(within)?;
+    let is_outer = |name| outer.identifiers.contains(name);
+    if inner.identifiers.iter().any(is_outer) {
+        return Err(Problem::Value("child_device"));
+    }
+    let inner = DeviceInfo {
+        via_device: outer.identifiers.first().cloned(),
+        ..inner
+    };
+    Ok((Some(inner), Some(outer)))
+}
+
+/// What a device says about itself (`MQTT_DEVICE_INFO_SCHEMA`).
 pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
     let known = [
         "identifiers",
@@ -494,6 +647,7 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
         "via_device",
         "suggested_area",
         "configuration_url",
+        // An older word for `via_device`, which says nothing any more.
         "via_hub",
     ];
     if fields.0.keys().any(|name| !known.contains(&&**name)) {
@@ -527,11 +681,9 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
         return Err(Problem::NoIdentity);
     }
     page(fields, "configuration_url")?;
-    // It says which device this one is reached through, in two ways.
-    let via = match fields.text("via_device")? {
-        Some(via) => Some(via),
-        None => fields.text("via_hub")?,
-    };
+    // No device is reached through itself.
+    let via = fields.text("via_device")?.map(ours);
+    let via = via.filter(|via| !identifiers.contains(via));
     Ok(DeviceInfo {
         identifiers,
         connections,
@@ -541,7 +693,7 @@ pub fn device(fields: Fields<'_>) -> Result<DeviceInfo, Problem> {
         sw_version: line("sw_version")?,
         hw_version: line("hw_version")?,
         serial_number: line("serial_number")?,
-        via_device: via.map(ours),
+        via_device: via,
         suggested_area: line("suggested_area")?,
         ..DeviceInfo::default()
     })
@@ -573,7 +725,7 @@ fn mac(address: &str) -> String {
 }
 
 /// The address of a page or a picture.
-fn page(fields: Fields<'_>, name: &'static str) -> Result<Option<String>, Problem> {
+pub fn page(fields: Fields<'_>, name: &'static str) -> Result<Option<String>, Problem> {
     let Some(address) = fields.text(name)? else {
         return Ok(None);
     };

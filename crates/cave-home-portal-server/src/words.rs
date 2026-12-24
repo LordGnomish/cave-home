@@ -51,8 +51,8 @@ pub fn list_cannot_be_saved(path: &Path, reason: impl Display) -> String {
 pub fn list_cannot_be_changed(path: &Path, reason: impl Display) -> String {
     format!(
         "the list of who is signed in to your home, `{}`, can neither be saved nor removed \
-         ({reason}): nobody can sign out, because the next start would sign them in again — make \
-         the file writable for cave-home, or delete it",
+         ({reason}): whoever signs out is signed in again after the next start — make its folder \
+         writable for cave-home, or delete the file",
         path.display()
     )
 }
@@ -152,6 +152,11 @@ mod tests {
                 path: path(),
             },
             SignInError::Damaged {
+                whose,
+                who_needs_it,
+                path: path(),
+            },
+            SignInError::WrongLength {
                 whose,
                 who_needs_it,
                 path: path(),

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rules by what is in a calendar.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use cave_home_automation::calendar::{CalendarEvent, Calendars};
+use cave_home_automation::calendar::{CalendarEvent, Calendars, Said};
 use cave_home_automation::clock::TestClock;
 use serde_json::{Map, json};
 use time::OffsetDateTime;
@@ -41,7 +42,7 @@ impl Calendars for Family {
         let event = |(name, start, end): Row| CalendarEvent {
             start,
             end,
-            said: Map::from_iter([("summary".to_owned(), json!(name))]),
+            said: Map::from_iter([("summary".to_owned(), json!(name))]).into(),
         };
         Some(rows.map(event).collect())
     }
@@ -349,6 +350,79 @@ async fn a_step_that_waits_for_an_event() -> TestResult {
     Ok(())
 }
 
+/// Something goes wrong at the start of one event, and then in the calendar
+/// itself. The rule begins with the next event all the same.
+#[tokio::test(start_paused = true)]
+async fn what_goes_wrong_once_does_not_end_the_rule() -> TestResult {
+    let (mut home, family, _hands) = home(START)?;
+    family.has(&[("Choir", TEN, NOON), ("Lunch", TEN, NOON)]);
+    let failed = AtomicBool::new(false);
+    let listening = home.listen("automation_triggered", move |_| {
+        assert!(failed.swap(true, Ordering::SeqCst), "on purpose");
+    });
+    home.wait(3_660).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["Lunch start calendar.family calendar 0:00:00"]
+    );
+    drop(listening);
+
+    home.states.set_calendars(Some(Arc::new(Torn)));
+    home.wait(120).await;
+    family.has(&[("Tea", ELEVEN, NOON)]);
+    home.states.set_calendars(Some(Arc::new(family)));
+    home.wait(3_660).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["Tea start calendar.family calendar 0:00:00"]
+    );
+    Ok(())
+}
+
+/// A calendar in which nobody can read.
+struct Torn;
+
+impl Calendars for Torn {
+    fn events(&self, id: &str, _: OffsetDateTime, _: OffsetDateTime) -> Option<Vec<CalendarEvent>> {
+        assert!(id.is_empty(), "on purpose");
+        None
+    }
+}
+
+/// What an event says is asked when it begins, and that can go wrong as well.
+#[tokio::test(start_paused = true)]
+async fn an_event_that_cannot_say_what_it_is() -> TestResult {
+    let (mut home, family, _hands) = home(START)?;
+    home.states.set_calendars(Some(Arc::new(Mute)));
+    home.wait(3_660).await;
+    assert_eq!(said(&mut home).await, NOTHING);
+    family.has(&[("Tea", ELEVEN, NOON)]);
+    home.states.set_calendars(Some(Arc::new(family)));
+    home.wait(3_660).await;
+    assert_eq!(
+        said(&mut home).await,
+        ["Tea start calendar.family calendar 0:00:00"]
+    );
+    Ok(())
+}
+
+/// A calendar with an event at ten that says nothing.
+struct Mute;
+
+impl Calendars for Mute {
+    fn events(&self, id: &str, _: OffsetDateTime, _: OffsetDateTime) -> Option<Vec<CalendarEvent>> {
+        let id = id.to_owned();
+        Some(vec![CalendarEvent {
+            start: TEN,
+            end: NOON,
+            said: Said::new(move || {
+                assert!(id.is_empty(), "on purpose");
+                Map::new()
+            }),
+        }])
+    }
+}
+
 /// Twelve hours are twelve hours that pass, also in the nights in which the
 /// clocks are turned.
 #[tokio::test(start_paused = true)]
@@ -429,5 +503,36 @@ async fn a_calendar_that_takes_long() -> TestResult {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     assert_eq!(said(), Some(true));
+    Ok(())
+}
+
+/// A calendar that fails at the first question.
+struct Fails(Family, Mutex<bool>);
+
+impl Calendars for Fails {
+    fn events(
+        &self,
+        entity_id: &str,
+        from: OffsetDateTime,
+        to: OffsetDateTime,
+    ) -> Option<Vec<CalendarEvent>> {
+        let has_failed = std::mem::replace(
+            &mut *self.1.lock().unwrap_or_else(PoisonError::into_inner),
+            true,
+        );
+        assert!(has_failed, "the first question fails");
+        self.0.events(entity_id, from, to)
+    }
+}
+
+/// The rule is asked again a minute later.
+#[tokio::test(start_paused = true)]
+async fn a_calendar_that_fails_once() -> TestResult {
+    let (mut home, family, _) = home(START)?;
+    family.has(&[("Choir", TEN, ELEVEN)]);
+    let fails = Fails(family, Mutex::new(false));
+    home.states.set_calendars(Some(Arc::new(fails)));
+    home.wait(3700).await;
+    assert_eq!(said(&mut home).await.len(), 1);
     Ok(())
 }

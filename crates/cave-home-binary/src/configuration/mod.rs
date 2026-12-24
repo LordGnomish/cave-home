@@ -159,6 +159,8 @@ pub struct Reading {
     other_files: Vec<String>,
     /// The sections that are all right, for the copy.
     good: Vec<(String, Node)>,
+    /// What stands in the section about the devices, once somebody has read it.
+    devices: Option<DeviceSettings>,
 }
 
 /// How it is with the file as a whole.
@@ -210,6 +212,7 @@ impl Reading {
             partly: Vec::new(),
             other_files: Vec::new(),
             good: Vec::new(),
+            devices: None,
         };
         match Configuration::read(folder) {
             Ok(None) => {}
@@ -280,12 +283,59 @@ impl Reading {
         made.value.filter(|_| counts_in_part)
     }
 
+    /// Whether the field `field` of the section `name` says yes, by the file as it is
+    /// now: what somebody has said there before does not count.
+    #[must_use]
+    pub fn says_yes(&self, name: &str, field: &str) -> bool {
+        let is_yes = |section: &cave_home_configuration::Section| {
+            let content = section.content.as_ref().ok();
+            let answer = content.and_then(|node| node.field(field)?.to_bool().ok());
+            answer == Some(true)
+        };
+        let mut sections = self.now.sections.iter().filter(|one| one.name == name);
+        self.has(name) && sections.all(is_yes)
+    }
+
+    /// Whether there is a section `name` in the file as it is now.
+    #[must_use]
+    pub fn has(&self, name: &str) -> bool {
+        self.now.sections.iter().any(|one| one.name == name)
+    }
+
+    /// The home goes without the section `name`, for the reason in `why`, and also
+    /// if it had one before.
+    pub fn without(&mut self, name: &'static str, why: &str) {
+        self.known.push(name);
+        for section in self.now.sections.iter().filter(|one| one.name == name) {
+            match &section.content {
+                Ok(node) => {
+                    self.said.push(Problem::new(&section.place, why));
+                    self.good.push((section.key(), node.clone()));
+                }
+                Err(problems) => {
+                    self.said.extend(problems.iter().cloned());
+                    self.left_out.push((section.place.clone(), section.key()));
+                }
+            }
+        }
+    }
+
     /// Whether the home has nothing of the section `name` because of a mistake, and
     /// not because nobody has written one.
     #[must_use]
     pub fn is_in_doubt(&self, name: &str) -> bool {
         let is_left_out = |(_, left_out): &(Place, String)| left_out == name;
         matches!(self.state, State::Before | State::Lost) || self.left_out.iter().any(is_left_out)
+    }
+
+    /// Whether there is a section whose name is nearly `name`: a slip, perhaps.
+    #[must_use]
+    pub fn has_nearly(&self, name: &str) -> bool {
+        let is_near = |section: &str| {
+            section != name && cave_home_configuration::nearest(section, [name]).is_some()
+        };
+        let mut sections = self.now.sections.iter();
+        sections.any(|section| is_near(&section.name))
     }
 
     /// What stands in the sections `name`, and what stood there before: one of the
@@ -347,6 +397,37 @@ impl Reading {
             is_so = true;
         }
         is_so
+    }
+
+    /// What `read` makes of the section `name` as it stands in the file now, for a
+    /// person who asks for something: how it was before does not matter then. `None`
+    /// if there is no such section.
+    ///
+    /// # Errors
+    /// What is wrong with it or with the file, a line for each thing.
+    pub fn section_now<T>(
+        &self,
+        name: &str,
+        read: impl Fn(&Section<'_>) -> Option<T>,
+    ) -> Result<Option<T>, String> {
+        let made = match self.state {
+            State::None => None,
+            State::Read => made_of(&self.now, name, read),
+            State::Before | State::Lost => return Err(self.told(&self.said)),
+        };
+        let Some(made) = made else { return Ok(None) };
+        if made.problems.is_empty() {
+            Ok(made.value)
+        } else {
+            Err(self.told(&made.problems))
+        }
+    }
+
+    /// The lines about these problems, without secrets.
+    fn told(&self, problems: &[Problem]) -> String {
+        let lines = problems.iter().map(ToString::to_string);
+        let lines = lines.map(|line| self.now.without_secrets(&line));
+        lines.collect::<Vec<_>>().join("\n")
     }
 
     /// A `file` with settings of its own cannot be used, and that is told, a line
@@ -843,6 +924,20 @@ pub(crate) fn no_home_in(folder: &Path) -> String {
     )
 }
 
+/// An error if whoever has typed a command cannot read the settings in `folder`, or
+/// if there is no home.
+pub(crate) fn is_there(folder: &Path) -> Result<(), String> {
+    match fs::read_dir(folder).map_err(|error| error.kind()) {
+        Err(ErrorKind::PermissionDenied) => Err(format!(
+            "the settings in `{}` are for the user your home runs as: put `sudo` in front of this \
+             command",
+            folder.display()
+        )),
+        Err(ErrorKind::NotFound | ErrorKind::NotADirectory) => Err(no_home_in(folder)),
+        _ => Ok(()),
+    }
+}
+
 /// What `cave-home check-config` says about the files in `folder`. They are read
 /// as at a start, nothing is started, and nothing is changed: a home can be
 /// running meanwhile.
@@ -850,22 +945,34 @@ pub(crate) fn no_home_in(folder: &Path) -> String {
 /// # Errors
 /// What it says about files with a mistake in them, or without a home.
 pub fn check(folder: &Path) -> Result<String, String> {
-    match fs::read_dir(folder).map_err(|error| error.kind()) {
-        Err(ErrorKind::PermissionDenied) => {
-            return Err(format!(
-                "the settings in `{}` are for the user your home runs as: put `sudo` in front of \
-                 this command",
-                folder.display()
-            ));
-        }
-        Err(ErrorKind::NotFound | ErrorKind::NotADirectory) => return Err(no_home_in(folder)),
-        _ => {}
+    let settings = check_settings(folder);
+    if fs::read_dir(folder).is_err() {
+        return settings;
     }
+    // With a mistake in one of these a home does not start at all.
+    let sign_ins = [
+        crate::sign_in::SignIn::look(folder).err(),
+        cave_home_portal_server::SignIn::look(folder).err(),
+    ];
+    let wrong = sign_ins.iter().flatten().map(ToString::to_string);
+    let wrong: Vec<String> = wrong.collect();
+    if wrong.is_empty() {
+        return settings;
+    }
+    let settings = settings.unwrap_or_else(|said| said);
+    Err([vec![settings], wrong].concat().join("\n"))
+}
+
+/// The part of [`check`] about the settings and the rules.
+fn check_settings(folder: &Path) -> Result<String, String> {
+    is_there(folder)?;
     let mut reading = Reading::of(folder);
     let home = HomeSettings::read(&mut reading);
     let page = PageSettings::read(&mut reading);
     let _ = DeviceSettings::read(&mut reading);
-    let _ = crate::adapters::read(&mut reading, &home, |_| true);
+    for part in crate::adapters::read(&mut reading, &home, |_| true) {
+        reading.of_other_files.extend(part.advice(folder));
+    }
     let checked = reading.finish().checked(&home.clock());
     let certificate = page.certificate;
     let certificate = certificate.map(|files| Pair::read_in_time(&files, SystemTime::now()));
