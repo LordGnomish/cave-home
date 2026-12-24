@@ -383,8 +383,11 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
     let opens_a_little = is_an_entrance && can_stop_anywhere && is_shut && whole.open == Some(true);
     let has_slider = can_stop_anywhere && !is_an_entrance;
     let cover = part(Part::Cover, whole, has_slider, position);
-    let slats = part(Part::Slats, slats, features & 128 != 0, tilt);
+    // What an actuator for blinds calls slats moves a door as well, a little with
+    // each press. A door has none.
+    let slats = (!is_an_entrance).then(|| part(Part::Slats, slats, features & 128 != 0, tilt));
     let a_little = opens_a_little.then_some(Control::ALittle);
+    let slats = slats.into_iter().flatten();
     cover.chain(slats).chain(a_little).collect()
 }
 

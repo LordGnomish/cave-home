@@ -955,7 +955,7 @@ pub const YES_OPEN: Words = Words {
 pub const ASK_UNLOCK: Words = Words {
     en: "Unlock {}?",
     de: "{} entriegeln?",
-    tr: "{} kilidi açılsın mı?",
+    tr: "{}: kilit açılsın mı?",
 };
 
 /// The answer.
@@ -1270,7 +1270,7 @@ pub const NO_CODE_NOW_NEXT: Words = Words {
 /// A page of before has sent a form that lets people in, without the question.
 pub const ASK_FIRST: Words = Words {
     en: "Nothing has opened yet",
-    de: "Es ist noch nichts offen",
+    de: "Es wurde noch nichts geöffnet",
     tr: "Henüz bir şey açılmadı",
 };
 
