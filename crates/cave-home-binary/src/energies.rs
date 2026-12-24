@@ -4,12 +4,15 @@
 
 use crate::memory::Memory;
 use cave_home_energy::EnergyConfig;
+use cave_home_energy::counted::{Heard, Hour, steps};
 use cave_home_energy::day::{Calendar, Day};
 use cave_home_energy::report::{Measured, Part, Report, Slot, to_kwh};
-use cave_home_history::store::{History, Period, Statistics, Zone};
+use cave_home_history::store::{Description, History, Period, Statistics, Zone};
 use cave_home_hub::{BoxFuture, Clock};
 use cave_home_portal::page::{self, Column, Time, When};
 use cave_home_portal_server::EnergySource;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use time::{Duration, OffsetDateTime};
 
 /// Knows what the home has made and taken, as far as it remembers it.
@@ -40,23 +43,14 @@ impl EnergySource for Energies {
         Box::pin(async move {
             let house = self.house()?;
             let now = self.clock.now();
-            let parts = parts(&Calendar::of(&self.clock), now, time);
+            let calendar = Calendar::of(&self.clock);
+            let parts = parts(&calendar, now, time);
             let zone = self.clock.zone().and_then(Zone::named);
             let zone = zone.unwrap_or_else(Zone::utc);
             let answer = self.memory.ask(move |history| {
-                let mut hours = hours(history, &house, &parts, (now, &zone));
-                let since = since(history, &hours, &parts, &zone);
-                if let Some(since) = since {
-                    // What only some of them have counted does not add up.
-                    for rows in hours.values_mut() {
-                        *rows = rows.split_off(&since);
-                    }
-                }
-                let measured = in_parts(&hours, &parts);
-                let mut energies = energies(&Report::of(&house, &measured), &parts);
-                let since = since.and_then(|since| part_at(&parts, since));
-                energies.since = since.map(|part| part.when);
-                energies
+                let time = (now, &zone);
+                let counters = counted(history, &house, &parts, time);
+                shown(&counters, &house, &parts, |at| when(&calendar, now, at))
             });
             answer.await.ok()
         })
@@ -110,35 +104,169 @@ fn parts(calendar: &Calendar, now: OffsetDateTime, time: Time) -> Vec<Stretch> {
     days.map(day).collect()
 }
 
-/// What the counters of `house` have counted in each hour from the begin of `parts`
-/// until `now`. One that the history does not count has none: what it would say is
-/// that nothing has come, and nobody knows that.
-fn hours(
+/// The moment `at` as the page says it: the hour if that was today, or else the day.
+fn when(calendar: &Calendar, now: OffsetDateTime, at: i64) -> When {
+    let at = OffsetDateTime::from_unix_timestamp(at / 1000).unwrap_or(now);
+    let at = calendar.local(at);
+    if at.date() == calendar.local(now).date() {
+        return When::Hour(at.hour());
+    }
+    When::Day {
+        day: at.day(),
+        weekday: at.weekday().number_days_from_monday(),
+    }
+}
+
+const HOUR: i64 = 60 * 60 * 1000;
+
+/// How far before the time that is shown somebody looks: what a counter said before
+/// its first step, and when it slept in the last two nights.
+const SHORTLY_BEFORE: i64 = 50 * HOUR;
+
+/// How far back somebody looks whether a counter was known before.
+const LONG_BEFORE: i64 = 32 * 24 * HOUR;
+
+/// What a counter that counts nothing yet says at most, in kWh.
+const NEARLY_NOTHING: f64 = 1.0;
+
+/// What is known of one counter.
+struct Counter {
+    /// What it has counted in each hour of the time that is shown.
+    steps: BTreeMap<i64, f64>,
+    heard: Heard,
+    /// The hour from which on it is known, if the home has begun to remember it
+    /// within the time that is shown, and the others have to wait for it.
+    begins: Option<i64>,
+}
+
+/// What is known of the counters of `house` from the begin of `parts` until `now`,
+/// by their ids. One of which nothing is known is not among them.
+fn counted(
     history: &History,
     house: &EnergyConfig,
     parts: &[Stretch],
     (now, zone): (OffsetDateTime, &Zone),
-) -> Measured {
+) -> BTreeMap<String, Counter> {
     let Some(from) = parts.first().map(|part| part.start) else {
-        return Measured::new();
+        return BTreeMap::new();
     };
     let to = millis(now + Duration::seconds(1));
     let meters = house.meters();
     let ids: Vec<&str> = meters.iter().map(String::as_str).collect();
-    let mut measured = Measured::new();
-    for (id, hours) in history.statistics(&ids, from, to, Period::Hour, zone) {
-        let about = history.described(&id, to).filter(|about| {
-            let class = about.state_class.as_deref();
-            matches!(class, Some("total" | "total_increasing"))
+    let all = history.statistics(&ids, from - SHORTLY_BEFORE, to, Period::Hour, zone);
+    let counter = |(id, rows): (Arc<str>, Vec<Statistics>)| {
+        let hours = in_kwh(&history.descriptions(&id), &rows);
+        let first = hours.first()?.start;
+        let begins = (first >= from && !is_new(&hours)).then(|| {
+            let before = history.statistics(&[&id], from - LONG_BEFORE, first, Period::Day, zone);
+            let is_first = before.iter().all(|(_, days)| days.is_empty());
+            is_first.then_some(first)
         });
-        let unit = about
-            .and_then(|about| about.unit.clone())
-            .unwrap_or_default();
+        let mut steps = steps(&hours);
         // The first one can begin before the time does.
-        let row = |hour: Statistics| Some((hour.start.max(from), to_kwh(hour.growth, &unit)?));
-        measured.insert(id.to_string(), hours.into_iter().filter_map(row).collect());
+        steps.retain(|start, _| start + HOUR > from);
+        Some((
+            id.to_string(),
+            Counter {
+                steps,
+                heard: Heard::of(&hours, to),
+                begins: begins.flatten().filter(|begins| *begins > from),
+            },
+        ))
+    };
+    all.into_iter().filter_map(counter).collect()
+}
+
+/// `rows` in kWh, each in the unit that the counter had at its end. An hour in which
+/// it did not say that it counts is not among them: what its numbers would say is
+/// that nothing has come, and nobody knows that.
+fn in_kwh(known: &[(i64, Arc<Description>)], rows: &[Statistics]) -> Vec<Hour> {
+    let hour = |row: &Statistics| {
+        let since = known.partition_point(|(since, _)| *since < row.start + HOUR);
+        let (_, about) = known.get(since.saturating_sub(1))?;
+        let class = about.state_class.as_deref();
+        let counts = matches!(class, Some("total" | "total_increasing"));
+        let unit = about.unit.as_deref().filter(|_| counts)?;
+        Some(Hour {
+            start: row.start,
+            known_for: row.known_for,
+            growth: to_kwh(row.growth, unit)?,
+            smallest: to_kwh(row.smallest, unit)?,
+            largest: to_kwh(row.largest, unit)?,
+        })
+    };
+    rows.iter().filter_map(hour).collect()
+}
+
+/// Whether the counter in `hours` is that of a new device: it has begun near 0, has
+/// not begun again on the next day as those of many inverters do, and so has had
+/// nothing to count before.
+fn is_new(hours: &[Hour]) -> bool {
+    let (Some(first), Some(last)) = (hours.first(), hours.last()) else {
+        return false;
+    };
+    let is_known_for_a_day = last.start - first.start >= 24 * HOUR;
+    let begins_again = |two: &[Hour]| two[1].smallest < 0.9 * two[0].largest;
+    first.smallest <= NEARLY_NOTHING && is_known_for_a_day && !hours.windows(2).any(begins_again)
+}
+
+/// What `counters` say, as the page has it.
+///
+/// What only some of them have counted does not add up. So all of them count from
+/// when the last one is known, and until one falls silent that should be there. The
+/// car waits for nobody and nobody for it: the house is known without it.
+fn shown(
+    counters: &BTreeMap<String, Counter>,
+    house: &EnergyConfig,
+    parts: &[Stretch],
+    when: impl Fn(i64) -> When,
+) -> page::Energies {
+    let part_of = |id: &String| house.part_of(id);
+    let is_needed = |id: &String| part_of(id) != Some(Part::Car);
+    let first = parts.first().map_or(0, |part| part.start);
+    let needed = || counters.iter().filter(|(id, _)| is_needed(id));
+    let since = needed().filter_map(|(_, counter)| counter.begins).max();
+    // Of its first hour the others have counted more than it has.
+    let since = since.map(|since| {
+        let mut firsts = needed().filter_map(|(_, counter)| counter.steps.first_key_value());
+        let is_alone = firsts.any(|(first, _)| *first < since);
+        if is_alone { since + HOUR } else { since }
+    });
+    let silent = |(id, counter): (&String, &Counter)| match counter.heard {
+        Heard::Last(at) if at >= first => Some((part_of(id)?, at)),
+        _ => None,
+    };
+    let until = needed().filter_map(silent).map(|(_, at)| at).min();
+
+    let mut measured = Measured::new();
+    for (id, counter) in counters {
+        let mut steps = counter.steps.clone();
+        if is_needed(id) {
+            steps.retain(|start, _| {
+                since.is_none_or(|since| *start >= since)
+                    && until.is_none_or(|until| start + HOUR <= until)
+            });
+        }
+        if !steps.is_empty() || counter.heard == Heard::Asleep {
+            measured.insert(id.clone(), steps);
+        }
     }
-    measured
+    let mut energies = energies(&Report::of(house, &in_parts(&measured, parts)), parts);
+    energies.since = since.and_then(|since| Some(part_at(parts, since)?.when));
+    let mut silents: Vec<(Part, i64)> = Vec::new();
+    for (part, at) in counters.iter().filter_map(silent) {
+        match silents.iter_mut().find(|(known, _)| *known == part) {
+            Some((_, known)) => *known = at.min(*known),
+            None => silents.push((part, at)),
+        }
+    }
+    let silents = silents
+        .into_iter()
+        .map(|(part, at)| (named(part), when(at)));
+    energies.silent = silents
+        .filter(|(part, _)| !energies.missing.contains(part))
+        .collect();
+    energies
 }
 
 /// `hours` added up for each of `parts`.
@@ -161,31 +289,14 @@ fn part_at(parts: &[Stretch], start: i64) -> Option<&Stretch> {
     parts.get(after.checked_sub(1)?)
 }
 
-/// How far back somebody looks whether a counter was known before.
-const LONG_BEFORE: i64 = 32 * 24 * 60 * 60 * 1000;
-
-/// From when on every counter in `hours` counts, if that is not the begin of
-/// `parts`: the home has begun to remember one of them within that time. One that
-/// only was away when the time began has gone on counting.
-fn since(history: &History, hours: &Measured, parts: &[Stretch], zone: &Zone) -> Option<i64> {
-    const HOUR: i64 = 60 * 60 * 1000;
-    let from = parts.first()?.start;
-    let is_late = |(id, first): &(&String, i64)| {
-        *first > from && {
-            let before = history.statistics(&[id], from - LONG_BEFORE, from, Period::Day, zone);
-            before.iter().all(|(_, days)| days.is_empty())
-        }
-    };
-    let firsts = hours
-        .iter()
-        .filter_map(|(id, rows)| Some((id, *rows.first_key_value()?.0)));
-    let (_, latest) = firsts
-        .clone()
-        .filter(is_late)
-        .max_by_key(|(_, first)| *first)?;
-    // Of its first hour the others have counted more than it has.
-    let is_alone = firsts.into_iter().any(|(_, first)| first < latest);
-    Some(if is_alone { latest + HOUR } else { latest })
+/// `part` as the page calls it.
+const fn named(part: Part) -> page::Part {
+    match part {
+        Part::Grid => page::Part::Grid,
+        Part::Roof => page::Part::Sun,
+        Part::Battery => page::Part::Battery,
+        Part::Car => page::Part::Car,
+    }
 }
 
 /// `report` as the page has it, with a column for each of `parts`.
@@ -194,12 +305,7 @@ fn energies(report: &Report, parts: &[Stretch]) -> page::Energies {
     let flows = &report.flows;
     let can_give = report.has(Part::Roof) || report.has(Part::Battery) || flows.to_grid > 0.0;
     let used = report.used.map(|used| used.total.max(0.0));
-    let missing = report.missing.iter().map(|part| match part {
-        Part::Grid => page::Part::Grid,
-        Part::Roof => page::Part::Sun,
-        Part::Battery => page::Part::Battery,
-        Part::Car => page::Part::Car,
-    });
+    let missing = report.missing.iter().map(|part| named(*part));
     let column = |part: &Stretch| {
         let mut slots = report.slots.iter();
         let slot = slots.find(|slot| slot.start == part.start);
@@ -231,10 +337,9 @@ fn energies(report: &Report, parts: &[Stretch]) -> page::Energies {
 mod tests {
     use super::*;
     use cave_home_energy::{Battery, Car, Flow, Grid, Roof};
-    use cave_home_history::store::{Change, Description, Number, Settings, Value};
+    use cave_home_history::store::{Change, Number, Settings, Value};
     use cave_home_hub::TestClock;
     use std::path::PathBuf;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use time::macros::datetime;
 
@@ -409,9 +514,8 @@ mod tests {
             let begin = millis(datetime!(2026-05-31 22:00 +5:30));
             let parts = hours(begin, 6);
             let now = datetime!(2026-06-01 03:10 +5:30);
-            let hours = super::hours(history, &house(), &parts, (now, &zone));
-            let since = since(history, &hours, &parts, &zone)?;
-            Some(part_at(&parts, since)?.when)
+            let counters = counted(history, &house(), &parts, (now, &zone));
+            shown(&counters, &house(), &parts, |_| When::Hour(0)).since
         };
         assert_eq!(memory.ask(from_then).await?, Some(When::Hour(2)));
         let mut without_counters = house();
@@ -694,7 +798,7 @@ mod tests {
         let history = a_day_with(&place, &roof, night)?;
         let page = asked(history.clone(), night, Time::Today).await?;
         assert_eq!((&page.missing[..], &page.silent[..]), (&[][..], &[][..]));
-        // Three steps of the grid, and nothing from the roof.
+        // Five steps of the grid, and nothing from the roof.
         assert!(is(page.sun, 0.0) && is(page.used, 1.25), "{page:?}");
         let evening = datetime!(2026-06-11 23:20 +2);
         let page = asked(history, evening, Time::Today).await?;

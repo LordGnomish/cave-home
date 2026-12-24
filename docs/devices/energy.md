@@ -70,12 +70,16 @@ your home has used and how much of that did not come from the grid, what the roo
 has made, what came from the grid and went there, the battery and the car. A
 column for each hour or each day says where it came from, sun, battery or grid.
 The numbers are the ones you would see in Home Assistant with the same meters, but
-for [two things](../adr/ADR-040-otherwise-than-home-assistant.md) that are
+for [a few things](../adr/ADR-040-otherwise-than-home-assistant.md) that are
 otherwise on purpose.
 
 It needs the counters, `energy` and `energy_from` and `energy_to`, and a home that
-[remembers](history.md) them. If one of them is new within the week or the month,
-all of them count from then on, and the page says since when. A part without a
+[remembers](history.md) them. If it comes to know one of them within the week or
+the month, all of them count from then on, and the page says since when. A new
+battery that begins at 0 cuts nothing, and neither does the car.
+
+If a part says nothing any more by day, the page names it with the hour, and adds
+nothing up after that. An inverter that is away every night is asleep. A part without a
 counter is named there, and so is one whose sensor does not say that it counts:
 its `state_class` has to be `total` or `total_increasing`. Without the grid, the
 roof or the battery nobody can say what your home has used.
