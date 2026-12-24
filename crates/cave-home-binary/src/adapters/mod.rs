@@ -24,6 +24,7 @@ mod evcc;
 mod finder;
 mod forecast;
 mod freeathome;
+mod groups;
 mod helpers;
 mod history;
 mod house;
@@ -76,6 +77,7 @@ const ALL: &[Entry] = &[
     entry::<messages::Messages>(),
     // What they do is for all the others.
     entry::<helpers::Helpers>(),
+    entry::<groups::Groups>(),
     // The last one: what the others have is not new.
     entry::<finder::LooksAround>(),
 ];

@@ -4,7 +4,7 @@
 //! Home Assistant 2026.5.2).
 
 use crate::support::{
-    Scratch, TestError, TestResult, add, call, device, entity, has_run, notes, room,
+    Scratch, TestError, TestResult, add, attributes, call, device, entity, has_run, notes, room,
 };
 use cave_home_automation::rules;
 use cave_home_hub::command::{Command, Cover, Fan, Percent, Siren, TurnOff, TurnOn};
@@ -143,6 +143,78 @@ async fn a_call_is_for_entities_rooms_and_devices_and_all_of_them_together() -> 
     ] {
         let asked = house.call("light.turn_on", target.clone()).await?;
         assert_eq!(asked, expected, "{target}");
+    }
+    Ok(())
+}
+
+/// A group stands for what it has in `entity_id` (`helpers/group.py`). One of
+/// lights can be asked itself, and one of anything cannot.
+#[tokio::test]
+async fn a_group_stands_for_its_members_and_each_is_asked_once() -> TestResult {
+    let mut house = House::new()?;
+    for (id, members) in [
+        ("group.inner", json!(["light.stove", "switch.board"])),
+        (
+            "group.outer",
+            json!(["group.inner", "light.door", "group.outer"]),
+        ),
+        (
+            "light.all_in_kitchen",
+            json!(["light.stove", "light.board"]),
+        ),
+        ("light.others", json!(["light.stove", "light.garden"])),
+        ("light.lamp", json!(["light.stove"])),
+    ] {
+        let (domain, name) = id.split_once('.').ok_or("no id")?;
+        let mut new = entity(domain, id, name);
+        if name != "lamp" {
+            "group".clone_into(&mut new.platform);
+        }
+        let (control, asked) = notes();
+        assert_eq!(house.home.add_entity(new, control)?, id);
+        let members = attributes([("entity_id", members)]);
+        house.home.report(id, "off", members)?;
+        house.home.entities().set_area(id, Some("kitchen"))?;
+        house.asked.insert(id.to_owned(), asked);
+    }
+    for (service, target, expected) in [
+        (
+            "light.turn_on",
+            json!({ "entity_id": "group.outer" }),
+            ["light.door", "light.stove"].as_slice(),
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "entity_id": ["group.outer", "light.stove"] }),
+            &["light.door", "light.stove", "switch.board"],
+        ),
+        // It is asked itself, also next to one of its members.
+        (
+            "light.turn_on",
+            json!({ "entity_id": ["light.all_in_kitchen", "light.stove"] }),
+            &["light.all_in_kitchen", "light.stove"],
+        ),
+        // Whoever means a room has all of its members already. One of them is
+        // elsewhere, and what only looks like a group is none.
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen" }),
+            &["light.board", "light.lamp", "light.others", "light.stove"],
+        ),
+        (
+            "light.turn_on",
+            json!({ "area_id": "kitchen", "entity_id": "light.all_in_kitchen" }),
+            &[
+                "light.all_in_kitchen",
+                "light.board",
+                "light.lamp",
+                "light.others",
+                "light.stove",
+            ],
+        ),
+    ] {
+        let asked = house.call(service, target.clone()).await?;
+        assert_eq!(asked, expected, "{service} {target}");
     }
     Ok(())
 }
