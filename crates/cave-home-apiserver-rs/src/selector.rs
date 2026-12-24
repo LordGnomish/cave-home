@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::gvk::{self, GroupVersionResource};
+use crate::json::Value;
 use crate::status::Status;
 
 /// One requirement within a label selector.
@@ -25,6 +27,10 @@ pub enum Requirement {
     Exists(String),
     /// `!key` — the key must not exist.
     NotExists(String),
+    /// `key>1` — the value is a number, and larger.
+    GreaterThan(String, i64),
+    /// `key<1` — the value is a number, and smaller.
+    LessThan(String, i64),
 }
 
 impl Requirement {
@@ -39,8 +45,14 @@ impl Requirement {
             Self::NotIn(k, set) => labels.get(k).is_none_or(|x| !set.contains(x)),
             Self::Exists(k) => labels.contains_key(k),
             Self::NotExists(k) => !labels.contains_key(k),
+            Self::GreaterThan(k, n) => number(labels, k).is_some_and(|x| x > *n),
+            Self::LessThan(k, n) => number(labels, k).is_some_and(|x| x < *n),
         }
     }
+}
+
+fn number(labels: &BTreeMap<String, String>, key: &str) -> Option<i64> {
+    labels.get(key)?.parse().ok()
 }
 
 /// A conjunction (AND) of requirements. An empty selector matches everything.
@@ -68,107 +80,236 @@ impl LabelSelector {
     /// # Errors
     /// Returns a `BadRequest` [`Status`] on malformed syntax.
     pub fn parse(input: &str) -> Result<Self, Status> {
+        let mut reader = Reader { rest: input };
         let mut requirements = Vec::new();
-        for raw in split_top_level(input) {
-            let part = raw.trim();
-            if part.is_empty() {
-                continue;
+        while reader.peek().is_some() || !requirements.is_empty() {
+            requirements.push(reader.requirement()?);
+            if reader.peek().is_none() {
+                break;
             }
-            requirements.push(parse_requirement(part)?);
+            if !reader.is_at(",") {
+                let found = shown(reader.peek());
+                return Err(unreadable(&format!("`,` was expected, found {found}")));
+            }
         }
         Ok(Self { requirements })
     }
 }
 
-/// Split a selector on commas that are not inside parentheses (set values).
-fn split_top_level(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut depth = 0u32;
-    let mut cur = String::new();
-    for c in input.chars() {
-        match c {
-            '(' => {
-                depth += 1;
-                cur.push(c);
-            }
-            ')' => {
-                depth = depth.saturating_sub(1);
-                cur.push(c);
-            }
-            ',' if depth == 0 => {
-                out.push(std::mem::take(&mut cur));
-            }
-            _ => cur.push(c),
+/// What a label selector is made of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Token<'a> {
+    /// `!`, `=`, `==`, `!=`, `>`, `<`, `(`, `)` or `,`.
+    Sign(&'a str),
+    /// Everything else up to the next blank or sign: a key, a value, or `in`.
+    Word(&'a str),
+}
+
+/// The signs, the longer ones first.
+const SIGNS: [&str; 9] = ["==", "!=", "=", "!", ">", "<", "(", ")", ","];
+
+/// Reads a label selector as Kubernetes does. What it cannot read selects
+/// nothing and is told, because with `!=` it could mean everything.
+struct Reader<'a> {
+    rest: &'a str,
+}
+
+impl<'a> Reader<'a> {
+    fn peek(&self) -> Option<Token<'a>> {
+        let rest = self.rest.trim_start_matches([' ', '\t', '\r', '\n']);
+        if let Some(sign) = SIGNS.iter().find(|sign| rest.starts_with(**sign)) {
+            return Some(Token::Sign(sign));
+        }
+        let ends = |c| " \t\r\n=!(),><".contains(c);
+        let word = &rest[..rest.find(ends).unwrap_or(rest.len())];
+        (!word.is_empty()).then_some(Token::Word(word))
+    }
+
+    fn next(&mut self) -> Option<Token<'a>> {
+        let token = self.peek()?;
+        let (Token::Sign(text) | Token::Word(text)) = token;
+        let rest = self.rest.trim_start_matches([' ', '\t', '\r', '\n']);
+        self.rest = &rest[text.len()..];
+        Some(token)
+    }
+
+    /// Whether the next one is `sign`. Then it is behind it.
+    fn is_at(&mut self, sign: &str) -> bool {
+        let is_there = self.peek() == Some(Token::Sign(sign));
+        if is_there {
+            self.next();
+        }
+        is_there
+    }
+
+    fn key(&mut self) -> Result<String, Status> {
+        match self.next() {
+            Some(Token::Word(key)) if is_qualified_name(key) => Ok(key.to_owned()),
+            Some(Token::Word(key)) => Err(unreadable(&format!("{key:?} is no name of a label"))),
+            other => Err(unreadable(&format!(
+                "a name was expected, found {}",
+                shown(other)
+            ))),
         }
     }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
 
-fn parse_set(rest: &str) -> Result<Vec<String>, Status> {
-    let inner = rest
-        .trim()
-        .strip_prefix('(')
-        .and_then(|s| s.strip_suffix(')'))
-        .ok_or_else(|| Status::bad_request(format!("expected (..) set, got {rest:?}")))?;
-    Ok(inner
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect())
-}
-
-fn parse_requirement(part: &str) -> Result<Requirement, Status> {
-    // Set-based: `key in (...)` / `key notin (...)`.
-    if let Some((k, rest)) = split_keyword(part, " in ") {
-        return Ok(Requirement::In(k, parse_set(rest)?));
-    }
-    if let Some((k, rest)) = split_keyword(part, " notin ") {
-        return Ok(Requirement::NotIn(k, parse_set(rest)?));
-    }
-    // Equality-based — check `!=`/`==` before single `=`.
-    if let Some((k, v)) = part.split_once("!=") {
-        return Ok(Requirement::NotEquals(
-            k.trim().to_string(),
-            v.trim().to_string(),
-        ));
-    }
-    if let Some((k, v)) = part.split_once("==") {
-        return Ok(Requirement::Equals(
-            k.trim().to_string(),
-            v.trim().to_string(),
-        ));
-    }
-    if let Some((k, v)) = part.split_once('=') {
-        return Ok(Requirement::Equals(
-            k.trim().to_string(),
-            v.trim().to_string(),
-        ));
-    }
-    // Existence.
-    if let Some(k) = part.strip_prefix('!') {
-        let key = k.trim();
-        if key.is_empty() {
-            return Err(Status::bad_request("`!` requires a key"));
+    /// The value behind an operator, which can be empty.
+    fn value(&mut self) -> Result<String, Status> {
+        match self.peek() {
+            None | Some(Token::Sign(",")) => Ok(String::new()),
+            Some(Token::Word(value)) => {
+                self.next();
+                checked_value(value)
+            }
+            other => Err(unreadable(&format!(
+                "a value was expected, found {}",
+                shown(other)
+            ))),
         }
-        return Ok(Requirement::NotExists(key.to_string()));
     }
-    let key = part.trim();
-    if key.contains(char::is_whitespace) {
-        return Err(Status::bad_request(format!(
-            "malformed requirement {part:?}"
-        )));
+
+    /// `(a, b, c)`. Between two commas there can be nothing, which is an empty
+    /// value.
+    fn values(&mut self) -> Result<Vec<String>, Status> {
+        if !self.is_at("(") {
+            return Err(unreadable(&format!(
+                "`(` was expected, found {}",
+                shown(self.peek())
+            )));
+        }
+        let mut values = Vec::new();
+        loop {
+            values.push(match self.peek() {
+                Some(Token::Word(value)) => {
+                    self.next();
+                    checked_value(value)?
+                }
+                _ => String::new(),
+            });
+            if self.is_at(")") {
+                return Ok(values);
+            }
+            if !self.is_at(",") {
+                let found = shown(self.peek());
+                return Err(unreadable(&format!(
+                    "`,` or `)` was expected, found {found}"
+                )));
+            }
+        }
     }
-    Ok(Requirement::Exists(key.to_string()))
+
+    fn number(&mut self) -> Result<i64, Status> {
+        let value = self.value()?;
+        let why = |_| unreadable(&format!("{value:?} is no number, and `>` and `<` need one"));
+        value.parse().map_err(why)
+    }
+
+    fn requirement(&mut self) -> Result<Requirement, Status> {
+        if self.is_at("!") {
+            return Ok(Requirement::NotExists(self.key()?));
+        }
+        let key = self.key()?;
+        if matches!(self.peek(), None | Some(Token::Sign(","))) {
+            return Ok(Requirement::Exists(key));
+        }
+        let operator = self.next();
+        Ok(match operator {
+            Some(Token::Word("in")) => Requirement::In(key, self.values()?),
+            Some(Token::Word("notin")) => Requirement::NotIn(key, self.values()?),
+            Some(Token::Sign("=" | "==")) => Requirement::Equals(key, self.value()?),
+            Some(Token::Sign("!=")) => Requirement::NotEquals(key, self.value()?),
+            Some(Token::Sign(">")) => Requirement::GreaterThan(key, self.number()?),
+            Some(Token::Sign("<")) => Requirement::LessThan(key, self.number()?),
+            other => {
+                let found = shown(other);
+                return Err(unreadable(&format!(
+                    "`=` or the like was expected, found {found}"
+                )));
+            }
+        })
+    }
 }
 
-/// Split `part` on the first case-sensitive occurrence of ` in ` / ` notin `.
-fn split_keyword<'a>(part: &'a str, kw: &str) -> Option<(String, &'a str)> {
-    part.find(kw)
-        .map(|i| (part[..i].trim().to_string(), &part[i + kw.len()..]))
+fn shown(token: Option<Token<'_>>) -> String {
+    match token {
+        Some(Token::Sign(text) | Token::Word(text)) => format!("{text:?}"),
+        None => "the end".to_owned(),
+    }
 }
+
+fn unreadable(why: &str) -> Status {
+    Status::bad_request(format!("your home cannot read this selector: {why}"))
+}
+
+fn checked_value(value: &str) -> Result<String, Status> {
+    if is_label_value(value) {
+        return Ok(value.to_owned());
+    }
+    Err(unreadable(&format!("{value:?} is no value of a label")))
+}
+
+/// Whether `value` can be the value of a label (Kubernetes, "Labels and
+/// Selectors", "Syntax and character set").
+#[must_use]
+pub fn is_label_value(value: &str) -> bool {
+    value.is_empty() || is_short_name(value)
+}
+
+/// Whether `name` can be the name of a label or an annotation: with a domain and
+/// a `/` before it, or without.
+#[must_use]
+pub fn is_qualified_name(name: &str) -> bool {
+    let Some((domain, name)) = name.split_once('/') else {
+        return is_short_name(name);
+    };
+    let is_part = |part: &str| {
+        let is_plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        !part.is_empty()
+            && part.bytes().all(is_plain)
+            && !part.starts_with('-')
+            && !part.ends_with('-')
+    };
+    is_short_name(name) && domain.len() <= 253 && domain.split('.').all(is_part)
+}
+
+fn is_short_name(name: &str) -> bool {
+    let is_plain = |b: &u8| b.is_ascii_alphanumeric();
+    let bytes = name.as_bytes();
+    name.len() <= 63
+        && bytes.iter().all(|b| is_plain(b) || b"-_.".contains(b))
+        && bytes.first().is_some_and(is_plain)
+        && bytes.last().is_some_and(is_plain)
+}
+
+/// The fields that a kind can be selected by, and what they are when an object
+/// does not say. The first list is for every kind (Kubernetes, "Field
+/// Selectors"; a kube-apiserver 1.38.0 for the rest).
+const FIELDS: [(&str, &[(&str, &str)]); 7] = [
+    ("", &[("metadata.name", "")]),
+    (
+        "pods",
+        &[
+            ("spec.nodeName", ""),
+            ("spec.host", ""),
+            ("spec.restartPolicy", "Always"),
+            ("spec.schedulerName", "default-scheduler"),
+            ("spec.serviceAccountName", ""),
+            ("spec.hostNetwork", "false"),
+            ("status.phase", "Pending"),
+            ("status.podIP", ""),
+            ("status.podIPs", ""),
+            ("status.nominatedNodeName", ""),
+        ],
+    ),
+    ("nodes", &[("spec.unschedulable", "false")]),
+    ("namespaces", &[("status.phase", "Active")]),
+    ("secrets", &[("type", "Opaque")]),
+    (
+        "services",
+        &[("spec.clusterIP", ""), ("spec.type", "ClusterIP")],
+    ),
+    ("jobs", &[("status.successful", "0")]),
+];
 
 /// A field selector: a conjunction of `field=value` / `field!=value` over the
 /// object's value tree (dotted paths against `metadata`/`spec`/`status`).
@@ -176,6 +317,8 @@ fn split_keyword<'a>(part: &'a str, kw: &str) -> Option<(String, &'a str)> {
 pub struct FieldSelector {
     /// `(field-path, value, negated)` triples, AND-combined.
     pub requirements: Vec<(String, String, bool)>,
+    /// The kind it is about, by its name in paths.
+    resource: String,
 }
 
 impl FieldSelector {
@@ -185,44 +328,129 @@ impl FieldSelector {
         Self::default()
     }
 
-    /// Parse a field selector (`metadata.namespace=default,status.phase!=Running`).
+    /// Parse a field selector (`metadata.namespace=default,status.phase!=Running`)
+    /// for whatever has these fields.
     ///
     /// # Errors
     /// Returns a `BadRequest` [`Status`] on malformed syntax.
     pub fn parse(input: &str) -> Result<Self, Status> {
         let mut requirements = Vec::new();
-        for raw in input.split(',') {
-            let part = raw.trim();
+        for part in split_unescaped(input) {
+            // Kubernetes takes an empty part for nothing here.
             if part.is_empty() {
                 continue;
             }
-            if let Some((k, v)) = part.split_once("!=") {
-                requirements.push((k.trim().to_string(), v.trim().to_string(), true));
-            } else if let Some((k, v)) = part.split_once('=') {
-                requirements.push((k.trim().to_string(), v.trim().to_string(), false));
-            } else {
+            let operator = part.find(['=', '!']).and_then(|at| {
+                let operators = ["!=", "==", "="];
+                let operator = operators.iter().find(|it| part[at..].starts_with(**it))?;
+                Some((&part[..at], *operator, &part[at + operator.len()..]))
+            });
+            let Some((field, operator, value)) = operator else {
                 return Err(Status::bad_request(format!(
                     "field selector requirement must be key=value or key!=value, got {part:?}"
                 )));
-            }
+            };
+            let value = unescaped(value).ok_or_else(|| {
+                Status::bad_request(format!(
+                    "a `=`, `,` or `\\` in {value:?} needs a `\\` before it"
+                ))
+            })?;
+            requirements.push((field.to_owned(), value, operator == "!="));
         }
-        Ok(Self { requirements })
-    }
-
-    /// Match against an object value tree. A field reads the dotted path; an
-    /// absent field is treated as the empty string (matching k8s behaviour for
-    /// the common `metadata.*` selectors).
-    #[must_use]
-    pub fn matches(&self, object: &crate::json::Value) -> bool {
-        self.requirements.iter().all(|(path, want, negated)| {
-            let actual = object.pointer(path).and_then(|v| v.as_str()).unwrap_or("");
-            if *negated {
-                actual != want
-            } else {
-                actual == want
-            }
+        Ok(Self {
+            requirements,
+            resource: String::new(),
         })
     }
+
+    /// [`Self::parse`] for one kind, which has to have the fields.
+    ///
+    /// # Errors
+    /// As [`Self::parse`], and for a field it does not have: with `!=` that would
+    /// select everything.
+    pub fn parse_for(gvr: &GroupVersionResource, input: &str) -> Result<Self, Status> {
+        let selector = Self::parse(input)?;
+        let selector = Self {
+            resource: gvr.resource.clone(),
+            ..selector
+        };
+        // Those of the core group that have no namespaces do not have the field,
+        // but for this one.
+        let has_namespace =
+            gvk::is_namespaced(gvr) == Some(true) || gvr.resource == "persistentvolumes";
+        for (field, _, _) in &selector.requirements {
+            let is_there = (field == "metadata.namespace" && has_namespace)
+                || selector.default_of(field).is_some();
+            if !is_there {
+                return Err(Status::bad_request(format!(
+                    "{} cannot be selected by the field {field:?}",
+                    gvr.resource
+                )));
+            }
+        }
+        Ok(selector)
+    }
+
+    /// What `field` is if an object of the kind does not say, `None` if the kind
+    /// has no such field.
+    fn default_of(&self, field: &str) -> Option<&'static str> {
+        let lists = FIELDS
+            .iter()
+            .filter(|(kind, _)| kind.is_empty() || *kind == self.resource);
+        let mut fields = lists.flat_map(|(_, fields)| fields.iter());
+        fields
+            .find(|(name, _)| *name == field)
+            .map(|(_, default)| *default)
+    }
+
+    /// Match against an object value tree. A field reads the dotted path. One that
+    /// is not there is what the kind has for it, or the empty string.
+    #[must_use]
+    pub fn matches(&self, object: &Value) -> bool {
+        self.requirements.iter().all(|(path, want, negated)| {
+            let path_there = if path == "spec.host" {
+                "spec.nodeName"
+            } else {
+                path
+            };
+            let actual = match object.pointer(path_there) {
+                Some(Value::String(text)) if !text.is_empty() => text.clone(),
+                Some(value @ (Value::Bool(_) | Value::Number(_))) => value.to_json_string(),
+                _ => self.default_of(path).unwrap_or_default().to_owned(),
+            };
+            (actual == *want) != *negated
+        })
+    }
+}
+
+/// The parts of `input` between commas that have no `\` before them.
+fn split_unescaped(input: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut begin, mut is_escaped) = (0, false);
+    for (at, c) in input.char_indices() {
+        if c == ',' && !is_escaped {
+            parts.push(&input[begin..at]);
+            begin = at + 1;
+        }
+        is_escaped = c == '\\' && !is_escaped;
+    }
+    parts.push(&input[begin..]);
+    parts
+}
+
+/// `value` without the `\` before `\`, `,` and `=`, `None` if one of them has none
+/// or something else has one.
+fn unescaped(value: &str) -> Option<String> {
+    let mut plain = String::new();
+    let mut letters = value.chars();
+    while let Some(c) = letters.next() {
+        plain.push(match c {
+            '\\' => letters.next().filter(|c| "\\,=".contains(*c))?,
+            ',' | '=' => return None,
+            c => c,
+        });
+    }
+    Some(plain)
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ use super::{flips, has_flipped};
 use crate::apirest::{Selection, status_body};
 use crate::http::HttpRequest;
 use crate::server::SharedRegistry;
+use cave_home_apiserver_rs::gvk::GroupVersionResource;
 use cave_home_apiserver_rs::json::Value;
 use cave_home_apiserver_rs::path::{self, ResourcePath};
 use cave_home_apiserver_rs::registry::{WatchEventKind, WatchPosition};
@@ -46,6 +47,26 @@ pub struct Watch {
     place: Option<Guest>,
 }
 
+/// The `resourceVersion` that a watch begins with, and which objects it is about.
+fn beginning(
+    request: &HttpRequest,
+    gvr: &GroupVersionResource,
+) -> Result<(u64, Selection), Status> {
+    if request.query_text("sendInitialEvents")?.is_some() {
+        // Whoever hears that lists the objects first, and watches then.
+        let why = "your home does not know `sendInitialEvents`: list the objects first";
+        return Err(Status::invalid(why));
+    }
+    let after = request.query_text("resourceVersion")?.unwrap_or_default();
+    let why = |_| Status::bad_request("this `resourceVersion` is none of your home");
+    let after = if after.is_empty() {
+        0
+    } else {
+        after.parse().map_err(why)?
+    };
+    Ok((after, Selection::of(request, gvr)?))
+}
+
 /// What comes next in a watch.
 enum GoesOn {
     With(Box<Changes>),
@@ -67,23 +88,21 @@ impl Watch {
         registry: &SharedRegistry,
         closing: &flag::Receiver<bool>,
     ) -> Option<Self> {
-        let is_one = matches!(request.query_value("watch"), Some("true" | "1"));
+        // Everything but these two is yes, also the name alone, as in Kubernetes.
+        let says = request.query_text("watch").ok()??.to_lowercase();
+        let is_one = !["false", "0"].contains(&&*says);
         if !is_one || request.method != "GET" {
             return None;
         }
-        let after = request.query_value("resourceVersion");
         let of = path::parse(&request.path).ok()?;
         if !of.subresource.is_empty() {
             return None;
         }
-        let after = after.filter(|after| !after.is_empty()).unwrap_or("0");
-        let after = after
-            .parse()
-            .map_err(|_| Status::bad_request("this `resourceVersion` is none of your home"));
+        let gvr = of.gvr();
         let changes = Changes {
             registry: registry.clone(),
             of,
-            begins: after.and_then(|after| Ok((after, Selection::of(request)?))),
+            begins: beginning(request, &gvr),
             selection: Selection::default(),
             position: None,
             reader: None,

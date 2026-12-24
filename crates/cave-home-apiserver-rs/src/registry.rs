@@ -81,6 +81,15 @@ fn take_namespace_away(object: &mut Value) {
     }
 }
 
+/// The time at which an object was made stays what it is.
+fn keep_creation(existing: &Value, object: &mut Value) {
+    let when = existing.pointer("metadata.creationTimestamp").cloned();
+    let metadata = object.as_object_mut().and_then(|it| it.get_mut("metadata"));
+    if let (Some(when), Some(metadata)) = (when, metadata) {
+        metadata.insert("creationTimestamp", when);
+    }
+}
+
 /// How much a registry holds. What is counted in bytes is counted as
 /// [`Value::weight`] does it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -259,6 +268,21 @@ impl Registry {
         self.rv
     }
 
+    /// The uid of the next object. Another registry that begins with another
+    /// version has others, so nobody takes an object of one for one of the other.
+    /// Together with that version it has the form of a UUID (RFC 9562, section
+    /// 5.8).
+    fn next_uid(&self) -> String {
+        let number = self.uid_seq + 1;
+        if self.begin == 0 {
+            return format!("uid-{number:08}");
+        }
+        let begin = format!("{:015x}", self.begin);
+        let (first, rest) = begin.split_at(8);
+        let (second, third) = rest.split_at(4);
+        format!("{first}-{second}-8{third}-8000-{number:012x}")
+    }
+
     fn stored(&self, gvr: &GroupVersionResource, key: &str) -> Option<&Stored> {
         self.stores.get(gvr)?.get(key)
     }
@@ -393,7 +417,7 @@ impl Registry {
             )));
         }
         let rv = self.rv + 1;
-        m.uid = format!("uid-{:08}", self.uid_seq + 1);
+        m.uid = self.next_uid();
         m.resource_version = rv.to_string();
         m.generation = 1;
         m.deletion_timestamp = None;
@@ -446,6 +470,13 @@ impl Registry {
                 gvr.resource, incoming.name
             )));
         }
+        if !incoming.uid.is_empty() && incoming.uid != current.uid {
+            return Err(Status::conflict(format!(
+                "this is another {} \"{}\" than the one that is there now",
+                gvr.resource, incoming.name
+            )));
+        }
+        keep_creation(&existing, &mut object);
 
         let rv = self.rv + 1;
         let mut new_meta = current.clone();
@@ -544,6 +575,58 @@ impl Registry {
         Ok(self.store_patched(gvr, namespace, name, patched))
     }
 
+    /// PATCH as somebody outside asks for it: `change` makes the new object of the
+    /// one that is there, and `check` says whether it can become that. It has to
+    /// be the same object still, and if the new one names a version, the one that
+    /// is there has to have it.
+    ///
+    /// # Errors
+    /// `NotFound`, what `change` and `check` say, `BadRequest` for another name or
+    /// namespace, `Conflict` for another version, `Invalid` for another uid or a
+    /// time of deletion, or that there is no room as in [`Self::create`].
+    pub fn patch_checked(
+        &mut self,
+        gvr: &GroupVersionResource,
+        namespace: &str,
+        name: &str,
+        change: impl FnOnce(&Value) -> Result<Value>,
+        check: impl FnOnce(&Value, &Value) -> Result<()>,
+    ) -> Result<Value> {
+        let existing = self.get(gvr, namespace, name)?;
+        let mut patched = change(&existing)?;
+        let (is, becomes) = (meta::read_meta(&existing), meta::read_meta(&patched));
+        if (&becomes.name, &becomes.namespace) != (&is.name, &is.namespace) {
+            return Err(Status::bad_request(
+                "an object keeps its metadata, its name and its namespace",
+            ));
+        }
+        let is_other = |now: &str, then: &str| !then.is_empty() && then != now;
+        if is_other(&is.resource_version, &becomes.resource_version) {
+            return Err(Status::conflict(format!(
+                "Operation cannot be fulfilled on {} \"{name}\": the object has been modified; please apply your changes to the latest version and try again",
+                gvr.resource
+            )));
+        }
+        let ends = becomes.deletion_timestamp.is_some();
+        if is_other(&is.uid, &becomes.uid)
+            || (ends && becomes.deletion_timestamp != is.deletion_timestamp)
+        {
+            return Err(Status::invalid(
+                "an object keeps its `uid` and its `deletionTimestamp`",
+            ));
+        }
+        check(&existing, &patched)?;
+        let kept = ObjectMeta {
+            deletion_timestamp: is.deletion_timestamp,
+            ..becomes
+        };
+        meta::write_meta(&mut patched, &kept);
+        keep_creation(&existing, &mut patched);
+        let patched = self.patched(&existing, patched);
+        self.check_room(gvr, &store_key(namespace, name), &patched)?;
+        Ok(self.store_patched(gvr, namespace, name, patched))
+    }
+
     /// PATCH with an RFC 6902 JSON Patch op list.
     ///
     /// # Errors
@@ -628,6 +711,22 @@ impl Registry {
         namespace: &str,
         name: &str,
     ) -> Result<(Value, bool)> {
+        let when = format!("delete-requested@rv-{}", self.rv + 1);
+        self.delete_at(gvr, namespace, name, when)
+    }
+
+    /// [`Self::delete`] at the time `when`, which an object says that waits for
+    /// its finalizers. The registry has no clock.
+    ///
+    /// # Errors
+    /// `NotFound`.
+    pub fn delete_at(
+        &mut self,
+        gvr: &GroupVersionResource,
+        namespace: &str,
+        name: &str,
+        when: String,
+    ) -> Result<(Value, bool)> {
         let existing = self.get(gvr, namespace, name)?;
         let meta_now = meta::read_meta(&existing);
         let key = store_key(namespace, name);
@@ -638,7 +737,7 @@ impl Registry {
             let mut m = meta_now;
             if m.deletion_timestamp.is_none() {
                 let rv = self.rv + 1;
-                m.deletion_timestamp = Some(format!("delete-requested@rv-{rv}"));
+                m.deletion_timestamp = Some(when);
                 m.resource_version = rv.to_string();
                 meta::write_meta(&mut object, &m);
                 // It says that it is going, for which there is always room.

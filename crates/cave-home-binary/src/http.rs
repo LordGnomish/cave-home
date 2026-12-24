@@ -63,14 +63,24 @@ impl HttpRequest {
         })
     }
 
-    /// The first value of `key` in the query as a text.
+    /// The first value of `key` in the query as a text, an empty one if there is
+    /// only the name.
     ///
     /// # Errors
-    /// `BadRequest` if it is none.
+    /// `BadRequest` if it is none, or if the name of anything before it cannot be
+    /// read: that could be the one.
     pub fn query_text(&self, key: &str) -> Result<Option<String>, Status> {
-        let value = self.query_value(key).map(plain_text);
-        let why = || Status::bad_request(format!("the value of `{key}` cannot be read"));
-        value.map(|text| text.ok_or_else(why)).transpose()
+        let cannot = |what: &str| Status::bad_request(format!("{what} cannot be read"));
+        for pair in self.query.split('&').filter(|pair| !pair.is_empty()) {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let name = plain_text(name).ok_or_else(|| cannot("a name in the query"))?;
+            if name == key {
+                let value = plain_text(value);
+                let value = value.ok_or_else(|| cannot(&format!("the value of `{key}`")))?;
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
     }
 }
 

@@ -14,13 +14,17 @@
 //! [`handle`] is pure (`&mut Registry` in, [`HttpResponse`] out), so the whole
 //! routing/serialization contract is unit-testable without a socket.
 
+mod rules;
+
 use cave_home_apiserver_rs::gvk;
 use cave_home_apiserver_rs::handler::{check_new_name, check_place};
 use cave_home_apiserver_rs::json::{self, ParseError, Value};
+use cave_home_apiserver_rs::patch::apply_merge_patch;
 use cave_home_apiserver_rs::path;
 use cave_home_apiserver_rs::registry::Registry;
 use cave_home_apiserver_rs::selector::{FieldSelector, LabelSelector};
 use cave_home_apiserver_rs::status::{Status, StatusReason};
+use cave_home_apiserver_rs::strategic::apply_strategic_patch;
 
 use crate::http::{HttpRequest, HttpResponse};
 use crate::version::BuildInfo;
@@ -79,12 +83,14 @@ pub(crate) fn handle_within(reg: &mut Registry, req: &HttpRequest, most: usize) 
         }
     }
 
-    // Whoever only wants to try something would have it done otherwise.
-    match req.query_text("dryRun") {
-        Ok(None) => {}
-        Ok(Some(how)) if how.is_empty() => {}
-        Ok(Some(_)) => return status_response(&Status::bad_request(NO_TRIAL)),
-        Err(s) => return status_response(&s),
+    // Whoever only wants to try something would have it done otherwise, however
+    // that is written.
+    if !matches!(method, "GET" | "HEAD") {
+        match req.query_text("dryRun") {
+            Ok(None) => {}
+            Ok(Some(_)) => return status_response(&Status::bad_request(NO_TRIAL)),
+            Err(s) => return status_response(&s),
+        }
     }
 
     match (method, rp.is_named()) {
@@ -193,11 +199,11 @@ pub(crate) struct Selection {
 
 impl Selection {
     /// What `req` selects: everything if it does not say.
-    pub(crate) fn of(req: &HttpRequest) -> Result<Self, Status> {
+    pub(crate) fn of(req: &HttpRequest, gvr: &gvk::GroupVersionResource) -> Result<Self, Status> {
         let text = |key| Ok::<_, Status>(req.query_text(key)?.unwrap_or_default());
         Ok(Self {
             labels: LabelSelector::parse(&text("labelSelector")?)?,
-            fields: FieldSelector::parse(&text("fieldSelector")?)?,
+            fields: FieldSelector::parse_for(gvr, &text("fieldSelector")?)?,
         })
     }
 
@@ -262,7 +268,10 @@ fn list(
     req: &HttpRequest,
     most: usize,
 ) -> Result<HttpResponse, Status> {
-    let selection = Selection::of(req)?;
+    if req.query_text("sendInitialEvents")?.is_some() {
+        return Err(Status::invalid("`sendInitialEvents` is only for a watch"));
+    }
+    let selection = Selection::of(req, gvr)?;
     let piece = Piece::of(reg, req)?;
     let limit = req.query_text("limit")?.unwrap_or_default();
     let limit: usize = match &*limit {
@@ -352,7 +361,9 @@ fn create(
     if !rp.namespace.is_empty() {
         inject_namespace(&mut object, &rp.namespace);
     }
-    if let Err(s) = check_new_name(&object, gvr) {
+    let can_be = check_new_name(&object, gvr)
+        .and_then(|()| rules::check_metadata(&object, StatusReason::BadRequest));
+    if let Err(s) = can_be {
         return status_response(&s);
     }
     // The home says how an object is, and a copy of another one brings along how
@@ -383,35 +394,61 @@ fn replace(
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    if let Err(s) = check_place(&object, gvr, rp) {
-        return status_response(&s);
-    }
-    if !rp.namespace.is_empty() {
+    let own = object.pointer("metadata.namespace").and_then(Value::as_str);
+    if !rp.namespace.is_empty() && own.is_none_or(str::is_empty) {
         inject_namespace(&mut object, &rp.namespace);
     }
-    match reg.update(gvr, object) {
-        Ok(obj) => HttpResponse::json(200, obj.to_json_string()),
-        Err(s) => status_response(&s),
-    }
+    let there = reg.object(gvr, &rp.namespace, &rp.name);
+    let can_be = check_place(&object, gvr, rp)
+        .and_then(|()| rules::check_metadata(&object, StatusReason::BadRequest))
+        .and_then(|()| there.map_or(Ok(()), |there| rules::check_change(gvr, there, &object)));
+    let changed = can_be.and_then(|()| reg.update(gvr, object));
+    changed.map_or_else(
+        |s| status_response(&s),
+        |object| goes_if_it_can(reg, gvr, rp, &object),
+    )
 }
 
-/// PATCH: apply a merge patch (RFC 7396) to a named object. Strategic-merge is
-/// treated as a merge patch for the flat objects this surface serves; JSON Patch
-/// (`application/json-patch+json`) is not yet wired over the wire.
+/// An object that was waiting for its last finalizer is deleted when that is
+/// gone. The answer is the object as it was changed.
+fn goes_if_it_can(
+    reg: &mut Registry,
+    gvr: &gvk::GroupVersionResource,
+    rp: &path::ResourcePath,
+    object: &Value,
+) -> HttpResponse {
+    let metadata = cave_home_apiserver_rs::meta::read_meta(object);
+    if metadata.is_being_deleted() && !metadata.has_finalizers() {
+        if let Err(s) = reg.delete(gvr, &rp.namespace, &rp.name) {
+            return status_response(&s);
+        }
+    }
+    HttpResponse::json(200, object.to_json_string())
+}
+
+/// The patches there are here (RFC 5789, section 3.1).
+const PATCHES: &str = "application/merge-patch+json, application/strategic-merge-patch+json";
+
+/// PATCH: apply a merge patch (RFC 7396) or a strategic merge patch to a named
+/// object. A JSON patch and a server-side apply are something else, and as one of
+/// these they would do something else than was meant.
 fn patch(
     reg: &mut Registry,
     rp: &path::ResourcePath,
     gvr: &gvk::GroupVersionResource,
     req: &HttpRequest,
 ) -> HttpResponse {
-    let ctype = req
-        .header("content-type")
-        .unwrap_or("application/merge-patch+json");
-    if ctype.contains("json-patch") {
-        let why = "application/json-patch+json is not supported; use a merge patch";
-        // RFC 5789, section 2.2.
-        return refusal(415, why).with("Accept-Patch", "application/merge-patch+json");
-    }
+    let kind = req.header("content-type").unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    let is_strategic = match &*kind.to_ascii_lowercase() {
+        "application/merge-patch+json" => false,
+        "application/strategic-merge-patch+json" => true,
+        _ => {
+            let why = "your home takes a merge patch or a strategic merge patch, and nothing was \
+                       done: `kubectl apply` works without `--server-side`";
+            return refusal(415, why).with("Accept-Patch", PATCHES);
+        }
+    };
     let patch_doc = match parse_object_body(reg, req) {
         Ok(v) => v,
         Err(resp) => return resp,
@@ -421,10 +458,22 @@ fn patch(
     if let Err(s) = is_the_same {
         return status_response(&s);
     }
-    match reg.patch_merge(gvr, &rp.namespace, &rp.name, &patch_doc) {
-        Ok(obj) => HttpResponse::json(200, obj.to_json_string()),
-        Err(s) => status_response(&s),
-    }
+    let change = |object: &Value| {
+        if is_strategic {
+            apply_strategic_patch(&gvr.resource, object, &patch_doc)
+        } else {
+            Ok(apply_merge_patch(object, &patch_doc))
+        }
+    };
+    let check = |old: &Value, new: &Value| {
+        rules::check_metadata(new, StatusReason::Invalid)?;
+        rules::check_change(gvr, old, new)
+    };
+    let changed = reg.patch_checked(gvr, &rp.namespace, &rp.name, change, check);
+    changed.map_or_else(
+        |s| status_response(&s),
+        |object| goes_if_it_can(reg, gvr, rp, &object),
+    )
 }
 
 /// Whether an object is still that of the path after `patch`, which takes away
@@ -442,24 +491,6 @@ fn keeps_its_name(patch: &Value, rp: &path::ResourcePath) -> Result<(), Status> 
     Err(Status::bad_request(why))
 }
 
-/// Whether the object that is `there` is the one that the `DeleteOptions` of a
-/// request are about.
-fn can_be_deleted(there: Option<&Value>, options: &Value) -> Result<(), Status> {
-    let tries = options.get("dryRun").and_then(Value::as_array);
-    if tries.is_some_and(|tries| !tries.is_empty()) {
-        return Err(Status::bad_request(NO_TRIAL));
-    }
-    for key in ["uid", "resourceVersion"] {
-        let expected = options.pointer(&format!("preconditions.{key}"));
-        let is = there.and_then(|there| there.pointer(&format!("metadata.{key}")));
-        if there.is_some() && expected.is_some_and(|it| !it.is_null() && Some(it) != is) {
-            let why = format!("this object has another `{key}` now, and nothing was done");
-            return Err(Status::conflict(why));
-        }
-    }
-    Ok(())
-}
-
 /// DELETE: remove a named object, returning the deleted object.
 fn remove(
     reg: &mut Registry,
@@ -467,20 +498,54 @@ fn remove(
     gvr: &gvk::GroupVersionResource,
     req: &HttpRequest,
 ) -> HttpResponse {
-    if !req.body.is_empty() {
-        let options = match parse_object_body(reg, req) {
-            Ok(v) => v,
-            Err(resp) => return resp,
-        };
-        let there = reg.object(gvr, &rp.namespace, &rp.name);
-        if let Err(s) = can_be_deleted(there, &options) {
-            return status_response(&s);
-        }
+    let options = match options_of(reg, req) {
+        Ok(options) => options,
+        Err(response) => return response,
+    };
+    let there = reg.object(gvr, &rp.namespace, &rp.name);
+    let can_go = rules::check_deletion(gvr, &rp.name).and_then(|()| {
+        options
+            .iter()
+            .try_for_each(|it| rules::check_options(there, it))
+    });
+    if let Err(s) = can_go {
+        return status_response(&s);
     }
-    match reg.delete(gvr, &rp.namespace, &rp.name) {
+    match reg.delete_at(gvr, &rp.namespace, &rp.name, crate::table::now_rfc3339()) {
         Ok((obj, _removed)) => HttpResponse::json(200, obj.to_json_string()),
         Err(s) => status_response(&s),
     }
+}
+
+/// The `DeleteOptions` in the body of a request, and those in its query.
+fn options_of(reg: &Registry, req: &HttpRequest) -> Result<Vec<Value>, HttpResponse> {
+    let text = |key: &str| {
+        let text = req.query_text(key).map_err(|s| status_response(&s))?;
+        Ok::<_, HttpResponse>(text.map(Value::from))
+    };
+    let mut in_query = Value::object();
+    let mut preconditions = Value::object();
+    for key in ["uid", "resourceVersion"] {
+        if let Some(value) = text(key)? {
+            preconditions.insert(key, value);
+        }
+    }
+    in_query.insert("preconditions", preconditions);
+    if let Some(policy) = text("propagationPolicy")? {
+        in_query.insert("propagationPolicy", policy);
+    }
+    // These two are no texts, and are read like the values of a body.
+    for key in ["gracePeriodSeconds", "orphanDependents"] {
+        if let Some(value) = req.query_text(key).map_err(|s| status_response(&s))? {
+            let value = Value::parse(&value).unwrap_or_else(|_| Value::from(value));
+            in_query.insert(key, value);
+        }
+    }
+    let mut options = vec![in_query];
+    if !req.body.is_empty() {
+        options.push(parse_object_body(reg, req)?);
+    }
+    Ok(options)
 }
 
 /// `GET .../pods/{name}/log` → the container logs. The in-process mock CRI does
