@@ -161,6 +161,10 @@ impl Drop for Running {
 #[test]
 fn a_home_comes_back_on_a_new_card() -> TestResult {
     let family = Family::new()?;
+    // Helpers have a file of their own, and so have most parts of the home.
+    let settings = "input_boolean:\n  guests:\n    name: Guests\n";
+    fs::write(family.at("home/configuration.yaml"), settings)?;
+    drop(Running::at(&family.at("home"))?);
     let running = Running::at(&family.at("home"))?;
     let stick = family.at("stick");
     let stick = stick.to_string_lossy();
@@ -186,6 +190,17 @@ fn a_home_comes_back_on_a_new_card() -> TestResult {
         let (old, new) = (family.at("home").join(name), family.at("card").join(name));
         assert_eq!(fs::read(old)?, fs::read(new)?, "{name}");
     }
+    // Whatever parts the home has by now: each of their files has come along.
+    // The rest is about the old disk, or there only while the home runs.
+    let mut there = Vec::new();
+    for entry in fs::read_dir(family.at("home"))? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if ![".backup.lock", "backup-status.json", "orders.sock"].contains(&name.as_str()) {
+            assert!(family.at("card").join(&name).exists(), "{name}");
+            there.push(name);
+        }
+    }
+    assert!(there.len() > 5, "{there:?}");
     let running = Running::at(&family.at("card"))?;
     let error = refused(&family.say(&["restore", &copy, "--replace"], "card", &key)?)?;
     assert!(error.contains("stop it first"), "{error}");
