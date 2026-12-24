@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `homeassistant:`: what the home is called, where it is, which time it goes by,
 //! and how it speaks (<https://www.home-assistant.io/integrations/homeassistant/#editing-the-general-settings-in-yaml>,
-//! `CORE_CONFIG_SCHEMA` in `core_config.py` of Home Assistant 2026.5.2).
+//! `CORE_CONFIG_SCHEMA` in `core_config.py` of Home Assistant). The fields are those
+//! of the release that cave-home-configuration follows.
 //!
 //! Where a home is, is nobody's business: a mistake in a number of its place is
 //! told without the number.
@@ -30,7 +31,7 @@ pub struct HomeSettings {
 }
 
 /// What Home Assistant has as well, and this home does nothing with yet.
-const UNUSED: [&str; 13] = [
+const UNUSED: [&str; 15] = [
     "country",
     "currency",
     "customize",
@@ -44,10 +45,24 @@ const UNUSED: [&str; 13] = [
     "auth_mfa_modules",
     "webrtc",
     "debug",
+    // Home Assistant had these two once, and takes them without a word.
+    "temperature_unit",
+    "legacy_templates",
 ];
 
+/// The languages that Home Assistant knows, without the country behind some of them.
+const LANGUAGES: [&str; 60] = [
+    "af", "ar", "bg", "bn", "bs", "ca", "cs", "cy", "da", "de", "el", "en", "eo", "es", "et", "eu",
+    "fa", "fi", "fr", "fy", "ga", "gl", "gsw", "he", "hi", "hr", "hu", "hy", "id", "is", "it",
+    "ja", "ka", "ko", "lb", "lt", "lv", "mk", "ml", "ms", "nb", "nl", "nn", "pl", "pt", "ro", "ru",
+    "sk", "sl", "sq", "sr", "sv", "ta", "te", "th", "tr", "uk", "ur", "vi", "zh",
+];
+
+/// Those that this home speaks.
+const SPOKEN: [&str; 3] = ["en", "de", "tr"];
+
 /// How far around its middle a home can reach, in metres. No home is wider.
-const WIDEST: i64 = 100_000;
+const WIDEST: f64 = 100_000.0;
 
 /// The first word of the only system of units there is here.
 const METRIC: &str = "metric";
@@ -107,10 +122,11 @@ impl HomeSettings {
         let settings = Self {
             name: block.take("name", |node| node.to_text().map(str::to_owned)),
             place,
-            radius: block
-                .take("radius", |node| node.to_whole(1..=WIDEST))
-                .and_then(|metres| u32::try_from(metres).ok())
-                .map(f64::from),
+            radius: block.take("radius", |node| {
+                let metres = node.to_number().ok();
+                let metres = metres.filter(|metres| (1.0..=WIDEST).contains(metres));
+                metres.ok_or(Expected::Said("a number of metres from 1 to 100000"))
+            }),
             time_zone: block.take("time_zone", |node| {
                 let name = node.to_text()?;
                 let zone = Clock::system().in_zone(name);
@@ -118,7 +134,15 @@ impl HomeSettings {
                     Expected::Said("the name of a time zone, such as `Europe/Istanbul`")
                 })
             }),
-            language: block.take("language", |node| node.to_text().map(str::to_owned)),
+            language: block.take("language", |node| {
+                let language = node.to_text()?;
+                let code = code_of(language);
+                let is_known = LANGUAGES.contains(&code.as_str());
+                let what = "the code of a language, such as `en`, `de` or `tr`";
+                is_known
+                    .then(|| language.to_owned())
+                    .ok_or(Expected::Said(what))
+            }),
             names: ["internal_url", "external_url"]
                 .into_iter()
                 .filter_map(|name| {
@@ -129,6 +153,12 @@ impl HomeSettings {
                 })
                 .collect(),
         };
+        let language = settings.language.as_deref();
+        let not_spoken = language.filter(|language| !SPOKEN.contains(&code_of(language).as_str()));
+        if let (Some(language), Some(field)) = (not_spoken, block.field("language")) {
+            let what = format!("your home does not speak `{language}` yet; its words are English");
+            section.found.note(&field.place, what);
+        }
         block.unused(&UNUSED);
         block.finish();
         settings
@@ -146,6 +176,12 @@ impl HomeSettings {
         clock.set_place(self.place);
         clock
     }
+}
+
+/// The language in `de-AT` or `en_GB`, without the country.
+fn code_of(language: &str) -> String {
+    let code = language.split(['-', '_']).next().unwrap_or_default();
+    code.to_ascii_lowercase()
 }
 
 #[cfg(test)]
