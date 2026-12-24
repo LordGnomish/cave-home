@@ -1573,6 +1573,7 @@ async fn a_device_stays_awake_while_something_waits_for_it() -> TestResult {
     assert!(!asking.is_finished());
     let values = tokio::time::timeout(crate::support::WAIT, asking).await???;
     assert_eq!(values.len(), 1);
+    assert_eq!(about_polling(&stick, LAMP).len(), 1, "not before");
     let ends = (0x01, Vec::new());
     is_so("it may sleep again", || {
         about_polling(&stick, LAMP) == [begins.clone(), ends.clone()]

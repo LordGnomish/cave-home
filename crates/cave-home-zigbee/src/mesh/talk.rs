@@ -217,6 +217,8 @@ impl Inner {
     where
         F: Fn(Vec<u8>) -> Option<T> + Send + Sync,
     {
+        // Until this is over it is to stay awake, if it asks (Check-in).
+        let _wanted = self.with_known(address, |known| known.wanted.clone());
         let deadline = Instant::now() + self.config.timing.sleeper_patience;
         let patient = urgency != Urgency::Order;
         let mut tries = 0;

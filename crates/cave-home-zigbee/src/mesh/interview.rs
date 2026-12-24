@@ -330,6 +330,7 @@ impl Inner {
                     continue;
                 }
                 self.bind(address, endpoint.id, cluster, hub).await?;
+                endpoint.checks_in |= cluster == POLL_CONTROL;
                 if records.is_empty() {
                     continue;
                 }
@@ -576,6 +577,37 @@ impl Inner {
     pub async fn renew(&self, address: Eui64, urgency: Urgency) {
         self.refresh(address, urgency).await;
         self.learn_again(address).await;
+        self.have_checked_in(address).await;
+    }
+
+    /// Tell a device that was set up before the hub knew of Poll Control where to
+    /// ask for the hub. Once is enough: it keeps that.
+    async fn have_checked_in(&self, address: Eui64) {
+        let due = self.with(|state| {
+            let known = state.devices.get(&address)?;
+            let is_due =
+                |endpoint: &&Endpoint| endpoint.serves(POLL_CONTROL) && !endpoint.checks_in;
+            let endpoints = known.device.endpoints.iter().filter(is_due);
+            let endpoints: Vec<u8> = endpoints.map(|endpoint| endpoint.id).collect();
+            let is_there = known.is_ready() && !known.device.left;
+            Some((state.hub.filter(|_| is_there)?, known.joins, endpoints))
+        });
+        let Some((hub, joins, endpoints)) = due else {
+            return;
+        };
+        for id in endpoints {
+            if self.bind(address, id, POLL_CONTROL, hub).await.is_err() {
+                return;
+            }
+            self.with_known(address, |known| {
+                let mut endpoints = known.device.endpoints.iter_mut();
+                let endpoint = endpoints.find(|endpoint| endpoint.id == id);
+                if let Some(endpoint) = endpoint.filter(|_| known.joins == joins) {
+                    endpoint.checks_in = true;
+                }
+            });
+            self.changed.notify_one();
+        }
     }
 
     /// Ask what has become of a command, once the device has had the time to

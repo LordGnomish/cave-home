@@ -15,7 +15,7 @@ use super::abilities::LOCK;
 use super::device::NOWHERE;
 use super::file::{Devices, Key, StoredNetwork};
 use super::interview::{BASIC, KEEP_ALIVE, POLL_CONTROL, ZCL_VERSION, is_asked_by_buttons};
-use super::talk::Urgency;
+use super::talk::{Letter, Urgency};
 use super::{
     Device, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, MeshStatus,
     Question, Refresh, Stage, State, addresses, zdo,
@@ -34,6 +34,12 @@ use crate::zcl::frame::{Direction, FrameType, ZclFrame};
 
 /// How long a stick may take until its network is up, and for a scan.
 const NETWORK: Duration = Duration::from_secs(15);
+
+/// How long a device that sleeps is to look for its messages often, in quarters of
+/// a second: ten seconds, the default of the document (ZCL revision 8, 3.16.4.2).
+/// More than its maker allows it refuses altogether.
+const FAST_POLL: u16 = 40;
+const QUARTER: Duration = Duration::from_millis(250);
 
 /// `sl_zigbee_ezsp_config_id_t`: what the stick is to have room for. A stick
 /// that has no room for as much keeps what it has.
@@ -801,9 +807,19 @@ impl Inner {
                 _ => {}
             }
         } else if aps.cluster == POLL_CONTROL && to_client && frame.command_id == 0x00 {
-            // A sleeping device asks whether the hub is there (Check-in). It need
-            // not stay awake: what waits for it is on its way.
-            answer = ZclFrame::cluster_specific(frame.tsn, 0x00, vec![0, 0, 0]);
+            // A sleeping device asks whether the hub is there (Check-in). While
+            // something waits for it, it is to look for its messages often (ZCL
+            // revision 8, 3.16.5.3): whoever keeps them for it does so for a few
+            // seconds alone.
+            let [low, high] = FAST_POLL.to_le_bytes();
+            let payload = if self.is_wanted(address) {
+                let (inner, endpoint) = (self.clone(), aps.source_endpoint);
+                self.spawn(async move { inner.let_sleep(address, endpoint).await });
+                vec![1, low, high]
+            } else {
+                vec![0, 0, 0]
+            };
+            answer = ZclFrame::cluster_specific(frame.tsn, 0x00, payload);
             answer.control.disable_default_response = true;
         } else if is_of_a_lock && frame.command_id == 0x20 {
             // Something has happened at the door (7.3.2.16.27). How it is now, the
@@ -816,6 +832,46 @@ impl Inner {
             answer = default_response(&frame, 0x81);
         }
         self.answer(&incoming, &frame, answer);
+    }
+
+    /// Whether something waits for a device.
+    fn is_wanted(&self, address: Eui64) -> bool {
+        let is_held = self.with_known(address, |known| Arc::strong_count(&known.wanted) > 1);
+        is_held.unwrap_or(false)
+    }
+
+    /// Tell a device that it can sleep again, as soon as nothing has waited for it
+    /// for a moment (Fast Poll Stop, ZCL revision 8, 3.16.5.4). After its time it
+    /// does so by itself.
+    async fn let_sleep(&self, address: Eui64, endpoint: u8) {
+        let end = Instant::now() + QUARTER * u32::from(FAST_POLL);
+        let mut quiet = 0;
+        while quiet < 2 {
+            sleep(QUARTER).await;
+            if Instant::now() >= end {
+                return;
+            }
+            quiet = if self.is_wanted(address) {
+                0
+            } else {
+                quiet + 1
+            };
+        }
+        let short = self.with_known(address, |known| known.device.short);
+        let message = |sequence, _: u16| {
+            let mut frame = ZclFrame::cluster_specific(sequence, 0x01, Vec::new());
+            frame.control.disable_default_response = true;
+            frame.encode()
+        };
+        let letter = Letter {
+            endpoint,
+            profile: HOME_AUTOMATION,
+            cluster: POLL_CONTROL,
+            message: &message,
+        };
+        if let Some(short) = short {
+            self.tell_once(short, &letter).await;
+        }
     }
 
     fn button(&self, address: Eui64, aps: ApsFrame, frame: &ZclFrame) {

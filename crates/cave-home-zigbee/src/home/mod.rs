@@ -319,6 +319,16 @@ impl Adapter {
             };
             added.push(Added { own, thing });
         }
+        // What it has no more nobody tells anything about.
+        for gone in &told.entities {
+            let is_same = |new: &Added| {
+                let (new, gone) = (&new.own, &gone.own);
+                (new.domain(), new.unique_id()) == (gone.domain(), gone.unique_id())
+            };
+            if !added.iter().any(is_same) {
+                ended(gone.own.set_available(false))?;
+            }
+        }
         told.entities = added;
         told.device = Some(device);
         if told.available {
