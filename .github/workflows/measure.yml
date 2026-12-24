@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# For one run only, and gone with the next commit: what the machines here can do
+# for a Debian 14 in a virtual machine.
+name: measure
+on:
+  pull_request:
+    paths: [".github/workflows/measure.yml"]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {on: ubuntu-24.04, arch: amd64, qemu: qemu-system-x86, run: qemu-system-x86_64 -machine q35}
+          - {on: ubuntu-24.04-arm, arch: arm64, qemu: qemu-system-arm qemu-efi-aarch64, run: qemu-system-aarch64 -machine virt -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - name: this machine
+        run: uname -r; nproc; free -g; df -h / /mnt; ls -l /dev/kvm || true
+      - name: qemu
+        run: sudo apt-get update -q >/dev/null && time sudo apt-get install -yq --no-install-recommends ${{ matrix.qemu }} qemu-utils cloud-image-utils >/dev/null
+      - name: the image
+        run: time curl -sSfLo d.qcow2 https://cloud.debian.org/images/cloud/forky/daily/latest/debian-14-genericcloud-${{ matrix.arch }}-daily.qcow2
+      - name: start it and switch it off
+        run: |
+          printf '#cloud-config\nruncmd:\n - [sh, -c, "echo HERE $(uname -r) $(systemctl --version | head -n1) $(ldd --version | head -n1) > /dev/console"]\n - [poweroff]\n' > user
+          cloud-localds seed.img user
+          if [ -e /dev/kvm ]; then fast="-accel kvm -cpu host"; else fast="-accel tcg,thread=multi -cpu max"; fi
+          time sudo timeout 600 ${{ matrix.run }} $fast -smp 4 -m 4096 -nographic \
+            -drive file=d.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw -nic user,model=virtio > log 2>&1 || true
+          grep -a -E "HERE|Reached target.*(Multi-User|cloud-init)|Startup finished" log | tail -5; tail -n 3 log
