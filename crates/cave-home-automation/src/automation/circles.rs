@@ -51,6 +51,10 @@ pub const CALM: Duration = Duration::from_secs(1);
 /// on, for a minute.
 const PAUSE: Duration = Duration::from_secs(1);
 const PAUSES: u32 = 30;
+/// Somebody who moves a slider says something new again and again while the rule
+/// rests, and a circle does not. A rest with so much news is a tenth of one.
+const NEWS: usize = 2;
+const TENTHS: u32 = 10;
 const REST: Duration = Duration::from_secs(60);
 /// The rests of the rules of a circle end one after the other, so that the
 /// second finds what the first has done.
@@ -120,6 +124,11 @@ impl Behind {
         }
     }
 
+    /// Whether the same rules and nothing else have led to both.
+    fn is_same(&self, other: &Self) -> bool {
+        (&self.rules, &self.from, self.is_calm) == (&other.rules, &other.from, other.is_calm)
+    }
+
     /// The same after a [wait](CALM), if it `is_calm` or was before.
     pub fn after(&self, is_calm: bool) -> Self {
         Self {
@@ -143,7 +152,7 @@ impl Behind {
 /// has led to it.
 #[derive(Default)]
 pub struct Switched {
-    done: Mutex<HashMap<What, (Duration, Behind)>>,
+    done: Mutex<HashMap<What, Vec<(Duration, Behind)>>>,
     /// When something has last been held back, by the name of what it is.
     held_at: Mutex<HashMap<String, Duration>>,
     /// When the last of the rests ends.
@@ -188,8 +197,14 @@ impl Switched {
     fn add(&self, home: &StateMachine, what: impl IntoIterator<Item = What>, behind: &Behind) {
         let now = home.clock().running();
         let mut done = self.done.lock();
-        done.retain(|_, (at, _)| now.saturating_sub(*at) < SPAN);
-        done.extend(what.into_iter().map(|what| (what, (now, behind.clone()))));
+        let is_lately = |at: Duration| now.saturating_sub(at) < SPAN;
+        done.retain(|_, all| all.last().is_some_and(|(at, _)| is_lately(*at)));
+        for what in what {
+            let all = done.entry(what).or_default();
+            // An answer can belong to any of the calls right before the last.
+            all.retain(|(at, others)| now.saturating_sub(*at) < CALM && !others.is_same(behind));
+            all.push((now, behind.clone()));
+        }
         drop(done);
     }
 
@@ -198,7 +213,8 @@ impl Switched {
         let now = home.clock().running();
         let context = What::Context(context.id.clone());
         let found = self.done.lock().get(&context).cloned();
-        let lately = found.filter(|(at, _)| now.saturating_sub(*at) < SPAN);
+        let last = found.and_then(|mut all| all.pop());
+        let lately = last.filter(|(at, _)| now.saturating_sub(*at) < SPAN);
         lately.map(|(_, behind)| behind).unwrap_or_default()
     }
 
@@ -222,19 +238,16 @@ impl Switched {
     fn behind_entity(&self, home: &StateMachine, what: &What) -> Behind {
         let now = home.clock().running();
         let parts = match what {
-            What::Entity(id) => members(home, id),
+            What::Entity(id) => members(home, id).into_iter().map(What::Entity).collect(),
             _ => Vec::new(),
         };
         let done = self.done.lock();
-        let lately = |what: &What| {
-            let (at, behind) = done.get(what)?;
-            let is_lately = now.saturating_sub(*at) < SPAN && !behind.is_calm;
-            is_lately.then(|| behind.clone())
-        };
-        let mut behind = lately(what).unwrap_or_default();
-        for part in parts {
-            if let Some(others) = lately(&What::Entity(part)) {
-                behind = behind.with(&others);
+        let mut behind = Behind::default();
+        for what in std::iter::once(what.clone()).chain(parts) {
+            let all = done.get(&what).into_iter().flatten();
+            let lately = all.filter(|(at, _)| now.saturating_sub(*at) < SPAN);
+            for (_, others) in lately.filter(|(_, others)| !others.is_calm) {
+                behind = behind.with(others);
             }
         }
         drop(done);
@@ -261,9 +274,14 @@ impl Switched {
         behind.from.any(is_newer)
     }
 
-    /// When a rest that begins now is over, the last of so many `in_a_row`.
+    /// When a rest that begins now is over, the last of so many `in_a_row`, in
+    /// [tenths](TENTHS).
     fn end_of_rest(&self, now: Duration, in_a_row: u32) -> Duration {
-        let rest = if in_a_row <= PAUSES { PAUSE } else { REST };
+        let rest = if in_a_row <= PAUSES * TENTHS {
+            PAUSE
+        } else {
+            REST
+        };
         let soonest = now.saturating_add(rest);
         let mut last = self.last_end.lock();
         let next = last.saturating_add(APART);
@@ -353,8 +371,10 @@ struct Last {
     began: Duration,
     rests_until: Option<Duration>,
     held: Option<Held>,
-    /// The rests in a row so far.
+    /// The rests in a row so far, in [tenths](TENTHS).
     rests: u32,
+    /// How often something was held back in the last of them.
+    news: usize,
     /// The log says already that this is a circle.
     is_told: bool,
 }
@@ -382,6 +402,7 @@ impl Starts {
         };
         let is_resting = is_circle && last.rests_until.is_some_and(|until| now < until);
         // What starts the rule now is newer than what waits.
+        last.news += usize::from(is_resting);
         last.held = if is_resting {
             held(home, what, firing, behind)
         } else {
@@ -414,11 +435,13 @@ impl Starts {
             return None;
         }
         last.starts = 0;
-        last.rests = last.rests.saturating_add(1);
+        let rest = if last.news >= NEWS { 1 } else { TENTHS };
+        last.rests = last.rests.saturating_add(rest);
+        last.news = 0;
         let until = home.switched().end_of_rest(now, last.rests);
         last.rests_until = Some(until);
         last.held = held(home, what, firing, behind);
-        let is_told = last.rests <= PAUSES || std::mem::replace(&mut last.is_told, true);
+        let is_told = last.rests <= PAUSES * TENTHS || std::mem::replace(&mut last.is_told, true);
         drop(all);
         if !is_told {
             tracing::warn!(
