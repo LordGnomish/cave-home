@@ -16,6 +16,7 @@ use crate::form::Form;
 use crate::language;
 use crate::message::Message;
 use crate::origin::Origins;
+use crate::past::Past;
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn, Way};
@@ -49,6 +50,8 @@ pub struct Site {
     pub device_name: String,
     pub password_file: String,
     pub home: Home,
+    /// Whoever remembers what the devices have done.
+    pub past: Past,
     pub changes: Arc<Changes>,
     pub sessions: Arc<Sessions>,
     pub streams: Arc<Streams>,
@@ -105,7 +108,10 @@ impl Site {
                         None => reader.problem(Problem::NoPage),
                     },
                     path => match (Address::of(path), Time::of(path)) {
-                        (Some(Address::Device(id)), _) => self.device(&reader, &id),
+                        (Some(Address::Device(id)), _) => {
+                            let span = Address::past_of(request.uri().query());
+                            self.device(&reader, &id, span).await
+                        }
                         (Some(Address::Room(id)), _) => self.room(&reader, &id),
                         (_, Some(time)) => self.energy(&reader, time).await,
                         _ => serving::file(path)

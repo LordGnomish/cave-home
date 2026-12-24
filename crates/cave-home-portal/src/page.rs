@@ -26,6 +26,7 @@ mod alarm;
 mod device;
 mod energy;
 mod names;
+mod past;
 mod player;
 mod question;
 mod room;
@@ -53,6 +54,7 @@ use std::fmt::Write;
 pub(crate) use alarm::ALARM;
 pub use device::DeviceView;
 pub use energy::{Column, Energies, Part, Time, When};
+pub use past::PastView;
 pub use room::RoomView;
 
 /// From this many rooms on, the page begins with links to them. Fewer are

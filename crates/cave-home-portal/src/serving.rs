@@ -7,6 +7,7 @@
 //! | `GET` [`HOME`] | [`Pages::home`], with [`PAGE_HEADERS`] |
 //! | `POST` [`ACTION`] with [`field::ENTITY`], [`field::ACTION`], [`field::TOKEN`], and [`field::SURE`] after a question | `303 See Other` to [`HOME`] as soon as the device has been told, or what is below for a form that leads to nothing |
 //! | `GET` [`Address::Device`] | [`Pages::device`], with [`PAGE_HEADERS`] |
+//! | `GET` [`Address::with_past`] | the same, with a longer time in [`PAST`] |
 //! | `POST` [`Address::Device`] with the fields of [`ACTION`], and [`field::VALUE`] or [`field::CODE`] for what needs one | `303 See Other` to the same address, or as for [`ACTION`] |
 //! | `POST` [`Address::Device`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::ROOM`], [`field::NEW_ROOM`], [`field::OTHERS`], [`field::TOKEN`] | the same |
 //! | `GET` [`Address::Room`] | [`Pages::room`], with [`PAGE_HEADERS`] |
@@ -53,6 +54,7 @@
 //! [`Problem::status`]: crate::page::Problem::status
 
 use crate::palette::{Colour, Palette, WHITES, sources};
+use crate::past::Span;
 use crate::theme::{Mode, Theme};
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -105,6 +107,10 @@ pub const ASK: &str = "ask";
 
 /// The id of the part of a page that has the form for [`RENAME`].
 pub const NAMES: &str = "names";
+
+/// The id of the part of a page that shows what a device has done. It is also
+/// the name of the field in the address that says for how long.
+pub const PAST: &str = "past";
 
 /// How many characters a name can have that somebody writes on a page. A name
 /// that a device has given itself may be longer.
@@ -166,6 +172,27 @@ impl Address {
             Self::Device(id) => format!("{DEVICE}{}", encoded(id)),
             Self::Room(id) => format!("{ROOM}{}", encoded(id)),
         }
+    }
+
+    /// Where the page shows what has been in the time `span`. The shortest one
+    /// is on the page anyway.
+    #[must_use]
+    pub fn with_past(&self, span: Span) -> String {
+        if span == Span::default() {
+            return format!("{}#{PAST}", self.path());
+        }
+        format!("{}?{PAST}={}#{PAST}", self.path(), span.word())
+    }
+
+    /// The time that `query` asks for, the part of an address behind the `?`.
+    /// Whatever is no such time is the shortest one.
+    #[must_use]
+    pub fn past_of(query: Option<&str>) -> Span {
+        let span = query.and_then(|query| {
+            let word = query.strip_prefix(PAST)?.strip_prefix('=')?;
+            Span::from_word(word)
+        });
+        span.unwrap_or_default()
     }
 
     /// Where the forms of the page go.

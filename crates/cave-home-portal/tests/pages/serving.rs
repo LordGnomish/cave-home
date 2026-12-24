@@ -4,6 +4,7 @@
 
 use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
+use crate::past::pages_with_a_past;
 use crate::{
     States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, page_of_a_room,
     page_with_a_question, pages,
@@ -50,6 +51,8 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     }
     let energy = pages_about_energy(Lang::En)?.into_iter();
     pages.extend(energy.map(|page| ("energy", page)));
+    let past = pages_with_a_past(Lang::En)?.into_iter();
+    pages.extend(past.map(|page| ("device", page)));
     Ok(pages)
 }
 

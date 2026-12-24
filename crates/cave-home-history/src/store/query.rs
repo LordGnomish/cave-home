@@ -4,8 +4,8 @@
 use super::history::{History, day_of};
 use super::hot::HotEntity;
 use super::segment::{DAY, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
-use super::tidy::{add_up, closing, in_order};
-use super::value::{Description, EVENT_TYPE, Entry, LAST_RESET, Number, OF, Value, part};
+use super::tidy::{add_up, closing, id_now, in_order};
+use super::value::{Description, EVENT_TYPE, Entry, LAST_RESET, Number, OF, Value, part, split};
 use super::window::{Meter, Rule, Standing, Sum, Window, resets, windows_of};
 use super::zone::{Period, Zone};
 use crate::aggregate::bucket_start;
@@ -128,7 +128,7 @@ impl History {
         let hot = parts.chain([&view.hot]);
         One {
             id: id.into(),
-            segments: view.segments.clone(),
+            segments: view.segments_of(id),
             hot: hot
                 .filter_map(|hot| hot.entities.get(id).cloned())
                 .collect(),
@@ -158,6 +158,51 @@ impl History {
             description,
         };
         known.into_iter().map(entity).collect()
+    }
+
+    /// The entities that have ever been `state`, of those for which `is_asked`
+    /// says yes.
+    ///
+    /// Only the files are read that have the word anywhere.
+    #[must_use]
+    pub fn have_been(&self, state: &str, is_asked: impl Fn(&str) -> bool) -> BTreeSet<Arc<str>> {
+        let is_it = |value: &Value| matches!(value, Value::Word(word) if &**word == state);
+        let view = self.view.read();
+        let segments = view.segments.clone();
+        let moves = view.moves.clone();
+        let mut found = BTreeSet::new();
+        for hot in view
+            .frozen
+            .iter()
+            .map(|frozen| &**frozen)
+            .chain([&view.hot])
+        {
+            for (id, entity) in &hot.entities {
+                let mut states = entity.states(i64::MIN, i64::MAX).into_iter();
+                if is_asked(split(id).0) && states.any(|entry| is_it(&entry.value)) {
+                    found.insert(split(id).0.into());
+                }
+            }
+        }
+        drop(view);
+        for segment in segments.iter().filter(|segment| segment.has_word(state)) {
+            for listed in segment.entities() {
+                let id = id_now(&moves, segment.about.number, &listed.id);
+                let Some(id) = id.filter(|id| is_asked(split(id).0)) else {
+                    continue;
+                };
+                let id = split(&id).0;
+                let stood = [&listed.opening, &listed.closing].into_iter().flatten();
+                let was = || segment.states(listed, i64::MIN, i64::MAX);
+                if !found.contains(id)
+                    && (stood.into_iter().any(|standing| is_it(&standing.value))
+                        || was().iter().any(|entry| is_it(&entry.value)))
+                {
+                    found.insert(id.into());
+                }
+            }
+        }
+        found
     }
 
     /// The states of the entities `ids` from the time `from` on and before
@@ -363,7 +408,11 @@ impl History {
             let end = start.saturating_add(span).min(to);
             for one in &all {
                 let mut names = None;
-                let kinds = one.is_event().then(|| self.one(&part(&one.id, EVENT_TYPE)));
+                let kinds = if one.is_event() {
+                    self.one(&part(&one.id, EVENT_TYPE)).kinds(start, end)
+                } else {
+                    Kinds::default()
+                };
                 for change in one.happenings(start, end) {
                     if let Value::Word(state) = change.value {
                         let names = names.get_or_insert_with(|| one.descriptions());
@@ -372,7 +421,7 @@ impl History {
                             entity_id: one.id.clone(),
                             name: at_time(names, change.at).and_then(|d| d.name.clone()),
                             state,
-                            kind: kinds.as_ref().and_then(|kinds| kinds.word(change.at)),
+                            kind: kinds.at(change.at),
                         });
                     }
                 }
@@ -422,6 +471,24 @@ fn tells(value: &Value) -> bool {
     }
 }
 
+/// What an event was at each moment of a time.
+#[derive(Default)]
+struct Kinds {
+    before: Option<Value>,
+    then: Vec<Entry>,
+}
+
+impl Kinds {
+    fn at(&self, at: i64) -> Option<Arc<str>> {
+        let later = self.then.partition_point(|entry| entry.at <= at);
+        let last = later.checked_sub(1).map(|last| &self.then[last].value);
+        match last.or(self.before.as_ref())? {
+            Value::Word(word) => Some(word.clone()),
+            _ => None,
+        }
+    }
+}
+
 impl One {
     /// The files that have states of the entity.
     fn with_states(&self) -> impl Iterator<Item = (&Arc<Segment>, &Listed)> {
@@ -434,11 +501,12 @@ impl One {
         self.id.starts_with("event.")
     }
 
-    /// The word it was at the time `at`.
-    fn word(&self, at: i64) -> Option<Arc<str>> {
-        match self.standing(at)?.0.value {
-            Value::Word(word) => Some(word),
-            _ => None,
+    /// What it was when `start` came, and from then on until `end`.
+    fn kinds(&self, start: i64, end: i64) -> Kinds {
+        let before = self.standing(start.saturating_sub(1));
+        Kinds {
+            before: before.map(|(standing, _)| standing.value),
+            then: self.states(start, end),
         }
     }
 
@@ -511,7 +579,10 @@ impl One {
     /// itself, if there is one.
     fn last_told(&self, mut before: i64) -> Option<Value> {
         loop {
-            let (standing, _) = self.standing(before.saturating_sub(1))?;
+            let Some((standing, _)) = self.standing(before.saturating_sub(1)) else {
+                before = self.earlier(before)?;
+                continue;
+            };
             if tells(&standing.value) {
                 return Some(standing.value);
             }
@@ -523,6 +594,17 @@ impl One {
             }
             before = day;
         }
+    }
+
+    /// The end of the last day before `before` of which there is a file with the
+    /// entity: nothing is known of it on the days after that one. `None` if there
+    /// is none, or if a file from in between is missing.
+    fn earlier(&self, before: i64) -> Option<i64> {
+        let day = day_of(before.saturating_sub(1));
+        let days = self.with_states().map(|(s, _)| s.about.last_day());
+        let last = days.filter(|last| *last < day).max()?;
+        let is_missing = |(first, end): &(i64, i64)| *end > last && *first <= day;
+        (!self.holes.iter().any(is_missing)).then_some((last + 1) * DAY)
     }
 
     /// The states from `from` on and before `to`.

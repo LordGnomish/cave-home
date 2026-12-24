@@ -360,3 +360,70 @@ fn a_pattern_fits_as_in_python() {
     // One that could be tried in very many ways ends all the same.
     assert!(!super::choice::fits(&"*a".repeat(40), &"a".repeat(39)));
 }
+
+/// A meter that says kilowatt hours from now on has not used less, and a new
+/// firmware is no jump of a line.
+#[test]
+fn a_number_goes_on_in_the_unit_it_had() -> Result<(), Box<dyn std::error::Error>> {
+    let folder =
+        std::env::temp_dir().join(format!("cave-home-history-units-{}", std::process::id()));
+    let settings = crate::store::Settings {
+        keep_free: 0,
+        ..crate::store::Settings::default()
+    };
+    let steady = super::steady();
+    let say = |inbox: &Inbox, id: &str, class: &str, before: i64, state: &str, unit: &str| {
+        inbox.put(Report {
+            steady: steady - before,
+            description: Arc::new(Description {
+                unit: Some(unit.into()),
+                device_class: (!class.is_empty()).then(|| class.into()),
+                state_class: Some("total_increasing".into()),
+                ..Description::default()
+            }),
+            ..report(id, state)
+        });
+    };
+    let (meter, plain, other) = ("sensor.meter", "sensor.plain", "sensor.other");
+    let mut result = Ok(());
+    // The second time it is after a start.
+    for (first, says) in [
+        (90, [("34000", "Wh"), ("34.2", "kWh")]),
+        (50, [("34.5", "kWh"), ("34600", "Wh")]),
+    ] {
+        let history = Arc::new(History::open(&folder, &settings)?);
+        let inbox = Arc::new(Inbox::new(100));
+        let mut writer = Writer::new(history.clone(), inbox.clone(), Arc::default());
+        writer.begin();
+        for (number, (state, unit)) in (0..).zip(says) {
+            let before = first - number * 10;
+            say(&inbox, meter, "energy", before, state, unit);
+            say(&inbox, plain, "", before, state, unit);
+            result = result.and_then(|()| writer.write());
+        }
+        // These have nothing to do with each other.
+        say(&inbox, other, "", 30, "5", "m³");
+        say(&inbox, other, "", 20, "7", "kWh");
+        result = result.and_then(|()| writer.write());
+        history.break_off(i64::MAX / 2);
+        result = result.and_then(|()| history.save());
+    }
+    let history = History::open(&folder, &settings)?;
+    let numbers = |id: &str| -> Vec<String> {
+        let states = history.states(&[id], 0, i64::MAX).remove(0).changes;
+        let numbers = states.iter().filter(|state| state.value != Value::Nothing);
+        numbers.map(|state| state.value.to_string()).collect()
+    };
+    let told = [meter, plain, other].map(numbers);
+    let unit = history
+        .described(meter, i64::MAX)
+        .and_then(|known| known.unit.clone());
+    std::fs::remove_dir_all(&folder)?;
+    result?;
+    for told in &told[..2] {
+        assert_eq!(told, &["34000", "34200", "34500", "34600"]);
+    }
+    assert_eq!(told[2], ["5", "7", "5", "7"]);
+    assert_eq!(unit.as_deref(), Some("Wh"));
+    Ok(())
+}
