@@ -103,6 +103,22 @@ stands in `mqtt:` in Home Assistant is not used: the address and the
 sign-in of another computer, because your devices sign in to your home, and
 things that somebody has described by hand.
 
+## A device that has moved
+
+Your home knows each thing by the place at which it introduced itself first, also
+after a restart. If something else says that it is the same one, it is left out, and
+the log names both places. So the switch or the lock that your rules mean stays the one
+it was.
+
+Sometimes a device has really moved: a new program or a new name in its settings
+gives it another place. Then send an empty message to the old one, which the log
+names, and have the device introduce itself again (many do when they are switched
+off and on). It keeps its name, its room and its rules:
+
+```sh
+mosquitto_pub -h 192.0.2.7 -u home -P "the password" -r -n -t homeassistant/switch/old/config
+```
+
 ## What is not possible yet
 
 - Things that somebody has described by hand in `configuration.yaml`.

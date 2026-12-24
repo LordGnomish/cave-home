@@ -878,7 +878,7 @@ fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
 fn a_home_has_so_many_things() -> TestResult {
     let folder = Folder::new("full")?;
     let mut room = Room::new(folder.home()?)?;
-    let known = |number: usize| ("switch".to_owned(), format!("p{number}"));
+    let known = |number: usize| (("switch".to_owned(), format!("p{number}")), None);
     room.devices.remembered = (2..MAX_ENTITIES).map(known).collect();
     let add = |room: &mut Room, number: usize| plug(room, &format!("p{number}"), json!({}));
     // There is room for two.
@@ -1513,4 +1513,21 @@ fn a_part_is_named_in_the_log_only_by_a_plain_name() {
     assert_eq!(named("t", "a b"), "t");
     assert_eq!(named("t", "a\nb"), "t");
     assert_eq!(named("t", &"x".repeat(65)), "t");
+}
+
+/// One that the hub has failed at is known by its place all the same.
+#[test]
+fn a_thing_the_hub_fails_at_keeps_its_place() -> TestResult {
+    let folder = Folder::new("fails-place")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({ "unique_id": "same" }))?;
+    room.devices.fails_at = Some("strange");
+    room.say("state", "strange", false)?;
+    room.devices.fails_at = None;
+    plug(&mut room, "b", json!({ "unique_id": "same" }))?;
+    let is = |room: &Room, state: &str| room.home.states().is_state("switch.a", state);
+    assert!(is(&room, "unavailable"));
+    plug(&mut room, "a", json!({ "unique_id": "same" }))?;
+    assert!(is(&room, "unknown"));
+    Ok(())
 }

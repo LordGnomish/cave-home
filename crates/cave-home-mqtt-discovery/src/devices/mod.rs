@@ -6,7 +6,8 @@ use crate::control::{Asked, Order, Outlet};
 use crate::entity::{Description, Entity, MAX_NAMES, PLATFORM, View, device_key};
 use crate::fields::{Fields, Problem};
 use crate::kinds::Thing;
-use crate::notes::Notes;
+use crate::notes::{Notes, on_one_line};
+use crate::origins::{Announced, Known};
 use crate::routes::{MOST_WILDCARDS_OF_A_DEVICE, Number, Routes, is_wildcard};
 use crate::template::Said;
 use crate::wish::{AskError, Wish};
@@ -149,8 +150,12 @@ pub struct Devices {
     within: HashMap<String, usize>,
     alone: usize,
     /// What the home knows from before and nobody has announced again yet, by
-    /// domain and unique id.
-    remembered: HashSet<(String, String)>,
+    /// domain and unique id, with the topic it was announced at. `None` where
+    /// the next announcement says that.
+    remembered: HashMap<Known, Option<Arc<str>>>,
+    /// Whether [`announced`](Self::announced) may be different from the last
+    /// time.
+    pub has_moved: bool,
     pub routes: Routes,
     /// Whether locks are shown, if somebody has said that.
     pub locks: Option<bool>,
@@ -190,8 +195,9 @@ impl Devices {
             .filter(|entity| entity.platform == PLATFORM);
         let mut devices = Self {
             remembered: ours
-                .map(|entity| (entity.domain, entity.unique_id))
+                .map(|entity| ((entity.domain, entity.unique_id), None))
                 .collect(),
+            has_moved: false,
             home,
             prefix,
             orders,
@@ -216,6 +222,45 @@ impl Devices {
         };
         devices.native = devices.native_devices();
         devices
+    }
+
+    /// The things from before were announced at these topics.
+    pub fn know(&mut self, origins: &HashMap<Known, Arc<str>>) {
+        for (thing, origin) in &mut self.remembered {
+            *origin = origins.get(thing).cloned();
+        }
+    }
+
+    /// The things of the home with the topics they were announced at.
+    pub fn announced(&self) -> Announced {
+        let mut announced = Announced::new();
+        let shown = self.held.values().filter(|held| held.shown.is_some());
+        let shown = shown.map(|held| (&*held.source, (held.domain(), held.unique_id.clone())));
+        let known = self.remembered.iter();
+        let known = known.filter_map(|(thing, topic)| Some((&**topic.as_ref()?, thing.clone())));
+        for (topic, thing) in shown.chain(known) {
+            announced.entry(topic.to_owned()).or_default().insert(thing);
+        }
+        announced
+    }
+
+    /// The things from before that were announced at `topic` can be announced
+    /// somewhere else.
+    fn let_go(&mut self, topic: &str) {
+        for origin in self.remembered.values_mut() {
+            if origin.as_deref() == Some(topic) {
+                *origin = None;
+                self.has_moved = true;
+            }
+        }
+    }
+
+    /// What the thing `id` with `description` is known by in the home.
+    fn unique(id: &Id, description: &Description) -> Known {
+        // Without an id of its own it is told from others by its place.
+        let unique_id = description.unique_id.clone();
+        let unique_id = unique_id.unwrap_or_else(|| format!("announced at {}", id.1));
+        (description.domain.clone(), unique_id)
     }
 
     /// Take in a message, with everybody who listens.
@@ -347,6 +392,7 @@ impl Devices {
                 for number in self.by_source.remove(topic).unwrap_or_default() {
                     self.remove(number)?;
                 }
+                self.let_go(topic);
                 return Ok(());
             }
             Ok(Announcement::Moves) => {
@@ -354,6 +400,7 @@ impl Devices {
                 for number in self.by_source.remove(topic).unwrap_or_default() {
                     self.release(number)?;
                 }
+                self.let_go(topic);
                 return Ok(());
             }
             Err(problem) => {
@@ -429,6 +476,15 @@ impl Devices {
             Ok(entity) => entity,
             Err(problem) => return Ok(Err(problem)),
         };
+        if before.is_none() {
+            let known = self.remembered.get(&Self::unique(&id, &entity.description));
+            if let Some(origin) = known
+                .and_then(Option::as_deref)
+                .filter(|from| *from != topic)
+            {
+                return Ok(Err(Problem::KnownFrom(on_one_line(origin))));
+            }
+        }
         // One that another part of the home has is left to that, and with it the rest
         // of its device.
         let is_left = entity.description.left_to.is_some();
@@ -471,11 +527,8 @@ impl Devices {
         if held.is_some_and(|held| held.shown.is_some()) {
             return true;
         }
-        let unique_id = entity.description.unique_id.clone();
-        let unique_id = unique_id.unwrap_or_else(|| format!("announced at {}", id.1));
-        let is_old = self
-            .remembered
-            .contains(&(entity.description.domain.clone(), unique_id));
+        let unique = Self::unique(id, &entity.description);
+        let is_old = self.remembered.contains_key(&unique);
         if is_old && !std::mem::replace(&mut self.is_said_lock, true) {
             tracing::warn!(
                 target: "cave_home_mqtt_discovery",
@@ -496,16 +549,11 @@ impl Devices {
         hash: u64,
     ) -> Result<Held, Problem> {
         let description = &mut entity.description;
-        // Without an id of its own it is told from others by its place.
-        let unique_id = description
-            .unique_id
-            .clone()
-            .unwrap_or_else(|| format!("announced at {}", id.1));
-        let unique = (description.domain.clone(), unique_id);
+        let unique = Self::unique(&id, description);
         if self.by_unique_id.contains_key(&unique) {
             return Err(Problem::SameId);
         }
-        let is_known = self.remembered.contains(&unique);
+        let is_known = self.remembered.contains_key(&unique);
         // One the household has already is not taken away from it.
         description.is_wanted |= is_known;
         let device = description.whole_device().and_then(device_key);
@@ -870,7 +918,7 @@ impl Devices {
             }) as Arc<dyn Control>
         });
         let is_first = held.shown.is_none();
-        let is_known = !is_first || self.remembered.contains(&unique);
+        let is_known = !is_first || self.remembered.contains_key(&unique);
         if let Some(object_id) = object_id.filter(|_| !is_known) {
             // The home makes the id of a new thing from its name, and keeps
             // it when the name changes.
@@ -880,6 +928,7 @@ impl Devices {
             return Ok(());
         };
         self.remembered.remove(&unique);
+        self.has_moved |= is_first;
         let Some(held) = self.held.get_mut(&number) else {
             return Ok(());
         };
@@ -899,7 +948,8 @@ impl Devices {
             return Ok(());
         };
         let unique = (held.domain(), held.unique_id.clone());
-        let is_known = self.remembered.remove(&unique);
+        let is_known = self.remembered.remove(&unique).is_some();
+        self.has_moved |= is_known || held.shown.is_some();
         let own = match held.shown.take() {
             Some(shown) => {
                 let topics = held.entity.topics();
@@ -926,15 +976,16 @@ impl Devices {
         Ok(())
     }
 
-    /// The thing `number` will be announced somewhere else. Its place in the
-    /// home stays.
+    /// The thing `number` has to be announced once more, at the same topic. Its
+    /// place in the home stays.
     fn release(&mut self, number: Number) -> Result<(), Refused> {
         if let Some(held) = self.held.get_mut(&number) {
             if let Some(shown) = held.shown.take() {
                 let topics = held.entity.topics();
                 self.routes.listen(number, &[], &topics);
                 let unique = (held.domain(), held.unique_id.clone());
-                self.remembered.insert(unique);
+                let source = held.source.as_str().into();
+                self.remembered.insert(unique, Some(source));
                 unless_stopped(shown.own.set_available(false))?;
             }
         }

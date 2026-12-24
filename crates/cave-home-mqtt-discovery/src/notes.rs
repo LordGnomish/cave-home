@@ -14,7 +14,7 @@ const LONGEST: usize = 200;
 
 /// `topic` as it stands in a line. Whoever announces something can write what
 /// they like there, a line break too.
-fn on_one_line(topic: &str) -> String {
+pub fn on_one_line(topic: &str) -> String {
     let plain = |c: char| if c.is_control() { ' ' } else { c };
     topic.chars().map(plain).take(LONGEST).collect()
 }

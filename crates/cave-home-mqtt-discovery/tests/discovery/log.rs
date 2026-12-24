@@ -15,7 +15,7 @@ use tracing::{Event, Level, Metadata, Subscriber};
 
 /// What the adapter writes into the log.
 #[derive(Clone, Default)]
-struct Log {
+pub struct Log {
     lines: Arc<Mutex<Vec<String>>>,
     /// How important the last line was.
     level: Arc<Mutex<Option<Level>>>,
@@ -25,14 +25,14 @@ struct Log {
 impl Log {
     /// The log of this thread, for as long as the guard lives. A test has one
     /// thread, and the adapter runs on it.
-    fn new() -> (Self, DefaultGuard) {
+    pub fn new() -> (Self, DefaultGuard) {
         let log = Self::default();
         let guard = set_default(log.clone());
         (log, guard)
     }
 
     /// Wait until there are `count` lines, and take them.
-    async fn take(&self, count: usize) -> Result<Vec<String>, TestError> {
+    pub async fn take(&self, count: usize) -> Result<Vec<String>, TestError> {
         let lines = || self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         within("lines in the log", async {
             while lines().len() < count {
@@ -85,7 +85,7 @@ impl Subscriber for Log {
 }
 
 /// The line for the device at `topic`.
-fn line(topic: &str, reason: &str) -> String {
+pub fn line(topic: &str, reason: &str) -> String {
     format!(
         "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason}"
     )
