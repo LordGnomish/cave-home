@@ -5,7 +5,7 @@
 //! carries up to three colour slots (primary / secondary / tertiary, the `col`
 //! array), an effect id (`fx`), palette id (`pal`), effect speed (`sx`) and
 //! intensity (`ix`), its own brightness (`bri`), an on/off flag (`on`), and the
-//! `rev` / `mir` orientation flags.
+//! `rev` / `mi` orientation flags.
 //!
 //! This is a typed model with explicit JSON in/out (see [`crate::state`]); it
 //! is implemented from the public WLED JSON API segment description — firmware
@@ -38,7 +38,7 @@ pub struct Segment {
     pub on: bool,
     /// Play the effect reversed along the segment (`rev`).
     pub reversed: bool,
-    /// Mirror the effect about the segment centre (`mir`).
+    /// Mirror the effect about the segment centre (`mi`).
     pub mirror: bool,
 }
 

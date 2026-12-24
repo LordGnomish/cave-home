@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `scene.turn_on` with a `transition` in seconds, for the scenes that a device
-//! has (`components/scene/__init__.py`).
+//! has (`components/scene/services.py`).
 
 use super::{Kind, Service, transition};
 use crate::Command;

@@ -328,8 +328,10 @@ impl Shown {
         let is_there = before.is_some_and(|entity| entity.own.id().is_some());
         let own = if thing.enables.is_some() {
             self.home.add_setting(new, control)?
-        } else {
+        } else if thing.is_available {
             self.home.add(new, control)?
+        } else {
+            self.home.add_unavailable(new, control)?
         };
         let before = self.entities.remove(key);
         let (reported, pressed) = before
@@ -372,8 +374,8 @@ impl Shown {
     ///
     /// What the bridge says is gone, is gone. What is only not there when
     /// somebody looks may come back: a bridge that has just started does not
-    /// know everything yet, and with an entity the name and the room are lost
-    /// that a person has given it.
+    /// know everything yet. The home remembers the name and the room that a
+    /// person has given to what is removed.
     fn remove_missing(&mut self, view: &View, deleted: &HashSet<String>) -> Result<bool, Refused> {
         let there: HashSet<(&str, &str)> = view
             .things
