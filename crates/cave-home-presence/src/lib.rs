@@ -104,6 +104,8 @@
 //! a rule that waits for one never starts. `sun.sun` still says whether it is
 //! day.
 
+#[cfg(test)]
+mod compared;
 mod config;
 mod error;
 mod find;

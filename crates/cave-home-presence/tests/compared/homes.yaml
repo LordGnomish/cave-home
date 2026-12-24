@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Homes with zones, people and their devices, and what the devices report.
+# `tools/compare.py` writes what Home Assistant shows after each step to
+# `homes.json`. What a home here does otherwise on purpose stands below `here`,
+# and has a row in docs/adr/ADR-040-otherwise-than-home-assistant.md.
+#
+# A `phone` says where it is: a latitude, a longitude and how far off that may
+# be, in metres. One in the `network` is there or not.
+
+- name: a zone in a zone
+  place: [41.0, 29.0]
+  zones:
+    - {name: School, latitude: 41.02, longitude: 29.0, radius: 200}
+    - {name: Town, latitude: 41.01, longitude: 29.0, radius: 5000}
+    - {name: Yard, latitude: 41.0201, longitude: 29.0, radius: 50, passive: true}
+  devices: {ada_phone: phone, ben_phone: phone}
+  people: {ada: [ada_phone], ben: [ben_phone]}
+  steps:
+    - {who: ada_phone, at: [41.0, 29.0, 10]}
+    - {who: ben_phone, at: [41.02, 29.0, 10]}
+    - {who: ada_phone, at: [41.03, 29.0, 10]}
+    - {who: ben_phone, at: [41.2, 29.0, 10]}
+    - {who: ada_phone, at: [41.02, 29.0, 10]}
+- name: the network counts before a position
+  place: [41.0, 29.0]
+  zones:
+    - {name: Town, latitude: 41.01, longitude: 29.0, radius: 5000}
+    - {name: Work, latitude: 41.2, longitude: 29.0, radius: 100}
+  devices: {phone: phone, wifi: network, tablet: network}
+  people: {ada: [phone, wifi], ben: [tablet], eda: []}
+  steps:
+    - {who: phone, at: [41.2, 29.0, 20]}
+    - {who: wifi, network: true}
+    - {who: phone, at: [41.3, 29.0, 20]}
+    - {who: tablet, network: true}
+    - {who: wifi, network: false}
+    - {who: phone, at: [41.0, 29.0, 20]}
+    - {who: tablet, network: false}
+    - {who: phone, at: [41.2, 29.0, 20]}
+- name: the smallest zone is where somebody is
+  place: [41.0, 29.0]
+  zones:
+    - {name: Desk, latitude: 41.0, longitude: 29.0, radius: 20}
+    - {name: Near, latitude: 41.1, longitude: 29.0, radius: 300}
+    - {name: Far, latitude: 41.101, longitude: 29.0, radius: 300}
+    - {name: Hidden, latitude: 41.2, longitude: 29.0, radius: 50, passive: true}
+  devices: {phone: phone}
+  people: {ada: [phone]}
+  steps:
+    - {who: phone, at: [41.0, 29.0, 5]}
+    - {who: phone, at: [41.0005, 29.0, 5]}
+    - {who: phone, at: [41.0003, 29.0, 20]}
+    - {who: phone, at: [41.1003, 29.0, 5]}
+    - {who: phone, at: [41.1008, 29.0, 5]}
+    - {who: phone, at: [41.2, 29.0, 5]}
+    - {who: phone, at: [41.1031, 29.0, 5]}
+    - {who: phone, at: [41.104, 29.0, 70]}
+- name: two phones of one person
+  place: [41.0, 29.0]
+  devices: {old_phone: phone, new_phone: phone, other: phone}
+  people: {ada: [old_phone, new_phone], ben: [other]}
+  steps:
+    - {who: old_phone, at: [41.0, 29.0, 5]}
+    - {who: other, at: [41.5, 29.0, 5]}
+    - {who: new_phone, at: [41.5, 29.0, 5]}
+    - {who: old_phone, at: [41.0001, 29.0, 5]}
+    - {who: new_phone, at: [41.6, 29.0, 5]}
+    - {who: other, at: [41.0, 29.0, 5]}

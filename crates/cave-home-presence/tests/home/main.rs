@@ -3,6 +3,7 @@
 //! there, with rules from the text of an automations.yaml.
 
 mod change;
+mod compared;
 mod people;
 mod start;
 mod sun;

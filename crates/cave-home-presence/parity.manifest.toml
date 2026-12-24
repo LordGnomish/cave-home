@@ -10,7 +10,7 @@
 [crate]
 name             = "cave-home-presence"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
+upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant/components"
 port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
 upstream_license = "Apache-2.0"

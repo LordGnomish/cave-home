@@ -207,54 +207,65 @@ fn written(moment: OffsetDateTime) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Map, Value, json};
+    use time::format_description::well_known::Rfc3339;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    /// `two_days.txt` is what the `Sun` of Home Assistant 2026.5.2 has written
-    /// into its home in a day in Istanbul, and in Tromsø on the last day before
-    /// a summer without a sunset: when, whether it is above the horizon, its
-    /// elevation and azimuth, and whether it is on its way up.
+    /// `sun.json` is what the `Sun` of Home Assistant has written into its home on a
+    /// day in several places, also beyond the polar circle: when, whether it is
+    /// above the horizon, its elevation and azimuth, whether it is on its way up,
+    /// and what comes next, if that is new.
     #[test]
     fn a_day_goes_as_in_home_assistant() -> TestResult {
-        let mut sun: Option<Sun> = None;
-        let mut place = None;
+        let days = crate::compared::answers(include_str!("../tests/compared/sun.json"))?;
         let mut lines = 0;
-        for line in include_str!("../tests/two_days.txt").lines() {
-            let parts: Vec<&str> = line.split(' ').collect();
-            if let [name, latitude, longitude, height, _] = parts.as_slice() {
-                if name.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                    place = Some(Place::new(
-                        latitude.parse()?,
-                        longitude.parse()?,
-                        height.parse()?,
-                    )?);
-                    sun = None;
-                    continue;
+        for (name, day) in days.as_object().ok_or("no days")? {
+            let place = &day["case"];
+            let number = |name: &str| place[name].as_f64().ok_or("no number");
+            let place_here =
+                Place::new(number("latitude")?, number("longitude")?, number("height")?)?;
+            let date = place["date"].as_str().ok_or("no date")?;
+            let begin = format!("{date}T00:00:00Z");
+            let begin = OffsetDateTime::parse(&begin, &Rfc3339)?;
+            let mut sun: Option<Sun> = None;
+            let mut ahead = Map::new();
+            for line in day["shown"].as_array().ok_or("nothing shown")? {
+                let number = |part: usize| line[part].as_f64().ok_or("no number");
+                let moment = begin + Duration::seconds_f64(number(0)?);
+                if let Some(sun) = &mut sun {
+                    let next = sun.next_look();
+                    assert!(
+                        (next - moment).abs() <= Duration::SECOND,
+                        "{name}, {line}: {next}"
+                    );
+                    assert!(!sun.look(next - Duration::SECOND), "{name}, {line}");
+                    assert!(sun.look(next), "{name}, {line}");
                 }
+                let seen = sun.get_or_insert_with(|| Sun::new(place_here, moment));
+                assert!(
+                    (seen.elevation - number(2)?).abs() < 0.015,
+                    "{name}, {line}"
+                );
+                assert!((seen.azimuth - number(3)?).abs() < 0.015, "{name}, {line}");
+                let view = seen.view();
+                let is_above = view.state == "above_horizon";
+                assert_eq!(json!(is_above), line[1], "{name}, {line}");
+                assert_eq!(view.attributes["rising"], line[4], "{name}, {line}");
+                ahead.extend(line[5].as_object().cloned().into_iter().flatten());
+                for (what, there) in &ahead {
+                    let read = |value: Option<&Value>| {
+                        let text = value.and_then(Value::as_str).ok_or("no moment")?;
+                        Ok::<_, Box<dyn std::error::Error>>(OffsetDateTime::parse(text, &Rfc3339)?)
+                    };
+                    let (ours, there) = (read(view.attributes.get(what))?, read(Some(there))?);
+                    let off = (ours - there).abs();
+                    assert!(off < Duration::SECOND, "{name}, {line}, {what}: {ours}");
+                }
+                lines += 1;
             }
-            let [moment, side, elevation, azimuth, way] = parts.as_slice() else {
-                return Err(line.into());
-            };
-            let moment = OffsetDateTime::from_unix_timestamp(moment.parse()?)?;
-            let seen = if let Some(mut seen) = sun.take() {
-                let next = seen.next_look();
-                assert!((next - moment).abs() <= Duration::SECOND, "{line}: {next}");
-                assert!(!seen.look(next - Duration::SECOND), "{line}");
-                assert!(seen.look(next), "{line}");
-                seen
-            } else {
-                Sun::new(place.ok_or("a place")?, moment)
-            };
-            let (elevation, azimuth): (f64, f64) = (elevation.parse()?, azimuth.parse()?);
-            assert!((seen.elevation - elevation).abs() < 0.015, "{line}");
-            assert!((seen.azimuth - azimuth).abs() < 0.015, "{line}");
-            let view = seen.view();
-            assert_eq!(view.state, format!("{side}_horizon"), "{line}");
-            assert_eq!(view.attributes["rising"], *way == "up", "{line}");
-            sun = Some(seen);
-            lines += 1;
         }
-        assert!(lines > 700, "{lines}");
+        assert!(lines > 2500, "{lines}");
         Ok(())
     }
 }

@@ -129,10 +129,9 @@ mod tests {
     use super::*;
     use cave_home_automation::place::Circle;
 
-    /// `people.txt` has 250 people with up to four devices. Each device is its
-    /// state, its source, whether it knows where it is, and when it was heard of
-    /// last; behind the `=` stand the state, the source, the latitude and the
-    /// accuracy that Home Assistant 2026.5.2 gives the person.
+    /// `people.json` has 300 people with up to four devices, each with its state, its
+    /// attributes and the minute in which it was heard of last, and what Home
+    /// Assistant makes of them.
     #[test]
     fn a_person_is_where_home_assistant_says() -> Result<(), Box<dyn std::error::Error>> {
         let home = KnownZone {
@@ -148,43 +147,40 @@ mod tests {
             }),
         };
         let zones = [home];
-        let mut people = 0;
-        for line in include_str!("../tests/people.txt").lines() {
-            let (devices, expected) = line.split_once(" = ").ok_or(line)?;
+        let answers = include_str!("../tests/compared/people.json");
+        let answers = crate::compared::answers(answers)?;
+        let people = answers["people"].as_array().ok_or("no people")?;
+        for person in people {
             let mut words = Words::default();
-            for (index, device) in (0_i32..).zip(devices.split(' ')) {
-                let parts: Vec<&str> = device.split(',').collect();
-                let [state, source, place, heard] = parts.as_slice() else {
-                    return Err(line.into());
+            let devices = person["devices"].as_array().ok_or("no devices")?;
+            for (index, device) in devices.iter().enumerate() {
+                let view = View {
+                    state: device["state"].as_str().ok_or("no state")?.to_owned(),
+                    attributes: serde_json::from_value(device["attributes"].clone())?,
                 };
-                let mut view = View::new(state).with(SOURCE_TYPE, *source);
-                if *place == "at" {
-                    let number = f64::from(index);
-                    view = view
-                        .with(LATITUDE, 10.0 + number)
-                        .with(LONGITUDE, 20.0 + number)
-                        .with(GPS_ACCURACY, number);
-                }
-                let heard = Heard::minutes(heard.parse()?);
+                let heard = Heard::minutes(device["minute"].as_i64().ok_or("no minute")?);
                 words.hear(Some(&format!("device_tracker.d{index}")), &view, heard);
             }
             let view = words.person(&zones);
-            let shown = |name: &str| match view.attributes.get(name) {
-                Some(Value::String(text)) => text.clone(),
-                Some(value) => value.to_string(),
-                None => "-".to_owned(),
-            };
-            let accuracy = shown(GPS_ACCURACY).replace(".0", "");
-            let found = [
-                view.state.clone(),
-                shown("source"),
-                shown(LATITUDE),
-                accuracy,
-            ];
-            assert_eq!(found.join(" "), expected, "{line}");
-            people += 1;
+            let mut there = person["there"].clone();
+            // Whoever is at home because a device is in the network has no position
+            // there any more. The rules here still go by one.
+            let is_at_home = there["state"] == "home" && there["in_zones"][0] == "zone.home";
+            if is_at_home && there.get("latitude").is_none() {
+                there["latitude"] = 1.0.into();
+                there["longitude"] = 2.0.into();
+            }
+            assert_eq!(there["state"], view.state, "{person}");
+            for name in [IN_ZONES, "source", LATITUDE, LONGITUDE, GPS_ACCURACY] {
+                let (ours, there) = (view.attributes.get(name), there.get(name));
+                let is_same = match (ours.and_then(Value::as_f64), there.and_then(Value::as_f64)) {
+                    (Some(ours), Some(there)) => (ours - there).abs() < 1e-9,
+                    _ => ours == there,
+                };
+                assert!(is_same, "`{name}` is {ours:?}: {person}");
+            }
         }
-        assert_eq!(people, 250);
+        assert_eq!(people.len(), 300);
         Ok(())
     }
 }
