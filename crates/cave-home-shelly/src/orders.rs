@@ -46,7 +46,9 @@ impl From<NotDone> for ControlError {
     fn from(why: NotDone) -> Self {
         match why {
             NotDone::CannotDoThat => Self::NotSupported,
-            why => Self::Unreachable(why.to_string()),
+            NotDone::NoAnswer | NotDone::Password => Self::Unreachable(why.to_string()),
+            // It was asked, or is to be asked again.
+            NotDone::NotTaken | NotDone::Tripped | NotDone::Busy => Self::NotDone(why.to_string()),
         }
     }
 }

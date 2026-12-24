@@ -15,7 +15,6 @@ use crate::thing::fields;
 use crate::value::{Fields, at, is_yes, text};
 use serde_json::{Value, json};
 use std::convert::Infallible;
-use std::net::IpAddr;
 use std::time::Duration;
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -357,15 +356,18 @@ impl Keeper {
     /// Assistant does the same (`_async_setup_outbound_websocket`).
     async fn introduce(&mut self, talk: &mut Talk) -> Result<(), End> {
         let has_no_hub = matches!(&self.known, Some(Known::Later(known)) if known.has_no_hub());
-        let door = self.shared.visitors.zip(talk.line.own_address());
-        let Some((port, own)) = door.filter(|_| has_no_hub && !talk.is_call) else {
+        let mut door = self.shared.visitors;
+        if let Some(door) = door.as_mut().filter(|door| door.ip().is_unspecified()) {
+            // Open at every address the hub has: the device reaches this one.
+            let Some(own) = talk.line.own_address() else {
+                return Ok(());
+            };
+            door.set_ip(own);
+        }
+        let Some(door) = door.filter(|_| has_no_hub && !talk.is_call) else {
             return Ok(());
         };
-        let own = match own {
-            IpAddr::V4(own) => own.to_string(),
-            IpAddr::V6(own) => format!("[{own}]"),
-        };
-        let server = format!("ws://{own}:{port}/api/shelly/ws");
+        let server = format!("ws://{door}/api/shelly/ws");
         let params = json!({"config": {"enable": true, "server": server, "ssl_ca": "*"}});
         let answer = self
             .call(talk, "Ws.SetConfig", Some(fields(params)))

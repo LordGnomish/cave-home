@@ -9,6 +9,7 @@ use crate::{Address, LOG, Language, Pace, ShellyConfig, ShellyDevice, Trouble};
 use cave_home_hub::Home;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
+use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -43,8 +44,8 @@ pub struct Shared {
     pub pace: Pace,
     pub places: Places,
     pub ear: Option<Ear>,
-    /// At which door of the hub battery sensors call.
-    pub visitors: Option<u16>,
+    /// The door of the hub at which battery sensors call.
+    pub visitors: Option<SocketAddr>,
     pub memory: Option<Memory>,
     pub statuses: Mutex<BTreeMap<usize, DeviceStatus>>,
     /// The MAC addresses of those that have called and have not got in, as far
@@ -87,9 +88,8 @@ impl Shelly {
             ear.inspect_err(|error| {
                 tracing::warn!(
                     target: LOG,
-                    "older Shelly devices are asked for their state: another program listens at {} \
-                     already ({error})",
-                    changes.listen
+                    "older Shelly devices are asked for their state: {}",
+                    why_shut(changes.listen, error)
                 );
             })
             .ok()
@@ -100,8 +100,8 @@ impl Shelly {
                 .inspect_err(|error| {
                     tracing::warn!(
                         target: LOG,
-                        "battery sensors by Shelly do not find your home: another program listens \
-                         at {address} already ({error})"
+                        "battery sensors by Shelly do not find your home: {}",
+                        why_shut(address, error)
                     );
                 })
                 .ok()
@@ -113,7 +113,7 @@ impl Shelly {
             pace: config.pace,
             places: Places::default(),
             ear,
-            visitors: visitors.map(|address| address.port()),
+            visitors,
             memory: config.memory.map(Memory::open),
             statuses: Mutex::default(),
             refused: Mutex::default(),
@@ -208,6 +208,15 @@ impl Shelly {
         if let Some(memory) = &self.shared.memory {
             memory.save().await;
         }
+    }
+}
+
+/// Why the hub does not listen at `address`, and what to do about it.
+fn why_shut(address: SocketAddr, error: &io::Error) -> String {
+    if error.kind() == io::ErrorKind::AddrInUse {
+        format!("another program listens at {address} already — stop it, and start your home again")
+    } else {
+        format!("nobody can listen at {address} ({error})")
     }
 }
 
