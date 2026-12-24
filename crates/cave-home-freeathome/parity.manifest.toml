@@ -157,3 +157,9 @@ ours         = "tests/home/rules.rs"
 [[spec_test]]
 designed_for = "The end in every order"
 ours         = "tests/home/ending.rs"
+
+# ---- recordings of a real system ---------------------------------------------
+
+[[unrecorded]]
+area = "Door openers"
+note = "No recording of a real door opener was found under a licence that fits: local-abbfreeathome 3.14.1, local-abbfreeathome-hass and homebridge-freeathome-local-api 1.26.0 (all MIT) make theirs up for each test. Home Assistant has no integration of its own. ADR-016 asks for one, so a door opener is in the home only with `locks: true` below `freeathome:` (src/home/connection.rs, tests/home/sensors.rs::a_door_opener_is_there_when_somebody_asks_for_it)."

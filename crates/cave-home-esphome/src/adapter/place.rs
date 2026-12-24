@@ -6,7 +6,7 @@ use super::line::{Line, Way};
 use super::mac::MacAddress;
 use super::session::Introduction;
 use super::{PLATFORM, TARGET};
-use crate::messages::State;
+use crate::messages::{Listed, State};
 use cave_home_hub::{Command, ControlError, Home, OwnEntity, Refused};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -27,16 +27,21 @@ pub struct Place {
     /// are not shown.
     is_said_alike: bool,
     is_said_unknown: bool,
+    /// Whether its locks are shown, and whether the log says that they are not.
+    has_locks: bool,
+    is_said_locks: bool,
 }
 
 impl Place {
-    pub fn new(home: Home, line: Arc<Line>) -> Self {
+    pub fn new(home: Home, line: Arc<Line>, has_locks: bool) -> Self {
         Self {
             home,
             line,
             things: HashMap::new(),
             is_said_alike: false,
             is_said_unknown: false,
+            has_locks,
+            is_said_locks: false,
         }
     }
 
@@ -57,6 +62,10 @@ impl Place {
         let mut found = Vec::new();
         for listed in introduction.things {
             if listed.is_disabled_by_default() {
+                continue;
+            }
+            if matches!(listed, Listed::Lock(_)) && !self.has_locks {
+                self.note_locks(host);
                 continue;
             }
             let entity = describe(&listed, &introduction.info, mac);
@@ -194,6 +203,17 @@ impl Place {
                 "two things of the device at `{host}` have names your home cannot tell apart, so \
                  it shows only one of them; give them names that differ in a letter from a to z or \
                  a digit"
+            );
+        }
+    }
+
+    fn note_locks(&mut self, host: &str) {
+        if !std::mem::replace(&mut self.is_said_locks, true) {
+            tracing::warn!(
+                target: TARGET,
+                "the device at `{host}` has a lock, and your home does not show it: locks with \
+                 ESPHome have not been tried with a real one yet; if you want it all the same, \
+                 write `locks: true` next to the address of the device"
             );
         }
     }

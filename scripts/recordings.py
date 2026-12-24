@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Take recordings of real devices out of Home Assistant core (Apache-2.0).
+
+    python3 -I scripts/recordings.py matter <core> <out> aqara_u200 ...
+
+`<core>` is the unpacked source of a release, `<out>` the folder
+`tests/recordings/home-assistant` of a crate. For each recording it writes what
+the device has said (`devices/<name>.json`), without what could belong to
+somebody, and next to it what Home Assistant shows for it according to its own
+snapshots (`shown/<name>.json`). The README in each folder says what is left out.
+"""
+
+import ast
+import json
+import re
+import sys
+from pathlib import Path
+
+ENUM = re.compile(r"<[A-Za-z_][\w.]*: ((?:'[^'\n]*'|\"[^\"\n]*\"|[^>\n])*)>")
+BLOCK = re.compile(r"^# name: ([^\n]*)\n(.*?)^# ---$", re.M | re.S)
+WORDS = [
+    (re.compile(r"<ANY>"), "None"),
+    (re.compile(r"\b(?:list|tuple)\((?=[\[\n])"), "("),
+    (re.compile(r"\b(?:ReadOnlyDict|dict|StateSnapshot)\((?=\{)"), "("),
+    (re.compile(r"\bset\(\{\s*\}\)"), "[]"),
+]
+
+# Clusters of a Matter device that are about the network and the homes it was in:
+# names of networks and homes, addresses, certificates and keys.
+OF_THE_NETWORK = {31, 42, 48, 49, 51, 52, 53, 54, 60, 62, 63, 70}
+SERIAL, UNIQUE_ID, PLACE = "0/40/15", "0/40/18", "0/40/6"
+
+
+def states(snapshots, wanted, is_left_out=lambda unique_id: False):
+    """The states in `snapshots` of the tests that have `wanted` in brackets, but
+    for entities whose unique id `is_left_out`."""
+    found, left_out = {}, set()
+    for file in sorted(snapshots.glob("*.ambr")):
+        for name, body in BLOCK.findall(file.read_text(encoding="utf-8")):
+            if f"[{wanted}]" not in name and f"[{wanted}-" not in name:
+                continue
+            if name.endswith(("-entry]", "-entry")):
+                entity, unique_id = (
+                    re.search(rf"'{field}': '([^']*)'", body)[1]
+                    for field in ("entity_id", "unique_id")
+                )
+                if is_left_out(unique_id):
+                    left_out.add(entity)
+                continue
+            if not name.endswith(("-state]", "-state")):
+                continue
+            text = ENUM.sub(r"\1", body)
+            for pattern, word in WORDS:
+                text = pattern.sub(word, text)
+            state = ast.literal_eval(text.strip())
+            attributes = dict(sorted(state["attributes"].items()))
+            found[state["entity_id"]] = {
+                "state": state["state"],
+                "attributes": attributes,
+            }
+    return {name: found[name] for name in sorted(found) if name not in left_out}
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(value, ensure_ascii=False, indent=1)
+    # Lists of numbers on one line.
+    text = re.sub(r"\[\s+((?:-?\d+,\s+)*-?\d+)\s+\]", lambda m: "[" + re.sub(r"\s+", " ", m[1]) + "]", text)
+    path.write_text(text + "\n", encoding="utf-8")
+
+
+def matter(core, out, names):
+    tests = core / "tests/components/matter"
+    for number, name in enumerate(names, 1):
+        node = json.loads((tests / f"fixtures/nodes/{name}.json").read_text(encoding="utf-8"))
+        kept = {
+            path: value
+            for path, value in node["attributes"].items()
+            if int(path.split("/")[1]) not in OF_THE_NETWORK
+        }
+        kept.pop(PLACE, None)
+        for path, ours in ((SERIAL, f"SN-000{number}"), (UNIQUE_ID, f"UNIQUE-000{number}")):
+            if path in kept:
+                kept[path] = ours
+        write(out / f"devices/{name}.json", kept)
+        # The unique id ends with the cluster and the attribute.
+        of_the_network = lambda unique_id: int(unique_id.split("-")[-2]) in OF_THE_NETWORK
+        write(out / f"shown/{name}.json", states(tests / "snapshots", name, of_the_network))
+
+
+def main():
+    family, core, out, *names = sys.argv[1:]
+    {"matter": matter}[family](Path(core), Path(out), names)
+
+
+if __name__ == "__main__":
+    main()

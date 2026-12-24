@@ -43,6 +43,9 @@ pub struct Settings {
     /// Where the hub says that it is there. Many devices then introduce
     /// themselves again and say how they are.
     pub status_topic: String,
+    /// Whether locks are in the home. They have not been tried with what a real
+    /// one says (ADR-016), so somebody has to ask for them.
+    pub locks: bool,
 }
 
 /// Those that devices have for Home Assistant if nobody changes them.
@@ -51,6 +54,7 @@ impl Default for Settings {
         Self {
             prefix: "homeassistant".to_owned(),
             status_topic: "homeassistant/status".to_owned(),
+            locks: false,
         }
     }
 }
@@ -99,7 +103,8 @@ impl MqttDiscovery {
         }
         let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
         let (stop, stopped) = oneshot::channel();
-        let devices = Devices::new(home.clone(), settings.prefix.clone(), orders);
+        let mut devices = Devices::new(home.clone(), settings.prefix.clone(), orders);
+        devices.has_locks = settings.locks;
         let news = Arc::new(Notify::new());
         let listening = listen(&home, news.clone());
         let mut running = Running {

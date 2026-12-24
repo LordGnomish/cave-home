@@ -123,6 +123,9 @@ pub struct DeviceConfig {
     /// If this is set, every other device is left alone. Without it the device
     /// that answers first is the one, until the hub starts again.
     pub mac: Option<MacAddress>,
+    /// Whether its locks are in the home. They have not been tried with what a
+    /// real one says (ADR-016), so somebody has to ask for them.
+    pub locks: bool,
 }
 
 impl DeviceConfig {
@@ -135,6 +138,7 @@ impl DeviceConfig {
             password: None,
             name: None,
             mac: None,
+            locks: false,
         }
     }
 }

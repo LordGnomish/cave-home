@@ -33,6 +33,7 @@ what to correct, and `sudo systemctl restart cave-home` starts it again.
 | `password` | Its password. Only devices with software from before 2026 can have one. |
 | `name` | The name the device has given itself. With it your home leaves every other device at this address alone. |
 | `mac` | Its MAC address, `00:00:5E:00:53:21` say, for the same reason. Without it the device that answers first is the right one, until your home starts again. |
+| `locks` | `true` if the locks of the device are to be in your home, see below. |
 
 The key stands in the settings of the device itself, in the file that the
 software for it was made of: behind `api`, `encryption` and `key`. Copy it from
@@ -54,6 +55,16 @@ the names. What is `disabled_by_default` in the settings of the device is not th
   that it is neither on the page nor in the history.
 - If you replace a board, start your home again. The new one has names of its own
   in your home, and those of the old one stay until you remove them.
+
+## Locks
+
+A lock is not in your home until you ask for it, because locks with ESPHome have
+not been tried with a real one yet. The log says so when a device has one. If you
+want it, write `locks: true` as a line of its own below the `host` of the device,
+and try it at an open door before you rely on it. `sudo cave-home check-config`
+says so once more.
+
+## If something is wrong
 
 If your home cannot reach a device, the log has one sentence that says why:
 `journalctl -u cave-home`.

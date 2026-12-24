@@ -73,6 +73,7 @@ impl Drop for Scratch {
 pub fn at(node: &Node) -> DeviceConfig {
     let mut config = DeviceConfig::new(node.address.ip().to_string());
     config.port = node.address.port();
+    config.locks = true;
     config
 }
 

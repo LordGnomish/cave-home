@@ -57,6 +57,9 @@ pub struct FreeAtHomeConfig {
     pub data_dir: PathBuf,
     /// The language of the names that a sensor or a wall switch gets.
     pub language: Lang,
+    /// Whether the door openers are in the home. They have not been tried with
+    /// what a real one says (ADR-016), so somebody has to ask for them.
+    pub locks: bool,
     /// How often and how soon something is done.
     pub pace: Pace,
 }
@@ -69,13 +72,15 @@ impl fmt::Debug for FreeAtHomeConfig {
             .field("certificate", &self.certificate)
             .field("data_dir", &self.data_dir)
             .field("language", &self.language)
+            .field("locks", &self.locks)
             .field("pace", &self.pace)
             .finish()
     }
 }
 
 impl FreeAtHomeConfig {
-    /// The settings for the access point at `address`, in English.
+    /// The settings for the access point at `address`, in English and without
+    /// door openers.
     pub fn new(
         address: impl Into<String>,
         credentials: Credentials,
@@ -87,6 +92,7 @@ impl FreeAtHomeConfig {
             certificate: None,
             data_dir: data_dir.into(),
             language: Lang::En,
+            locks: false,
             pace: Pace::default(),
         }
     }

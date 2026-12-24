@@ -262,3 +262,9 @@ ours         = "tests/discovery/time.rs"
 [[spec_test]]
 designed_for = "The end in every order: adapter, home, broker"
 ours         = "tests/discovery/ending.rs"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[unrecorded]]
+area = "Locks"
+note = "No recorded announcement of a real lock was found under a licence that fits: home-assistant/core 2026.12.3 (tests/components/mqtt/test_lock.py) and zwave-js-ui 11.28.1 (MIT) have none. ADR-016 asks for one, so a lock is in the home only with `Settings::locks` (src/devices/mod.rs, tests/discovery/log.rs::a_lock_is_left_out_unless_somebody_asks_for_it)."

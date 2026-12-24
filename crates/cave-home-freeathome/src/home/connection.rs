@@ -111,6 +111,7 @@ impl FreeAtHome {
             house: None,
             has_looked: false,
             unplaced: 0,
+            is_said_locks: false,
         };
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
@@ -182,6 +183,8 @@ struct Connection {
     /// Whether the access point has answered since it was tried last.
     has_looked: bool,
     unplaced: usize,
+    /// Whether the log says that the door openers are not shown.
+    is_said_locks: bool,
 }
 
 type Address = (String, ChannelId, DatapointId);
@@ -441,7 +444,20 @@ impl Connection {
         let Some(house) = &self.house else {
             return Ok(false);
         };
-        let view = View::of(house, self.config.language);
+        let mut view = View::of(house, self.config.language);
+        if !self.config.locks {
+            let before = view.things.len();
+            view.things.retain(|thing| thing.domain != "lock");
+            let has_some = view.things.len() < before;
+            if has_some && !std::mem::replace(&mut self.is_said_locks, true) {
+                tracing::warn!(
+                    target: LOG,
+                    "free@home has a door opener, and your home does not show it: door openers \
+                     have not been tried with a real one yet; if you want it all the same, write \
+                     `locks: true` below `freeathome:` in configuration.yaml"
+                );
+            }
+        }
         if view.unplaced != std::mem::replace(&mut self.unplaced, view.unplaced)
             && view.unplaced > 0
         {

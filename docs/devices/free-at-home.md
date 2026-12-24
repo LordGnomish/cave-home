@@ -1,7 +1,8 @@
 # Busch-Jaeger free@home
 
 Everything in your free@home app is in your home, with its name and its room:
-lamps, blinds, thermostats, sensors, the door opener and the wall switches.
+lamps, blinds, thermostats, sensors and the wall switches, and the door opener if
+you ask for it.
 Your home follows a press at the wall at once.
 
 It has not been tried with a real free@home system yet.
@@ -40,6 +41,7 @@ free_at_home_password: your-password
 | `host` | the address of the System Access Point |
 | `username` | the name on the page about the local API |
 | `password` | your password for free@home |
+| `locks` | `true` if the door openers are to be in your home, see below |
 | `certificate` | only if your home asks you for it, see below |
 
 Then have it checked, and start your home again:
@@ -48,6 +50,13 @@ Then have it checked, and start your home again:
 sudo cave-home check-config
 sudo systemctl restart cave-home
 ```
+
+## The door opener
+
+It is not in your home until you ask for it, because nobody has tried it with a
+real one yet. The log says so when your system has one. If you want it, write
+`locks: true` below `freeathome:`, and try it at an open door before you rely on
+it.
 
 ## If you have replaced or reset it
 
@@ -66,7 +75,7 @@ says so in the log, with the line to write below `freeathome:`. It begins with
 | Thermostats | `climate` |
 | Movement, windows, wind, rain, smoke, the air and the like | `binary_sensor`, `sensor` |
 | Valves of a heating or a cooling | `valve`; a thermostat sets its own again |
-| Door openers | `lock` |
+| Door openers, with `locks: true` | `lock` |
 | Triggers, the light of the stairs for example | `button` |
 | Wall switches and the door bell | `event` |
 

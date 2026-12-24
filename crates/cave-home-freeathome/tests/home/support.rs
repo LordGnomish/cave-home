@@ -72,7 +72,11 @@ pub fn quick() -> Pace {
 pub fn config(point: &AccessPoint, folder: &Path, pace: Pace) -> FreeAtHomeConfig {
     let credentials = Credentials::new(USER, PASSWORD);
     let config = FreeAtHomeConfig::new(point.address.to_string(), credentials, folder);
-    FreeAtHomeConfig { pace, ..config }
+    FreeAtHomeConfig {
+        pace,
+        locks: true,
+        ..config
+    }
 }
 
 /// A home that is connected with an access point.

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Movement, windows, the weather, smoke, and the door.
 
-use crate::support::{House, TestResult};
+use crate::support::{House, TestResult, config, quick};
+use cave_home_freeathome::{FreeAtHome, FreeAtHomeConfig};
+use cave_home_hub::{Home, HomeConfig};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -152,6 +154,45 @@ async fn the_weather_and_the_detectors_say_what_they_notice() -> TestResult {
         house.point.says(name, pairing, value)?;
         house.until_state(id, state).await?;
     }
+    house.stop().await
+}
+
+/// Nobody has tried a door opener that somebody has. The rest of the house is
+/// there, and the door comes when somebody asks for it.
+#[tokio::test]
+async fn a_door_opener_is_there_when_somebody_asks_for_it() -> TestResult {
+    let id = "lock.front_door";
+    let house = House::start().await?;
+    assert_eq!(house.state(id), "locked");
+    let House {
+        point,
+        home,
+        free_at_home,
+        folder,
+    } = house;
+    free_at_home.stop().await;
+    home.stop().await?;
+    let home = Home::start(HomeConfig {
+        data_dir: folder.path().to_owned(),
+    })?;
+    let settings = FreeAtHomeConfig {
+        locks: false,
+        ..config(&point, folder.path(), quick())
+    };
+    let free_at_home = FreeAtHome::start(&settings, &home)?;
+    let house = House {
+        point,
+        home,
+        free_at_home,
+        folder,
+    };
+    house.until_state("light.kitchen_ceiling", "on").await?;
+    // One from before is not there any more, and nobody opens it.
+    house
+        .until("the door has gone", || house.state(id).is_empty())
+        .await?;
+    house.call("lock.unlock", id, Value::Null).await?;
+    assert_eq!(house.point.commands("Front door"), []);
     house.stop().await
 }
 

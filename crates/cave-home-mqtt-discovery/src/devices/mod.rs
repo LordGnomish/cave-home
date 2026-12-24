@@ -117,6 +117,8 @@ pub struct Devices {
     /// domain and unique id.
     remembered: HashSet<(String, String)>,
     pub routes: Routes,
+    /// Whether locks are shown.
+    pub has_locks: bool,
     due: BTreeSet<(Instant, Number)>,
     /// The hardware addresses of the devices the hub speaks to itself.
     native: HashSet<String>,
@@ -159,6 +161,7 @@ impl Devices {
             #[cfg(test)]
             fails_at: None,
             routes: Routes::default(),
+            has_locks: false,
             due: BTreeSet::new(),
             native: HashSet::new(),
             look_at: None,
@@ -357,6 +360,9 @@ impl Devices {
         fields: &Map<String, Value>,
         now: Now,
     ) -> Result<Result<(), Problem>, Refused> {
+        if id.0 == "lock" && !self.has_locks {
+            return Ok(Err(Problem::Lock));
+        }
         let hash = hash(fields);
         let before = self.by_id.get(&id).copied();
         if let Some(held) = before.and_then(|number| self.held.get_mut(&number)) {

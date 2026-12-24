@@ -116,11 +116,11 @@ impl<D: Dial> Device<D> {
         let line = Arc::new(Line::default());
         Self {
             mac: config.mac,
+            place: Place::new(home, line.clone(), config.locks),
             config,
             dial,
             number,
             claims,
-            place: Place::new(home, line.clone()),
             line,
             sleeps: false,
             failed: 0,

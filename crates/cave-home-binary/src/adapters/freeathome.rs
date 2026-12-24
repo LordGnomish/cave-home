@@ -6,7 +6,7 @@
 //! Home Assistant has none of its own. The fields are those of the integration
 //! that many add to it
 //! (<https://github.com/kingsleyadam/local-abbfreeathome-hass>, MIT): `host`,
-//! `username` and `password`. `certificate` is one of this home.
+//! `username` and `password`. `certificate` and `locks` are of this home.
 
 use super::{Adapter, NotNow, With};
 use crate::configuration::{HomeSettings, Reading, Section};
@@ -39,11 +39,16 @@ const UNUSED: [&str; 6] = [
     "verify_ssl",
 ];
 
+/// What `check-config` says to somebody who wants the door openers.
+const LOCKS_ARE_NEW: &str = "door openers of free@home have not been tried with a real one yet; \
+                             try yours at an open door before you rely on it";
+
 pub struct Settings {
     address: String,
     credentials: Credentials,
     certificate: Option<Fingerprint>,
     language: Lang,
+    locks: bool,
 }
 
 pub struct Running {
@@ -98,6 +103,7 @@ fn connect(settings: &Settings, with: &With) -> Result<Running, NotNow> {
     let config = FreeAtHomeConfig {
         certificate: settings.certificate,
         language: settings.language,
+        locks: settings.locks,
         ..FreeAtHomeConfig::new(&*settings.address, credentials, &with.folder)
     };
     let system = cave_home_freeathome::FreeAtHome::start(&config, &with.home);
@@ -184,6 +190,10 @@ fn settings(section: &Section<'_>, language: Lang) -> Option<Settings> {
     let certificate = block.take("certificate", |node| {
         node.to_parsed("the 64 digits and letters that your home has told you")
     });
+    let locks = block.take("locks", Node::to_bool).unwrap_or_default();
+    if let Some(field) = block.field("locks").filter(|_| locks) {
+        section.found.note(&field.place, LOCKS_ARE_NEW);
+    }
     block.unused(&UNUSED);
     block.finish();
     Some(Settings {
@@ -191,6 +201,7 @@ fn settings(section: &Section<'_>, language: Lang) -> Option<Settings> {
         credentials: Credentials::new(username?, password?),
         certificate,
         language,
+        locks,
     })
 }
 
@@ -320,6 +331,23 @@ mod tests {
         assert!(settings.is_some());
         let line = "line 1: `verify_ssl` of your free@home system is not used yet";
         assert_eq!(told, [line]);
+        Ok(())
+    }
+
+    /// They have not been tried with a real one, and somebody who wants them reads
+    /// that.
+    #[test]
+    fn door_openers_are_there_when_somebody_asks_for_them() -> TestResult {
+        let note = format!("line 1: {LOCKS_ARE_NEW}");
+        for (more, expected, said) in [
+            ("", false, None),
+            (", locks: false", false, None),
+            (", locks: true", true, Some(note)),
+        ] {
+            let (settings, told) = read(&format!("{{{FINE}{more}}}"))?;
+            assert_eq!(settings.map(|settings| settings.locks), Some(expected));
+            assert_eq!(told, Vec::from_iter(said), "{more}");
+        }
         Ok(())
     }
 
