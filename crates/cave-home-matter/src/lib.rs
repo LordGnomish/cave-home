@@ -74,6 +74,8 @@ pub mod session;
 pub mod setup_payload;
 pub mod spake2p;
 pub mod store;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod tlv;
 pub mod transport;
 pub mod x509;
