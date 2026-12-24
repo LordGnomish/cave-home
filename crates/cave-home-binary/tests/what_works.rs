@@ -109,3 +109,62 @@ fn the_second_table_has_what_the_program_is_built_without() -> TestResult {
     );
     Ok(())
 }
+
+/// A page of the repository, with every run of spaces and line ends as one space.
+fn page(path: &str) -> Result<String, TestError> {
+    let text = std::fs::read_to_string(repository().join(path))?;
+    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The page that says what to write names nothing that the program is built
+/// without, not even in passing.
+#[test]
+fn the_page_about_devices_has_nothing_that_is_not_in_the_program() -> TestResult {
+    let devices = page("docs/devices/README.md")?;
+    for row in table("### Not in the program yet")? {
+        let what = row.split('|').nth(1).unwrap_or_default().trim();
+        assert!(!what.is_empty(), "{row}");
+        assert!(!devices.contains(what), "`{what}` is not in the program");
+    }
+    Ok(())
+}
+
+/// Somebody who starts with one of these pages hears of more than lamps with
+/// Tasmota, and where to read on.
+#[test]
+fn who_sets_up_a_home_hears_what_can_be_in_it() -> TestResult {
+    let install = page("docs/install.md")?;
+    let readme = page("README.md")?;
+    for expected in [
+        "(../README.md#what-works-today)",
+        "(devices/README.md)",
+        "sudo cave-home found",
+    ] {
+        assert!(install.contains(expected), "docs/install.md: {expected}");
+    }
+    let (_, status) = readme.split_once("## Status").ok_or("no status")?;
+    let (status, _) = status.split_once("## ").ok_or("no end of the status")?;
+    assert!(status.contains("(docs/devices/README.md)"), "{status}");
+    Ok(())
+}
+
+/// Two parts of the program show phones: a UniFi console, and devices that
+/// introduce themselves.
+#[test]
+fn the_pages_say_who_sees_the_phones() -> TestResult {
+    let readme = page("README.md")?;
+    let (_, followed) = readme
+        .split_once("so `followed` is")
+        .ok_or("no `followed`")?;
+    let (followed, _) = followed.split_once("`device_class`").ok_or("no end")?;
+    let people = page("docs/devices/people.md")?;
+    let (_, seen) = people
+        .split_once("The devices themselves,")
+        .ok_or("no devices")?;
+    let (seen, _) = seen.split_once("## Rules").ok_or("no rules")?;
+    for text in [followed, seen] {
+        assert!(text.contains("unifi.md)"), "{text}");
+        assert!(text.contains("mqtt.md)"), "{text}");
+    }
+    Ok(())
+}
