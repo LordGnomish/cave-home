@@ -25,6 +25,12 @@ const BEGUN_AGAIN: f64 = 0.9;
 const AT_ONCE: f64 = 20.0;
 const EACH_HOUR: f64 = 100.0;
 
+/// The most a counter can have counted in so many `seconds`, in kWh.
+pub(crate) fn possible(seconds: i64) -> f64 {
+    let time = Duration::seconds(seconds.max(0));
+    EACH_HOUR.mul_add(time.as_seconds_f64() / 3600.0, AT_ONCE)
+}
+
 /// A day by the clocks of the house. It can have 23 or 25 hours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Day {
@@ -145,10 +151,7 @@ impl Counter {
             // It comes from a file that does not say it yet.
             self.changed = self.heard;
         }
-        let possible = |since: i64| {
-            let time = Duration::seconds(now.saturating_sub(since).max(0));
-            EACH_HOUR.mul_add(time.as_seconds_f64() / 3600.0, AT_ONCE)
-        };
+        let possible = |since: i64| possible(now.saturating_sub(since));
         if value < BEGUN_AGAIN * self.last {
             self.before += self.last - self.base;
             self.base = if value > possible(self.heard) {
