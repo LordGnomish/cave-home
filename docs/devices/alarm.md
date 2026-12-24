@@ -134,8 +134,8 @@ The services are `alarm_control_panel.alarm_arm_away`, `alarm_arm_home`,
   one is the event `manual_alarm_bad_code_attempt`, for a rule that tells you.
 - **After a power cut it is what it was.** The times go on, and what was over by
   then is over: whoever has left finds it armed. If it was about to sound, it
-  sounds as soon as your home is there again. While your home does not run,
-  nobody watches, and the log says so.
+  sounds as soon as your home is there again, whenever that is. While your home
+  does not run, nobody watches, and the log says so.
 - **It never says `disarmed` if nobody knows it.** When the file about it,
   `alarms.json`, is damaged or gone, it is `unknown` until you arm it or disarm
   it.
