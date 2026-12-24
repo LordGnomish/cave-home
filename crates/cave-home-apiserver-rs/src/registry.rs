@@ -270,17 +270,12 @@ impl Registry {
 
     /// The uid of the next object. Another registry that begins with another
     /// version has others, so nobody takes an object of one for one of the other.
-    /// Together with that version it has the form of a UUID (RFC 9562, section
-    /// 5.8).
     fn next_uid(&self) -> String {
         let number = self.uid_seq + 1;
-        if self.begin == 0 {
-            return format!("uid-{number:08}");
+        match self.begin {
+            0 => format!("uid-{number:08}"),
+            begin => format!("uid-{begin:x}-{number:08}"),
         }
-        let begin = format!("{:015x}", self.begin);
-        let (first, rest) = begin.split_at(8);
-        let (second, third) = rest.split_at(4);
-        format!("{first}-{second}-8{third}-8000-{number:012x}")
     }
 
     fn stored(&self, gvr: &GroupVersionResource, key: &str) -> Option<&Stored> {
@@ -2024,8 +2019,7 @@ mod tests {
             let mut r = Registry::starting_at(begin);
             for name in ["a", "b"] {
                 let uid = meta::read_meta(&r.create(&pods(), pod("default", name))?).uid;
-                let lengths: Vec<_> = uid.split('-').map(str::len).collect();
-                assert_eq!(lengths, [8, 4, 4, 4, 12], "{uid}");
+                assert!(uid.starts_with("uid-"), "{uid}");
                 assert!(uids.insert(uid));
             }
         }
