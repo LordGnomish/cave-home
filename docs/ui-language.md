@@ -475,6 +475,7 @@ What to do with it, behind what it is and where:
 | evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir | to take it in, open its settings at {} and enter your hub there | öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen |
 | evine eklemek için yapman gerekenler {} sayfasında yazıyor | to take it in, do what stands in {} | was zu tun ist, um es aufzunehmen, steht in {} |
 | hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor | your hub cannot take it in yet — {} says what it can | dein Hub kann es noch nicht aufnehmen — was er kann, steht in {} |
+| hub'ın bununla henüz konuşamıyor — hangilerinin uyduğu {} sayfasında yazıyor | your hub cannot talk to this one yet — {} says which ones fit | dein Hub kann mit diesem noch nicht sprechen — welche passen, steht in {} |
 | yapılacak bir şey yok: hub'ın onu yalnızca görüyor | there is nothing to do: your hub only sees it | es ist nichts zu tun: dein Hub sieht es nur |
 | zaten evinde | it is in your home already | es ist schon in deinem Zuhause |
 | onu istemedin | you did not want it | du wolltest es nicht |
