@@ -13,7 +13,8 @@ use rustls::ServerConfig;
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::SystemTime;
 use time::Duration;
 use tokio_rustls::TlsAcceptor;
@@ -22,6 +23,10 @@ use tokio_rustls::TlsAcceptor;
 /// the household. Those from the internet last for 90 days at most and are renewed a
 /// month before.
 const NEARLY_OVER: Duration = Duration::days(14);
+
+/// Files that do not answer for so long are on a drive in the network that is not
+/// there.
+pub const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// This file is in the folder since the household has brought a certificate for the
 /// first time.
@@ -66,6 +71,8 @@ pub struct Certificates {
     of_the_household: Option<Household>,
     /// Whether its file is there, or was at any time before.
     was_brought: bool,
+    /// Whether its files did not answer when the home started.
+    was_silent: bool,
     folder: PathBuf,
     own: Own,
     shown: Arc<Shown>,
@@ -111,7 +118,7 @@ impl Certificates {
 
     fn with(
         data_dir: &Path,
-        mut of_the_household: Option<Household>,
+        of_the_household: Option<Household>,
         (names, written): (&[Name], &[Name]),
         now: SystemTime,
         mut say: impl FnMut(String),
@@ -127,14 +134,12 @@ impl Certificates {
             }
         };
         let folder = data_dir.join(FOLDER);
-        let is_there = |household: &Household| household.files.certificate.exists();
-        let was_brought = of_the_household.as_ref().is_some_and(is_there);
-        let brought = of_the_household
-            .as_mut()
-            .and_then(|household| household.look(now, true, &mut say));
+        let first = of_the_household.map(|household| household.first_look(now));
+        let first = first.unwrap_or_default();
+        first.lines.into_iter().for_each(&mut say);
         let choice = Choice {
             own: own.certificate(names, written, now, &mut say)?,
-            brought,
+            brought: first.brought,
         };
         let shown = Arc::new(Shown(RwLock::new(choice)));
         let config = ServerConfig::builder_with_provider(provider())
@@ -143,14 +148,15 @@ impl Certificates {
             .with_no_client_auth()
             .with_cert_resolver(shown.clone());
         let mut certificates = Self {
-            of_the_household,
+            of_the_household: first.household,
+            was_silent: first.is_silent,
             was_brought: folder.join(BROUGHT).exists(),
             folder,
             own,
             shown,
             acceptor: TlsAcceptor::from(Arc::new(config)),
         };
-        if was_brought {
+        if first.is_there {
             certificates.is_brought();
         }
         Ok(certificates)
@@ -217,6 +223,13 @@ impl Certificates {
         self.of_the_household.is_some() && self.was_brought
     }
 
+    /// Whether the files of the household did not answer when the home started. That
+    /// has been said.
+    #[must_use]
+    pub const fn was_silent(&self) -> bool {
+        self.was_silent
+    }
+
     /// Whether the household has brought a certificate that can be shown.
     #[must_use]
     pub fn is_of_the_household(&self) -> bool {
@@ -230,6 +243,27 @@ impl Certificates {
     }
 }
 
+/// What the files of the household were like when the home started.
+#[derive(Default)]
+struct FirstLook {
+    /// `None` if the home has none.
+    household: Option<Household>,
+    is_there: bool,
+    is_silent: bool,
+    brought: Option<Pair>,
+    lines: Vec<String>,
+}
+
+/// What comes of `work`, `None` if that takes too long. It is on a thread of its own
+/// then, for as long as it likes, and does not keep the program from ending.
+fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (told, answer) = mpsc::channel();
+    let work = move || drop(told.send(work()));
+    let started = thread::Builder::new().name("certificates".to_owned());
+    started.spawn(work).ok()?;
+    answer.recv_timeout(PATIENCE).ok()
+}
+
 impl Household {
     const fn of(files: Files, read: Read) -> Self {
         Self {
@@ -239,6 +273,34 @@ impl Household {
             before: None,
             said: None,
         }
+    }
+
+    /// The files as they are at the start, which does not wait for them for long.
+    fn first_look(mut self, now: SystemTime) -> FirstLook {
+        let again = Self::of(self.files.clone(), self.read);
+        let look = move || {
+            let mut lines = Vec::new();
+            FirstLook {
+                is_there: self.files.certificate.exists(),
+                is_silent: false,
+                brought: self.look(now, true, |line| lines.push(line)),
+                household: Some(self),
+                lines,
+            }
+        };
+        in_time(look).unwrap_or_else(|| {
+            let line = format!(
+                "the certificate in `{}` does not answer: if it is on a drive in the network, look \
+                 whether that is there — until then your home shows a certificate of its own",
+                again.files.certificate.display()
+            );
+            FirstLook {
+                household: Some(again),
+                is_silent: true,
+                lines: vec![line],
+                ..FirstLook::default()
+            }
+        })
     }
 
     /// The certificate to be shown, `None` if there is none that can be.
@@ -343,7 +405,7 @@ mod tests {
         assert!(!is_shown);
         assert!(is_shown_then);
         assert_eq!(said.len(), 2, "{said:?}");
-        assert!(said[0].contains("do not answer"), "{said:?}");
+        assert!(said[0].contains("does not answer"), "{said:?}");
         assert!(
             said[1].contains("your home shows the certificate in"),
             "{said:?}"

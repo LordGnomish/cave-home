@@ -27,8 +27,9 @@ pub enum Trouble {
     #[error("the certificate in `{}` ended on {when}", .0.display(), when = .1.date())]
     Ended(PathBuf, OffsetDateTime),
     #[error(
-        "`{}` is not there any more, and with it what your phones trust: put a saved copy back; \
-         without one, delete `{}` and start your home again, and set up each phone once more",
+        "`{}` is not there any more, and with it what your phones trust: put a saved copy back \
+         and start your home again; without one, delete `{}` before you start it, and set up each \
+         phone once more",
         key.display(), certificate.display()
     )]
     KeyIsGone { certificate: PathBuf, key: PathBuf },
