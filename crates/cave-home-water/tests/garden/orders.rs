@@ -413,32 +413,67 @@ async fn a_command_without_an_answer_is_followed_by_a_look() -> TestResult {
     hub.stop().await
 }
 
-/// Nobody was there to hear it, so no water runs, and it can be said again. A
-/// command to close that was perhaps not heard says that water may run.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_nobody_has_heard_has_not_been_done() -> TestResult {
-    let mut garden = Controller::with(|garden| garden.runs(1, 99, 600)).await?;
+/// A garden that is looked at only after a command, so that the command finds out
+/// that nobody is there.
+async fn seldom_seen(soon: u64) -> Result<(Controller, Hub), crate::support::TestError> {
+    let garden = Controller::with(|garden| garden.runs(1, 99, 600)).await?;
     let mut pace = crate::support::quick();
-    pace.soon = std::time::Duration::from_secs(600);
     pace.look = std::time::Duration::from_secs(600);
     pace.settings = std::time::Duration::from_secs(600);
+    pace.soon = std::time::Duration::from_millis(soon);
     let hub = Hub::set_up(vec![told(&garden)?], pace)?;
     hub.until_it_is("valve.beds", "open").await?;
+    Ok((garden, hub))
+}
+
+/// Without a connection nobody has heard to open, and no water runs. Where water
+/// runs already, it goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_nobody_has_heard_has_not_been_done() -> TestResult {
+    for (service, id, may_run) in [
+        ("valve.open_valve", "valve.lawn", false),
+        ("valve.close_valve", "valve.beds", true),
+        ("opensprinkler.stop_all", "switch.garden_watering", true),
+    ] {
+        let (mut garden, hub) = seldom_seen(10).await?;
+        garden.unplug().await;
+        let why = hub.refused(service, id, json!({})).await?;
+        assert!(why.contains("does not answer"), "{service}: {why}");
+        assert_eq!(why.contains("may be running"), may_run, "{service}: {why}");
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// It has heard to stop, or not: nobody knows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_without_an_answer_says_that_water_may_run() -> TestResult {
+    let (garden, hub) = seldom_seen(10).await?;
     garden.change(|garden| garden.mood = Mood::Forgetful);
     for (service, id) in [
         ("valve.close_valve", "valve.beds"),
         ("opensprinkler.stop_all", "switch.garden_watering"),
     ] {
         let why = hub.refused(service, id, json!({})).await?;
-        assert!(why.contains("may be running"), "{why}");
+        assert!(why.contains("may be running"), "{service}: {why}");
     }
-    // No look finds that out before the next command does.
+    hub.stop().await
+}
+
+/// The controller is away for a moment only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_valve_opens_when_the_controller_is_there_again() -> TestResult {
+    let (mut garden, hub) = seldom_seen(3000).await?;
     garden.unplug().await;
-    let why = hub
-        .refused("valve.open_valve", "valve.lawn", json!({}))
-        .await?;
-    assert!(why.contains("check that it has power"), "{why}");
-    assert!(!why.contains("may be running"), "{why}");
+    let open = hub.call("valve.open_valve", "valve.lawn", json!({}));
+    let power = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        garden.plug_in().await
+    };
+    let (open, power) = tokio::join!(open, power);
+    power?;
+    open?;
+    assert_eq!(garden.asked("/cm"), ["/cm?sid=0&en=1&t=600"]);
     hub.stop().await
 }
 

@@ -302,6 +302,12 @@ impl Controller {
         }
     }
 
+    /// It has power again, at the same address.
+    pub async fn plug_in(&mut self) -> Result<(), TestError> {
+        self.serve(TcpListener::bind(("127.0.0.1", self.port)).await?);
+        Ok(())
+    }
+
     pub fn address(&self) -> Result<Address, TestError> {
         Ok(Address::new("127.0.0.1", self.port)?)
     }

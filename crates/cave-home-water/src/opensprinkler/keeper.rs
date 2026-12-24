@@ -428,6 +428,8 @@ impl Keeper {
     async fn water(&self, path: &str, fields: &str) -> Answer {
         let mut said = self.say(path, fields).await;
         if said == Err(NoAnswer::Away) {
+            // It may be there again in a moment.
+            sleep(self.pace().soon).await;
             said = self.say(path, fields).await;
         }
         taken(said, NotDone::MayRun)
