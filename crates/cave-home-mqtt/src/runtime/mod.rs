@@ -57,6 +57,7 @@ mod mailbox;
 mod outbox;
 mod saving;
 mod seats;
+mod sign_in;
 mod timer;
 pub mod tls;
 mod v311;
