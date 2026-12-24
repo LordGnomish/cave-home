@@ -202,6 +202,23 @@ async fn a_value_of_another_type_is_told_once() -> TestResult {
     hub.stop().await
 }
 
+/// One bit is no number of a scene, and calls none.
+#[tokio::test]
+async fn a_scene_that_is_called_with_something_else_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "scene: {name: Film, address: 8/0/1, scene_number: 2}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("8/0/1", Payload::Small(1))?;
+    assert_eq!(
+        log.line("Film").await?,
+        "what is told about \"Film\" (address 8/0/1, line 1 of the file) is of another kind than \
+         the file says"
+    );
+    assert_eq!(hub.state("scene.film").as_deref(), Some("unknown"));
+    hub.stop().await
+}
+
 /// Groups that are not in the file are nobody's business.
 #[tokio::test]
 async fn a_telegram_that_wants_a_key_is_told_once() -> TestResult {

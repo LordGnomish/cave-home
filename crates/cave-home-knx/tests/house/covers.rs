@@ -7,7 +7,7 @@ use crate::interface::{HUB, Interface};
 use crate::support::{TestError, TestResult};
 use cave_home_knx::Payload;
 use cave_home_knx::knxip::{Status, Transport};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 const UP: Payload = Payload::Small(0);
@@ -58,6 +58,8 @@ cover:
             "is_closed": false,
             "current_position": 100,
             "current_tilt_position": 80,
+            "open_tilt_position": 100,
+            "closed_tilt_positions": [0],
         })
     );
     let id = hub
@@ -130,6 +132,10 @@ async fn a_shutter_without_positions() -> TestResult {
         attributes["supported_features"],
         1 | 2 | 4 | 8 | 16 | 32 | 64
     );
+    // It has slats, and nobody can tell how far they are open.
+    for name in ["open_tilt_position", "closed_tilt_positions"] {
+        assert_eq!(attributes[name], Value::Null, "{name}");
+    }
     // Nobody knows where it is: only an end can be reached.
     let half = json!({ "position": 50 });
     let refusal = hub.refusal("cover.set_cover_position", "cover.shutter", half.clone());
@@ -685,6 +691,54 @@ async fn a_blind_on_its_way_when_the_connection_ends() -> TestResult {
     command(&interface, "3/1/1", UP).await?;
     hub.until_it_is("cover.shutter", "open").await?;
     assert_eq!(hub.attributes("cover.shutter")["current_position"], 50);
+    hub.stop().await
+}
+
+/// A break of the connection takes nothing away. The home says that nobody has told
+/// it since then, and still finds a place from there.
+#[tokio::test]
+async fn a_blind_is_where_it_was_after_a_break() -> TestResult {
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = format!(
+        "cover:\n  - {{name: Shutter, move_long_address: 3/0/1, move_short_address: 3/1/1, \
+         {time}}}\n  - {{name: Blind, move_long_address: 3/0/2, move_short_address: 3/1/2, \
+         position_state_address: 3/2/2, angle_address: 3/5/2, {time}}}\n",
+        time = "travelling_time_down: 0.2, travelling_time_up: 3"
+    );
+    let hub = Hub::start(&interface, &text).await?;
+    let told = |hub: &Hub, id: &str, name: &str| hub.attributes(id)[name].clone();
+    // Nobody has said anything yet.
+    assert_eq!(told(&hub, "cover.shutter", "assumed_state"), true);
+    interface.says("3/0/1", DOWN)?;
+    interface.says("3/2/2", byte(102))?;
+    interface.says("3/5/2", byte(51))?;
+    for (id, state) in [("cover.shutter", "closed"), ("cover.blind", "open")] {
+        hub.until_it_is(id, state).await?;
+        assert_eq!(told(&hub, id, "assumed_state"), Value::Null, "{id}");
+    }
+    hub.until_it_has("cover.blind", "current_tilt_position", json!(80))
+        .await?;
+
+    interface.hangs_up();
+    hub.until_it_is("cover.shutter", "unavailable").await?;
+    for (id, state, position) in [("cover.shutter", "closed", 0), ("cover.blind", "open", 60)] {
+        hub.until_it_is(id, state).await?;
+        assert_eq!(told(&hub, id, "current_position"), position);
+        assert_eq!(told(&hub, id, "assumed_state"), true);
+    }
+    assert_eq!(told(&hub, "cover.blind", "current_tilt_position"), 80);
+    // It tells the same as before: then that is so.
+    interface.says("3/2/2", byte(102))?;
+    hub.until_it_has("cover.blind", "assumed_state", Value::Null)
+        .await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    command(&interface, "3/0/1", UP).await?;
+    command(&interface, "3/1/1", UP).await?;
+    hub.until_it_is("cover.shutter", "open").await?;
+    assert_eq!(told(&hub, "cover.shutter", "current_position"), 50);
+    assert_eq!(told(&hub, "cover.shutter", "assumed_state"), Value::Null);
     hub.stop().await
 }
 

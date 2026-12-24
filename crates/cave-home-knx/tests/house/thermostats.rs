@@ -69,6 +69,7 @@ async fn a_thermostat_with_modes() -> TestResult {
         hub.attributes("climate.bath"),
         json!({
             "hvac_modes": ["cool", "heat", "off"],
+            "temperature_unit": "°C",
             "min_temp": 7.0,
             "max_temp": 28.0,
             "target_temp_step": 0.5,
