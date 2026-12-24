@@ -108,13 +108,12 @@ fn dispatch(command: &Command) -> ExitCode {
         },
         Command::UnifiPhones { flags } => unifi_phones(flags),
         Command::Vicare { what, flags } => vicare(flags, *what),
-        Command::Order { to, words, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => {
-                let folder = Path::new(&cfg.data_dir);
-                say(orders::give(folder, to, words, |line| println!("{line}")))
-            }
-            Err(code) => code,
-        },
+        Command::Order {
+            to,
+            words,
+            asks,
+            flags,
+        } => give_an_order(flags, to, words, asks),
         Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
             Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
             Err(code) => code,
@@ -358,6 +357,34 @@ fn vicare(flags: &ConfigLayer, what: SignInOrOut) -> ExitCode {
     let ask = |what: &str| println!("{what}");
     let typed = pairing::typed_at(io::stdin());
     say(runtime.block_on(pairing::sign_in_vicare(folder, ask, typed)))
+}
+
+/// Tell a part of the home that runs to do something, with what a person
+/// answers to the questions in `asks`, and print what it says to that.
+fn give_an_order(flags: &ConfigLayer, to: &str, words: &[String], asks: &[&str]) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    let answers = asks.iter().map(|question| ask_for(question));
+    let answers: Result<Vec<String>, String> = answers.collect();
+    let line = |line: &str| println!("{line}");
+    say(answers.and_then(|answers| {
+        let words = [words, &answers].concat();
+        orders::give(Path::new(&cfg.data_dir), to, &words, line)
+    }))
+}
+
+/// Ask the person at the terminal, or take a line of whatever is given instead.
+fn ask_for(question: &str) -> Result<String, String> {
+    // It is no part of what the command finds out.
+    eprint!("{question}");
+    let mut answer = String::new();
+    let read = std::io::stdin().read_line(&mut answer);
+    match read {
+        Ok(_) if !answer.trim().is_empty() => Ok(answer.trim().to_owned()),
+        _ => Err("Without that there is nothing to do. Nothing has been changed.".to_owned()),
+    }
 }
 
 /// Print what a command has found out. What a person has to do something about

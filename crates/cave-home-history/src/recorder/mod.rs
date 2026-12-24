@@ -36,7 +36,7 @@ pub use choice::{Choice, is_private};
 
 use crate::store::{Description, FOLDER_NAME, History, HistoryError, Settings, Value};
 use cave_home_hub::{Event, Home, ListenerHandle};
-use choice::wants;
+use choice::{is_text, wants};
 use inbox::{Inbox, Report};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
@@ -65,8 +65,8 @@ pub struct RecorderSettings {
     /// pattern before a kind.
     ///
     /// Nothing here has an entity recorded that [is private](is_private), a group
-    /// with one in it, or one with the `mode` `password`, the state of which is the
-    /// password.
+    /// with one in it, or a text (`text`, `input_text`) with the `mode` `password`,
+    /// the state of which is the password.
     pub include: Choice,
     pub exclude: Choice,
     /// What an `event` can be of which there is never a history, whatever the two
@@ -355,15 +355,15 @@ fn report<'a>(
     attribute: impl Fn(&str) -> Option<&'a Json> + Copy,
     is_wanted: bool,
 ) -> Option<Report> {
-    let is_password = attribute("mode").map(|mode| mode.as_str() == Some("password"));
-    let is_shown = is_password != Some(true);
-    if is_shown && !is_wanted {
+    let mode = attribute("mode").and_then(Json::as_str);
+    let is_password = is_text(entity_id) && mode == Some("password");
+    if !is_password && !is_wanted {
         return None;
     }
     Some(Report {
         entity_id: entity_id.into(),
         steady: steady(),
-        state: state.filter(|_| is_shown),
+        state: state.filter(|_| !is_password),
         is_password,
         description: described(attribute),
         parts: parts(entity_id, attribute),
