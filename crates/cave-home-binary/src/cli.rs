@@ -75,6 +75,14 @@ pub enum Command {
         words: Vec<String>,
         flags: Box<ConfigLayer>,
     },
+    /// Take what the home remembers about `id` out of its files.
+    HistoryRemove { id: String, flags: Box<ConfigLayer> },
+    /// Have what the home remembers about `from` go on under the name `to`.
+    HistoryRename {
+        from: String,
+        to: String,
+        flags: Box<ConfigLayer>,
+    },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -220,6 +228,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "found" => parse_found(rest),
         "hue" => parse_hue(rest),
         "zigbee" => parse_zigbee(rest),
+        "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
         "help" => Ok(Command::Help {
@@ -512,6 +521,48 @@ fn parse_zigbee(rest: &[String]) -> Result<Command, ParseError> {
         words: words.into_iter().flatten().collect(),
         flags: Box::new(flags),
     })
+}
+
+fn parse_history(rest: &[String]) -> Result<Command, ParseError> {
+    let help = || Command::Help {
+        topic: Some("history".to_string()),
+    };
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "history action (remove or rename)",
+        ));
+    };
+    let most = match sub.as_str() {
+        "remove" => 1,
+        "rename" => 2,
+        other if is_help_flag(other) => return Ok(help()),
+        other => return Err(ParseError::UnknownCommand(format!("history {other}"))),
+    };
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut names = Vec::new();
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other if names.len() < most => names.push(other.to_string()),
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    let (flags, mut names) = (Box::new(flags), names.into_iter());
+    let from = names
+        .next()
+        .ok_or(ParseError::MissingArgument("device, such as light.hall"))?;
+    if most == 1 {
+        return Ok(Command::HistoryRemove { id: from, flags });
+    }
+    let to = names
+        .next()
+        .ok_or(ParseError::MissingArgument("new name, such as light.hall"))?;
+    Ok(Command::HistoryRename { from, to, flags })
 }
 
 fn parse_config(rest: &[String]) -> Result<Command, ParseError> {
@@ -959,6 +1010,28 @@ cave-home zigbee — let Zigbee devices join your home, or remove them
   in another home does not join before it is reset.
 ";
 
+/// The page about what the home remembers.
+const HISTORY_PAGE: &str = "\
+cave-home history — change what your home remembers
+
+  If `recorder:` stands in its settings, your home remembers what happens.
+
+  history remove <name>        take everything about a device out of it
+  history rename <old> <new>   have it go on under another name: a new lamp
+                               is there in the place of an old one
+
+  The names are those in your rules, light.hall for example: `cave-home
+  devices` shows them. What is taken out does not come back.
+
+  Stop your home before, and start it again afterwards: `sudo systemctl stop
+  cave-home`, `sudo systemctl start cave-home`. Its files are for the user it
+  runs as: if the system starts your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 const RESTORE_PAGE: &str = "\
 cave-home restore <file> — put your home back from a copy
 
@@ -985,6 +1058,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("found") => FOUND_PAGE.to_string(),
         Some("hue") => HUE_PAGE.to_string(),
         Some("zigbee") => ZIGBEE_PAGE.to_string(),
+        Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
         Some("etcd") => role_page(ServeRole::Etcd),
@@ -1038,6 +1112,8 @@ cave-home — your home, in one place
     zigbee join        let a Zigbee device join your home
     zigbee devices     show your Zigbee devices
     zigbee remove      remove a Zigbee device
+    history remove     take a device out of what your home remembers
+    history rename     have that go on under another name
     config show        show how your home is started
     backup             keep a copy of your home for the day its disk breaks
     restore            put your home back from a copy
@@ -1064,6 +1140,56 @@ mod tests {
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn what_the_home_remembers_can_be_taken_out_or_go_on() -> TestResult {
+        let id = || "light.hall".to_owned();
+        let parsed = parse(&argv(&["history", "remove", "light.hall"]))?;
+        let flags = Box::new(ConfigLayer::empty(Layer::Flags));
+        assert_eq!(
+            parsed,
+            Command::HistoryRemove {
+                id: id(),
+                flags: flags.clone()
+            }
+        );
+        let line = ["history", "rename", "light.old", "light.hall"];
+        let from = "light.old".to_owned();
+        let expected = Command::HistoryRename {
+            from,
+            to: id(),
+            flags,
+        };
+        assert_eq!(parse(&argv(&line))?, expected);
+        let elsewhere = parse(&argv(&[
+            "history",
+            "remove",
+            "a.b",
+            "--data-dir",
+            "/srv/ch",
+        ]))?;
+        let Command::HistoryRemove { flags, .. } = elsewhere else {
+            return Err("expected HistoryRemove".into());
+        };
+        assert_eq!(flags.data_dir.as_deref(), Some("/srv/ch"));
+        for line in [
+            &["history"][..],
+            &["history", "remove"],
+            &["history", "rename", "a.b"],
+            &["history", "remove", "a.b", "c.d"],
+            &["history", "rename", "a.b", "c.d", "e.f"],
+            &["history", "burn", "a.b"],
+            &["history", "remove", "--all"],
+        ] {
+            assert!(parse(&argv(line)).is_err(), "{line:?}");
+        }
+        for line in [&["history", "--help"][..], &["history", "remove", "-h"]] {
+            let topic = Some("history".to_owned());
+            assert_eq!(parse(&argv(line))?, Command::Help { topic });
+        }
+        assert!(help_text(Some("history")).contains("history remove"));
+        Ok(())
     }
 
     #[test]

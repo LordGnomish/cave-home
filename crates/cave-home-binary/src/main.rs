@@ -22,6 +22,7 @@ use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
 use cave_home_binary::found;
 use cave_home_binary::log;
+use cave_home_binary::memory;
 use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
@@ -93,25 +94,10 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => say(found::answer(Path::new(&cfg.data_dir), wanted)),
             Err(code) => code,
         },
-        Command::PairHue {
-            address,
-            ask_hue,
-            flags,
-        } => match resolve(Some(flags)) {
-            Ok(cfg) => pair_hue(Path::new(&cfg.data_dir), address.as_deref(), *ask_hue),
-            Err(code) => code,
-        },
-        Command::FindHue { ask_hue, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => at_the_bridge(async |mut say| {
-                pairing::find_hue(Path::new(&cfg.data_dir), *ask_hue, &mut say).await
-            }),
-            Err(code) => code,
-        },
-        Command::ForgetHue { bridge, flags } => match resolve(Some(flags)) {
-            Ok(cfg) => {
-                let folder = Path::new(&cfg.data_dir);
-                say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
-            }
+        Command::PairHue { flags, .. }
+        | Command::FindHue { flags, .. }
+        | Command::ForgetHue { flags, .. } => match resolve(Some(flags)) {
+            Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
             Err(code) => code,
         },
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
@@ -119,6 +105,14 @@ fn dispatch(command: &Command) -> ExitCode {
                 let folder = Path::new(&cfg.data_dir);
                 say(orders::give(folder, to, words, |line| println!("{line}")))
             }
+            Err(code) => code,
+        },
+        Command::HistoryRemove { id, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::remove(Path::new(&cfg.data_dir), id)),
+            Err(code) => code,
+        },
+        Command::HistoryRename { from, to, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => say(memory::rename(Path::new(&cfg.data_dir), from, to)),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -144,6 +138,23 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => say(about_copies(command, &cfg)),
             Err(code) => code,
         },
+    }
+}
+
+/// Do what `command` says about the Hue bridges of the home with its data in
+/// `folder`.
+fn about_bridges(command: &Command, folder: &Path) -> ExitCode {
+    match command {
+        Command::PairHue {
+            address, ask_hue, ..
+        } => pair_hue(folder, address.as_deref(), *ask_hue),
+        Command::ForgetHue { bridge, .. } => {
+            say(pairing::forget_hue(folder, bridge.as_deref(), &mut ask))
+        }
+        _ => {
+            let ask_hue = matches!(command, Command::FindHue { ask_hue: true, .. });
+            at_the_bridge(async |mut say| pairing::find_hue(folder, ask_hue, &mut say).await)
+        }
     }
 }
 
