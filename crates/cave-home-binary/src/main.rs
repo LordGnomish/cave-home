@@ -361,7 +361,7 @@ fn vicare(flags: &ConfigLayer, what: SignInOrOut) -> ExitCode {
 
 /// Tell a part of the home that runs to do something, with what a person
 /// answers to the questions in `asks`, and print what it says to that.
-fn give_an_order(flags: &ConfigLayer, to: &str, words: &[String], asks: &[String]) -> ExitCode {
+fn give_an_order(flags: &ConfigLayer, to: &str, words: &[String], asks: &[&str]) -> ExitCode {
     let cfg = match resolve(Some(flags)) {
         Ok(cfg) => cfg,
         Err(code) => return code,
