@@ -34,6 +34,9 @@ const ROOM: usize = 256 * 1024;
 
 const MAP: &str = "MapData/map-data";
 
+/// Where a robot says at which addresses it is.
+const IPS: &str = "WifiConfigurationCapability/ips";
+
 /// What is listened to of every name, to find out that it is a robot. What says
 /// nothing there takes no place of one.
 const KIND: &str = "$implementation";
@@ -125,7 +128,7 @@ impl Heard {
         let segments: Option<Fields<String, Value>> = self.json("MapData/segments");
         let rooms = segments.unwrap_or_default();
         let rooms = rooms.iter().take(MOST);
-        let addresses = self.value("WifiConfigurationCapability/ips");
+        let addresses = self.value(IPS);
         let addresses = addresses.unwrap_or_default().split(',');
         Facts {
             ids: Ids {
@@ -371,6 +374,12 @@ impl Broker {
                 None => return Vec::new(),
             }
             robot.look();
+            if below == "$state" && !robot.is_there {
+                // It says where it is only after it has said that it is back
+                // (`backend/lib/mqtt/MqttController.js`). Until then the broker
+                // has the address from before, and another one can be there now.
+                robot.values.remove(IPS);
+            }
         }
         self.changed.insert(name.to_owned());
         match below {

@@ -90,7 +90,8 @@
 //!   which gives it the call as it stands.
 //!
 //! Where a person or an automation meets the home, it behaves as Home
-//! Assistant does, release 2026.5.2.
+//! Assistant does. Which release of it that is, and what is different here, is in
+//! `parity.manifest.toml`.
 
 mod abilities;
 mod automations;
@@ -111,6 +112,8 @@ mod saving;
 pub mod service;
 mod services;
 mod storage;
+#[cfg(test)]
+mod testing;
 mod views;
 
 use std::collections::BTreeMap;
@@ -133,7 +136,7 @@ pub use cave_home_automation::{
     Context, Event, EventBus, EventOrigin, HassError, ListenerHandle, ServiceRegistry, State,
     SupportsResponse,
 };
-pub use cave_home_core::{AreaEntry, DeviceEntry, DeviceInfo, RegistryEntry};
+pub use cave_home_core::{AreaEntry, DeviceEntry, DeviceInfo, EntityCategory, RegistryEntry};
 pub use futures::future::BoxFuture;
 
 /// What a state has besides its value, `brightness` say, by name.

@@ -5,28 +5,32 @@
 #
 # Port method: a behavioural reimplementation. How a device becomes entities,
 # which attributes a light has and what a command does was read in the source of
-# Home Assistant, release 2026.5.2 (Apache-2.0): `components/tasmota` and
-# `components/light`. Nothing is transcribed line by line.
+# Home Assistant (Apache-2.0): `components/tasmota` and `components/light`.
+# Nothing is transcribed line by line. Which releases that are stands below in
+# `upstream_release`, and nowhere else.
 #
-# The messages of the devices are not part of that and not of this crate. Home
-# Assistant has them in a library of their own, `hatasmota`, which was not
-# opened, and neither was the firmware (GPL-3.0) nor any other implementation.
-# Here they are in cave-home-tasmota, from the public documentation only
-# (ADR-036). The messages in the tests are our own.
+# The messages of the devices are not part of that and not of this crate. Here
+# they are in cave-home-tasmota, from the public documentation only (ADR-036).
+# Home Assistant has them in a library of their own, HATasmota (MIT). It was read
+# for `tests/tools/upstream.py`, the program that asks Home Assistant about our
+# lamps, and for what its releases have changed, and for nothing else. The
+# firmware (GPL-3.0) and other implementations were not opened. The messages in
+# the tests are our own.
 
 [crate]
 name             = "cave-home-devices"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
+upstream_release = "home-assistant/core 2026.12.3, HATasmota 0.10.2"
 upstream_subpath = "homeassistant/components/{tasmota,light}"
 port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
 upstream_license = "Apache-2.0"
 adr              = "ADR-035, ADR-036"
 spec_sources     = [
-    "home-assistant/core 2026.5.2, homeassistant/components/tasmota/{__init__,discovery,entity,light,switch,const}.py — how a device becomes entities, when it is available, what a light can do",
-    "home-assistant/core 2026.5.2, homeassistant/components/light/{__init__,const}.py — the attributes of a light, also of one that is off",
-    "home-assistant/core 2026.5.2, homeassistant/util/color.py — color_temperature_mired_to_kelvin; the way back is in cave-home-hub",
-    "home-assistant/core 2026.5.2, homeassistant/helpers/device_registry.py — format_mac",
+    "home-assistant/core, homeassistant/components/tasmota/{__init__,discovery,entity,light,switch,const}.py — how a device becomes entities, when it is available, what a light can do",
+    "home-assistant/core, homeassistant/components/light/{entity,const}.py — the attributes of a light, also of one that is off",
+    "home-assistant/core, homeassistant/util/color.py — color_temperature_mired_to_kelvin; the way back is in cave-home-hub",
+    "home-assistant/core, homeassistant/helpers/device_registry.py — format_mac",
+    "HATasmota (MIT), hatasmota/{discovery,light}.py — for the program in tests/tools only: how to tell Home Assistant about a lamp of ours",
     "crates/cave-home-tasmota — what the devices say and understand (SOURCES.md lists the pages of the documentation)",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
     "docs/CHARTER.md §6.3 (words for the household)",
@@ -36,13 +40,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 9 entries under [[mapped]], 12 under [[unmapped]].
+# Counted, not estimated: 9 entries under [[mapped]], 14 under [[unmapped]].
 # The scope is what these two lists say.
-fill_ratio          = 0.43
-fill_ratio_basis    = "9 [[mapped]] of 21 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.39
+fill_ratio_basis    = "9 [[mapped]] of 23 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.43 / (0.43 + (1-0.43)*(1-1.00))
+honest_ratio        = 1.00  # 0.39 / (0.39 + (1-0.39)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -67,7 +71,7 @@ upstream = "homeassistant/components/tasmota/light.py::TasmotaLight.{_setup_from
 ours     = "src/tasmota/entities.rs::{attributes,color_modes,color_mode}"
 
 [[mapped]]
-upstream = "homeassistant/components/light/__init__.py::LightEntity.{capability_attributes,state_attributes} — brightness, color_mode, supported_color_modes, hs_color, color_temp_kelvin and its limits; null while the light is off"
+upstream = "homeassistant/components/light/entity.py::LightEntity.{capability_attributes,state_attributes} — brightness, color_mode, supported_color_modes, hs_color, color_temp_kelvin and its limits; null while the light is off"
 ours     = "src/tasmota/entities.rs::attributes"
 
 [[mapped]]
@@ -108,6 +112,16 @@ note     = "cave-home-tasmota has no commands for them. A light does not say tha
 area     = "The attributes rgb_color, xy_color, effect, effect_list and supported_features, and the hs_color of a white"
 priority = "phase-1b"
 note     = "The first two and the last one are worked out from the others in Home Assistant, the rest belongs to effects."
+
+[[unmapped]]
+area     = "The name of the device in front of the name of an output, and a name for an output that has none (entity.py, _attr_has_entity_name)"
+priority = "permanent"
+note     = "An output is called what somebody has typed into the device, on every page and in every rule, and like the device if nobody has. Home Assistant calls it 'Living room Table' and 'Reading lamp switch 1'."
+
+[[unmapped]]
+area     = "A light that says fewer temperatures than it has (SetOption82)"
+priority = "phase-1b"
+note     = "Home Assistant reads the option in tasmota/discovery. Here nobody asks the light for it, and the home offers 2000 to 6535 Kelvin, which such a light still takes (Commands, SetOption82)."
 
 [[unmapped]]
 area     = "Devices with another layout of topics than %prefix%/%topic%/"
@@ -157,6 +171,10 @@ ours         = "tests/tasmota/states.rs"
 [[spec_test]]
 designed_for = "The five kinds of light, on and off; color and white of one light, seen and told; every percent there and back, and all 255 values; what is not known yet"
 ours         = "tests/tasmota/lights.rs"
+
+[[spec_test]]
+designed_for = "Lamps of ours in Home Assistant and here: what each kind is after everything it says, what becomes of it when somebody wants something of it, and every number of a light. The answers are recorded (tests/tools/README.md), and have to be from the releases above"
+ours         = "tests/tasmota/upstream.rs"
 
 [[spec_test]]
 designed_for = "Devices that go and come back with and without a goodbye; the restart of the hub; messages that got lost; an entity that somebody has removed, also if something else has its entity id since"

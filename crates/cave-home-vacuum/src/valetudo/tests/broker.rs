@@ -1630,3 +1630,66 @@ async fn two_robots_at_one_address() -> TestResult {
     are_two(&house);
     house.stop().await
 }
+
+/// The home knows Zeta by the broker alone, as if nobody had written down the
+/// password of her page. She was switched off, and Alfa has got her address. When
+/// she is back, the broker has the old one until she says where she is now. That
+/// is so also if the home was started meanwhile.
+#[tokio::test]
+async fn an_address_from_before_says_nothing() -> TestResult {
+    for (is_alfa_on_the_broker, is_started_again) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let server = server();
+        let nobody = || Pace { port: 9, ..pace() };
+        let mut down = speaker(&server, "down", "Zeta", "127.0.0.1").await?;
+        let last = Last::start(&server).await?;
+        let mut house = House::empty()?;
+        house
+            .listen(VacuumConfig::default(), &server, nobody())
+            .await?;
+        house.until_it_is("vacuum.zeta", "docked").await?;
+        let entities = house.home.entities();
+        entities.rename("vacuum.zeta", Some("Helper"))?;
+        down.says("$state", "lost").await?;
+        house.until_it_is("vacuum.zeta", "unavailable").await?;
+        if is_started_again {
+            house = house.restart().await?;
+            house
+                .listen(VacuumConfig::default(), &server, nobody())
+                .await?;
+        }
+        let mut answers = named(ROBBIE, "Alfa", "up");
+        let up = if is_alfa_on_the_broker {
+            Some(speaker(&server, "up", "Alfa", "127.0.0.1").await?)
+        } else {
+            answers.insert(MQTT.to_owned(), json!({"enabled": false}));
+            None
+        };
+        let alfa = TestRobot::start(answers).await?;
+        house.vacuums()?.found(robot_at(&alfa)?.address).await;
+        house.until_it_is("switch.alfa_quiet_time", "on").await?;
+        last.is_heard(&house, 1).await?;
+
+        down.says("$state", "init").await?;
+        down.says("$state", "ready").await?;
+        house.until_it_is("vacuum.zeta", "docked").await?;
+        last.is_heard(&house, 2).await?;
+        down.says("WifiConfigurationCapability/ips", "127.0.0.2")
+            .await?;
+        down.says("BatteryStateAttribute/level", "33").await?;
+        house.until_it_is("sensor.zeta_battery", "33").await?;
+        let zeta = house.home.states().get("vacuum.zeta").ok_or("no Zeta")?;
+        assert_eq!(zeta.name(), "Helper");
+        drop(up);
+        alfa.switch_off().await;
+        house
+            .until_it_is("switch.alfa_quiet_time", "unavailable")
+            .await?;
+        house.call("vacuum.start", "vacuum.zeta", json!({})).await?;
+        assert_eq!(down.order().await?.1, "START");
+        assert_ne!(house.state("sensor.alfa_battery").as_deref(), Some("33"));
+        house.stop().await?;
+    }
+    Ok(())
+}
