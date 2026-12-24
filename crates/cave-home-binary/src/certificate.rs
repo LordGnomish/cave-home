@@ -8,7 +8,7 @@ use crate::household::address_of_the_page;
 use crate::network::Place;
 use cave_home_portal::label::Lang;
 use cave_home_portal::serving::TRUST;
-use cave_home_portal::trust::{self, System};
+use cave_home_portal::trust::{self, Step, System};
 use cave_home_tls::{Authority, Pair, Trouble};
 use std::fmt::Write;
 use std::io::ErrorKind;
@@ -63,33 +63,38 @@ pub fn explain(cfg: &Config, language: Option<Lang>) -> Result<String, String> {
         .certificate
         .as_ref()
         .is_some_and(|files| Pair::read_in_time(files, SystemTime::now()).is_ok());
-    if is_known {
-        return Ok(trust::KNOWN_ALREADY.text(lang).to_owned());
-    }
     let (address, port) = address_of_the_page(&cfg.portal_addr, cfg.portal_port, &page);
     let address = address
         .parse()
         .map(|address: IpAddr| Place::of((address, port).into()));
     let address = address.map_or_else(|_| cfg.portal_addr.clone(), |place| place.to_string());
-    Ok(text(&authority, &address, lang))
+    let steps = text(&authority, &address, lang);
+    if is_known {
+        return Ok(format!("{}\n\n{steps}", trust::KNOWN_ALREADY.text(lang)));
+    }
+    Ok(steps)
 }
 
 /// The steps for a home whose page is at `address`.
 fn text(authority: &Authority, address: &str, lang: Lang) -> String {
     let title = authority.title();
     let mut text = format!(
-        "{}\n\n{}\n\n{}\n  http://{address}{TRUST}\n\n{}\n  {}\n",
+        "{}\n\n{}\n\n{}\n  http://{address}{TRUST}\n",
         trust::TITLE.text(lang),
         trust::WHY.text(lang),
         trust::OPEN.text(lang),
-        trust::COMPARE_AT_THE_HUB.text(lang),
-        authority.fingerprint(),
     );
     for system in System::ALL {
         let _ = write!(text, "\n{}:\n", system.name().text(lang));
         for (number, step) in (1..).zip(system.steps()) {
-            let step = step.text(lang).replace("{}", &title);
-            let _ = writeln!(text, "  {number}. {step}");
+            let words = step.words().text(lang).replace("{}", &title);
+            let _ = writeln!(text, "  {number}. {words}");
+            let letters = match step {
+                Step::Do(_) => continue,
+                Step::Compare(_) => authority.fingerprint(),
+                Step::CompareThumbprint(_) => authority.thumbprint(),
+            };
+            let _ = writeln!(text, "     {letters}");
         }
     }
     let _ = write!(text, "\n{}\n  https://{address}/\n", trust::THEN.text(lang));

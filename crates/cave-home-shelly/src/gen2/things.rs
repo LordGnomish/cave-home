@@ -1534,6 +1534,33 @@ mod tests {
     }
 
     #[test]
+    fn a_blind_that_stands_still_at_the_bottom_is_closed() -> Result<(), &'static str> {
+        for (position, shown) in [(0, "closed"), (1, "open")] {
+            let status = json!({
+                "state": "stopped", "pos_control": true, "current_pos": position,
+            });
+            let mut things = all(&[("cover:0", json!({}), status)]).ok_or("no device")?;
+            let blind = things.pop().ok_or("no blind")?;
+            assert_eq!(blind.reading, Reading::Is(shown.to_owned()), "{position}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn movement_that_nobody_looks_for_is_left_out() -> Result<(), &'static str> {
+        for (settings, count) in [
+            (json!({}), 1),
+            (json!({"enable": true}), 1),
+            (json!({"enable": false}), 0),
+        ] {
+            let status = json!({"motion": true});
+            let things = all(&[("motion:0", settings, status)]).ok_or("no device")?;
+            assert_eq!(things.len(), count);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_blind_that_knows_its_position_is_closed_at_the_bottom() -> Result<(), &'static str> {
         for (state, position, shown) in [
             ("stopped", json!(0), "closed"),

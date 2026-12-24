@@ -218,7 +218,11 @@ impl Classic {
     }
 
     pub async fn plug_in_at(address: &str, model: Model) -> Result<Self, TestError> {
-        let listener = TcpListener::bind(address).await?;
+        Self::plug_in_on(TcpListener::bind(address).await?, model).await
+    }
+
+    /// At a place that is kept free for it already.
+    pub async fn plug_in_on(listener: TcpListener, model: Model) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
         let socket = Arc::new(UdpSocket::bind((address.ip(), 0)).await?);
         let inner = Arc::new(Inner {
