@@ -40,7 +40,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, oneshot, watch};
@@ -186,7 +186,11 @@ impl RuntimeConfig {
 /// `kubectl apply` lands in a namespace that already exists.
 #[must_use]
 pub fn seeded_registry(node: &LocalNode) -> SharedRegistry {
-    let mut reg = Registry::new();
+    // Later than every version before this start: nobody changes a million
+    // objects in a second.
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = since.map_or(0, |since| since.as_micros());
+    let mut reg = Registry::starting_at(since.try_into().unwrap_or(0));
     let nodes = GroupVersionResource::new("", "v1", "nodes");
     // create() only fails on a duplicate; a fresh registry never has one.
     let mut node_obj = node.to_object();
@@ -843,7 +847,9 @@ impl cave_home_controller_manager_rs::reconcile::Reconciler for NodeHeartbeat {
     ) -> cave_home_controller_manager_rs::reconcile::Outcome {
         let nodes = GroupVersionResource::new("", "v1", "nodes");
         if reg.get(&nodes, "", &self.node.name).is_err() {
-            let _ = reg.create(&nodes, self.node.to_object());
+            let mut node = self.node.to_object();
+            stamp_creation(&mut node);
+            let _ = reg.create_by_home(&nodes, node);
         }
         cave_home_controller_manager_rs::reconcile::Outcome::Requeue
     }
@@ -1055,6 +1061,36 @@ mod tests {
             .position(|c| *c == Component::Apiserver)
             .ok_or("apiserver is not in the bring-up order")?;
         assert!(kine < api, "kine must precede apiserver: {order:?}");
+        Ok(())
+    }
+
+    /// A version from before the start is none of this home.
+    #[test]
+    fn versions_begin_with_the_time_of_the_start() -> TestResult {
+        let first = seeded_registry(&node()).try_lock()?.resource_version();
+        std::thread::sleep(Duration::from_millis(1));
+        let second = seeded_registry(&node());
+        let second = second.try_lock()?;
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        assert_eq!(
+            second.watch_from(&nodes, first).map_err(|s| s.code),
+            Err(410)
+        );
+        drop(second);
+        Ok(())
+    }
+
+    #[test]
+    fn a_node_comes_back_in_a_full_home_as_well() -> TestResult {
+        use cave_home_apiserver_rs::registry::Limits;
+        let mut reg = Registry::with_limits(Limits {
+            objects: 0,
+            ..Limits::default()
+        });
+        NodeHeartbeatLoop::new(node()).reconcile_once(&mut reg, 1);
+        let nodes = GroupVersionResource::new("", "v1", "nodes");
+        let there = reg.get(&nodes, "", "hub-01")?;
+        assert!(there.pointer("metadata.creationTimestamp").is_some());
         Ok(())
     }
 

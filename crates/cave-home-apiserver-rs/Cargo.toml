@@ -19,7 +19,7 @@ phase        = "orchestration-phase-1"
 # dependency-free; the connection handler is generic over `Read + Write`, so a
 # rustls stream slots in without touching the handler chain (see `src/tls.rs`).
 default = []
-tls = ["dep:rustls", "dep:rustls-pemfile", "dep:rustls-pki-types"]
+tls = ["dep:rustls", "dep:cave-home-tls-provider", "dep:rustls-pki-types"]
 
 [dependencies]
 # Storage backend seam: the apiserver persists objects through kine's
@@ -30,7 +30,8 @@ cave-home-kine-rs = { path = "../cave-home-kine-rs" }
 # TLS termination (feature-gated, off by default). Pinned to the `ring` crypto
 # provider so the crate builds fully offline without the aws-lc C toolchain.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"], optional = true }
-rustls-pemfile = { version = "2", optional = true }
+# The cryptography, the same one for the whole program.
+cave-home-tls-provider = { path = "../cave-home-tls-provider", optional = true }
 rustls-pki-types = { version = "1", optional = true }
 
 [dev-dependencies]

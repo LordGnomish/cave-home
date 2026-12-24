@@ -258,6 +258,11 @@ before_the_restart() {
     systemctl start cave-home
     soon answers
 
+    step "A command of root reaches the home that runs"
+    # There is no stick here, and only the home itself can say so.
+    asked() { { cave-home zigbee devices 2>&1 || true; } | grep --quiet "runs without this part"; }
+    soon asked
+
     step "A rule of the household"
     cat > "$data/automations.yaml" <<'RULE'
 - alias: "The switch at the door turns the porch light on and off"
@@ -519,12 +524,12 @@ after_the_restart() {
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
 
     # A second home from the same day, what is left when the power fails while a
-    # copy is brought back, and a folder that somebody has named themselves.
-    mkdir "$before-2" /var/lib/.cave-home.restoring /var/lib/cave-home.before-the-holidays
+    # copy is brought back, and two folders that somebody has named themselves.
+    mkdir "$before-2" /var/lib/.cave-home.restoring /var/lib/cave-home.before-the-holidays "$before-2-old-lamps"
     touch "$before-2/device-sign-in.txt"
     follow "Remove everything"
     [ -n "$(ls /media/anna/stick)" ] || fail "the copies are gone"
-    rmdir /var/lib/cave-home.before-the-holidays || fail "a folder of the household is gone"
+    rmdir /var/lib/cave-home.before-the-holidays "$before-2-old-lamps" || fail "a folder of the household is gone"
     local left
     left=$(find / -xdev \( -path /trial -o -path /proc -o -path /home -o -path /media -o -path /root -o -path '/var/log' \) -prune \
         -o -name '*cave-home*' -print)
@@ -552,6 +557,18 @@ after_the_restart() {
     same "$(ls -A "$data")" "" "the home on a disk of its own"
     umount "$data"
     rmdir "$data"
+
+    step "The folder is a link: what it leads to stays, and is named"
+    apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1 || fail "the installation"
+    soon answers
+    systemctl stop cave-home
+    mv "$data" /var/lib/elsewhere
+    ln -s elsewhere "$data"
+    purge
+    said "Your home is still in /var/lib/elsewhere"
+    [ -e /var/lib/elsewhere/device-sign-in.txt ] || fail "the folder that it led to is gone"
+    [ ! -L "$data" ] || fail "the link is still there"
+    rm -r /var/lib/elsewhere
 
     step "No room for the settings at the first installation"
     mkdir /root/etc-default

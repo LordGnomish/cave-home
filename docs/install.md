@@ -211,11 +211,17 @@ before the update. Without it, the older one may not start, and says so.
 ## Save your home
 
 The memory card breaks one day, usually without a warning. For that day you need
-a USB stick, a pen and a sheet of paper. Plug the stick in. The first line shows
-its folder. Write that in the second line, in the place of `/media/stick`:
+a USB stick, a pen and a sheet of paper. Plug the stick in. This line shows its
+folder:
 
 ```sh
 ls -d /media/*/*
+```
+
+Write that in this line, in the place of `/media/stick`. If it stands between two
+marks, `'/media/anna/USB DISK'` for example, they belong to it:
+
+```sh
 sudo cave-home backup /media/stick
 ```
 
@@ -232,9 +238,9 @@ whether it is good, and what to do without the key.
 ## Bring it back
 
 On a new card, install cave-home first, the same version or a newer one. Plug the
-stick in, and look for its folder as above. These lines put the newest copy from
-the stick in the place of the home that is there. The second one asks for the key
-from your paper.
+stick in, look for its folder as above, and write it in the second line, in the
+place of `/media/stick`. These lines put the newest copy from the stick in the place
+of the home that is there. The second one asks for the key from your paper.
 
 ```sh
 sudo systemctl stop cave-home
@@ -259,7 +265,9 @@ sudo apt remove cave-home
 
 This also deletes your home: the devices, the rules, the settings and the
 passwords, and the homes from before that are next to it because you have brought
-back a copy. Nothing brings them back except a copy on a stick, and that stays.
+back a copy. Nothing brings them back except a copy on a stick, which stays, with the
+key on your paper. If `/var/lib/cave-home` is a link to a folder on another disk, that
+folder stays too, and the last lines name it.
 
 ```sh
 sudo apt purge cave-home

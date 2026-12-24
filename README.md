@@ -239,6 +239,8 @@ yet, so nobody is seen for now. `device_class` says what the kitchen has:
 `shutter` and `blind` go down with *All blinds down*. Before anything else
 closes, a `garage` or something that does not say what it is, the page asks. A
 `garage`, a `gate`, a `door` and every lock ask before they open.
+[Where to say it](docs/devices/README.md#what-opens-a-garage-a-gate-a-door)
+for devices that are not on KNX is on the page about devices.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
@@ -259,6 +261,10 @@ corrected, that part of the file is as it was before.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
+- **A heat pump of Viessmann** is two lines there, and once
+  `sudo cave-home vicare sign-in`: [the page about it](docs/devices/heat-pump.md)
+  says how. It goes over the internet, by way of the maker. Nobody has tried a
+  real one yet.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has
@@ -283,8 +289,10 @@ which address of the computer:
   use it to reach its own kind.
 - **0.0.0.0:8883**, the same port for devices that encrypt their connection.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `kubectl --server=http://127.0.0.1:6443 get nodes`. A web page gets no answer
-  there. It does not ask for a sign-in yet: whoever reaches it can change the
+  as `kubectl --server=http://127.0.0.1:6443 get nodes`, a program of Kubernetes that
+  you [install yourself](https://kubernetes.io/docs/tasks/tools/). `get pods -A`
+  shows the pods of all namespaces, `get pods` only those in `default`. A web page
+  gets no answer there. It does not ask for a sign-in yet: whoever reaches it can change the
   home. Think of that before you open it to other computers with `--bind`. It
   then answers a page that only asks to read something, too, because a browser
   does not say there that a page asks; but it does not let the page see the

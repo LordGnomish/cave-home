@@ -5,7 +5,7 @@
 //! revision 8 (07-5123-08). All names and addresses are made up.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The address of the stick.
 pub const HUB: u64 = 0x0200_0000_0000_0001;
@@ -60,6 +60,24 @@ pub struct Device {
     /// payload.
     pub answers: Vec<(u8, u8, Vec<u8>)>,
     pub sequence: u8,
+    /// How a lock behaves.
+    pub bolt: Bolt,
+    /// How many messages to its lock were not encrypted for it alone.
+    pub open_messages: u32,
+}
+
+/// How a lock behaves that is told to lock or to unlock.
+#[derive(Clone, Debug, Default)]
+pub struct Bolt {
+    /// How long its motor takes. Then nobody is told when it is there: it has to
+    /// be asked.
+    pub takes: Duration,
+    /// It says that it obeys, and stops half way.
+    pub is_stuck: bool,
+    /// It does not say whether it obeys.
+    pub is_mute: bool,
+    /// Where it will be, and when. Nobody but the lock says so.
+    pub coming: Option<(Instant, u8)>,
 }
 
 /// Something a device says: profile, cluster, its endpoint, message.
@@ -98,7 +116,15 @@ impl Device {
             commands: Vec::new(),
             answers: Vec::new(),
             sequence: 0,
+            bolt: Bolt::default(),
+            open_messages: 0,
         }
+    }
+
+    /// A device that is awake and has nothing but its name.
+    #[must_use]
+    pub fn plain(address: u64, model: &str, endpoints: Vec<Endpoint>) -> Self {
+        Self::new(address, model, endpoints)
     }
 
     fn with(mut self, place: (u8, u16, u16), kind: u8, bytes: &[u8]) -> Self {
@@ -188,6 +214,88 @@ impl Device {
             .with((1, 0x402, 0), 0x29, &2150_i16.to_le_bytes())
             .with((1, 0x405, 0), 0x21, &4560_u16.to_le_bytes())
             .with((1, 0x400, 0), 0x21, &20001_u16.to_le_bytes())
+    }
+
+    /// A blind of `kind` (ZCL revision 8, Table 7-41) that is open. `status` says
+    /// whether it knows where it is (Table 7-42).
+    #[must_use]
+    pub fn blind(address: u64, kind: u8, status: u8) -> Self {
+        let endpoint = Endpoint {
+            id: 1,
+            profile: 0x0104,
+            kind: 0x0202,
+            inputs: vec![0, 3, 4, 5, 0x102],
+            outputs: vec![],
+        };
+        let mut blind = Self::new(address, "Blind", vec![endpoint])
+            .with((1, 0x102, 0), 0x30, &[kind])
+            .with((1, 0x102, 7), 0x18, &[status]);
+        for (bit, attribute) in [(0x08, 8), (0x10, 9)] {
+            if status & bit != 0 {
+                blind = blind.with((1, 0x102, attribute), 0x20, &[0]);
+            }
+        }
+        blind
+    }
+
+    /// The valve of a radiator: it heats, and sleeps in between.
+    #[must_use]
+    pub fn radiator(address: u64) -> Self {
+        let mut valve = Self::thermostat(address, "Radiator", 2).asleep();
+        valve.endpoints[0].inputs.push(1);
+        valve
+            .attributes
+            .retain(|(_, cluster, id), _| *cluster != 0x201 || ![0x11, 0x17, 0x18].contains(id));
+        valve
+    }
+
+    /// Something that heats and cools.
+    #[must_use]
+    pub fn air_conditioner(address: u64) -> Self {
+        Self::thermostat(address, "Air conditioner", 4).with((1, 0x201, 0x29), 0x19, &[0, 0])
+    }
+
+    /// `sequence` is what it can do (ZCL revision 8, Table 6-15). It is 19.5
+    /// degrees, and to be 20 when it heats and 26 when it cools.
+    fn thermostat(address: u64, model: &str, sequence: u8) -> Self {
+        let endpoint = Endpoint {
+            id: 1,
+            profile: 0x0104,
+            kind: 0x0301,
+            inputs: vec![0, 3, 0x201],
+            outputs: vec![],
+        };
+        let mut device = Self::new(address, model, vec![endpoint])
+            .with((1, 0x201, 0x1b), 0x30, &[sequence])
+            .with((1, 0x201, 0x1c), 0x30, &[4]);
+        for (attribute, hundredths) in [
+            (0x00, 1950_i16),
+            (0x11, 2600),
+            (0x12, 2000),
+            (0x15, 500),
+            (0x16, 3000),
+            (0x17, 1600),
+            (0x18, 3200),
+        ] {
+            device = device.with((1, 0x201, attribute), 0x29, &hundredths.to_le_bytes());
+        }
+        device
+    }
+
+    /// A lock at a door, which is locked. With `needs_code` it obeys nobody who
+    /// does not know "2468".
+    #[must_use]
+    pub fn lock(address: u64, needs_code: bool) -> Self {
+        let endpoint = Endpoint {
+            id: 1,
+            profile: 0x0104,
+            kind: 0x000a,
+            inputs: vec![0, 3, 0x101],
+            outputs: vec![],
+        };
+        Self::new(address, "Lock", vec![endpoint])
+            .with((1, 0x101, 0), 0x30, &[1])
+            .with((1, 0x101, 0x33), 0x10, &[u8::from(needs_code)])
     }
 
     /// A sensor with an IAS Zone of `kind`.
@@ -308,6 +416,14 @@ impl Device {
     /// What it says to a message of the hub.
     pub fn hear(&mut self, profile: u16, cluster: u16, endpoint: u8, message: &[u8]) -> Vec<Said> {
         self.asked += 1;
+        if let Some((_, state)) = self.bolt.coming.filter(|(at, _)| Instant::now() >= *at) {
+            self.bolt.coming = None;
+            for ((_, cluster, attribute), kept) in &mut self.attributes {
+                if (*cluster, *attribute) == (0x101, 0) {
+                    kept.1 = vec![state];
+                }
+            }
+        }
         if profile == 0 {
             return self.about_itself(cluster, message);
         }
@@ -337,9 +453,9 @@ impl Device {
             self.general(cluster, endpoint, *command, payload)
         } else {
             self.commands.push((cluster, *command, payload.to_vec()));
-            said = self.obey(cluster, endpoint, *command, payload);
-            // "Disable Default Response"
-            (control & 0x10 == 0).then(|| (0x0b, vec![*command, 0]))
+            said = self.obey((cluster, *sequence), endpoint, *command, payload);
+            // "Disable Default Response", and none if there is another answer.
+            (control & 0x10 == 0 && cluster != 0x101).then(|| (0x0b, vec![*command, 0]))
         };
         if let Some((command, payload)) = answer {
             let mut message = vec![0x18, *sequence, command];
@@ -427,6 +543,41 @@ impl Device {
                 });
                 Some((0x01, records.collect()))
             }
+            0x02 if cluster == 0x201 => {
+                let mut refused = Vec::new();
+                let mut rest = payload;
+                while let [low, high, kind, more @ ..] = rest {
+                    let attribute = u16::from_le_bytes([*low, *high]);
+                    let (value, more) = more.split_at(if *kind == 0x29 { 2 } else { 1 });
+                    rest = more;
+                    let is_right = match (attribute, value) {
+                        (0x11 | 0x12, [low, high]) => {
+                            let limits = if attribute == 0x11 {
+                                [0x17, 0x18]
+                            } else {
+                                [0x15, 0x16]
+                            };
+                            let [least, most] = limits.map(|limit| {
+                                let limit = self.value(endpoint, cluster, limit);
+                                let limit = limit.and_then(|bytes| bytes.try_into().ok());
+                                limit.map_or(0, i16::from_le_bytes)
+                            });
+                            (least..=most).contains(&i16::from_le_bytes([*low, *high]))
+                        }
+                        (0x1c, [system]) => *system <= 9,
+                        _ => false,
+                    };
+                    match self.attributes.get_mut(&(endpoint, cluster, attribute)) {
+                        Some(kept) if is_right => kept.1 = value.to_vec(),
+                        Some(_) => refused.extend([0x87, *low, *high]),
+                        None => refused.extend([0x86, *low, *high]),
+                    }
+                }
+                if refused.is_empty() {
+                    refused.push(0);
+                }
+                Some((0x04, refused))
+            }
             0x02 => {
                 // Only the address of the hub is ever written.
                 let hub = [0x10, 0x00, 0xf0];
@@ -456,7 +607,13 @@ impl Device {
         }
     }
 
-    fn obey(&mut self, cluster: u16, endpoint: u8, command: u8, payload: &[u8]) -> Vec<Said> {
+    fn obey(
+        &mut self,
+        (cluster, sequence): (u16, u8),
+        endpoint: u8,
+        command: u8,
+        payload: &[u8],
+    ) -> Vec<Said> {
         let is_on = self.value(endpoint, 6, 0) == Some(&[1]);
         match (cluster, command, payload) {
             (6, 0..=2, _) => {
@@ -495,6 +652,30 @@ impl Device {
             (0x300, 0x0a, [low, high, ..]) if is_on => {
                 let mut said = self.set(endpoint, 0x300, 7, &[*low, *high]);
                 said.extend(self.set(endpoint, 0x300, 8, &[2]));
+                said
+            }
+            (0x102, 0 | 1, _) => {
+                let to = if command == 0 { 0 } else { 100 };
+                let mut said = self.set(endpoint, 0x102, 8, &[to]);
+                said.extend(self.set(endpoint, 0x102, 9, &[to]));
+                said
+            }
+            (0x102, 5, [to @ 0..=100]) => self.set(endpoint, 0x102, 8, &[*to]),
+            (0x102, 8, [to @ 0..=100]) => self.set(endpoint, 0x102, 9, &[*to]),
+            // Lock and Unlock, with a code behind its length, and the answer.
+            (0x101, 0 | 1, [_, code @ ..]) => {
+                let needs_code = self.value(endpoint, 0x101, 0x33) == Some(&[1]);
+                let obeys = !needs_code || code == b"2468";
+                // With the number of the question. "Disable Default Response".
+                let answer = vec![0x19, sequence, command, u8::from(!obeys)];
+                let mut said = vec![(0x0104, 0x101, endpoint, answer)];
+                said.retain(|_| !self.bolt.is_mute);
+                let to = if self.bolt.is_stuck { 0 } else { command + 1 };
+                if obeys && self.bolt.takes > Duration::ZERO {
+                    self.bolt.coming = Some((Instant::now() + self.bolt.takes, to));
+                } else if obeys {
+                    said.extend(self.set(endpoint, 0x101, 0, &[to]));
+                }
                 said
             }
             (0x500, 0, [0, zone]) if self.hub == Some(HUB) => {

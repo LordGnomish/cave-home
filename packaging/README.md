@@ -24,7 +24,9 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
 | `build.sh` | builds the program and packs it, for both processors from either |
 | `build-tools.txt` | the tools it installs for that, with their checksums |
 | `version.sh` | the version of the package, and whether a tag fits it |
-| `notices.py` | the licences of everything that is in the program |
+| `notices.py` | the licences of everything that is in the program, printed into the package |
+| `sources.py` | holds the list of what is from others against our files, and the licences of all crates against those that are allowed; CI runs it |
+| `third-party/` | that list, `sources.toml`, and the licences and notices it names |
 | `licences/` | the texts of the crates that come without one: that of bech32 is at the head of its `src/lib.rs`, that of cookie-factory in [its repository](https://github.com/rust-bakery/cookie-factory/blob/d36b805dbd7dd65f2df947235c5bcc573afe2c76/LICENSES/MIT.txt) |
 | `deb/` | the systemd unit, the user, the settings and the scripts of the package |
 | `trial/run.sh` | tries the package in a clean Debian 12 and 13 (needs docker), with a phone and two imitated devices with Tasmota |

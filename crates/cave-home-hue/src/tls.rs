@@ -3,28 +3,24 @@
 //!
 //! A bridge has a certificate that no authority known to this computer has
 //! signed. Home Assistant accepts any for that reason
-//! (`components/hue/config_flow.py`, release 2026.5.2). Here the certificate is
+//! (`components/hue/config_flow.py`). Here the certificate is
 //! remembered when the bridge is paired, and from then on nothing else is
 //! accepted: the key of the home goes to that bridge or to nobody.
 //!
 //! What a certificate says is not looked at, only that it is the same one, and
 //! that the other end has its private key.
 
+use cave_home_tls_provider::SIGNATURES;
+pub use cave_home_tls_provider::provider;
 use parking_lot::Mutex;
-use ring::rand::SecureRandom as _;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::{
-    CryptoProvider, GetRandomFailed, KeyProvider, SecureRandom, WebPkiSupportedAlgorithms,
-    verify_tls12_signature, verify_tls13_signature,
-};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::sign::SigningKey;
+use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, Error, SignatureScheme};
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use webpki::ring as algorithms;
 
 /// What a certificate is told by from all others: the SHA-256 of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,7 +87,7 @@ impl BridgeCertificate {
         Arc::new(Self {
             expected: Mutex::new(expected),
             is_other: AtomicBool::new(false),
-            algorithms: ALGORITHMS,
+            algorithms: SIGNATURES,
         })
     }
 
@@ -161,92 +157,6 @@ impl ServerCertVerifier for BridgeCertificate {
         self.algorithms.supported_schemes()
     }
 }
-
-/// What rustls does its arithmetic with: *ring*, which the whole workspace
-/// uses.
-///
-/// It is put together here because rustls 0.23.49 has marked every shorter way
-/// to it as deprecated, in favour of a library that needs a C compiler.
-pub fn provider() -> Arc<CryptoProvider> {
-    Arc::new(CryptoProvider {
-        cipher_suites: rustls::crypto::ring::DEFAULT_CIPHER_SUITES.to_vec(),
-        kx_groups: rustls::crypto::ring::ALL_KX_GROUPS.to_vec(),
-        signature_verification_algorithms: ALGORITHMS,
-        secure_random: &Ring,
-        key_provider: &Ring,
-    })
-}
-
-#[derive(Debug)]
-struct Ring;
-
-impl SecureRandom for Ring {
-    fn fill(&self, bytes: &mut [u8]) -> Result<(), GetRandomFailed> {
-        ring::rand::SystemRandom::new()
-            .fill(bytes)
-            .map_err(|_| GetRandomFailed)
-    }
-}
-
-impl KeyProvider for Ring {
-    fn load_private_key(&self, key: PrivateKeyDer<'static>) -> Result<Arc<dyn SigningKey>, Error> {
-        rustls::crypto::ring::sign::any_supported_type(&key)
-    }
-}
-
-/// The signatures a bridge may use: elliptic curves, and RSA for whatever a
-/// later one has.
-static ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
-    all: &[
-        algorithms::ECDSA_P256_SHA256,
-        algorithms::ECDSA_P256_SHA384,
-        algorithms::ECDSA_P384_SHA256,
-        algorithms::ECDSA_P384_SHA384,
-        algorithms::ED25519,
-        algorithms::RSA_PSS_2048_8192_SHA256_LEGACY_KEY,
-        algorithms::RSA_PSS_2048_8192_SHA384_LEGACY_KEY,
-        algorithms::RSA_PSS_2048_8192_SHA512_LEGACY_KEY,
-        algorithms::RSA_PKCS1_2048_8192_SHA256,
-        algorithms::RSA_PKCS1_2048_8192_SHA384,
-        algorithms::RSA_PKCS1_2048_8192_SHA512,
-    ],
-    mapping: &[
-        // In TLS 1.2 the name of a signature does not say which curve it is on.
-        (
-            SignatureScheme::ECDSA_NISTP256_SHA256,
-            &[algorithms::ECDSA_P256_SHA256, algorithms::ECDSA_P384_SHA256],
-        ),
-        (
-            SignatureScheme::ECDSA_NISTP384_SHA384,
-            &[algorithms::ECDSA_P384_SHA384, algorithms::ECDSA_P256_SHA384],
-        ),
-        (SignatureScheme::ED25519, &[algorithms::ED25519]),
-        (
-            SignatureScheme::RSA_PSS_SHA256,
-            &[algorithms::RSA_PSS_2048_8192_SHA256_LEGACY_KEY],
-        ),
-        (
-            SignatureScheme::RSA_PSS_SHA384,
-            &[algorithms::RSA_PSS_2048_8192_SHA384_LEGACY_KEY],
-        ),
-        (
-            SignatureScheme::RSA_PSS_SHA512,
-            &[algorithms::RSA_PSS_2048_8192_SHA512_LEGACY_KEY],
-        ),
-        (
-            SignatureScheme::RSA_PKCS1_SHA256,
-            &[algorithms::RSA_PKCS1_2048_8192_SHA256],
-        ),
-        (
-            SignatureScheme::RSA_PKCS1_SHA384,
-            &[algorithms::RSA_PKCS1_2048_8192_SHA384],
-        ),
-        (
-            SignatureScheme::RSA_PKCS1_SHA512,
-            &[algorithms::RSA_PKCS1_2048_8192_SHA512],
-        ),
-    ],
-};
 
 #[cfg(test)]
 mod tests {

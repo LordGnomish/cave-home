@@ -13,19 +13,17 @@ upstream    = "home-assistant/core (climate, vicare) + openviess/PyViCare + open
 port-method = "spec-based (climate engine) + behavioural-reimplementation (heat pump)"
 adr         = "ADR-012"
 
-# The releases whose sources (Apache-2.0) the behaviour was read from.
+# The sources (Apache-2.0) the behaviour was read from. Their releases stand in
+# parity.manifest.toml.
 [package.metadata.upstream.home-assistant]
 repo    = "home-assistant/core"
-release = "2026.5.2"
 subpath = "homeassistant/components/{vicare,climate,water_heater,sensor}"
 
 [package.metadata.upstream.pyvicare]
 repo    = "openviess/PyViCare"
-release = "2.70.0"
 
 [package.metadata.upstream.open3e]
 repo    = "open3e/open3e"
-commit  = "98b9da61d7596deb8c4e14bdac30245f913460a3"
 
 [features]
 default = ["home"]
@@ -34,6 +32,7 @@ default = ["home"]
 # the climate engine alone, with no network and no dependencies.
 home = [
     "dep:base64",
+    "dep:cave-home-files",
     "dep:cave-home-hub",
     "dep:cave-home-mqtt",
     "dep:reqwest",
@@ -47,6 +46,7 @@ home = [
 
 [dependencies]
 # The running home, and the broker for the client inside its process.
+cave-home-files = { path = "../cave-home-files", optional = true }
 cave-home-hub  = { path = "../cave-home-hub", optional = true }
 cave-home-mqtt = { path = "../cave-home-mqtt", features = ["runtime"], optional = true }
 serde      = { version = "1", features = ["derive"], optional = true }
@@ -59,7 +59,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # The random numbers and the SHA-256 of a sign-in (RFC 7636), which reqwest
 # brings along already, and the letters they are written in.
 ring   = { version = "0.17", optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = { version = "0.23", optional = true }
 
 [dev-dependencies]
 # Rules from the text of a file.

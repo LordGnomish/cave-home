@@ -60,10 +60,11 @@ cave-home-backup              = { path = "../cave-home-backup" }
 cave-home-files               = { path = "../cave-home-files" }
 
 # The devices of the household in the running home: those with Tasmota, what
-# belongs to a Hue bridge, and those with ESPHome.
+# belongs to a Hue bridge, those with ESPHome, and those with Matter.
 cave-home-devices             = { path = "../cave-home-devices" }
 cave-home-hue                 = { path = "../cave-home-hue" }
 cave-home-esphome             = { path = "../cave-home-esphome" }
+cave-home-matter              = { path = "../cave-home-matter" }
 
 # The devices and bridges that introduce themselves at that broker.
 cave-home-mqtt-discovery      = { path = "../cave-home-mqtt-discovery" }
@@ -90,6 +91,7 @@ cave-home-core                = { path = "../cave-home-core" }
 cave-home-groups              = { path = "../cave-home-groups" }
 cave-home-helpers             = { path = "../cave-home-helpers" }
 cave-home-freeathome          = { path = "../cave-home-freeathome" }
+cave-home-hvac                = { path = "../cave-home-hvac" }
 cave-home-history             = { path = "../cave-home-history" }
 cave-home-knx                 = { path = "../cave-home-knx" }
 cave-home-lighting-wled       = { path = "../cave-home-lighting-wled" }
@@ -141,13 +143,14 @@ socket2    = { version = "0.6", features = ["all"] }
 # baseline). `ring` is the offline crypto provider — matching cave-home-unifi —
 # so no aws-lc-sys C/network build is pulled in.
 rustls         = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-rustls-pemfile = { version = "2", optional = true }
 
 [features]
 # Serve the apiserver over HTTPS (and, with a client CA configured, mTLS).
-tls = ["dep:rustls", "dep:rustls-pemfile"]
+tls = ["dep:rustls"]
 
 [dev-dependencies]
+# A lamp with Matter that tells everybody on this computer that it is there.
+cave-home-matter = { path = "../cave-home-matter", features = ["testing"] }
 # The Zigbee stick of the family in the tests.
 cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 # A console of UniFi that runs on this computer, and the house it knows.
@@ -158,11 +161,11 @@ parking_lot      = "0.12"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "test-util", "process"] }
 # The simulated free@home system: HTTPS, and the other end of a WebSocket.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 futures-util = "0.3"
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14.7", default-features = false, features = ["ring", "pem"] }
 # A phone and a device that encrypt their connections.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 

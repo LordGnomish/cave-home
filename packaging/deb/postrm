@@ -6,13 +6,24 @@ if [ "$1" = purge ]; then
     # The home, its settings and whether it starts with the computer. The user
     # stays: its number must not go to somebody else while a file has it.
     # Another disk that is mounted in the folder keeps its files, and the
-    # folder it is in.
+    # folder it is in. A folder that this one is only a link to stays as well.
+    elsewhere=
+    if [ -L /var/lib/cave-home ]; then elsewhere=$(readlink -f /var/lib/cave-home || true); fi
     rm -rf --one-file-system /var/lib/cave-home /etc/default/cave-home || true
     # `cave-home restore` puts the home that was there next to it, with the day
     # and with a number after the first one, and works in the other folder.
-    rm -rf --one-file-system /var/lib/.cave-home.restoring \
-        /var/lib/cave-home.before-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] \
-        /var/lib/cave-home.before-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9]* || true
+    rm -rf --one-file-system /var/lib/.cave-home.restoring || true
+    for before in /var/lib/cave-home.before-????-??-??*; do
+        case $before in
+            *.before-*[!0-9-]*) ;; # Somebody has given it this name, or there is none.
+            *) rm -rf --one-file-system "$before" || true ;;
+        esac
+    done
+    if [ -d "$elsewhere" ]; then
+        echo "Your home is still in $elsewhere, with its passwords:"
+        echo "/var/lib/cave-home was only a link to it. Next to it there may be homes from before,"
+        echo "with .before- in their names. If nobody needs them, delete them yourself."
+    fi
     if [ -d /var/lib/cave-home ]; then
         echo "Something is still in /var/lib/cave-home: another disk that is mounted there,"
         echo "or what could not be deleted."

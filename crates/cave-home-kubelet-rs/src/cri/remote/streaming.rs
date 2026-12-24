@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Request types for the CRI streaming RPCs (`Exec`, `Attach`, `PortForward`).
 //!
 //! These mirror the protobuf requests. The RPCs themselves only *negotiate* a

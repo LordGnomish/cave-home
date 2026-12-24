@@ -137,7 +137,7 @@ impl Port {
         if size > SMALL && !is_room {
             return not_now(NO_ROOM);
         }
-        let response = apirest::handle(&mut registry, &request);
+        let response = apirest::handle_within(&mut registry, &request, self.answers.most());
         // Nobody else makes an answer in the meantime.
         let guest = match response.body.len() {
             0..=SMALL => None,
@@ -912,6 +912,7 @@ mod tests {
         let patch = |name: &str| {
             let length = format!("Content-Length: {}", label.len());
             let head = head_of_an_object(&length) + label;
+            let head = head.replacen("/json", "/merge-patch+json", 1);
             head.replacen(&format!("POST {PODS}"), &format!("PATCH {PODS}/{name}"), 1)
         };
         let made = pod_of(2 * SMALL, "made");
@@ -939,6 +940,36 @@ mod tests {
             let status = status_with(&request, 0, ANSWERS - 1).await?;
             let is_read = line.starts_with("GET") && without_room == "429";
             assert_eq!(status == "429", is_read, "{line}: {status}");
+        }
+        Ok(())
+    }
+
+    /// It would count as less than it takes. In pieces it can be had.
+    #[tokio::test(start_paused = true)]
+    async fn a_list_is_no_larger_than_what_an_address_can_have() -> TestResult {
+        let (port, close) = port_of("0.0.0.0", None)?;
+        let from: IpAddr = "192.0.2.7".parse()?;
+        let texts = GroupVersionResource::new("", "v1", "configmaps");
+        let letters = "\u{1}".repeat(1_000_000);
+        // Six megabytes each, and more than half of the room together.
+        for number in 0..=ANSWERS / 2 / 6_000_000 {
+            let name = format!("text-{number}");
+            let names = [("name", name.into()), ("namespace", "default".into())];
+            let object = [
+                ("metadata", cave_home_apiserver_rs::json::obj(names)),
+                ("text", Value::from(&*letters)),
+            ];
+            let object = cave_home_apiserver_rs::json::obj(object);
+            port.registry.lock().await.create(&texts, object)?;
+        }
+        for (query, status) in [("", 507), ("?limit=500", 200)] {
+            let open = (port.clone(), close.clone());
+            let mut connection = connect_as(from, open, 2 * ANSWERS);
+            let request = head(&format!("GET /api/v1/configmaps{query}"), "");
+            connection.program.write_all(request.as_bytes()).await?;
+            let (heard, _) = connection.rest().await?;
+            assert!(is_answer(&heard, status), "{query}");
+            assert!(heard.len() < ANSWERS / 2 + 1000, "{}", heard.len());
         }
         Ok(())
     }
@@ -993,7 +1024,7 @@ mod tests {
             let own = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
             let (cert, key) = (folder.join("own.crt"), folder.join("own.key"));
             std::fs::write(&cert, own.cert.pem())?;
-            std::fs::write(&key, own.key_pair.serialize_pem())?;
+            std::fs::write(&key, own.signing_key.serialize_pem())?;
             let acceptor = acceptor(&TlsConfig::new(cert, key))?;
             std::fs::remove_dir_all(&folder)?;
             let mut roots = RootCertStore::empty();

@@ -328,7 +328,7 @@ impl Link {
                 stream.write_all(bytes).await?;
                 stream.flush().await?;
             }
-            Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec())).await?,
+            Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec().into())).await?,
         }
         Ok(())
     }
@@ -340,7 +340,7 @@ impl Link {
             Self::Tcp(stream) => timeout(WAIT, read_frame(stream)).await?,
             Self::Tls(stream) => timeout(WAIT, read_frame(stream)).await?,
             Self::Ws(ws) => match timeout(WAIT, ws.next()).await? {
-                Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes)),
+                Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes.to_vec())),
                 Some(Ok(Message::Close(_))) => Ok(None),
                 Some(Ok(other)) => Err(format!("unexpected message {other:?}").into()),
                 Some(Err(error)) => Err(error.into()),
@@ -409,7 +409,7 @@ async fn listeners(broker: Broker) -> Result<Listeners, TestError> {
 
 async fn listeners_of(server: Server) -> Result<Listeners, TestError> {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
-    let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
+    let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.signing_key.serialize_pem())?;
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
     let config = ClientConfig::builder_with_provider(ring_provider())
@@ -1726,7 +1726,7 @@ async fn answer_or_end(link: &mut Link) -> Result<Option<Vec<u8>>, TestError> {
             Link::Tcp(stream) => read_frame(stream).await.ok().flatten(),
             Link::Tls(stream) => read_frame(stream).await.ok().flatten(),
             Link::Ws(ws) => match ws.next().await {
-                Some(Ok(Message::Binary(bytes))) => Some(bytes),
+                Some(Ok(Message::Binary(bytes))) => Some(bytes.to_vec()),
                 _ => None,
             },
         }
