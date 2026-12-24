@@ -19,6 +19,7 @@
 
 mod announced;
 mod calendars;
+mod cameras;
 mod energy;
 mod esphome;
 mod evcc;
@@ -47,6 +48,7 @@ mod vicare;
 mod wled;
 mod zigbee;
 
+pub use cameras::Cameras;
 pub use finder::where_it_is_off;
 pub use unifi::to_ask as unifi_console;
 pub use vicare::{account, for_its_user, forget_the_account};
@@ -193,6 +195,8 @@ pub struct With {
     pub hiding: Arc<Configuration>,
     /// Where the page asks what the home remembers.
     pub memory: Memory,
+    /// The one with the cameras says so here, and whoever shows them asks.
+    pub cameras: Cameras,
     /// What the adapters of this home have. [`Adapters::start`] fills it.
     pub at_home: AtHome,
 }
@@ -617,6 +621,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }))
         }
 
@@ -630,6 +635,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }
         }
     }

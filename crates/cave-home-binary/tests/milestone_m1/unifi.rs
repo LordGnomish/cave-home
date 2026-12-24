@@ -4,19 +4,25 @@
 //! is nowhere. What else comes from a console is tested in cave-home-unifi, whose
 //! simulated one this is. No real one has been connected yet.
 
+use crate::address::own_address;
 use crate::browser::Phone;
 use crate::helpers;
+use crate::ports::free_port;
 use crate::program::{Program, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult, within};
 use cave_home_history::store::{self, History};
 use cave_home_unifi::home::FILE_NAME;
 use cave_home_unifi::testing::console::seconds_ago;
-use cave_home_unifi::testing::console::{ACCESS, Console, Identity, Mind, NAME, PASSWORD, TOKEN};
+use cave_home_unifi::testing::console::{
+    ACCESS, Console, Identity, Mind, NAME, PASSWORD, TOKEN, Things,
+};
 use cave_home_unifi::testing::console::{Fault, NETWORK, PROTECT};
 use cave_home_unifi::testing::house::{EDDA, JONAS, MIRA, TELEVISION, VISITOR, phone, things};
 use serde_json::{Value, json};
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -202,6 +208,81 @@ async fn a_house_with_a_unifi_console_is_on_the_page_and_in_the_rules() -> TestR
         assert!(names.contains(id), "{id}: {names}");
     }
     nobody_else_is_known(folder)?;
+    console.stop().await?;
+    Ok(())
+}
+
+/// The answer of the messages at `address` to `GET <path>`.
+fn answer(address: SocketAddr, path: &str, token: &str) -> Result<Vec<u8>, TestError> {
+    let mut app = TcpStream::connect(address)?;
+    let head = format!(
+        "GET {path} HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer {token}\r\nConnection: \
+         close\r\n\r\n"
+    );
+    app.write_all(head.as_bytes())?;
+    let mut answer = Vec::new();
+    app.read_to_end(&mut answer)?;
+    Ok(answer)
+}
+
+/// Somebody rings, and the phone shows who it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_ring_is_on_the_phone_with_a_picture() -> TestResult {
+    const RINGS: &str = "\
+automation:
+  - alias: Somebody rings
+    triggers:
+      - trigger: state
+        entity_id: event.front_door_doorbell
+        not_to: [unavailable, unknown]
+    actions:
+      - action: notify.mira
+        data:
+          message: Somebody is at the door
+          data: {image: /api/camera_proxy/camera.front_door}
+";
+    let picture = [&[0xff, 0xd8, 0xff, 0xe0][..], b"who rings"].concat();
+    let console = Console::start(Things {
+        picture: picture.clone(),
+        ..things()
+    })
+    .await?;
+    let mind = console.mind.clone();
+    let address = console.address;
+    let own = own_address();
+    let phones = SocketAddr::from((own, free_port(own.into())?));
+    let folder = home_with(&format!(
+        "unifi: {{host: {address}, username: hub, password: !secret console, cameras: true}}\n\
+         {RINGS}"
+    ))?;
+    let messages = format!("address: http://{phones}\npeople: [{{name: Mira}}]\n");
+    write(folder.path(), "notifications.yaml", &messages)?;
+    let own = own.to_string();
+    let home = Program::run(folder.path(), &["--portal-bind", &own]).await?;
+    mind.is_heard(PROTECT).await?;
+    let ring = json!({"type": "ring", "camera": "cam-door", "start": 1, "end": null});
+    mind.protect("add", "event", "ring-1", &ring);
+
+    let note = fs::read_to_string(folder.path().join("notifications-sign-in.txt"))?;
+    let token = note.lines().find_map(|line| line.strip_prefix("token: "));
+    let token = token.ok_or("no token")?;
+    let message = within("the message", async {
+        loop {
+            let said = answer(phones, "/mira/json?poll=1", token)?;
+            let said = String::from_utf8(said)?;
+            if let Some(line) = said.lines().find(|line| line.contains("at the door")) {
+                return Ok::<Value, TestError>(serde_json::from_str(line)?);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    let url = message["attachment"]["url"].as_str().ok_or("no picture")?;
+    let path = url.strip_prefix(&format!("http://{phones}"));
+    let shown = answer(phones, path.ok_or("somewhere else")?, "")?;
+    assert!(shown.starts_with(b"HTTP/1.1 200 OK\r\n"));
+    assert!(shown.ends_with(&picture));
+    home.stop().await?;
     console.stop().await?;
     Ok(())
 }
