@@ -96,6 +96,9 @@ impl Writer {
         if let Some(tidier) = tidier {
             let _ = tidier.join();
         }
+        // What was taken out since the last time.
+        let finished = self.history.finish();
+        let saved = saved.and(finished);
         // Whoever hears that it has stopped may start another one at once.
         drop(self);
         match (stop, saved) {
@@ -116,9 +119,10 @@ impl Writer {
     pub fn begin(&mut self) {
         for entity in self.history.entities() {
             if self.was_private(&entity) {
-                self.trouble.hear(&self.history.remove(&entity.entity_id));
+                self.history.take_out(&entity.entity_id);
             }
         }
+        self.trouble.hear(&self.history.finish());
         for entity in self.history.entities() {
             let known = Known {
                 value: None,
@@ -190,14 +194,13 @@ impl Writer {
         }
         let reports = self.inbox.take();
         let mut changes: Vec<Change> = Vec::new();
-        let mut removed = Ok(());
         for report in reports {
             for id in self.now_private(&report) {
-                // Nobody knew that before: all of it goes.
+                // Nobody knew that before: all of it goes. Many may say it at
+                // once, and the tidier writes the files anew for all of them.
                 changes.retain(|change| split(&change.entity_id).0 != &*id);
                 self.known.retain(|known, _| split(known).0 != &*id);
-                let gone = self.history.remove(&id);
-                removed = removed.and(gone);
+                self.history.take_out(&id);
             }
             if report.is_wanted && !self.private.contains(&report.entity_id) {
                 changes.extend(self.changes(report));
@@ -210,7 +213,7 @@ impl Writer {
             .fetch_add(recorded as u64, Ordering::Relaxed);
         self.numbers.lost.fetch_add(lost as u64, Ordering::Relaxed);
         self.history.know_until(self.dating.date(steady()));
-        self.history.save().and(removed)
+        self.history.save()
     }
 
     /// What nobody knew to be private before `report`: the entity itself, and
