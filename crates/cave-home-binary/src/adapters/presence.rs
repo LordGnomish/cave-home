@@ -2,7 +2,8 @@
 //! `zone:`, `person:` and `sun:`: where the home is, where the sun stands, and who
 //! is there (<https://www.home-assistant.io/integrations/zone/>,
 //! <https://www.home-assistant.io/integrations/person/>, and `CONFIG_SCHEMA` in
-//! `components/person/__init__.py` of Home Assistant 2026.5.2).
+//! `components/person/__init__.py` of Home Assistant, in the release that
+//! cave-home-presence follows).
 //!
 //! A home that knows its place has the sun and `zone.home` without a section.
 //!

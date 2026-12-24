@@ -114,11 +114,14 @@ of the first five.
 |---|---|---|---|
 | A slip in a section of `configuration.yaml` | that integration is not set up | the section is as it was when it was last in order, the others count as they stand: half a KNX installation is a home nobody has asked for | `binary/src/configuration/mod.rs` |
 | What does not fit in an included file or folder | left out without a word | told, with file and line: a person would look for it for a long time | `configuration/src/include.rs` |
-| Who is followed | everybody who has a device | whoever has `followed: true`: it is theirs to agree to (Charter §9) | `binary/src/adapters/presence.rs` |
-| Where somebody was before a restart | comes back | `unknown` until a device says it: it is not kept (Charter §9) | manifest of `presence` |
-| Two devices of one person that tell a position | the last report decides | the last news does: the same answer once more is none, or the device that is asked most often would have the last word | `presence/src/presence.rs` |
-| `zone.home` while nobody knows where anybody is | 0 | `unknown`: a rule for an empty house must not start in a full one (ADR-038) | `presence/src/find.rs` |
-| A home without a place in its settings | is at 0°, 0° | `zone.home` counts who is there and has no coordinates | `presence/src/find.rs` |
+| Who is followed (there 2026.12.3) | everybody who has a device | whoever has `followed: true`: it is theirs to agree to (Charter §9) | `binary/src/adapters/presence.rs` |
+| Where somebody was before a restart (there 2026.12.3) | comes back | `unknown` until a device says it: it is not kept (Charter §9) | manifest of `presence` |
+| Two devices of one person that tell a position (there 2026.12.3) | the last report decides | the last news does: the same answer once more is none, or the device that is asked most often would have the last word | `presence/src/presence.rs` |
+| `zone.home` while nobody knows where anybody is (there 2026.12.3) | 0 | `unknown`: a rule for an empty house must not start in a full one (ADR-038) | `presence/src/find.rs` |
+| A home without a place in its settings (there 2026.12.3) | is at 0°, 0° | `zone.home` counts who is there and has no coordinates | `presence/src/find.rs` |
+| Somebody who is at home because a device is in the network (there 2026.12.3) | has no coordinates | has those of the home: `condition: zone` goes by them | `presence/src/people.rs` |
+| Somebody who is seen for the first time since the start (there 2026.12.3) | has come into the zone, for a rule with `trigger: zone` | has not: they may have been there all the time, and a home that is started again must not greet everybody | `presence/src/find.rs` |
+| A phone that was not seen yet (there 2026.12.3) | says whether it goes by a position or by the network | says it once it was seen: one phone can do both here | `presence/src/people.rs` |
 | The history | on with `default_config`, for everything | only with a section of its own, and never for people, their devices, zones, messages and passwords: nobody is to find out later that it was written down | `binary/src/adapters/history.rs`, `history/src/recorder/choice.rs` |
 | Attributes in the history | all of them, for ten days | those that people look at over time; every value for ten days, averages of five minutes for 60 days and of an hour for ten years: a small computer has a small disk | `history/src/recorder/attributes.rs`, `history/src/store/mod.rs` |
 | A calendar whose server does not answer | unavailable | goes on with what the server said last, also after a restart; looks for the next event five years ahead and not one | `calendar/src/home/{kept,calendars}.rs` |

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `sun.sun`: where the sun stands, and what it does next
-//! (`components/sun/entity.py`, release 2026.5.2).
+//! (`components/sun/entity.py`).
 //!
 //! The sun moves all the time, and a home does not have to hear of it every
 //! second. Home Assistant looks at it at every event of the day, and in between

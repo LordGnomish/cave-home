@@ -3,21 +3,22 @@
 //! who is there.
 //!
 //! [`Presence::start`] puts four kinds of things into the home, with the names
-//! and attributes they have in Home Assistant, release 2026.5.2, and keeps
-//! them up to date until [`Presence::stop`]:
+//! and attributes they have in Home Assistant, in the release that
+//! `parity.manifest.toml` names, and keeps them up to date until
+//! [`Presence::stop`]:
 //!
 //! | | |
 //! |---|---|
 //! | `sun.sun` | `above_horizon` or `below_horizon`, where the sun stands, and when it rises, sets and so on next |
 //! | `zone.…` | how many people are in it, `unknown` while it may be nobody or not; `zone.home` is always there |
-//! | `device_tracker.…` | a phone: `home`, `not_home`, or the name of the zone it is in |
+//! | `device_tracker.…` | a phone: `home`, `not_home`, or the name of the smallest zone it is in |
 //! | `person.…` | the same for a person, from all of their devices |
 //!
-//! It also has the bus of the home say when something with a position comes
-//! into a zone or goes out of it, which is what `trigger: zone` of a rule
-//! waits for, and tells the clock of the home where it stands, by which the
-//! rules with the sun go. So it starts **before** the rules are added: a home
-//! that does not know where it is refuses those that need it.
+//! It also has the bus of the home say when somebody or something comes into a
+//! zone or goes out of it, which is what `trigger: zone` of a rule waits for,
+//! and tells the clock of the home where it stands, by which the rules with the
+//! sun go. So it starts **before** the rules are added: a home that does not
+//! know where it is refuses those that need it.
 //!
 //! ```no_run
 //! use cave_home_automation::place::Place;
@@ -56,8 +57,8 @@
 //! yet: then it is `unknown`, as long as somebody who is followed is, or nobody
 //! at all is known. A number above 0 is how many are there at least. The
 //! attribute `persons_unknown` says how many people the home does not know the
-//! place of, with those who are not followed. In Home Assistant, release
-//! 2026.12.3 as well, it is 0 in all these cases.
+//! place of, with those who are not followed. In Home Assistant it is 0 in all
+//! these cases.
 //!
 //! It goes from 0 to `unknown` and back when the only device of somebody who is
 //! away cannot be reached for a while. A `numeric_state` trigger with `below: 1`
@@ -92,8 +93,9 @@
 //! A rule that starts when somebody comes home had better name where they come
 //! from (`from: not_home`), or it starts then as well.
 //!
-//! Whoever leaves before the first report about them does so unseen:
-//! `trigger: zone` with `leave` needs a place to leave from.
+//! Whoever leaves before the first report about them does so unseen, and with the
+//! first report nobody has come into a zone: they may have been in it all the time.
+//! `trigger: zone` waits for somebody who goes from one place to another.
 //!
 //! Settings that change while the home runs go through [`Presence::change`]: a
 //! stop and another start would have everybody leave and come home.

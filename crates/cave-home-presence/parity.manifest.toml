@@ -4,8 +4,11 @@
 # zones, phones and people in the home of cave-home-hub (ADR-035).
 #
 # Port method: a behavioural reimplementation. The names, attributes and
-# decisions are those of the integrations of release 2026.5.2 (Apache-2.0),
-# compared with what that release does. Nothing is transcribed line by line.
+# decisions are those of the integrations of the release below (Apache-2.0).
+# Nothing is transcribed line by line. `tools/compare.py` asks that release where
+# the sun is, where 300 people are that chance has made, and what homes show in
+# which devices move, and writes the answers into `tests/compared`. The tests
+# compare with them, and fail when they are from another release.
 
 [crate]
 name             = "cave-home-presence"
@@ -16,10 +19,10 @@ port_method      = "behavioural reimplementation (read in the source of the rele
 upstream_license = "Apache-2.0"
 adr              = "ADR-035"
 spec_sources     = [
-    "home-assistant/core 2026.5.2, homeassistant/components/sun/entity.py — state, attributes, when it looks",
-    "home-assistant/core 2026.5.2, homeassistant/components/zone/{__init__,trigger}.py — attributes, which zone counts, entering and leaving",
-    "home-assistant/core 2026.5.2, homeassistant/components/person/__init__.py — which device of a person counts",
-    "home-assistant/core 2026.5.2, homeassistant/components/device_tracker/{config_entry,legacy,const}.py — states and attributes of a device, consider_home",
+    "home-assistant/core 2026.12.3, homeassistant/components/sun/entity.py — state, attributes, when it looks",
+    "home-assistant/core 2026.12.3, homeassistant/components/zone/{__init__,helpers,trigger,condition}.py — attributes, which zone counts, who is in it, entering and leaving",
+    "home-assistant/core 2026.12.3, homeassistant/components/person/{__init__,entity}.py — which device of a person counts",
+    "home-assistant/core 2026.12.3, homeassistant/components/device_tracker/{entity,legacy,const}.py — states and attributes of a device, consider_home",
     "docs/CHARTER.md §5 (Home Assistant's behaviour wins), §9 (privacy), §6.3 (words for the household)",
 ]
 ported_at        = "2026-12-23"
@@ -27,12 +30,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 7 entries under [[mapped]], 6 under [[unmapped]].
-fill_ratio          = 0.54
-fill_ratio_basis    = "7 [[mapped]] of 13 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 7 entries under [[mapped]], 9 under [[unmapped]].
+fill_ratio          = 0.44
+fill_ratio_basis    = "7 [[mapped]] of 16 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.54 / (0.54 + (1-0.54)*(1-1.00))
+honest_ratio        = 1.00  # 0.44 / (0.44 + (1-0.44)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -42,27 +45,27 @@ ours     = "src/sun.rs — new values at the same moments; a clock that is set b
 
 [[mapped]]
 upstream = "homeassistant/components/zone/__init__.py::Zone, zone.home"
-ours     = "src/find.rs::KnownZone. In a home without a place zone.home counts who is there and has no coordinates. Where it is not known whether nobody is there the state is unknown, not 0, and the attribute persons_unknown says how many people are not known; release 2026.12.3 still says 0 (ADR-038)"
+ours     = "src/find.rs::KnownZone. In a home without a place zone.home counts who is there and has no coordinates. Where it is not known whether nobody is there the state is unknown, not 0, and the attribute persons_unknown says how many people are not known (ADR-038)"
 
 [[mapped]]
-upstream = "homeassistant/components/zone/__init__.py::async_in_zones"
-ours     = "src/find.rs::locate"
+upstream = "homeassistant/components/zone/__init__.py::{async_in_zones,async_get_enclosing_zones}"
+ours     = "src/find.rs::{locate,at_home}"
 
 [[mapped]]
-upstream = "homeassistant/components/zone/trigger.py"
-ours     = "src/find.rs::passed, as events on the bus of the home"
+upstream = "homeassistant/components/zone/trigger.py::LegacyZoneTrigger"
+ours     = "src/find.rs::passed, as events on the bus of the home. Whoever is seen for the first time since the start has come into no zone"
 
 [[mapped]]
-upstream = "homeassistant/components/device_tracker/config_entry.py::{TrackerEntity,ScannerEntity}"
-ours     = "src/people.rs::Reports::view"
+upstream = "homeassistant/components/device_tracker/entity.py::{TrackerEntity,BaseScannerEntity}"
+ours     = "src/people.rs::view"
 
 [[mapped]]
 upstream = "homeassistant/components/device_tracker/legacy.py — consider_home"
 ours     = "src/seen.rs::Sightings, by how long the clock has been running. One phone can be in the network and have a position: the network counts first"
 
 [[mapped]]
-upstream = "homeassistant/components/person/__init__.py::Person._update_state"
-ours     = "src/people.rs::Words::person. A device of another adapter counts from its last news on: one that reports the same again, because it is asked every minute, has none. Times are by how long the clock has been running"
+upstream = "homeassistant/components/person/entity.py::Person._update_state"
+ours     = "src/people.rs::Words::person. Whoever is at home because a device is in the network has the coordinates of the home, by which `condition: zone` goes. A device of another adapter counts from its last news on: one that reports the same again, because it is asked every minute, has none. Times are by how long the clock has been running"
 
 # ---- unmapped (not here; each with a priority and a note) --------------------
 
@@ -72,9 +75,24 @@ priority = "deferred"
 note     = "Where somebody was is not kept (Charter §9). After a start a person is unknown until a phone is reported."
 
 [[unmapped]]
-area     = "homeassistant/components/person: people and zones that somebody edits on a page, `user_id`, pictures"
+area     = "homeassistant/components/{person,zone}: people and zones that somebody edits on a page, `user_id`, pictures, the services `person.reload` and `zone.reload`"
 priority = "phase-1b"
-note     = "They stand in configuration.yaml, which cave-home-binary reads. The home has no accounts that a person could belong to yet."
+note     = "They stand in configuration.yaml, which cave-home-binary reads: they change with the next start. The home has no accounts that a person could belong to yet."
+
+[[unmapped]]
+area     = "homeassistant/components/zone: `improved_presence_detection`, which somebody can switch on to try it"
+priority = "deferred"
+note     = "Somebody whose position is so inexact that they may be in a zone or not stays there where they were. It is a preview there and switched off."
+
+[[unmapped]]
+area     = "homeassistant/components/device_tracker/entity.py: another zone than the home for a device that is in a network (`associated_zone`)"
+priority = "deferred"
+note     = "A Bluetooth receiver at work, say. Everything here that sees devices in a network sees that of the home."
+
+[[unmapped]]
+area     = "homeassistant/components/{sun,zone}/{trigger,condition}.py: the triggers and conditions with names of their own (`sun.dawn`, `zone.entered`, `sun.is_up` and others)"
+priority = "phase-1b"
+note     = "They are part of the rules of cave-home-automation. `trigger: sun`, `trigger: zone` and the conditions of the same names are there."
 
 [[unmapped]]
 area     = "homeassistant/components/zone: the attribute `icon`"
@@ -99,12 +117,16 @@ note     = "A report says where a phone is and nothing else about it."
 # ---- spec_test ---------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "A day of sun.sun in Istanbul and one in Tromsø, value by value as the entity of release 2026.5.2 writes them"
+designed_for = "Nine days of sun.sun in six places from Longyearbyen to Ushuaia, value by value as the entity of Home Assistant writes them (tests/compared/sun.json)"
 ours         = "src/sun.rs::tests"
 
 [[spec_test]]
-designed_for = "250 people with up to four devices, as release 2026.5.2 decides where they are"
+designed_for = "300 people with up to four devices, as Home Assistant decides where they are (tests/compared/people.json)"
 ours         = "src/people.rs::tests"
+
+[[spec_test]]
+designed_for = "Four homes in which devices move and come into the network: what they, their people and the zones show after each step, and who has come into a zone or left it (tests/compared/homes.yaml)"
+ours         = "tests/home/compared.rs"
 
 [[spec_test]]
 designed_for = "A running home: a year of sunsets, clocks that are turned, two people with three devices, a phone that sleeps, everybody gone, a home without a place, nobody followed without being asked"

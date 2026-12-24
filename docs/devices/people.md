@@ -32,7 +32,8 @@ zone:
     latitude: 41.0106
     longitude: 28.9681
     radius: 800
-    # Only rules look at it. Nobody is shown as being there.
+    # Only for rules: nobody is shown as being there, and everybody who is there
+    # is counted.
     passive: true
 
 person:
@@ -62,6 +63,11 @@ with a sentence that says so. The place is in no line of the log.
 A person can have several devices. One that is in the network of your home
 counts first: then Ada is at home. After that the latest position counts. A
 device that says the same as before has no news, however often it says it.
+
+One zone can lie in another one, a school in a district say. Then Ada is shown
+where it is smallest: at `School`, and not in the whole district. She counts in
+both, and `in_zones` of `person.ada` names both. Whoever is at home counts in
+every zone that has your whole home in it.
 
 A phone that sleeps is not gone. It counts as there for some minutes after it was
 seen last.
@@ -145,9 +151,10 @@ automation:
   unless it says where they come from: `trigger: state` with `from: not_home` and
   `to: home`. Whoever leaves before they were seen does so unseen.
   A rule for an empty house starts once more if everybody turns out to be away.
-- **`trigger: zone` needs positions.** Somebody whom your home knows only from its
-  network has none once they are gone. Use the state of the person, or the number
-  in `zone.home`.
+- **Who comes into a zone.** `trigger: zone` does not start for somebody who is
+  seen for the first time after a start: they may have been there all the time.
+  For `zone.home` the network of your home is enough. To know who is at school
+  your home needs a device that says its position.
 - **One zone called Home at most.** It takes the place of the one around your home.
   With two of them nobody can tell which one somebody is in.
 - **In the far north and south** there are days without a sunrise or a sunset, and

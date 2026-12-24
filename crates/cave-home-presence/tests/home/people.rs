@@ -391,9 +391,9 @@ async fn after_a_start() -> TestResult {
     rig.stop().await
 }
 
-/// The order of the devices of a person, as Home Assistant 2026.5.2 has it
-/// (`Person._update_state`, `components/person/__init__.py`): one in the
-/// network, then the latest position, then whatever is away.
+/// The order of the devices of a person, as Home Assistant has it
+/// (`Person._update_state`, `components/person/entity.py`): one in the network,
+/// then the latest position, then whatever is away.
 #[tokio::test]
 async fn which_device_counts() -> TestResult {
     let rig = Rig::new(ISTANBUL, at_the_square()?, "")?;

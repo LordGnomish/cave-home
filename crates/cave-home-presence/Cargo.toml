@@ -12,12 +12,13 @@ description = "cave-home-presence — the home knows where it is, where the sun 
 upstream    = "home-assistant/core"
 # The names, attributes and decisions of the integrations sun, zone, person and
 # device_tracker, written anew: nothing is transcribed line by line.
+# `tools/compare.py` asks the release below, and the tests compare.
 port-method = "behavioural-reimplementation"
 adr         = "ADR-035"
 
 [package.metadata.upstream]
 repo    = "home-assistant/core"
-release = "2026.5.2"
+release = "2026.12.3"
 subpath = "homeassistant/components/{sun,zone,person,device_tracker}"
 
 [dependencies]

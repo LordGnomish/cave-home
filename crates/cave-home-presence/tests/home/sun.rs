@@ -115,8 +115,8 @@ async fn the_nights_in_which_the_clocks_are_turned() -> TestResult {
     Ok(())
 }
 
-/// What `sun.sun` says in Istanbul at noon on the first of June. The numbers
-/// are those of Home Assistant 2026.5.2 for this second.
+/// What `sun.sun` says in Istanbul in the night to the first of June. The numbers
+/// are those of Home Assistant for this second.
 #[tokio::test]
 async fn the_sun_has_the_attributes_of_home_assistant() -> TestResult {
     let start = datetime!(2021-06-01 0:20:00 UTC);

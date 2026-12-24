@@ -9,8 +9,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 /// How long somebody counts as at home after their phone was seen last, if
-/// nobody says it (`DEFAULT_CONSIDER_HOME`, `components/device_tracker/const.py`,
-/// release 2026.5.2).
+/// nobody says it (`DEFAULT_CONSIDER_HOME`, `components/device_tracker/const.py`).
 pub const DEFAULT_CONSIDER_HOME: Duration = Duration::from_secs(180);
 
 /// The settings.
