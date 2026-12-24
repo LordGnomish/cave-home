@@ -70,6 +70,8 @@ pub enum Manner {
     LeavesWithoutKeys,
     /// They answer before the stick says that they have the question.
     AnswersFirst,
+    /// They come in at the last moment, when the door is being closed.
+    SlipIn,
 }
 
 /// The door of the network.
@@ -275,6 +277,9 @@ impl World {
         else {
             return;
         };
+        if self.manner == Some(Manner::SlipIn) {
+            return;
+        }
         if let Some(device) = self.at_the_door.pop_front() {
             self.let_in(number, device);
         }
@@ -314,6 +319,12 @@ impl World {
                 self.look_at_the_door();
             }
             5 => {
+                if let (Door::Open { number, .. }, Some(Manner::SlipIn)) = (self.door, self.manner)
+                {
+                    if let Some(device) = self.at_the_door.pop_front() {
+                        self.let_in(number, device);
+                    }
+                }
                 self.door = Door::Closed;
                 if *number != 0 {
                     let node = self.joined.take().unwrap_or(0);

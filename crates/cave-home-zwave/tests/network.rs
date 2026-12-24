@@ -845,6 +845,25 @@ async fn nobody_comes_and_the_door_is_closed() -> TestResult {
     Ok(())
 }
 
+/// The stick has let it in, so the home has to know it.
+#[tokio::test]
+async fn whoever_slips_in_while_the_door_closes_is_in() -> TestResult {
+    let waits = Waits {
+        button: Duration::from_millis(100),
+        ..WAITS
+    };
+    let world = world(|world| world.manner = Some(Manner::SlipIn));
+    let home = Home::with(world, waits).await?;
+    let lamp = Imitated::new(LAMP, &NEW, UNAUTHENTICATED);
+    let lamp = home.join(lamp, Person::Shrugs).await??;
+    assert_eq!(
+        (lamp.key, lamp.trouble),
+        (Some(Class::Unauthenticated), None)
+    );
+    assert_eq!(home.network.devices().len(), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn who_is_lost_at_the_door_is_not_in() -> TestResult {
     let world = world(|world| world.fault = Some(Fault::LosesAtTheDoor));
@@ -918,6 +937,20 @@ async fn an_expected_device_joins_by_itself() -> TestResult {
     assert_eq!(home.network.expected(), []);
     let home = home.restart().await?;
     assert!(!home.stick.with(|world| world.listens()));
+    Ok(())
+}
+
+/// Somebody could not wait and has pressed its button.
+#[tokio::test]
+async fn an_expected_device_can_be_added_by_hand() -> TestResult {
+    let home = Home::new(WAITS).await?;
+    let (lock, other) = (lock(), lock());
+    let label = lock.label();
+    home.network.expect(label.parse()?).await?;
+    home.network.expect(other.label().parse()?).await?;
+    home.join(lock, Person::Scans(&label)).await??;
+    assert_eq!(home.network.expected(), [other.label().parse()?]);
+    assert!(home.stick.with(|world| world.listens()));
     Ok(())
 }
 
