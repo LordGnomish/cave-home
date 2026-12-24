@@ -168,7 +168,7 @@ ours     = "src/service.rs::ServiceRegistry::remove"
 
 [[mapped]]
 upstream = "homeassistant/core.py::ServiceRegistry.async_call"
-ours     = "src/service.rs::ServiceRegistry::call. Other than there, the event of a call leaves out the `code` that somebody has typed for a lock or an alarm"
+ours     = "src/service.rs::ServiceRegistry::call. Other than there, the event of a call has `***` in place of the `code` that somebody has typed for a lock or an alarm"
 
 [[mapped]]
 upstream = "homeassistant/core.py::ServiceRegistry.has_service"
