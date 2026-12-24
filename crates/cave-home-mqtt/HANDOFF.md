@@ -1099,6 +1099,8 @@ hub.subscribe("tele/+/LWT").await?;
 hub.subscribe("stat/#").await?;
 let commands = hub.publisher();                 // cheap to clone, for other tasks
 commands.publish("cmnd/lamp/POWER", "TOGGLE", QoS::AtLeastOnce).await?;
+let orders = commands.expiring_after(ORDER_LIFETIME);          // now, or not at all
+orders.publish("cmnd/gate/POWER", "ON", QoS::AtMostOnce).await?;
 while let Some(message) = hub.next().await {    // topic, payload, qos, retained, missed
     // …
 }                                               // None after Server::stop or close()
@@ -1163,6 +1165,12 @@ What was decided where they leave room:
   the attempt to write it would end the connection of every subscriber.
 - *`publish_retained` is a method of its own,* not a flag: a command that is
   retained by mistake is carried out each time the lamp connects.
+- *An order can count for a moment only* (`Publisher::expiring_after`, the
+  Message Expiry Interval of 5.0). What opens something, or sets it in motion, is
+  published with `ORDER_LIFETIME`, ten seconds, and at QoS 0: a device that was
+  away or behind does not hear it later (see **Messages that expire** and **A
+  connection that stalls**). It is a publisher of its own: whoever is given one
+  for a lock need not think of it with each order.
 - *`subscribe` has no QoS.* A QoS is about a message on its way over a
   network, and there is none between the broker and this client. The
   subscription is made at QoS 2, "at the QoS with which they were published"
@@ -1176,8 +1184,10 @@ What was decided where they leave room:
   are well, it is the home that goes.
 
 Not done: the properties of an MQTT 5.0 message are not handed on
-(`Message` has no place for them), No Local cannot be asked for (5.0
-§3.8.3.1), and as for every client a filter `$share/…` is an ordinary one.
+(`Message` has no place for them), and one whose time is over while it waits
+for a client inside the process is handed out all the same. No Local cannot be
+asked for (5.0 §3.8.3.1), and as for every client a filter `$share/…` is an
+ordinary one.
 
 The pins are `tests/broker_local.rs` (the core, without the feature),
 `tests/runtime_local.rs` (next to devices of both versions over TCP) and the

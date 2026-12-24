@@ -23,7 +23,7 @@ use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::{DEFAULT_DELIVERY_TIMEOUT, LocalClient, Server};
-use device::{Device, KINDS, Kind, Listener, Listeners, STALLS, Stall, Version};
+use device::{Device, KINDS, Kind, Listeners, STALLS, Stall, Version};
 use futures_util::future::try_join_all;
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -198,18 +198,17 @@ async fn a_connection_over_which_there_is_nothing_to_say_stays() -> TestResult {
 #[tokio::test]
 async fn an_order_that_waits_too_long_behind_something_else_is_left_out() -> TestResult {
     let mut home = Home::of(open()).await?;
-    let remote = home.listeners.connect(Listener::Tcp, Version::V5, "remote");
-    let mut remote = remote.await?;
     home.devices
         .retain(|device| device.stall == Stall::ReadsNothing);
+    let publisher = home.hub.publisher();
     for device in &home.devices {
         home.say(&device.name, "picture", "x".repeat(PICTURE))
             .await?;
-        for (lifetime, payload) in [(1, "unlock"), (3600, "warm")] {
+        for (seconds, payload) in [(1, "unlock"), (3600, "warm")] {
             let topic = format!("{}/door", device.name);
-            remote.says_for(lifetime, &topic, payload).await?;
+            let order = publisher.expiring_after(Duration::from_secs(seconds));
+            order.publish(&topic, payload, QoS::AtMostOnce).await?;
         }
-        remote.is_served().await?;
         home.say(&device.name, "door", "lock".to_owned()).await?;
     }
     sleep(Duration::from_secs(3)).await;

@@ -137,7 +137,8 @@ impl Version {
     }
 
     /// The topic and the payload of a PUBLISH at `QoS` 0 (§3.3), and how many
-    /// seconds are left of it: the one property it can have (5.0 §3.3.2.3.3).
+    /// seconds are left of it, the Message Expiry Interval: the one property it can
+    /// have (5.0 §3.3.2.3.3).
     fn message(self, packet: &[u8]) -> Result<(String, String, Option<u32>), TestError> {
         let Some(0x30) = packet.first() else {
             return Err(format!("no PUBLISH: {:02x?}", &packet[..packet.len().min(8)]).into());
@@ -160,16 +161,6 @@ impl Version {
             left,
         ))
     }
-}
-
-/// A PUBLISH of a 5.0 client at `QoS` 0 that is worth something for `lifetime`
-/// seconds: the property 0x02, Message Expiry Interval.
-fn publish_for(lifetime: u32, topic: &str, payload: &str) -> Vec<u8> {
-    let mut body = field(topic.as_bytes());
-    body.extend_from_slice(&[0x05, 0x02]);
-    body.extend_from_slice(&lifetime.to_be_bytes());
-    body.extend_from_slice(payload.as_bytes());
-    packet(0x30, &body)
 }
 
 // ---- connections ------------------------------------------------------------------
@@ -277,11 +268,6 @@ impl Device {
             }
         }
         Ok(heard)
-    }
-
-    /// Publish something that is worth something for `lifetime` seconds.
-    pub async fn says_for(&mut self, lifetime: u32, topic: &str, payload: &str) -> TestResult {
-        self.link.send(&publish_for(lifetime, topic, payload)).await
     }
 
     /// PINGREQ is answered next.

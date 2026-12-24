@@ -18,9 +18,11 @@ use crate::v5::packet::{
     PacketV5, PublishV5, RetainHandling, SubAckV5, SubscribeV5, SubscriptionV5, UnsubAckV5,
     UnsubscribeV5,
 };
+use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use bytes::Bytes;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 use thiserror::Error;
 use tokio::task::coop::consume_budget;
 
@@ -28,6 +30,15 @@ use tokio::task::coop::consume_budget;
 /// Remaining Length and 268 435 455 bytes of body (5.0 §2.1.4, 3.1.1
 /// §2.2.3).
 const LARGEST_PACKET: usize = 268_435_460;
+
+/// How long an order counts that opens a door, a gate or a valve, or sets something
+/// in motion: ten seconds ([`Publisher::expiring_after`]).
+///
+/// Whoever has given it stands there and waits for it. If it came later, a door
+/// would open when nobody is there any more. Nuki recommends the same ten seconds
+/// for its locks, and they leave time for five more attempts to reach a device that
+/// has not acknowledged the first one.
+pub const ORDER_LIFETIME: Duration = Duration::from_secs(10);
 
 /// Why a [`LocalClient`] or a [`Publisher`] did not do what it was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
@@ -288,9 +299,35 @@ pub struct Publisher {
     registration: Arc<Registration>,
     /// [`Server::with_max_packet_size`](super::Server::with_max_packet_size).
     max_packet_size: usize,
+    /// For how many seconds a message counts ([`Self::expiring_after`]).
+    lifetime: Option<u32>,
 }
 
 impl Publisher {
+    /// A publisher whose messages count for `time` only, such as an order to open
+    /// a door ([`ORDER_LIFETIME`]). This one stays as it is.
+    ///
+    /// When the time is over, a message is not sent any more to a device that was
+    /// away, or behind with others, and one that is
+    /// [retained](Self::publish_retained) is not there any more for whoever comes
+    /// later. A 5.0 device is told how much of the time is left (Message Expiry
+    /// Interval, 5.0 §3.3.2.3.3), in whole seconds; a part of one counts as a whole
+    /// one. For a 3.1.1 device the server alone sees to it.
+    ///
+    /// Nobody can take back what has been sent. A message at `QoS` 1 or 2 that is not
+    /// acknowledged is sent again on the next connection of its session, however
+    /// late that is (5.0 `[MQTT-4.3.3-7]`, `[MQTT-4.4.0-1]`). So an order that must
+    /// not come late is published at `QoS` 0: it arrives once or not at all.
+    #[must_use]
+    pub fn expiring_after(&self, time: Duration) -> Self {
+        let part = u64::from(time.subsec_nanos() > 0);
+        let seconds = time.as_secs().saturating_add(part);
+        Self {
+            lifetime: Some(u32::try_from(seconds).unwrap_or(u32::MAX)),
+            ..self.clone()
+        }
+    }
+
     /// Publish `payload` on `topic`, for the clients that are subscribed to
     /// it now.
     ///
@@ -352,16 +389,17 @@ impl Publisher {
         qos: QoS,
         retain: bool,
     ) -> Result<Accepted, LocalClientError> {
-        if packet_size(topic.len(), payload.len(), qos) > self.max_packet_size {
+        if packet_size(topic.len(), payload.len(), qos, self.lifetime) > self.max_packet_size {
             return Err(LocalClientError::TooLarge);
         }
+        let lifetime = self.lifetime.map(Property::MessageExpiryInterval);
         let message = PublishV5 {
             topic: topic.to_owned(),
             qos,
             retain,
             dup: false,
             packet_id: None,
-            properties: vec![],
+            properties: lifetime.into_iter().collect(),
             payload,
         };
         consume_budget().await;
@@ -370,16 +408,18 @@ impl Publisher {
     }
 }
 
-/// How long the PUBLISH of a 5.0 device with this message is, without
-/// properties (5.0 §3.3).
-const fn packet_size(topic: usize, payload: usize, qos: QoS) -> usize {
+/// How long the PUBLISH of a 5.0 device with this message is, with no other property
+/// than the Message Expiry Interval (5.0 §3.3).
+const fn packet_size(topic: usize, payload: usize, qos: QoS, lifetime: Option<u32>) -> usize {
     let packet_id = match qos {
         QoS::AtMostOnce => 0,
         QoS::AtLeastOnce | QoS::ExactlyOnce => 2,
     };
-    // The topic name with its length, the packet identifier, an empty
-    // property block, the payload.
-    let remaining = 2 + topic + packet_id + 1 + payload;
+    // One byte for the identifier, four for the seconds.
+    let properties = if lifetime.is_some() { 5 } else { 0 };
+    // The topic name with its length, the packet identifier, the property block
+    // with its length, the payload.
+    let remaining = 2 + topic + packet_id + 1 + properties + payload;
     // §1.5.5: seven bits of the Remaining Length in a byte.
     let length = match remaining {
         0..=127 => 1,
@@ -479,6 +519,7 @@ impl Hub {
                 hub: self.clone(),
                 registration: Arc::new(registration),
                 max_packet_size: limits.packet_size().min(LARGEST_PACKET),
+                lifetime: None,
             },
             mailbox,
         })

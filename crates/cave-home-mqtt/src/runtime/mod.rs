@@ -81,7 +81,7 @@ use crate::v5::reason::ReasonCode;
 use accept::next_connection;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use local::Departed;
-pub use local::{Accepted, LocalClient, LocalClientError, Publisher};
+pub use local::{Accepted, LocalClient, LocalClientError, ORDER_LIFETIME, Publisher};
 pub use mailbox::Message;
 use mailbox::Slot;
 use outbox::{Full, Outbox, outbox};
