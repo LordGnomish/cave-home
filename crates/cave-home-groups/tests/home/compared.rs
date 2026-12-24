@@ -5,10 +5,12 @@
 //! `here`, and has a row in docs/adr/ADR-040-otherwise-than-home-assistant.md.
 
 use crate::support::{Lived, TestError, TestResult, read};
+use cave_home_groups::sections;
 use serde_json::{Map, Value, json};
 
 const ANSWERS: &str = include_str!("../compared/groups.json");
 const NUMBERS: &str = include_str!("../compared/numbers.json");
+const WORDS: &str = include_str!("../compared/words.json");
 const MANIFEST: &str = include_str!("../../parity.manifest.toml");
 
 /// The release that is followed stands in the manifest, and nowhere else.
@@ -18,7 +20,7 @@ fn the_answers_are_from_the_release_that_is_followed() -> TestResult {
     let release = lines.find_map(|line| line.strip_prefix("upstream_release = "));
     let release = release.ok_or("no release")?.trim_matches('"');
     let from = format!("Home Assistant {release} (Apache-2.0)");
-    for answers in [ANSWERS, NUMBERS] {
+    for answers in [ANSWERS, NUMBERS, WORDS] {
         let answers: Value = serde_json::from_str(answers)?;
         assert_eq!(answers["from"], from);
     }
@@ -213,6 +215,41 @@ async fn groups_are_what_they_are_in_home_assistant() -> TestResult {
     }
     assert!(cases.len() > 40);
     assert!(told.is_empty(), "{told:#?}");
+    Ok(())
+}
+
+/// Every kind of group with every setting, and each word that a setting can be.
+#[test]
+fn what_stands_in_a_file_can_be_what_it_can_be_in_home_assistant() -> TestResult {
+    let words: Value = serde_json::from_str(WORDS)?;
+    let mut told = Vec::new();
+    for (kind, settings) in words["cases"].as_object().ok_or("no kinds")? {
+        if !sections().contains(&kind.as_str()) && !["group", "notify"].contains(&kind.as_str()) {
+            told.push(format!("there are no groups of `{kind}`"));
+            continue;
+        }
+        for (setting, words) in settings.as_object().ok_or("no settings")? {
+            // What is said about `setting` when it is `word`.
+            let said = |word: &str| {
+                let text = match (kind.as_str(), setting.as_str()) {
+                    ("group", _) => format!("group: {{x: {{{setting}: {word}}}}}\n"),
+                    (_, "platform") => format!("{kind}: {{platform: group}}\n"),
+                    _ => format!("{kind}: {{platform: group, {setting}: {word}}}\n"),
+                };
+                let mut lines = read(&text).err().unwrap_or_default().into_iter();
+                lines.find(|line| line.contains(&format!(": `{setting}` ")))
+            };
+            let words = words.as_array().ok_or("no words")?;
+            for word in words.iter().filter_map(Value::as_str) {
+                told.extend(said(word));
+            }
+            let other = said("something").unwrap_or_default();
+            if other.contains("is not a field") || (!words.is_empty() && other.is_empty()) {
+                told.push(format!("{kind}, {setting}: {other}"));
+            }
+        }
+    }
+    assert_eq!(told, ["there are no groups of `calendar`"]);
     Ok(())
 }
 

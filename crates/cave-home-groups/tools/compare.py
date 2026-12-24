@@ -7,7 +7,8 @@ members are at the start, what they become, and what somebody asks a group for.
 This plays them in the release that `parity.manifest.toml` names, and writes to
 `groups.json` what each group shows after every step and what its members are
 asked for. What a sensor makes of two hundred lists of numbers goes to
-`numbers.json`. The tests of the crate compare with that. CI does not run this.
+`numbers.json`, and which groups there are, with what settings, to `words.json`.
+The tests of the crate compare with that. CI does not run this.
 
     python3 crates/cave-home-groups/tools/compare.py
 
@@ -16,11 +17,13 @@ purpose stands in the case, below `here` in its step, and the test says when
 both do the same again.
 
 It also writes `units/table.rs` of cave-home-hub: what the units of a number are
-worth in one another.
+worth in one another. `cargo fmt` puts that in order.
 """
 
+import importlib
 import json
 import pathlib
+import pkgutil
 import random
 import sys
 from unittest.mock import MagicMock
@@ -156,6 +159,34 @@ async def numbers(_, folder):
     return rounds
 
 
+def words():
+    """The kinds of groups, each with its settings, and what some of these can be."""
+    from homeassistant.components import group
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+    from homeassistant.components.cover import CoverDeviceClass
+    from homeassistant.components.group.sensor import SENSOR_TYPES
+    from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+
+    found = {}
+    for module in pkgutil.iter_modules(group.__path__):
+        platform = importlib.import_module(f"{group.__name__}.{module.name}")
+        if hasattr(platform, "PLATFORM_SCHEMA"):
+            schema = platform.PLATFORM_SCHEMA
+            while not isinstance(schema.schema, dict):
+                schema = schema.schema
+            found[module.name] = {str(name): [] for name in sorted(schema.schema, key=str)}
+    found["group"] = {str(name): [] for name in sorted(group.GROUP_SCHEMA.validators[0].schema, key=str)}
+    found["sensor"]["type"] = list(SENSOR_TYPES.values())
+    for name, setting, can_be in (
+        ("binary_sensor", "device_class", BinarySensorDeviceClass),
+        ("cover", "device_class", CoverDeviceClass),
+        ("sensor", "device_class", SensorDeviceClass),
+        ("sensor", "state_class", SensorStateClass),
+    ):
+        found[name][setting] = sorted(word.value for word in can_be)
+    return found
+
+
 def number(value):
     """A number as it is written in Rust, with `_` after each three digits."""
     text, _, power = repr(value).partition("e")
@@ -166,7 +197,11 @@ def number(value):
 
 def units():
     """`units/table.rs`"""
-    from homeassistant.components.sensor.const import DEVICE_CLASS_UNITS, UNIT_CONVERTERS
+    from homeassistant.components.sensor.const import (
+        DEVICE_CLASS_UNITS,
+        UNIT_CONVERTERS,
+        SensorDeviceClass,
+    )
     from homeassistant.util.unit_conversion import SpeedConverter, TemperatureConverter
 
     families = {}
@@ -207,7 +242,14 @@ def units():
         if device_class not in UNIT_CONVERTERS:
             known = json.dumps(sorted(str(unit or "") for unit in known), ensure_ascii=False)
             lines.append(f"    ({json.dumps(device_class.value)}, &{known}),")
-    lines += ["];", ""]
+    without = sorted(kind.value for kind in SensorDeviceClass if kind not in DEVICE_CLASS_UNITS)
+    lines += [
+        "];",
+        "",
+        "/// The kinds that say nothing about a unit.",
+        f"pub const WITHOUT_UNITS: &[&str] = &{json.dumps(without)};",
+        "",
+    ]
     UNITS.parent.mkdir(exist_ok=True)
     UNITS.write_text("\n".join(lines), encoding="utf-8")
 
@@ -221,6 +263,7 @@ def main():
     home_assistant.write(CASES / "groups.json", ORIGIN, answers, cases)
     answers = {"five sensors": home_assistant.play(numbers)}
     home_assistant.write(CASES / "numbers.json", ORIGIN, answers)
+    home_assistant.write(CASES / "words.json", ORIGIN, words())
     units()
     print(len(cases), "homes")
 

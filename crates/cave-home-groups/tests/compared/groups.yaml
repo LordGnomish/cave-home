@@ -550,6 +550,23 @@
   members:
     sensor.a: {state: "100", attributes: {unit_of_measurement: Bq/m³, device_class: radon, state_class: measurement}}
     sensor.b: {state: "5", attributes: {unit_of_measurement: pCi/L, device_class: radon, state_class: measurement}}
+- name: a kind of sensor that there is not
+  config: |
+    sensor: {platform: group, type: min, device_class: warmth, entities: [sensor.a]}
+  members: {}
+- name: a kind of what is on or off that there is not
+  config: |
+    binary_sensor: {platform: group, device_class: hatch, entities: [binary_sensor.a]}
+  members: {}
+- name: kinds in capital letters
+  config: |
+    sensor: {platform: group, type: min, name: Least, device_class: Power, entities: [sensor.a]}
+    binary_sensor: {platform: group, name: Any, device_class: WINDOW, entities: [binary_sensor.a]}
+    cover: {platform: group, name: Blinds, device_class: Shade, entities: [cover.a]}
+  members:
+    sensor.a: {state: "5", attributes: {unit_of_measurement: W, device_class: power}}
+    binary_sensor.a: {state: "on"}
+    cover.a: {state: open, attributes: {supported_features: 3}}
 - name: a kind of blinds that there is not
   config: |
     cover: {platform: group, device_class: velvet, entities: [cover.a]}

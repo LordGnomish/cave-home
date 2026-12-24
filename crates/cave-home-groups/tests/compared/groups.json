@@ -351,6 +351,14 @@
  "shown": [
   {"states": {"sensor.radon": {"state": "185.0", "attributes": {"state_class": "measurement", "entity_id": ["sensor.a", "sensor.b"], "max_entity_id": "sensor.b", "unit_of_measurement": "Bq/m³", "device_class": "radon", "friendly_name": "Radon"}}}}
  ]},
+ "a kind of sensor that there is not": {"case": {"name": "a kind of sensor that there is not", "config": "sensor: {platform: group, type: min, device_class: warmth, entities: [sensor.a]}\n", "members": {}},
+ "shown": "refused"},
+ "a kind of what is on or off that there is not": {"case": {"name": "a kind of what is on or off that there is not", "config": "binary_sensor: {platform: group, device_class: hatch, entities: [binary_sensor.a]}\n", "members": {}},
+ "shown": "refused"},
+ "kinds in capital letters": {"case": {"name": "kinds in capital letters", "config": "sensor: {platform: group, type: min, name: Least, device_class: Power, entities: [sensor.a]}\nbinary_sensor: {platform: group, name: Any, device_class: WINDOW, entities: [binary_sensor.a]}\ncover: {platform: group, name: Blinds, device_class: Shade, entities: [cover.a]}\n", "members": {"sensor.a": {"state": "5", "attributes": {"unit_of_measurement": "W", "device_class": "power"}}, "binary_sensor.a": {"state": "on"}, "cover.a": {"state": "open", "attributes": {"supported_features": 3}}}},
+ "shown": [
+  {"states": {"binary_sensor.any": {"state": "on", "attributes": {"entity_id": ["binary_sensor.a"], "device_class": "window", "friendly_name": "Any"}}, "cover.blinds": {"state": "open", "attributes": {"is_closed": false, "entity_id": ["cover.a"], "device_class": "shade", "friendly_name": "Blinds", "supported_features": 3}}, "sensor.least": {"state": "5.0", "attributes": {"entity_id": ["sensor.a"], "min_entity_id": "sensor.a", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Least"}}}}
+ ]},
  "a kind of blinds that there is not": {"case": {"name": "a kind of blinds that there is not", "config": "cover: {platform: group, device_class: velvet, entities: [cover.a]}\n", "members": {}},
  "shown": "refused"},
  "a family of which nothing is known": {"case": {"name": "a family of which nothing is known", "config": "group:\n  family: {entities: [person.ada, person.ben]}\n  doors: {entities: [lock.a, lock.b]}\n  blinds: {entities: [cover.a, cover.b]}\n", "members": {"person.ada": {"state": "unknown"}, "person.ben": {"state": "unknown"}, "lock.a": {"state": "unknown"}, "lock.b": {"state": "unavailable"}, "cover.a": {"state": "unavailable"}, "cover.b": {"state": "unavailable"}}, "here": {"states": {"group.family": "unknown", "group.doors": "unknown", "group.blinds": "unknown"}}},
