@@ -317,6 +317,7 @@ fn printed(arguments: &[String]) -> Option<String> {
             has_energy: true,
             device_sign_in: DEVICE_SIGN_IN,
             has_calendars: what == "home",
+            lists: &[],
         }),
         room if room == "room" || pages.refused.is_some() => pages.room(&RoomView {
             room: home.area("living")?,

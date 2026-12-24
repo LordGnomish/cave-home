@@ -15,6 +15,7 @@ mod entrances;
 mod fan;
 mod home;
 mod html;
+mod list;
 mod live;
 mod locks;
 mod motors;
@@ -232,6 +233,7 @@ fn page_of(home: &Home, states: &States, lang: Lang) -> Result<html::Element, St
         has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
         has_calendars: false,
+        lists: &[],
     };
     html::document(&pages(&theme, lang).home(&view))
 }

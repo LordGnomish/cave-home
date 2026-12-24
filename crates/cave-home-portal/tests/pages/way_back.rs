@@ -32,6 +32,7 @@ fn pages_after(refused: Option<Problem>, lang: Lang) -> Result<Vec<Element>, Str
             has_energy: false,
             device_sign_in: DEVICE_SIGN_IN,
             has_calendars: false,
+            lists: &[],
         })
     };
     let room = home.area("living").ok_or("no room")?;

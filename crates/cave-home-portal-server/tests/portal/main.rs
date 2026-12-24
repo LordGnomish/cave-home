@@ -15,6 +15,7 @@ mod energy;
 mod entrances;
 mod events;
 mod home_page;
+mod lists;
 mod locks;
 mod names;
 mod names_of_the_home;
