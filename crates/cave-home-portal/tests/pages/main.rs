@@ -16,6 +16,7 @@ mod live;
 mod locks;
 mod motors;
 mod names;
+mod new_devices;
 mod other_names;
 mod other_pages;
 mod player;

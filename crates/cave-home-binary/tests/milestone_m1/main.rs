@@ -29,6 +29,7 @@ mod esphome;
 mod helpers;
 mod light_strip;
 mod log;
+mod new_devices;
 #[path = "../ports/mod.rs"]
 mod ports;
 mod program;

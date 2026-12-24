@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the finder has found, for the page of the home.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cave_home_finder::{Found, Place, Standing};
+    use std::collections::BTreeMap;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn found(kind: Kind) -> Found {
+        Found {
+            id: "one".to_owned(),
+            kind,
+            name: Some("Hall".to_owned()),
+            model: Some("Ding".to_owned()),
+            unique_id: "02005eaa0001".to_owned(),
+            place: Place::Network("192.0.2.31:80".parse().into_iter().collect()),
+            standing: Standing::New,
+            details: BTreeMap::new(),
+            also: Vec::new(),
+            is_here: true,
+        }
+    }
+
+    #[test]
+    fn each_kind_says_what_somebody_has_to_do() -> TestResult {
+        for (kind, sort, needs) in [
+            (Kind::HueBridge, Sort::HueBridge, Needs::Button),
+            (Kind::Wled, Sort::Lights, Needs::Nothing),
+            (Kind::EspHome, Sort::Device, Needs::Nothing),
+            (
+                Kind::Tasmota,
+                Sort::Device,
+                Needs::ItsSettings("http://192.0.2.31".to_owned()),
+            ),
+            (Kind::FreeAtHome, Sort::Building, Needs::SignIn),
+            (Kind::KnxGateway, Sort::Building, Needs::Nothing),
+            (Kind::SolarInverter, Sort::Inverter, Needs::Nothing),
+            (Kind::RobotVacuum, Sort::RobotVacuum, Needs::Nothing),
+            (Kind::UnifiConsole, Sort::NetworkDevice, Needs::SignIn),
+            (Kind::UnifiCamera, Sort::Camera, Needs::SignIn),
+            (Kind::UnifiDoorbell, Sort::Doorbell, Needs::SignIn),
+            (Kind::ZigbeeStick, Sort::RadioStick, Needs::Nothing),
+            (Kind::MatterToAdd, Sort::Device, Needs::NewerHub),
+        ] {
+            let device = newcomer(&found(kind)).ok_or("not shown")?;
+            assert_eq!((device.sort, device.needs), (sort, needs), "{kind:?}");
+            assert_eq!(device.name.as_deref(), Some("Hall"));
+        }
+        let mut board = found(Kind::EspHome);
+        board
+            .details
+            .insert("needs_key".to_owned(), "yes".to_owned());
+        assert_eq!(newcomer(&board).ok_or("not shown")?.needs, Needs::Key);
+        Ok(())
+    }
+
+    /// A kind that is new in the finder is on the page as well, or belongs to
+    /// those that the home only sees.
+    #[test]
+    fn whatever_a_home_can_take_in_is_shown() {
+        for kind in Kind::ALL {
+            let is_shown = newcomer(&found(kind)).is_some();
+            assert_eq!(is_shown, kind.can_be_taken_in(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_at_home_or_not_wanted_is_not_new() {
+        for standing in [Standing::AtHome, Standing::Ignored] {
+            let bridge = Found {
+                standing,
+                ..found(Kind::HueBridge)
+            };
+            assert_eq!(newcomer(&bridge), None);
+        }
+    }
+
+    #[test]
+    fn a_device_without_a_name_is_told_by_its_model() -> TestResult {
+        let mut bridge = found(Kind::HueBridge);
+        bridge.name = None;
+        let name = |bridge: &Found| newcomer(bridge).ok_or("not shown").map(|one| one.name);
+        assert_eq!(name(&bridge)?.as_deref(), Some("Ding"));
+        bridge.model = None;
+        assert_eq!(name(&bridge)?, None);
+        Ok(())
+    }
+
+    /// What somebody can bring in comes before what has to wait.
+    #[test]
+    fn what_can_be_added_comes_first() {
+        let kinds = [Kind::Shelly, Kind::Wled, Kind::HueBridge];
+        let sorts: Vec<Sort> = in_order(&kinds.map(found))
+            .into_iter()
+            .map(|one| one.sort)
+            .collect();
+        assert_eq!(sorts, [Sort::HueBridge, Sort::Lights, Sort::Device]);
+    }
+
+    #[test]
+    fn a_search_that_has_not_begun_is_told_from_one_that_is_off() -> TestResult {
+        let name = format!("cave-home-newcomers-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder)?;
+        let before = look(&folder, true);
+        let off = look(&folder, false);
+        let file = folder.join("found-devices.json");
+        std::fs::write(&file, r#"{"version": 1, "found": []}"#)?;
+        let after = look(&folder, true);
+        // What was found before it was switched off can be long gone.
+        let off_again = look(&folder, false);
+        std::fs::write(&file, "{")?;
+        let damaged = look(&folder, true);
+        std::fs::remove_dir_all(&folder)?;
+        assert_eq!(before?, Search::NotYet);
+        assert_eq!(off?, Search::Off);
+        assert_eq!(after?, Search::Found(Vec::new()));
+        assert_eq!(off_again?, Search::Off);
+        assert!(damaged.is_err());
+        Ok(())
+    }
+}

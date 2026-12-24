@@ -3,6 +3,7 @@
 //! whether page, style sheet and script fit together.
 
 use crate::html::{self, Element};
+use crate::new_devices::{bridge, page_of_new_devices};
 use crate::{
     States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, page_of_a_room,
     page_with_a_question, pages,
@@ -42,6 +43,7 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
         ("room", page_of_a_room(&home, &states, "living", Lang::En)?),
         ("room", page_of_a_room(&home, &states, "spare", Lang::En)?),
         ("room", page_with_a_question(Lang::En)?),
+        ("new devices", page_of_new_devices(&bridge(), Lang::En)?),
     ];
     for (domain, state) in devices_with_a_page() {
         pages.push(("device", page_of_a_device(domain, state, Lang::En)?));

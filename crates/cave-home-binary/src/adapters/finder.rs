@@ -372,6 +372,21 @@ mod tests {
         }
     }
 
+    /// The page of a home says so where nobody looks.
+    #[test]
+    fn somebody_can_ask_whether_a_home_looks_around() -> TestResult {
+        for (text, address, expected) in [
+            ("", "0.0.0.0", true),
+            ("", "127.0.0.1", false),
+            ("finder: false\n", "0.0.0.0", false),
+            ("finder: {interfaces: [eth0]}\n", "127.0.0.1", true),
+        ] {
+            let mut reading = home_with(text)?;
+            assert_eq!(looks(&mut reading, address), expected, "{text} {address}");
+        }
+        Ok(())
+    }
+
     /// What an adapter says that it has.
     fn knx() -> Known {
         Known {
