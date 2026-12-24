@@ -7,10 +7,11 @@
 //! [`label`] says it in English, German and Turkish. [`sensor_decode`] has the
 //! form in which numbers travel, [`address`] names a device and its parts.
 //!
-//! It is logic only: the link to a stick, joining, the keys and the entities are
-//! not here yet, and no program uses the crate. `parity.manifest.toml` lists what
-//! is there and what is missing. Every reader returns a [`error::ZwaveResult`]
-//! and never panics.
+//! [`serial`] speaks to a stick at a serial port or in the network.
+//!
+//! Joining, the keys and the entities are not here yet, and no program uses the
+//! crate. `parity.manifest.toml` lists what is there and what is missing. Every
+//! reader returns a [`error::ZwaveResult`] and never panics.
 //!
 //! # Example
 //!
@@ -31,7 +32,9 @@ pub mod command_class;
 pub mod error;
 pub mod label;
 pub mod sensor_decode;
+pub mod serial;
 pub mod value;
+mod wire;
 
 pub use address::{Address, DeviceRole};
 pub use command_class::{Command, CommandClass, LevelChange, ThermostatMode};

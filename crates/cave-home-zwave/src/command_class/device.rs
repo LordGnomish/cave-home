@@ -2,10 +2,10 @@
 //! What a device says about itself: Configuration, Notification and Battery.
 
 use super::state::switch_octet;
-use super::wire::{Body, mask_of, numbers_of};
 use super::{CommandClass, out_of_range, unknown};
 use crate::error::{ZwaveError, ZwaveResult};
 use crate::sensor_decode::{self, FixedPoint};
+use crate::wire::{Body, mask_of, numbers_of};
 
 /// A number of the settings of a device, in as many octets as the device wants.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

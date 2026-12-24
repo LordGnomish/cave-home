@@ -2,9 +2,9 @@
 //! Color Switch (0x33): the parts a coloured light is mixed of.
 
 use super::state::Duration;
-use super::wire::{Body, mask_of, numbers_of};
 use super::{CommandClass, LevelChange, out_of_range, unknown};
 use crate::error::ZwaveResult;
+use crate::wire::{Body, mask_of, numbers_of};
 
 /// Color Switch (0x33). The parts: 0 warm white, 1 cold white, 2 red, 3 green,
 /// 4 blue, 5 amber, 6 cyan, 7 purple, 8 a number in a list of the device.

@@ -2,7 +2,7 @@
 //! What switches, dimmers and lamps say of themselves in the same way: a state
 //! that may be unknown, how long a change takes, and where it leads.
 
-use super::wire::Body;
+use crate::wire::Body;
 
 /// The octet for "I do not know" in a state and in a duration.
 const UNKNOWN: u8 = 0xFE;

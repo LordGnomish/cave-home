@@ -1,9 +1,9 @@
 # cave-home-zwave — parity manifest.
 #
 # The commands of Z-Wave: twelve command classes, read and written as
-# node-zwave-js does it. No program of cave-home uses this crate yet, and nothing
-# here has spoken to a stick or to a device: the serial link, joining, the keys
-# and the entities are [[unmapped]] below and come next, in this order.
+# node-zwave-js does it, and the serial link to a stick. No program of cave-home
+# uses this crate yet, and nothing here has spoken to a real stick or a device:
+# joining, the keys and the entities are [[unmapped]] below and come next.
 #
 # How it was compared: tests/original/frames.txt has 322 frames for all 61
 # commands of the twelve classes. tests/original/record.mjs plays them through
@@ -19,19 +19,21 @@ port_method      = "behavioural port of `@zwave-js/cc`, compared by playing the 
 spec_sources     = [
     "@zwave-js/cc 15.34.1 of 11 December 2026 (MIT): the command classes, src/cc/*CC.ts and src/lib/_Types.ts",
     "@zwave-js/core 15.34.1 (MIT): durations, numbers with a scale and bit masks, src/values",
+    "@zwave-js/serial and zwave-js 15.34.1 (MIT): the orders for a stick and how it is started",
+    "Serial API Host Application Programming Guide 8.1.0, Silicon Labs, docs.silabs.com: frames, timing, retransmission",
     "home-assistant/core 2026.12.3 (Apache-2.0), components/zwave_js: what the entities are to follow. Nothing of it is here yet",
 ]
 ported_at        = "2026-12-24"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 16 [[mapped]] and 12 [[unmapped]] entries in this file.
+# Counted, not estimated: 20 [[mapped]] and 13 [[unmapped]] entries in this file.
 # An entry of [[unmapped]] is more work than one of [[mapped]].
-fill_ratio          = 0.57
-fill_ratio_basis    = "16 [[mapped]] of 28 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.61
+fill_ratio_basis    = "20 [[mapped]] of 33 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the frames were written for the comparison; no test is ported
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.57 / (0.57 + (1-0.57)*(1-1.00))
+honest_ratio        = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
 
 # ---- mapped ----------------------------------------------------------------
 
@@ -103,12 +105,26 @@ ours     = "src/value.rs, src/label.rs, src/command_class/value.rs"
 upstream = "a node and an endpoint of it"
 ours     = "src/address.rs"
 
-# ---- unmapped --------------------------------------------------------------
+[[mapped]]
+upstream = "packages/serial/src/message/Message.ts, packages/serial/src/parsers/SerialAPIParser.ts, and the frames of the Serial API guide"
+ours     = "src/serial/frame.rs"
 
-[[unmapped]]
-area     = "The serial link: frames, acknowledgements, a stick that does not answer or is pulled out"
-priority = "next"
-note     = "packages/serial; Serial API of the 700 and 800 series over USB"
+[[mapped]]
+upstream = "acknowledgements and retransmission, Serial API guide \"Transmission\""
+ours     = "src/serial/link.rs"
+note     = "four sendings with the pauses of the guide; the original tries three times"
+
+[[mapped]]
+upstream = "packages/zwave-js/src/lib/driver/SerialAPICommandMachine.ts and the timeouts of Driver.ts"
+ours     = "src/serial/talk.rs"
+note     = "a stick that does not answer ends the line, and whoever uses it starts it again; the original first tries a restart within the same driver"
+
+[[mapped]]
+upstream = "the start of a controller, Driver.ts::initializeControllerAndNodes and Controller.ts::{queryCapabilities,setControllerNIF,identify,configure}; SendData and ApplicationCommand"
+ours     = "src/serial/stick.rs"
+note     = "tried with the stick of crates/cave-home-zwave-stick, never with a real one. node-zwave-js 15.34.1 itself starts with that stick too, and gives it the same orders. Sticks before the 700 series are not restarted"
+
+# ---- unmapped --------------------------------------------------------------
 
 [[unmapped]]
 area     = "Joining and leaving, SmartStart, a device that is gone for good"
@@ -156,6 +172,16 @@ priority = "later"
 note     = "no entity of a home needs them; the settings of a device are written by number"
 
 [[unmapped]]
+area     = "Z-Wave Long Range, and the region and the strength of the radio"
+priority = "later"
+note     = "numbers of devices have one octet here; the stick keeps the region it was sold with"
+
+[[unmapped]]
+area     = "A stick that is waiting for new firmware (its bootloader)"
+priority = "later"
+note     = "it is told as one that does not answer; the original starts its firmware"
+
+[[unmapped]]
 area     = "New firmware for devices and for the stick"
 priority = "later"
 note     = "packages/cc/src/cc/FirmwareUpdateMetaDataCC.ts"
@@ -170,6 +196,10 @@ note     = "it says which devices need to be treated differently"
 [[spec_test]]
 designed_for = "both read 322 frames the same, write them the same and choose the same form for a number"
 ours         = "tests/like_the_original.rs"
+
+[[spec_test]]
+designed_for = "a stick that starts, restarts, collides, damages frames, does not answer, is stuck or is pulled out"
+ours         = "tests/stick.rs, src/serial/{frame,link}.rs::tests"
 
 [[spec_test]]
 designed_for = "every command is written as it is read; any octets are a command or an error"

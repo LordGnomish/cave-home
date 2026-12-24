@@ -5,7 +5,7 @@ use crate::error::{ZwaveError, ZwaveResult};
 
 /// The octets of a command after its class and its number.
 #[derive(Clone, Copy)]
-pub(super) struct Body<'a> {
+pub struct Body<'a> {
     octets: &'a [u8],
     read: usize,
 }
@@ -14,36 +14,36 @@ impl<'a> Body<'a> {
     /// The class and the number of the command, which stand before the body.
     const HEADER: usize = 2;
 
-    pub(super) const fn new(octets: &'a [u8]) -> Self {
+    pub const fn new(octets: &'a [u8]) -> Self {
         Self { octets, read: 0 }
     }
 
     /// What has not been read yet.
-    pub(super) fn rest(&self) -> &'a [u8] {
+    pub fn rest(&self) -> &'a [u8] {
         self.octets.get(self.read..).unwrap_or_default()
     }
 
     /// The same, if there is anything.
-    pub(super) fn some(&self) -> ZwaveResult<&'a [u8]> {
+    pub fn some(&self) -> ZwaveResult<&'a [u8]> {
         let mut ahead = *self;
         ahead.octet()?;
         Ok(self.rest())
     }
 
     /// The next octet, if there is one.
-    pub(super) fn if_any(&mut self) -> Option<u8> {
+    pub fn if_any(&mut self) -> Option<u8> {
         let octet = self.octets.get(self.read).copied()?;
         self.read += 1;
         Some(octet)
     }
 
     /// The next octet, which has to be there.
-    pub(super) fn octet(&mut self) -> ZwaveResult<u8> {
+    pub fn octet(&mut self) -> ZwaveResult<u8> {
         self.octets(1).map(|octets| octets[0])
     }
 
     /// The next `count` octets, which have to be there.
-    pub(super) fn octets(&mut self, count: usize) -> ZwaveResult<&'a [u8]> {
+    pub fn octets(&mut self, count: usize) -> ZwaveResult<&'a [u8]> {
         let end = self.read + count;
         let octets = self
             .octets
@@ -59,7 +59,7 @@ impl<'a> Body<'a> {
 
 /// The numbers whose bits are set; the lowest bit of the first octet stands for
 /// `first`.
-pub(super) fn numbers_of(mask: &[u8], first: u8) -> Vec<u8> {
+pub fn numbers_of(mask: &[u8], first: u8) -> Vec<u8> {
     (first..=u8::MAX)
         .zip(
             mask.iter()
@@ -71,7 +71,7 @@ pub(super) fn numbers_of(mask: &[u8], first: u8) -> Vec<u8> {
 
 /// The bits for `numbers`, in as few octets as hold them and in one at least.
 /// A number below `first` has no bit.
-pub(super) fn mask_of(numbers: &[u8], first: u8) -> Vec<u8> {
+pub fn mask_of(numbers: &[u8], first: u8) -> Vec<u8> {
     let mut mask = vec![0];
     for place in numbers
         .iter()

@@ -3,9 +3,9 @@
 //! Multilevel Switch.
 
 use super::state::{Duration, Report, switch_octet};
-use super::wire::Body;
 use super::{CommandClass, LevelChange, unknown};
 use crate::error::ZwaveResult;
+use crate::wire::Body;
 
 /// Basic (0x20): what every device understands somehow.
 #[derive(Clone, Debug, Eq, PartialEq)]
