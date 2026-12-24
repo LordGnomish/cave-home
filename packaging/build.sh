@@ -76,7 +76,8 @@ if [ -z "$program" ]; then
     rustup target add "$target"
     sha=$(git rev-parse --short=12 HEAD)
     [ -z "$(git status --porcelain --untracked-files=no)" ] || sha=$sha-changed
-    PATH=$PWD/$tools/bin:$PATH CAVE_HOME_GIT_SHA=$sha CARGO_PROFILE_RELEASE_STRIP=symbols \
+    PATH=$PWD/$tools/bin:$PATH CAVE_HOME_GIT_SHA=$sha CAVE_HOME_VERSION=${version/\~/-} \
+        CARGO_PROFILE_RELEASE_STRIP=symbols \
         CARGO_TARGET_DIR=$PWD/target/packaging \
         cargo zigbuild --release --package cave-home-binary --bin cave-home \
         --target "$target.$glibc"

@@ -19,7 +19,7 @@ type Said = Result<String, String>;
 
 fn backup_of(data_dir: &Path, home: &str) -> Backup {
     let about = About {
-        program: BuildInfo::current().version.to_owned(),
+        program: BuildInfo::current().package.to_owned(),
         home: home.to_owned(),
     };
     Backup::new(data_dir, about)
@@ -224,7 +224,7 @@ pub fn status(data_dir: &Path, home: &str) -> Said {
 pub fn check(file: &str, typed: &mut dyn BufRead) -> Said {
     look_at(Path::new(file)).map_err(|error| sentence(&error))?;
     let key = ask_for_key(typed)?;
-    let contents = check_copy(Path::new(file), &key, BuildInfo::current().version);
+    let contents = check_copy(Path::new(file), &key, BuildInfo::current().package);
     let contents = contents.map_err(|error| sentence(&error))?;
     let lacks = contents.warning();
     let lacks = lacks.map_or_else(String::new, |warning| format!("\n{warning}."));
@@ -253,7 +253,7 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
         key: &key,
         data_dir,
         replace,
-        program: BuildInfo::current().version,
+        program: BuildInfo::current().package,
     };
     let restored = restore.run().map_err(|error| sentence(&error))?;
     let mut said = format!(

@@ -98,7 +98,9 @@ link to the copies themselves is passed over.
 ## The day the card breaks
 
 1. Put in a new card with its system, and install cave-home, the same version or
-   a newer one. A copy from a newer version than the installed one is refused.
+   a newer one. A copy from a newer version than the installed one is refused before
+   anything is changed. If you want to go back to an older version, take a copy
+   from before the update.
 2. If the home has started already, stop it (`sudo systemctl stop cave-home`).
 3. Plug in the stick, and look for the newest file on it. The time in its name is
    that of Greenwich, so it may be some hours off yours.

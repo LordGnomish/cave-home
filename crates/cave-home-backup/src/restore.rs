@@ -18,7 +18,7 @@ use crate::backup::open_itself;
 use crate::contents::{Contents, Item};
 use crate::held::Held;
 use crate::key::RecoveryKey;
-use crate::reading::{Failed, Sink, look_at, open, read};
+use crate::reading::{Failed, Sink, look_at, may_read, open, read};
 use crate::settings::LOCK;
 use cave_home_hub::{DataFolder, HomeError};
 use jiff::Timestamp;
@@ -169,6 +169,12 @@ impl Restore<'_> {
         let input = open(self.file)?;
         // Held to the end: no home starts meanwhile, and none is copied.
         let (target, _held, is_empty) = self.to().target()?;
+        // Before the first change. A stick that fails here is asked once more below,
+        // where its own error is said.
+        match may_read(self.file, self.key, self.program) {
+            Err(error @ (BackupError::Newer { .. } | BackupError::WrongKey)) => return Err(error),
+            _ => {}
+        }
         if target.about.is_none() {
             fs::create_dir_all(&target.parent).map_err(|error| self.failed(error))?;
         }

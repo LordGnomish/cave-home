@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use tar::{Archive, Entry, EntryType};
@@ -142,6 +142,62 @@ pub fn read(
     }
 }
 
+/// Look whether `key` opens the copy in `file` and this `program` is new enough
+/// for it. Only its beginning is read.
+///
+/// # Errors
+/// [`BackupError::Newer`], and what is wrong with the beginning.
+pub fn may_read(file: &Path, key: &RecoveryKey, program: &str) -> Result<(), BackupError> {
+    let mut archive = Archive::new(unlocked(BufReader::new(open(file)?), file, key)?);
+    let damaged = || BackupError::Damaged {
+        file: file.to_owned(),
+    };
+    let first = archive.entries().map_err(|_| damaged())?.next();
+    let mut first = first.ok_or_else(damaged)?.map_err(|_| damaged())?;
+    head_of(&mut first, file, program).map(drop)
+}
+
+/// What is behind the lock of the copy `input`.
+fn unlocked(input: impl BufRead, file: &Path, key: &RecoveryKey) -> Result<impl Read, BackupError> {
+    let opened = age::Decryptor::new_buffered(input)
+        .and_then(|sealed| sealed.decrypt(std::iter::once(key.identity() as &dyn age::Identity)));
+    opened.map_err(|error| match error {
+        DecryptError::NoMatchingKeys => BackupError::WrongKey,
+        DecryptError::InvalidHeader | DecryptError::UnknownFormat | DecryptError::Io(_) => {
+            BackupError::NotACopy {
+                file: file.to_owned(),
+            }
+        }
+        _ => BackupError::Damaged {
+            file: file.to_owned(),
+        },
+    })
+}
+
+/// The beginning of the copy `file`, which is its first `entry`, if `program` is
+/// new enough for the rest.
+fn head_of(
+    entry: &mut Entry<'_, impl Read>,
+    file: &Path,
+    program: &str,
+) -> Result<Head, BackupError> {
+    let damaged = || BackupError::Damaged {
+        file: file.to_owned(),
+    };
+    if entry.path().map_err(|_| damaged())? != Path::new(HEAD) {
+        return Err(damaged());
+    }
+    let head: Head = parsed(entry, LONGEST_HEAD).ok_or_else(damaged)?;
+    if head.format > FORMAT || is_newer(&head.program, program) {
+        return Err(BackupError::Newer {
+            file: file.to_owned(),
+            theirs: head.program,
+            ours: program.to_owned(),
+        });
+    }
+    Ok(head)
+}
+
 fn read_all(
     input: impl Read,
     file: &Path,
@@ -152,18 +208,7 @@ fn read_all(
     let damaged = || BackupError::Damaged {
         file: file.to_owned(),
     };
-    let opened = age::Decryptor::new_buffered(io::BufReader::new(input))
-        .and_then(|sealed| sealed.decrypt(std::iter::once(key.identity() as &dyn age::Identity)));
-    let opened = opened.map_err(|error| match error {
-        DecryptError::NoMatchingKeys => BackupError::WrongKey,
-        DecryptError::InvalidHeader | DecryptError::UnknownFormat | DecryptError::Io(_) => {
-            BackupError::NotACopy {
-                file: file.to_owned(),
-            }
-        }
-        _ => damaged(),
-    })?;
-    let mut archive = Archive::new(opened);
+    let mut archive = Archive::new(unlocked(BufReader::new(input), file, key)?);
     let mut head: Option<Head> = None;
     let mut found = BTreeMap::new();
     let mut contents: Option<Contents> = None;
@@ -175,18 +220,7 @@ fn read_all(
             return Err(damaged().into());
         }
         if head.is_none() {
-            if path != Path::new(HEAD) {
-                return Err(damaged().into());
-            }
-            let read: Head = parsed(&mut entry, LONGEST_HEAD).ok_or_else(damaged)?;
-            if read.format > FORMAT || is_newer(&read.program, program) {
-                return Err(Failed::Copy(BackupError::Newer {
-                    file: file.to_owned(),
-                    theirs: read.program,
-                    ours: program.to_owned(),
-                }));
-            }
-            head = Some(read);
+            head = Some(head_of(&mut entry, file, program)?);
         } else if path == Path::new(LIST) {
             contents = Some(parsed(&mut entry, LONGEST_LIST).ok_or_else(damaged)?);
         } else {

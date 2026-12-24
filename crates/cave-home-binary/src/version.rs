@@ -13,6 +13,10 @@ use crate::Component;
 pub struct BuildInfo {
     /// Semantic version of the binary (the workspace `version`).
     pub version: &'static str,
+    /// The version of the package it is in, which tells two packages of main
+    /// apart: `0.3.0+20261224100000.5756b98`. The same as `version` if it was
+    /// built without one.
+    pub package: &'static str,
     /// Git commit sha if the build environment provided one, else `"unknown"`.
     pub git_sha: String,
     /// `"debug"` or `"release"`.
@@ -34,6 +38,17 @@ impl BuildInfo {
     pub fn current() -> Self {
         let raw_sha = option_env!("CAVE_HOME_GIT_SHA");
         Self::new(env!("CARGO_PKG_VERSION"), raw_sha, cfg!(debug_assertions))
+            .of_package(option_env!("CAVE_HOME_VERSION"))
+    }
+
+    /// The same, built for the package with the version `given`, if there is one:
+    /// packaging/build.sh sets `CAVE_HOME_VERSION`.
+    #[must_use]
+    fn of_package(mut self, given: Option<&'static str>) -> Self {
+        if let Some(given) = given.map(str::trim).filter(|given| !given.is_empty()) {
+            self.package = given;
+        }
+        self
     }
 
     /// Construct build info from explicit inputs. Factored out so the
@@ -48,6 +63,7 @@ impl BuildInfo {
         let supported_pillars = Component::ALL.iter().map(|c| c.key()).collect();
         Self {
             version,
+            package: version,
             git_sha,
             profile,
             supported_pillars,
@@ -65,7 +81,7 @@ impl BuildInfo {
     pub fn line(&self) -> String {
         format!(
             "cave-home {} ({}, {} build)",
-            self.version, self.git_sha, self.profile
+            self.package, self.git_sha, self.profile
         )
     }
 }
