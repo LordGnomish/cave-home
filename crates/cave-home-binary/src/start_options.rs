@@ -206,10 +206,7 @@ mod tests {
         let place = Place::new("whole")?;
         let (home, file, new) = (place.at("home"), place.at("options"), place.at("new"));
         // The rest of the file is about more than the home.
-        let before = format!(
-            "{}LD_PRELOAD=/tmp/x\n",
-            place.options("new", "--log-level debug")
-        );
+        let before = format!("{}OTHER=1\n", place.options("new", "--log-level debug"));
         // It is the home of the service as long as the copy is made.
         fs::write(&file, place.options("home", ""))?;
         let part = StartOptions::of(&home, &file).ok_or("not the home of the service")?;
@@ -240,10 +237,7 @@ mod tests {
         assert!(said.contains("the options it had"), "{said}");
         let now = fs::read_to_string(&file)?;
         assert_eq!(words_in(&now), words_in(&before));
-        assert!(
-            now.starts_with(&fresh) && !now.contains("LD_PRELOAD"),
-            "{now}"
-        );
+        assert!(now.starts_with(&fresh) && !now.contains("OTHER"), "{now}");
         assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o644);
         assert!(!new.join(COPY_NAME).exists());
         Ok(())
