@@ -86,6 +86,8 @@ pub(super) struct Engine {
 /// What has answered to a search.
 struct Answer {
     sighting: Sighting,
+    /// Who has sent it, whatever addresses it names.
+    from: IpAddr,
     link: u32,
     ends: Instant,
 }
@@ -466,7 +468,7 @@ impl Engine {
         let before = self.answers.get(&key);
         let is_there = before.is_some();
         let is_as_before = before.is_some_and(|before| before.sighting.is_as(&sighting));
-        let from_there = |answer: &&Answer| answer.sighting.ips().any(|ip| ip == from);
+        let from_there = |answer: &&Answer| answer.from == from;
         let has_room = is_there
             || (self.answers.len() < all
                 && self.answers.values().filter(from_there).count() < of_one);
@@ -474,6 +476,7 @@ impl Engine {
             let ends = sighting.heard + ANSWER;
             let answer = Answer {
                 sighting,
+                from,
                 link,
                 ends,
             };

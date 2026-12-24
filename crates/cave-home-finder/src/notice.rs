@@ -18,6 +18,11 @@ const FREE_AT_HOME: &str =
 /// The same for a Zigbee stick: it says which ones fit.
 const ZIGBEE: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/zigbee.md";
 
+/// The same for a robot vacuum. It can sign in at the home, or have its address
+/// in the settings.
+const ROBOT_VACUUMS: &str =
+    "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/robot-vacuums.md";
+
 /// The place for a value in a sentence.
 const VALUE: &str = "{}";
 
@@ -130,29 +135,59 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
+        (Kind::SolarInverter, Some(ip)) => Step::Line(sunspec(found, ip)),
+        (Kind::RobotVacuum, _) => Step::Page(ROBOT_VACUUMS.to_owned()),
+        (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _)
+            if found.details.contains_key("radio") =>
+        {
+            Step::NotYet
+        }
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _) => Step::Page(ZIGBEE.to_owned()),
         _ => Step::NotYet,
     }
 }
 
-/// The section for one device. Its name is behind that of the section, so that
-/// there can be one for each device.
-fn esphome(found: &Found, ip: IpAddr) -> String {
-    let port = match &found.place {
+/// What stands behind the name of a section, so that there can be one for each
+/// device. A name can be anything, and this is a word.
+fn name_of_section(found: &Found) -> String {
+    let plain = |c: char| if c.is_alphanumeric() { c } else { '_' };
+    found.unique_id.chars().map(plain).collect()
+}
+
+fn port(found: &Found) -> Option<u16> {
+    match &found.place {
         Place::Network(addresses) => addresses.iter().map(SocketAddr::port).next(),
         Place::Stick(_) => None,
+    }
+}
+
+/// The section for one inverter of `SolarEdge`.
+fn sunspec(found: &Found, ip: IpAddr) -> String {
+    // Without one it is the usual one of these inverters, which is not the usual
+    // one of the section.
+    let port = port(found).filter(|port| *port != 0).unwrap_or(1502);
+    let port = if port == 502 {
+        String::new()
+    } else {
+        format!(", port: {port}")
     };
+    let unit = found.details.get("unit");
+    let unit = unit.map_or_else(String::new, |unit| format!(", units: {unit}"));
+    let name = name_of_section(found);
+    format!("sunspec {name}: {{host: {ip}{port}{unit}}}")
+}
+
+/// The section for one device with `ESPHome`.
+fn esphome(found: &Found, ip: IpAddr) -> String {
     // The usual one need not be there.
-    let port = port.filter(|port| ![0, 6053].contains(port));
+    let port = port(found).filter(|port| ![0, 6053].contains(port));
     let port = port.map_or_else(String::new, |port| format!(", port: {port}"));
     let key = if found.details.contains_key("needs_key") {
         format!(", encryption: {{key: {KEY}}}")
     } else {
         String::new()
     };
-    // One without a hardware address goes by its name, which can be anything.
-    let plain = |c: char| if c.is_alphanumeric() { c } else { '_' };
-    let name: String = found.unique_id.chars().map(plain).collect();
+    let name = name_of_section(found);
     format!("esphome {name}: {{host: {ip}{port}{key}}}")
 }
 

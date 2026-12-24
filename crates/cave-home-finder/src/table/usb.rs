@@ -90,6 +90,27 @@ const NAMES: [(&str, Kind); 3] = [
     ("openthread", Kind::ThreadStick),
 ];
 
+/// The radios that need another language than the one the hub speaks with a
+/// stick (EZSP), by a part of the name. They are called as in `zha`.
+const OTHER_RADIOS: [(&str, &str); 5] = [
+    ("2652", "znp"),
+    ("cc2674", "znp"),
+    ("zigstar", "znp"),
+    ("conbee", "deconz"),
+    ("zigate", "zigate"),
+];
+
+/// The radio of a Zigbee stick with the name `text`, if the hub cannot talk to it.
+fn other_radio(vendor: u16, text: &str) -> Option<&'static str> {
+    // Its two sorts have the same name and differ in the chip for the USB; the
+    // newer one with a radio the hub knows has that in its name.
+    if vendor == SILICON_LABS && is_in(text, &["sonoff", "plus"]) && !text.contains("mg2") {
+        return Some("znp");
+    }
+    let radio = OTHER_RADIOS.iter().find(|(part, _)| text.contains(part));
+    radio.map(|(_, radio)| *radio)
+}
+
 /// What this port is.
 pub fn by_usb(usb: &Usb) -> Sighting {
     let texts = [&usb.name, &usb.interface_name];
@@ -106,6 +127,8 @@ pub fn by_usb(usb: &Usb) -> Sighting {
             named.map(|(_, kind)| *kind)
         })
         .unwrap_or(Kind::SerialStick);
+    let is_for_zigbee = matches!(kind, Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick);
+    let radio = is_for_zigbee.then(|| other_radio(usb.vendor, &text));
     let mut id = format!("{:04x}:{:04x}", usb.vendor, usb.product);
     // Without a number of its own, a stick is known by the port it is in.
     let own = usb.serial.clone();
@@ -118,7 +141,8 @@ pub fn by_usb(usb: &Usb) -> Sighting {
         .id("usb", &id)
         .name(usb.name.clone())
         .model(usb.name.clone())
-        .detail("maker", usb.maker.clone());
+        .detail("maker", usb.maker.clone())
+        .detail("radio", radio.flatten().map(str::to_owned));
     one.path = Some(usb.path.clone());
     one
 }

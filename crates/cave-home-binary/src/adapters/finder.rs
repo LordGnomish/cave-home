@@ -172,6 +172,15 @@ impl Look {
     fn known(&self) -> Vec<Known> {
         let mut known = self.at_home.now(&self.folder);
         for device in self.home.devices().list() {
+            // A robot vacuum that has signed in has no address here. It is called
+            // by its own name there, unless somebody has changed that.
+            let names = device.identifiers.iter();
+            let names = names.filter(|(sort, _)| ["valetudo", "mqtt"].contains(&sort.as_str()));
+            known.extend(names.map(|(_, name)| Known {
+                kind: Some(Kind::RobotVacuum),
+                id: Some(name.clone()),
+                ..Known::default()
+            }));
             let macs = device.connections.iter();
             for (_, mac) in macs.filter(|(sort, _)| sort == "mac") {
                 known.push(Known {

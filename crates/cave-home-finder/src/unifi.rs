@@ -10,6 +10,9 @@ use crate::sighting::mac_of;
 use crate::text::{clean, hex_of};
 use std::net::{Ipv4Addr, SocketAddrV4};
 
+/// The most addresses of one device, as over mDNS.
+const MOST_ADDRESSES: usize = 16;
+
 /// Where the devices listen, besides at the address for everybody.
 pub const GROUP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(233, 89, 188, 1), 10001);
 
@@ -86,6 +89,9 @@ pub fn read(bytes: &[u8]) -> Option<Reply> {
     // addresses differ in the last byte only.
     let own = reply.mac.as_deref().and_then(|mac| mac.get(..10));
     for (mac, ip) in announced {
+        if reply.addresses.len() == MOST_ADDRESSES {
+            break;
+        }
         let ip = Ipv4Addr::from(ip);
         let is_own = own.is_some() && hex_of(&mac).get(..10) == own;
         if is_own && !ip.is_unspecified() && !reply.addresses.contains(&ip) {

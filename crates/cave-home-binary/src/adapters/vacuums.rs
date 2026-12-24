@@ -6,14 +6,16 @@
 //! Home Assistant has no section for them. The fields are called as in other
 //! sections there: `host`, `username`, `password`.
 
-use super::{Adapter, NotNow, With};
+use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
 use cave_home_configuration::{Expected, Findings, Node, Value};
 use cave_home_core::util::slugify;
+use cave_home_finder::{Kind, Known};
 use cave_home_vacuum::Lang;
 use cave_home_vacuum::valetudo::{
     Address, RobotConfig, RoomNames, SignIn, VacuumConfig, VacuumError, Vacuums,
 };
+use std::path::Path;
 
 pub struct Robots;
 
@@ -50,6 +52,18 @@ impl Adapter for Robots {
             VacuumError::Connect(_) => NotNow::Later(Some(error.to_string())),
             _ => NotNow::Never(error.to_string()),
         })
+    }
+
+    /// Those that have signed in are known by their name
+    /// (`super::finder`).
+    fn known(settings: &VacuumConfig, _: &Path) -> Vec<Known> {
+        let known = settings.robots.iter().map(|robot| {
+            let address = robot.address.to_string();
+            let is_port = |(_, port): &(&str, &str)| port.parse::<u16>().is_ok();
+            let host = address.rsplit_once(':').filter(is_port);
+            house::known(Kind::RobotVacuum, host.map_or(&address, |(host, _)| host))
+        });
+        known.collect()
     }
 
     async fn stop(vacuums: Vacuums) {
