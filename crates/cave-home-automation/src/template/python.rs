@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Values as Python has them: which go together, and what comes out.
 //!
 //! The functions behind the operators of a template
@@ -14,7 +15,7 @@ use minijinja::value::{Kwargs, Rest, Value, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State, filters};
 
 use super::operators::{COMPARE, MINUS, POWER, PRODUCT, SUM};
-use super::{dates, lists, text};
+use super::{dates, lists, text, work};
 use crate::num::i64_to_f64;
 
 pub type Answer = Result<Value, Error>;
@@ -101,6 +102,7 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_test("iterable", |value: Value| is_iterable(&value));
 
     register_lists(env);
+    register_others(env);
 }
 
 /// The filters that go through a list are the engine's. What differs is what
@@ -136,10 +138,29 @@ fn register_lists(env: &mut Environment<'static>) {
             if takes_nothing && !list.is_true() {
                 Ok(Value::from(Vec::<Value>::new()))
             } else if is_iterable(list) {
+                work::goes_through_all(list)?;
                 filter.call(state, &given)
             } else {
                 Err(error(format!("`{name}` got nothing it could go through")))
             }
+        });
+    }
+}
+
+/// Those that are the engine's in everything, and only count.
+fn register_others(env: &mut Environment<'static>) {
+    for (name, filter) in [
+        ("chain", Value::from_function(filters::chain)),
+        ("dictsort", Value::from_function(filters::dictsort)),
+        ("groupby", Value::from_function(filters::groupby)),
+        ("pprint", Value::from_function(filters::pprint)),
+        ("zip", Value::from_function(filters::zip)),
+    ] {
+        env.add_filter(name, move |state: &State, given: Rest<Value>| {
+            for list in given.iter() {
+                work::goes_through_all(list)?;
+            }
+            filter.call(state, &given)
         });
     }
 }
@@ -491,6 +512,7 @@ pub fn is_in(left: &Value, right: &Value) -> Result<bool, Error> {
     if !is_iterable(right) {
         return Err(apart("in", left, right));
     }
+    work::goes_through_all(right)?;
     Ok(right.try_iter()?.any(|item| is_equal(left, &item)))
 }
 
@@ -679,6 +701,7 @@ pub fn items(value: &Value) -> Result<Vec<Value>, Error> {
     if !is_iterable(value) {
         return Err(error(format!("there is nothing in a {}", value.kind())));
     }
+    work::goes_through_all(value)?;
     Ok(value.try_iter()?.collect())
 }
 

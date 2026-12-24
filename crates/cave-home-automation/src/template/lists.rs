@@ -14,10 +14,14 @@ use serde_json::Value as Json;
 use super::numbers::{kind_name, ordinal, place};
 use super::python::{Given, Number, default_for, error, is_equal, is_in, is_iterable, items, real};
 use super::value::{printed, to_json};
-use super::{Answer, both, text};
+use super::{Answer, both, text, work};
 
 /// Steps a search may take in a text before it is given up.
 const LONGEST_SEARCH: usize = 1_000_000;
+
+/// Steps a pattern in a template may be made of at most. A group in it can call
+/// itself, and each call is written out in full.
+const LARGEST_PATTERN: usize = 100_000;
 
 type OfTwo = fn(&[Value], &[Value]) -> Vec<Value>;
 
@@ -123,10 +127,13 @@ fn register_filters(env: &mut Environment<'static>) {
     });
     env.add_filter("to_json", |value: Value, given: Rest<Value>| {
         let given = Given::new(given, &["ensure_ascii", "pretty_print", "sort_keys"])?;
+        work::goes_through_all(&value)?;
         let is_set = |name: &str| given.get(name).is_some_and(|value| value.is_true());
         written_json(&value, is_set("ensure_ascii"), is_set("pretty_print"))
     });
-    env.add_filter("string", |value: Value| printed(&value));
+    env.add_filter("string", |value: Value| {
+        work::goes_through_all(&value).map(|()| printed(&value))
+    });
     env.add_filter("random", |value: Value| {
         let all = items(&value)?;
         let place = chance(all.len()).ok_or_else(|| error("`random` needs something"))?;
@@ -327,7 +334,7 @@ fn write_ascii(value: &Json, depth: Option<usize>, text: &mut String) {
 /// One of `count` places by chance, `None` if there is none.
 fn chance(count: usize) -> Option<usize> {
     let count = u128::try_from(count).ok()?;
-    let place = ulid::Ulid::new().random().checked_rem(count)?;
+    let place = ulid::Ulid::generate().random().checked_rem(count)?;
     usize::try_from(place).ok()
 }
 
@@ -335,6 +342,9 @@ fn search_for(pattern: &str, ignores_case: bool) -> Result<Regex, Error> {
     RegexBuilder::new(pattern)
         .case_insensitive(ignores_case)
         .backtrack_limit(LONGEST_SEARCH)
+        .max_prog_size(LARGEST_PATTERN)
+        // What a group has found, once more: Python compares the small letters.
+        .backref_fold(Some(|sign| sign.to_lowercase().next().unwrap_or(sign)))
         .build()
         // The pattern can be what an entity says, and the reason repeats it.
         .map_err(|_| error("this pattern cannot be searched for"))
@@ -348,7 +358,7 @@ fn given_up(reason: &fancy_regex::Error) -> Error {
 /// those of its groups.
 fn findall(value: &Value, given: &Given) -> Result<Vec<Value>, Error> {
     let regex = pattern(given)?;
-    let found = |part: Captures<'_>| {
+    let found = |part: Captures<'_, str>| {
         let group = |place: usize| {
             part.get(place)
                 .map_or("", |group| group.as_str())
@@ -361,7 +371,7 @@ fn findall(value: &Value, given: &Given) -> Result<Vec<Value>, Error> {
         }
     };
     let text = value.to_string();
-    let all = regex.captures_iter(&text);
+    let all = regex.captures_iter(text.as_str());
     all.map(|part| part.map(found).map_err(|reason| given_up(&reason)))
         .collect()
 }
@@ -409,7 +419,7 @@ fn register_searches(env: &mut Environment<'static>) {
             .unwrap_or_default();
         let text = value.to_string();
         let (mut replaced, mut copied) = (String::new(), 0);
-        for part in regex.captures_iter(&text) {
+        for part in regex.captures_iter(text.as_str()) {
             let part = part.map_err(|reason| given_up(&reason))?;
             let Some(whole) = part.get(0) else { continue };
             replaced.push_str(&text[copied..whole.start()]);
@@ -436,7 +446,7 @@ fn register_searches(env: &mut Environment<'static>) {
 }
 
 /// `with` as Python fills it in: `\1` and `\g<name>` are the groups.
-fn filled_in(with: &str, part: &Captures<'_>) -> Result<String, Error> {
+fn filled_in(with: &str, part: &Captures<'_, str>) -> Result<String, Error> {
     let no_group = || error("there is no such group in what is put in its place");
     let mut text = String::new();
     let mut signs = with.chars().peekable();
@@ -481,4 +491,49 @@ fn filled_in(with: &str, part: &Captures<'_>) -> Result<String, Error> {
 /// Whether `value` can be calculated with.
 pub fn is_number(value: &Value) -> bool {
     real(value).is_some_and(f64::is_finite)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// The most memory this program has had, in KB.
+    fn peak() -> Result<u64, Box<dyn std::error::Error>> {
+        let status = std::fs::read_to_string("/proc/self/status")?;
+        let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+        let number = line.and_then(|line| line.split_whitespace().next());
+        Ok(number.ok_or("no peak")?.parse()?)
+    }
+
+    /// Written out in full, these would have many millions of steps.
+    #[test]
+    fn a_pattern_has_100_000_steps_at_most() -> Result<(), Box<dyn std::error::Error>> {
+        let (began, before) = (Instant::now(), peak()?);
+        for pattern in [r"(?<a>x\g<a>?\g<a>?)", r"(?<a>x\g<a>?\g<a>?\g<a>?\g<a>?)"] {
+            assert!(search_for(pattern, false).is_err(), "{pattern}");
+        }
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(peak()? - before < 64 * 1024);
+        // One that calls a group a few times is small.
+        assert!(search_for(r"(?<a>[0-9]+)-\g<a>", false)?.is_match("on 12-24")?);
+        Ok(())
+    }
+
+    /// What `re.search` of Python 3.13 gives with `re.IGNORECASE`.
+    #[test]
+    fn what_a_group_has_found_is_compared_as_python_does() -> Result<(), Box<dyn std::error::Error>>
+    {
+        for (text, is_found) in [
+            ("aA", true),
+            ("k\u{212a}", true),
+            ("\u{df}\u{1e9e}", true),
+            ("s\u{17f}", false),
+            ("\u{3c3}\u{3c2}", false),
+        ] {
+            let found = search_for(r"(.)\1", true)?.is_match(text)?;
+            assert_eq!(found, is_found, "{text}");
+        }
+        Ok(())
+    }
 }

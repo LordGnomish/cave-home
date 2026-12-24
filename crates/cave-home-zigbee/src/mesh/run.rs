@@ -17,8 +17,8 @@ use super::file::{Devices, Key, StoredNetwork};
 use super::interview::{BASIC, KEEP_ALIVE, POLL_CONTROL, ZCL_VERSION, is_asked_by_buttons};
 use super::talk::Urgency;
 use super::{
-    Device, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, MeshStatus,
-    Question, Refresh, Stage, State, addresses, zdo,
+    Device, Endpoint, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent,
+    MeshStatus, Question, Refresh, Stage, State, addresses, zdo,
 };
 use crate::attribute_reporting::ReportAttributes;
 use crate::ezsp::ncp::{
@@ -460,7 +460,10 @@ impl Inner {
             addresses(state, |known| {
                 known.available
                     && known.device.stage == Stage::Configured
-                    && known.learned.elapsed() >= timing.learn
+                    && known
+                        .learned
+                        .is_none_or(|last| last.elapsed() >= timing.learn)
+                    && known.device.endpoints.iter().any(Endpoint::is_changeable)
             })
         });
         for address in to_learn {

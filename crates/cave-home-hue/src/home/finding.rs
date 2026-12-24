@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue aiohue/discovery.py (discover_nupnp)
 // Source: home-assistant/core homeassistant/components/hue/config_flow.py (async_step_init, async_step_zeroconf)
@@ -130,7 +131,7 @@ impl Heard {
 /// # Errors
 /// [`FindError::NothingFound`]
 pub async fn find_bridges() -> Result<Vec<FoundBridge>, FindError> {
-    let heard = mdns::ask(mdns::EVERYBODY, LISTEN).await;
+    let heard = mdns::ask(mdns::EVERYBODY, LISTEN, |_| false).await;
     among(heard.map_err(|_| FindError::NothingFound)?).await
 }
 

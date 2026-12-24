@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue aiohue/errors.py
 // Source: home-assistant/core homeassistant/components/hue/errors.py

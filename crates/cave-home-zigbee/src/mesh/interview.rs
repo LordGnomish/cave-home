@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::abilities::{
     CLIMATE, COOL_TO, COVER, HEAT_TO, LIFT, LOCAL_TEMPERATURE, LOCK, LOCK_STATE, RUNNING_STATE,
@@ -212,6 +212,7 @@ impl Inner {
         }
         let (device, joins) = known()?;
         let configured = self.set_up(device).await?;
+        self.with_known(address, |known| known.learned = Some(Instant::now()));
         self.set_device(&configured, joins);
         self.refresh(address, Urgency::Question).await;
         Ok(())

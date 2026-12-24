@@ -3,14 +3,19 @@
 
 use crate::support::{Home, Scratch, TestResult, names, today};
 use cave_home_tls::{Authority, Trouble, fingerprint};
-use rcgen::{CertificateParams, KeyPair, SanType};
+use rcgen::{
+    BasicConstraints, CertificateParams, CustomExtension, DistinguishedName, DnType, IsCa, Issuer,
+    KeyIdMethod, KeyPair, PublicKeyData, SanType,
+};
 use rustls::RootCertStore;
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::ServerCertVerifier;
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
-use x509_parser::prelude::{FromDer, X509Certificate};
+use x509_parser::oid_registry::OID_X509_EXT_NAME_CONSTRAINTS;
+use x509_parser::prelude::{FromDer, ParsedExtension, X509Certificate};
 
 #[test]
 fn it_is_made_once_and_only_its_owner_can_read_it() -> TestResult {
@@ -29,11 +34,23 @@ fn it_is_made_once_and_only_its_owner_can_read_it() -> TestResult {
     assert_eq!(who_can("")? & 0o777, 0o700);
     // The text for devices is the same certificate.
     let text = made.pem();
-    let read = rustls_pemfile::certs(&mut text.as_bytes()).next();
-    assert_eq!(&*read.ok_or("no certificate")??, made.der());
+    let read = CertificateDer::from_pem_slice(text.as_bytes())?;
+    assert_eq!(&*read, made.der());
     assert_eq!(std::fs::read_to_string(folder.kept("authority.crt"))?, text);
+    assert_eq!(
+        [made.is_new(), again.is_new(), loaded.is_new()],
+        [true, false, false]
+    );
     assert_eq!(made.fingerprint(), fingerprint(made.der()));
     assert_eq!(made.fingerprint().len(), 32 * 3 - 1);
+    // Windows shows only the shorter one, in small letters and without a space.
+    let thumbprint = made.thumbprint();
+    assert_eq!(thumbprint.len(), 20 * 2);
+    assert!(
+        thumbprint
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    );
     assert!(!format!("{made:?}").contains("PRIVATE"));
     Ok(())
 }
@@ -47,8 +64,10 @@ fn with_its_key_the_certificate_comes_back_as_the_same_authority() -> TestResult
     std::fs::remove_file(folder.kept("authority.crt"))?;
     let after = Authority::load_or_create(folder.path(), &names(&["hub"])?)?;
     assert_eq!(after.title(), before.title());
+    // No phone has to be told.
+    assert!(!after.is_new());
     let key = std::fs::read_to_string(folder.kept("authority.key"))?;
-    let key = KeyPair::from_pem(&key)?.public_key_der();
+    let key = KeyPair::from_pem(&key)?.subject_public_key_info();
     let has_the_key = |der: &[u8]| der.windows(key.len()).any(|part| part == key);
     assert!(has_the_key(before.der()) && has_the_key(after.der()));
     Ok(())
@@ -113,12 +132,8 @@ fn it_cannot_speak_for_anybody_outside_a_home() -> TestResult {
     let authority = Authority::load_or_create(folder.path(), &own)?;
     let key = std::fs::read_to_string(folder.kept("authority.key"))?;
     let key = KeyPair::from_pem(&key)?;
-    let mut issuer = CertificateParams::default();
-    issuer.distinguished_name = rcgen::DistinguishedName::new();
-    issuer
-        .distinguished_name
-        .push(rcgen::DnType::CommonName, authority.title());
-    let issuer = issuer.self_signed(&key)?;
+    let der = CertificateDer::from(authority.der().to_vec());
+    let issuer = Issuer::from_ca_cert_der(&der, key)?;
 
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(authority.der().to_vec()))?;
@@ -150,7 +165,7 @@ fn it_cannot_speak_for_anybody_outside_a_home() -> TestResult {
             Ok(address) => SanType::IpAddress(address),
             Err(_) => SanType::DnsName(name.try_into()?),
         }];
-        let leaf = leaf.signed_by(&leaf_key, &issuer, &key)?;
+        let leaf = leaf.signed_by(&leaf_key, &issuer)?;
         let now = today().duration_since(std::time::UNIX_EPOCH)?;
         let taken = phone.verify_server_cert(
             leaf.der(),
@@ -181,5 +196,54 @@ fn it_is_for_pages_and_devices_that_answer() -> TestResult {
     ];
     assert_eq!(others, [false; 6]);
     assert_eq!(purposes.other, []);
+    Ok(())
+}
+
+/// Phones keep the certificate of an authority for thirty years, and the program that
+/// has made it is another one after every update. What it signs has to fit to the file,
+/// and not to what the program would write today.
+#[tokio::test]
+async fn one_of_another_version_signs_what_its_phones_take() -> TestResult {
+    let (folder, now) = (Scratch::new()?, Scratch::new()?);
+    let today = Authority::load_or_create(now.path(), &names(&["hub.local"])?)?;
+    let (_, today) = X509Certificate::from_der(today.der())?;
+    let limits = today
+        .iter_extensions()
+        .find(|one| one.oid == OID_X509_EXT_NAME_CONSTRAINTS);
+    let limits = limits.ok_or("no limits")?.value.to_vec();
+
+    let key = KeyPair::generate()?;
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(DnType::OrganizationName, "A home of long ago");
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "Some other title");
+    params.key_identifier_method = KeyIdMethod::PreSpecified(vec![7; 11]);
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.custom_extensions = vec![CustomExtension::from_oid_content(&[2, 5, 29, 30], limits)];
+    std::fs::create_dir(folder.kept(""))?;
+    std::fs::write(
+        folder.kept("authority.crt"),
+        params.self_signed(&key)?.pem(),
+    )?;
+    std::fs::write(folder.kept("authority.key"), key.serialize_pem())?;
+
+    let home = Home::start(&folder, None, &["hub.local"], std::time::SystemTime::now())?;
+    assert_eq!(home.certificates.authority().title(), "Some other title");
+    let shown = home.open_own("hub.local").await?.shown()?;
+    let (_, shown) = X509Certificate::from_der(&shown)?;
+    let authority = home.certificates.authority().der().to_vec();
+    let (_, authority) = X509Certificate::from_der(&authority)?;
+    assert_eq!(shown.issuer().as_raw(), authority.subject().as_raw());
+    let of_the_issuer = shown
+        .iter_extensions()
+        .find_map(|one| match one.parsed_extension() {
+            ParsedExtension::AuthorityKeyIdentifier(id) => id.key_identifier.as_ref(),
+            _ => None,
+        });
+    assert_eq!(of_the_issuer.ok_or("it does not say")?.0, [7; 11]);
     Ok(())
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What a blind, a thermostat and a lock say once about what they can do.
+//! What a blind, a thermostat and a lock say about what they can do.
 
 use super::device::{Covering, DoorLock, Endpoint, Stage, Thermostat};
 use super::interview::answered;
@@ -106,12 +106,14 @@ impl Inner {
                 &[LOCK_STATE, NEEDS_CODE],
                 Urgency::Question,
             );
-            // One that says nothing at all may be a lock.
+            // One that says nothing at all may be a lock, and one that has told its
+            // state once is one: what is shown of a door must not be left as it was.
             let values = answered(read.await)?;
-            let has_state = values.as_ref().map_or_else(
-                || endpoint.lock.is_none_or(|lock| lock.has_state),
-                |values| value(values, LOCK_STATE).is_some(),
-            );
+            let has_state = match (&values, endpoint.lock) {
+                (_, Some(before)) if before.has_state => true,
+                (Some(values), _) => value(values, LOCK_STATE).is_some(),
+                (None, before) => before.is_none(),
+            };
             let needed_code = endpoint.lock.is_some_and(|lock| lock.needs_code);
             let values = values.unwrap_or_default();
             endpoint.lock = Some(DoorLock {
@@ -130,19 +132,21 @@ impl Inner {
         let known = self.with_known(address, |known| {
             let is_due = known.device.stage == Stage::Configured
                 && known.device.endpoints.iter().any(Endpoint::is_changeable)
-                && known.learned.elapsed() >= pause;
+                && known.learned.is_none_or(|last| last.elapsed() >= pause);
             is_due.then(|| {
-                known.learned = Instant::now();
-                (known.device.endpoints.clone(), known.joins)
+                let last = known.learned.replace(Instant::now());
+                (known.device.endpoints.clone(), known.joins, last)
             })
         });
-        let Some((before, joins)) = known.flatten() else {
+        let Some((before, joins, last)) = known.flatten() else {
             return;
         };
         let mut endpoints = before.clone();
         for endpoint in &mut endpoints {
             let reports = endpoint.lock.is_some_and(|lock| lock.reports);
             if self.learn(address, endpoint, reports).await.is_err() {
+                // It is asked when it is back.
+                self.with_known(address, |known| known.learned = last);
                 return;
             }
         }
@@ -169,7 +173,7 @@ impl Inner {
 
 impl Endpoint {
     /// Whether it serves something of which somebody can change what it can do.
-    fn is_changeable(&self) -> bool {
+    pub(super) fn is_changeable(&self) -> bool {
         self.serves(COVER) || self.serves(CLIMATE) || self.serves(LOCK)
     }
 

@@ -1812,6 +1812,57 @@ async fn what_a_device_can_do_is_asked_again() -> TestResult {
     Ok(())
 }
 
+/// Somebody has taught a blind its ends while the hub was off. That is not found
+/// out a day later.
+#[tokio::test]
+async fn what_a_device_can_do_is_asked_at_the_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let house = House::new(&scratch, vec![Device::blind(BLIND, 0x00, 0x03)]).await?;
+    let (blind, can) = ("cover.blind", "supported_features");
+    house.until_it_has(blind, can, &json!(11)).await?;
+    let stick = house.stop().await?;
+    stick.with(|world| {
+        let attributes = &mut world.device(BLIND).attributes;
+        attributes.insert((1, 0x102, 7), (0x18, vec![0x0b]));
+    });
+    let house = House::with(stick, &scratch, Vec::new()).await?;
+    house.until_it_has(blind, can, &json!(15)).await?;
+    house.stop().await?;
+    Ok(())
+}
+
+/// A lock that does not say for once whether it is locked, when it is asked what it
+/// can do. Nobody knows then how the door is, and it is not said to be locked.
+#[tokio::test]
+async fn a_lock_that_leaves_its_state_out_is_still_a_lock() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mut settings = config(&stick, &scratch);
+    settings.timing.learn = std::time::Duration::from_millis(200);
+    settings.timing.look = std::time::Duration::from_millis(50);
+    let mesh = Mesh::start(settings)?;
+    running(&mesh).await?;
+    let lock = Device {
+        reports: false,
+        ..Device::lock(DOOR, false)
+    };
+    let house = House::on(mesh, stick, &scratch, vec![lock]).await?;
+    house.until_it_is("lock.lock", "locked").await?;
+    let state = house
+        .stick
+        .with(|world| world.device(DOOR).attributes.remove(&(1, 0x101, 0)));
+    assert!(state.is_some());
+    house.until_it_is("lock.lock", "unknown").await?;
+    // Somebody opens the door, and the lock says how it is again.
+    house.act(DOOR, |lock| {
+        lock.attributes.insert((1, 0x101, 0), (0x30, vec![2]));
+        Vec::new()
+    });
+    house.until_it_is("lock.lock", "unlocked").await?;
+    house.stop().await?;
+    Ok(())
+}
+
 /// The lock has the order and has answered. That the stick does not know so is no
 /// reason to give the order once more.
 #[tokio::test]

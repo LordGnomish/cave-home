@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of metrics-server (Apache-2.0): copyright 2018-2021 The Kubernetes Authors
 //! The in-process port of kubernetes-sigs/metrics-server's decision core.
 //!
 //! This is the cluster-wide **resource-metrics pipeline** (node + pod CPU /

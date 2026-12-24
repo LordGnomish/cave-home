@@ -373,8 +373,8 @@ struct Known {
     joins: u32,
     /// Whether somebody is asking it for its values.
     refresh: Refresh,
-    /// When it was asked last what it can do.
-    learned: Instant,
+    /// When it was asked last what it can do, `None` if not since the start.
+    learned: Option<Instant>,
     looks: Looks,
     /// Held by whoever has a command for one of its endpoints: one at a time,
     /// so that none overtakes another.
@@ -427,7 +427,7 @@ impl Known {
             interviewed: false,
             joins: 0,
             refresh: Refresh::Over,
-            learned: Instant::now(),
+            learned: None,
             looks: Looks::default(),
             turns: HashMap::new(),
             commands: HashMap::new(),
