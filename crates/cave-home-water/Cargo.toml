@@ -40,6 +40,8 @@ md-5            = "0.10"
 [dev-dependencies]
 # Rules from the text of a file.
 cave-home-automation = { path = "../cave-home-automation" }
+# What the adapter writes into the log.
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]

@@ -19,7 +19,7 @@ use tokio::time::timeout;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::{DefaultGuard, set_default, set_global_default};
-use tracing::{Metadata, Subscriber};
+use tracing::{Level, Metadata, Subscriber};
 
 pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), TestError>;
@@ -246,6 +246,8 @@ fn everybody_listens() {
 #[derive(Clone, Default)]
 pub struct Log {
     lines: Arc<Mutex<Vec<String>>>,
+    /// Those of them that a home shows when nobody has asked for more.
+    warnings: Arc<Mutex<Vec<String>>>,
     news: Arc<Notify>,
 }
 
@@ -262,6 +264,11 @@ impl Log {
     pub fn lines(&self) -> Vec<String> {
         let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         lines.clone()
+    }
+
+    pub fn warnings(&self) -> Vec<String> {
+        let warnings = self.warnings.lock().unwrap_or_else(PoisonError::into_inner);
+        warnings.clone()
     }
 
     /// Wait until there are `count` lines, and return the last one.
@@ -294,6 +301,10 @@ impl Subscriber for Log {
     fn event(&self, event: &tracing::Event<'_>) {
         let mut sentence = Sentence::default();
         event.record(&mut sentence);
+        if *event.metadata().level() <= Level::WARN {
+            let mut warnings = self.warnings.lock().unwrap_or_else(PoisonError::into_inner);
+            warnings.push(sentence.0.clone());
+        }
         self.lines
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

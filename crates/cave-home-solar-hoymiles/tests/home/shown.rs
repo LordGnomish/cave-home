@@ -114,6 +114,9 @@ async fn a_day_and_a_night() -> TestResult {
     assert_eq!(log.lines(), [said]);
     dtu.has(vec![garage(610.0, (900.0, 1002.1))]);
     home.until_it_is(POWER, "610").await?;
+    dtu.device.is_asked("GET /api/livedata/status", 20).await?;
+    let back = "the inverter Garage answers to OpenDTU now";
+    assert_eq!(log.lines(), [said, back]);
     adapter.stop().await;
     home.stop().await
 }
