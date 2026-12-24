@@ -11,6 +11,8 @@ use serde_json::{Map, Value, json};
 const ANSWERS: &str = include_str!("../compared/groups.json");
 const NUMBERS: &str = include_str!("../compared/numbers.json");
 const WORDS: &str = include_str!("../compared/words.json");
+/// These are compared where the calendars are.
+const CALENDARS: &str = include_str!("../../../cave-home-calendar/tests/compared/groups.json");
 const MANIFEST: &str = include_str!("../../parity.manifest.toml");
 
 /// The release that is followed stands in the manifest, and nowhere else.
@@ -20,7 +22,7 @@ fn the_answers_are_from_the_release_that_is_followed() -> TestResult {
     let release = lines.find_map(|line| line.strip_prefix("upstream_release = "));
     let release = release.ok_or("no release")?.trim_matches('"');
     let from = format!("Home Assistant {release} (Apache-2.0)");
-    for answers in [ANSWERS, NUMBERS, WORDS] {
+    for answers in [ANSWERS, NUMBERS, WORDS, CALENDARS] {
         let answers: Value = serde_json::from_str(answers)?;
         assert_eq!(answers["from"], from);
     }
@@ -224,6 +226,10 @@ fn what_stands_in_a_file_can_be_what_it_can_be_in_home_assistant() -> TestResult
     let words: Value = serde_json::from_str(WORDS)?;
     let mut told = Vec::new();
     for (kind, settings) in words["cases"].as_object().ok_or("no kinds")? {
+        // Calendars and their groups are in cave-home-calendar.
+        if kind == "calendar" {
+            continue;
+        }
         if !sections().contains(&kind.as_str()) && !["group", "notify"].contains(&kind.as_str()) {
             told.push(format!("there are no groups of `{kind}`"));
             continue;
@@ -249,7 +255,7 @@ fn what_stands_in_a_file_can_be_what_it_can_be_in_home_assistant() -> TestResult
             }
         }
     }
-    assert_eq!(told, ["there are no groups of `calendar`"]);
+    assert_eq!(told, [""; 0]);
     Ok(())
 }
 

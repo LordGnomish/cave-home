@@ -8,7 +8,8 @@ This plays them in the release that `parity.manifest.toml` names, and writes to
 `groups.json` what each group shows after every step and what its members are
 asked for. What a sensor makes of two hundred lists of numbers goes to
 `numbers.json`, and which groups there are, with what settings, to `words.json`.
-The tests of the crate compare with that. CI does not run this.
+The tests of the crate compare with that. Groups of calendars are a part of
+cave-home-calendar, and so are their cases. CI does not run this.
 
     python3 crates/cave-home-groups/tools/compare.py
 
@@ -36,6 +37,7 @@ from home_assistant import Clock, new_home, parsed, plain, settle
 CRATE, ORIGIN = home_assistant.begin(__file__)
 CASES = CRATE / "tests" / "compared"
 UNITS = CRATE.parent / "cave-home-hub" / "src" / "units" / "table.rs"
+CALENDARS = CRATE.parent / "cave-home-calendar" / "tests" / "compared"
 
 
 class Case:
@@ -123,6 +125,80 @@ class Case:
         if "call" in step and (asked := self.asked()):
             more["asked"] = asked
         self.show(**more)
+
+
+async def calendars(case, loop, folder):
+    """What groups of calendars show, and which events they answer with."""
+    from homeassistant.components.calendar import CalendarEntity, CalendarEvent
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.setup import async_setup_component
+    from homeassistant.util import dt as dt_util
+
+    def moment(text):
+        if "T" in text:
+            return dt_util.as_local(dt_util.parse_datetime(text))
+        return dt_util.parse_date(text)
+
+    class Fixed(CalendarEntity):
+        """A calendar that somebody has read already, or not."""
+
+        _attr_should_poll = False
+
+        def __init__(self, name, events):
+            self.entity_id, self._attr_available = f"calendar.{name}", events is not None
+            events = [{**event, "start": moment(event["start"]), "end": moment(event["end"])} for event in events or []]
+            self.events = [CalendarEvent(**event) for event in events]
+
+        @property
+        def event(self):
+            ahead = [event for event in self.events if event.end_datetime_local > dt_util.now()]
+            return min(ahead, key=lambda event: event.start_datetime_local, default=None)
+
+        async def async_get_events(self, hass, start, end):
+            return [
+                event
+                for event in self.events
+                if event.start_datetime_local < end and event.end_datetime_local > start
+            ]
+
+    Clock.now = home_assistant.datetime.fromisoformat(case["at"])
+    hass = await new_home(folder, case["zone"])
+    # The page for calendars is not opened here.
+    hass.config.components |= {"http", "frontend"}
+    hass.http = MagicMock()
+    groups = [{"platform": "group", **group} for group in case["groups"]]
+    await async_setup_component(hass, "homeassistant", {})
+    await async_setup_component(hass, "calendar", {"calendar": groups})
+    members = [Fixed(name, events) for name, events in case["calendars"].items()]
+    await hass.data["calendar"].async_add_entities(members)
+    await hass.async_block_till_done()
+    await hass.async_start()
+    ids = {member.entity_id for member in members}
+    shown = []
+
+    def show(**more):
+        states = [plain(state.as_dict()) for state in hass.states.async_all() if state.entity_id not in ids]
+        states = {state["entity_id"]: {name: state[name] for name in ("state", "attributes")} for state in states}
+        shown.append({"states": dict(sorted(states.items())), **more})
+
+    show()
+    answers = {}
+    for state in hass.states.async_all():
+        if state.entity_id not in ids:
+            data = {**case["asks"], "entity_id": state.entity_id}
+            try:
+                answer = await hass.services.async_call(
+                    "calendar", "get_events", data, blocking=True, return_response=True
+                )
+                answers[state.entity_id] = plain(answer).get(state.entity_id)
+            except HomeAssistantError:
+                answers[state.entity_id] = None
+    shown[0]["answers"] = dict(sorted(answers.items()))
+    for step in case.get("steps", []):
+        await loop.pass_time(step["pass"])
+        show()
+    await hass.async_stop(force=True)
+    return shown
 
 
 async def numbers(_, folder):
@@ -264,6 +340,13 @@ def main():
     answers = {"five sensors": home_assistant.play(numbers)}
     home_assistant.write(CASES / "numbers.json", ORIGIN, answers)
     home_assistant.write(CASES / "words.json", ORIGIN, words())
+    own = yaml.safe_load((CALENDARS / "groups.yaml").read_text(encoding="utf-8"))
+    own = {case["name"]: case for case in own}
+    answers = {
+        name: home_assistant.play(lambda loop, folder: calendars(case, loop, folder), case["zone"])
+        for name, case in own.items()
+    }
+    home_assistant.write(CALENDARS / "groups.json", ORIGIN, answers, own)
     units()
     print(len(cases), "homes")
 
