@@ -285,6 +285,26 @@ async fn every_word_for_a_priority() -> TestResult {
             json!({ "push": { "interruption-level": "passive" } }),
             json!(2),
         ),
+        // What comes through the quiet hours of an Android phone, and of an iPhone.
+        (
+            json!({ "ttl": 0, "priority": "high", "channel": "alarm_stream" }),
+            json!(5),
+        ),
+        (json!({ "channel": "alarm_stream_max" }), json!(5)),
+        (json!({ "channel": "Laundry" }), Value::Null),
+        (
+            json!({ "push": { "sound": { "name": "default", "critical": 1, "volume": 1.0 } } }),
+            json!(5),
+        ),
+        (
+            json!({ "priority": "high", "push": { "interruption-level": "critical" } }),
+            json!(5),
+        ),
+        (
+            json!({ "priority": 2, "push": { "sound": { "critical": 0 } } }),
+            json!(2),
+        ),
+        (json!({ "push": { "sound": "none" } }), Value::Null),
         (Value::Null, Value::Null),
     ] {
         hub.call("anna", json!({ "message": "a", "data": data }))
