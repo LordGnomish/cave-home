@@ -3,7 +3,7 @@
 //! to, and the difference between that and what the home knows already.
 
 use super::kinds::{Kind, Shows, entities};
-use super::member::{Order, away};
+use super::member::{Order, away, unsure};
 use super::picture::{BASIC, BRIDGED, Changes, Picture, one_line};
 use super::states::{Shown, locked_by, press, presses, shown};
 use super::tell::Way;
@@ -15,6 +15,7 @@ use cave_home_hub::{
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use time::OffsetDateTime;
 use time::macros::format_description;
 use tokio::sync::{mpsc, oneshot};
@@ -74,10 +75,12 @@ impl Control for Outlet {
         Box::pin(async move {
             let ended = || ControlError::Unreachable("your home does not listen to it".to_owned());
             let (answer, answered) = oneshot::channel();
+            let is_out = Arc::new(AtomicBool::new(false));
             let order = Order {
                 endpoint: self.endpoint,
                 way: self.way,
                 asked,
+                is_out: is_out.clone(),
                 answer,
             };
             let done = async {
@@ -85,9 +88,15 @@ impl Control for Outlet {
                 answered.await.unwrap_or_else(|_| Err(ended()))
             };
             // Whoever looks after the device gives up an order nobody waits for.
-            match self.way.counts_for() {
-                Some(limit) => timeout(limit, done).await.unwrap_or_else(|_| Err(away())),
-                None => done.await,
+            let Some(limit) = self.way.counts_for() else {
+                return done.await;
+            };
+            let done = timeout(limit, done).await.unwrap_or_else(|_| Err(away()));
+            match done {
+                Err(ControlError::Unreachable(_)) if is_out.load(Ordering::Relaxed) => {
+                    Err(unsure())
+                }
+                done => done,
             }
         })
     }
@@ -246,7 +255,7 @@ impl Things {
             before.extend(self.known().map(|one| (name(&one), one)));
         }
         let mut there = BTreeSet::new();
-        for endpoint in endpoints {
+        for endpoint in endpoints.iter().copied() {
             for kind in entities(picture, endpoint) {
                 let key = (endpoint, kind.key);
                 there.insert(key);
@@ -262,18 +271,29 @@ impl Things {
                 self.show_one(picture, endpoint, &kind)?;
             }
         }
-        let gone: Vec<Key> = self.entities.keys().copied().collect();
-        for key in gone.into_iter().filter(|key| !there.contains(key)) {
-            if let Some(entity) = self.entities.remove(&key) {
+        // A lock may not have said what it can do. Then the contact at its door is
+        // still there.
+        let is_unsure = |endpoint| picture.is_unsure(endpoint) && endpoints.contains(&endpoint);
+        let had = self.entities.iter().map(|(key, one)| (*key, one.kind));
+        let others: Vec<(Key, Kind)> = had.filter(|(key, _)| !there.contains(key)).collect();
+        for (key, kind) in others {
+            if is_unsure(key.0) {
+                self.show_one(picture, key.0, &kind)?;
+            } else if let Some(entity) = self.entities.remove(&key) {
                 // A bridge may give its number to another one later.
                 unless_stopped(&entity.own.forget())?;
             }
         }
         if !self.is_tidy {
             self.is_tidy = true;
-            // The device has not got them any more.
-            for gone in before.values() {
-                unless_stopped(&gone.forget())?;
+            for own in before.values() {
+                if endpoint_in(own.unique_id()).is_some_and(is_unsure) {
+                    // It is looked at again when the device has said more.
+                    self.is_tidy = false;
+                } else {
+                    // The device has not got it any more.
+                    unless_stopped(&own.forget())?;
+                }
             }
         }
         Ok(())
@@ -418,6 +438,11 @@ impl Things {
     }
 }
 
+/// Which endpoint the entity with this [unique id](Things::unique_id) is of.
+fn endpoint_in(unique_id: &str) -> Option<u16> {
+    unique_id.rsplit('-').nth(3)?.parse().ok()
+}
+
 /// Tell the home what an entity shows, if that is something else than before.
 fn report(entity: &mut Entity, shown: Shown) -> Result<(), Refused> {
     if entity.reported.as_ref() != Some(&shown) {
@@ -443,4 +468,34 @@ fn now() -> String {
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]+00:00"
     );
     OffsetDateTime::now_utc().format(form).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TestResult;
+
+    /// Whoever wants a door open is sent to look at it only if the lock may have
+    /// heard of that.
+    #[tokio::test]
+    async fn only_a_lock_that_may_have_heard_it_is_to_be_looked_at() -> TestResult {
+        for (is_out, expected) in [(false, away()), (true, unsure())] {
+            let (orders, mut taken) = mpsc::channel(1);
+            let outlet = Outlet {
+                endpoint: 1,
+                way: Way::Lock,
+                orders,
+            };
+            let asked = Command::Lock(cave_home_hub::command::Lock::Unlock, None);
+            let member = async {
+                let order: Order = taken.recv().await?;
+                order.is_out.store(is_out, Ordering::Relaxed);
+                order.answer.send(Err(away())).ok()
+            };
+            let (told, answered) = tokio::join!(outlet.command(asked), member);
+            answered.ok_or("nobody waits for the answer")?;
+            assert_eq!(told, Err(expected));
+        }
+        Ok(())
+    }
 }

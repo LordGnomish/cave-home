@@ -353,6 +353,40 @@ async fn a_device_that_does_not_finish_is_not_in_the_home() -> TestResult {
     Ok(())
 }
 
+/// To switch it off and on helps with neither of these.
+#[tokio::test]
+async fn a_device_that_takes_no_other_home_says_why() -> TestResult {
+    for (why, words) in [(5, "as many homes"), (9, "belongs to your home already")] {
+        let house = House::new().await?;
+        let mut memory = Memory::lamp()?;
+        memory.has_no_room_for_us = Some(why);
+        let lamp = Device::start(memory, &house.network).await?;
+        let added = house.matter.add(DIGITS).await;
+        let text = added.err().ok_or("it was added")?.to_string();
+        assert!(text.contains(words), "{text}");
+        assert!(text.contains("reset"), "{text}");
+        assert!(!text.contains("switch it off"), "{text}");
+        assert!(!lamp.is_member());
+    }
+    Ok(())
+}
+
+/// Whoever adds a second device can be told that he has to wait.
+#[tokio::test]
+async fn one_device_is_added_after_the_other() -> TestResult {
+    let house = House::new().await?;
+    assert!(!house.matter.is_adding());
+    let mut memory = Memory::lamp()?;
+    memory.habits.insert(Habit::Slow);
+    let _lamp = Device::start(memory, &house.network).await?;
+    let adding = house.matter.add(DIGITS);
+    let (added, seen) = tokio::join!(adding, until(|| house.matter.is_adding()));
+    added?;
+    seen?;
+    assert!(!house.matter.is_adding());
+    Ok(())
+}
+
 /// The network fails at the very end, so nobody knows how it went. The home
 /// remembers the device, and has it when it answers.
 #[tokio::test]

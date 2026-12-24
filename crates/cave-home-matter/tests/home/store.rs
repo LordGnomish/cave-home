@@ -7,7 +7,7 @@ use cave_home_matter::cert::Certificate;
 use cave_home_matter::identity::{compressed_fabric_id, group_key};
 use cave_home_matter::store::{FILE_NAME, Known, Remembered, Store, StoreError};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
 
 fn device(node: u64) -> Known {
     Known {
@@ -161,5 +161,22 @@ fn a_link_that_leads_nowhere_is_no_new_home() -> TestResult {
     fs::remove_file(&path)?;
     assert!(Store::open(folder.path())?.is_new());
     assert!(!Store::open(folder.path())?.is_new());
+    Ok(())
+}
+
+/// Somebody has started the hub by hand with `sudo`. The next start is by the
+/// system again, whose user has to be able to read the file. Only root can
+/// give a file away, so this sees more when root runs it.
+#[test]
+fn the_key_belongs_to_whoever_the_folder_belongs_to() -> TestResult {
+    const SERVICE: u32 = 64_997;
+    let folder = Folder::new()?;
+    let _ = chown(folder.path(), Some(SERVICE), Some(SERVICE));
+    let owner = fs::metadata(folder.path())?.uid();
+    let mut store = Store::open(folder.path())?;
+    let uid = || fs::metadata(folder.path().join(FILE_NAME)).map(|file| file.uid());
+    assert_eq!(uid()?, owner);
+    store.put(device(5))?;
+    assert_eq!(uid()?, owner);
     Ok(())
 }

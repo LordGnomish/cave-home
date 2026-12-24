@@ -127,6 +127,7 @@ read_for  = [
     "cave-home-esphome",
     "cave-home-finder",
     "cave-home-freeathome",
+    "cave-home-garden",
     "cave-home-groups",
     "cave-home-helpers",
     "cave-home-history",
@@ -198,6 +199,32 @@ licence   = "MIT"
 copyright = "2018 Daniel Høyer Iversen"
 text      = "pymetno.txt"
 read_for  = ["cave-home-weather"]
+
+[[source]]
+name      = "aioecowitt"
+upstream  = "https://github.com/home-assistant-libs/aioecowitt"
+release   = "2026.6.0"
+licence   = "Apache-2.0"
+copyright = "2021 root@garbled.net, 2022 pvizeli@syshack.ch"
+note      = "The table of its fields, what it works out, and three messages from its tests."
+files     = [
+    "crates/cave-home-garden/src/ecowitt/message.rs",
+    "crates/cave-home-garden/src/ecowitt/sensors.rs",
+    "crates/cave-home-garden/src/ecowitt/worked_out.rs",
+]
+data      = ["crates/cave-home-garden/tests/ecowitt/answers.json"]
+read_for  = ["cave-home-garden"]
+
+[[source]]
+name      = "meteocalc"
+upstream  = "https://github.com/malexer/meteocalc"
+release   = "1.1.0"
+licence   = "MIT"
+copyright = "2016 Oleksii (Alex) Markov"
+text      = "meteocalc.txt"
+note      = "The formulas for wind, heat and dew. The text of its licence is in its repository and not in its package."
+files     = ["crates/cave-home-garden/src/ecowitt/worked_out.rs"]
+read_for  = ["cave-home-garden"]
 
 [[source]]
 name      = "ntfy"

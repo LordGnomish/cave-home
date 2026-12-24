@@ -85,7 +85,7 @@ use crate::discovery::Network;
 use crate::error::MatterError;
 use crate::link::Link;
 use crate::store::{Known, Remembered, Store, StoreError};
-use cave_home_hub::Home;
+use cave_home_hub::{Home, OwnEntity};
 use keeper::Keeper;
 use member::{Member, Request};
 use parking_lot::Mutex;
@@ -309,15 +309,6 @@ impl Matter {
             trusted: Arc::new(trusted),
             patience: config.patience,
         };
-        if store.is_new() && !home.own_entities(things::PLATFORM).is_empty() {
-            tracing::warn!(
-                target: LOG,
-                "your home has a new key for its Matter devices, and the devices it knows have \
-                 another one. If you have a saved copy of `{}`, put it back; without one, reset \
-                 each Matter device and add it again",
-                crate::store::FILE_NAME
-            );
-        }
         let known = store.devices().to_vec();
         let (stop, stopped) = watch::channel(false);
         let keeper = Arc::new(Keeper::new(store));
@@ -337,6 +328,16 @@ impl Matter {
         });
         for device in known {
             inner.look_after(device, None);
+        }
+        if !inner.left_over().is_empty() {
+            tracing::warn!(
+                target: LOG,
+                "your home has a new key for its Matter devices, and some it knows have another \
+                 one. If you have a saved copy of `{}`, stop your home, put it back, and start \
+                 your home again; without one, reset each of these devices, remove it from your \
+                 home, and add it again",
+                crate::store::FILE_NAME
+            );
         }
         Ok(Self {
             inner,
@@ -396,6 +397,41 @@ impl Matter {
             inner.remove(node, way).await
         });
         removing.await.unwrap_or(Err(RemoveError::Stopped))
+    }
+
+    /// Whether a device is being added at the moment. The next one waits.
+    #[must_use]
+    pub fn is_adding(&self) -> bool {
+        self.inner.adding.try_lock().is_err()
+    }
+
+    /// What the home still has of devices that belong to a key from before, by
+    /// the names in a rule. Nobody can reach them any more.
+    #[must_use]
+    pub fn left_over(&self) -> Vec<String> {
+        names_of(&self.inner.left_over())
+    }
+
+    /// All that is [left over](Self::left_over) of the device that `entity_id`
+    /// belonged to: behind a bridge that can be forty lamps. `None` if it is
+    /// nothing of that kind.
+    #[must_use]
+    pub fn left_over_with(&self, entity_id: &str) -> Option<Vec<String>> {
+        Some(names_of(&self.inner.left_over_with(entity_id)?))
+    }
+
+    /// Remove [what is left over](Self::left_over_with) of the device that
+    /// `entity_id` belonged to. Returns what that was, `None` if it is nothing
+    /// of that kind.
+    #[must_use = "it can be that nothing was removed"]
+    pub fn forget_left_over(&self, entity_id: &str) -> Option<Vec<String>> {
+        let left = self.inner.left_over_with(entity_id)?;
+        let gone = names_of(&left);
+        for own in left {
+            // Somebody else has removed it meanwhile, or the home has stopped.
+            let _ = own.forget();
+        }
+        Some(gone)
     }
 
     /// All Matter devices of the home, also those that cannot be reached.
@@ -496,6 +532,20 @@ const fn known(added: &Added) -> Known {
     }
 }
 
+/// What `all` are called in a rule.
+fn names_of(all: &[OwnEntity]) -> Vec<String> {
+    let mut ids: Vec<String> = all.iter().filter_map(OwnEntity::id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// What the device is called in the network that the entity with this unique id
+/// belongs to: its home and its number there.
+fn member_in(unique_id: &str) -> Option<&str> {
+    let (end, _) = unique_id.match_indices('-').nth(1)?;
+    unique_id.get(..end)
+}
+
 /// How a device is written down that has this number.
 fn id(node: u64) -> String {
     format!("{node:016X}")
@@ -574,6 +624,31 @@ impl Inner {
         if let Err(error) = self.shared.keeper.forget(node).await {
             tracing::error!(target: LOG, "{error}");
         }
+    }
+
+    /// The entities of devices that have another key than the home.
+    fn left_over(&self) -> Vec<OwnEntity> {
+        let mut all = self.home.own_entities(things::PLATFORM);
+        let authority = &self.shared.hub.authority;
+        // Also one that is being removed at the moment, and is still told so.
+        let nodes = self.shared.keeper.nodes().into_iter();
+        let names = nodes.filter_map(|node| authority.instance(node).ok());
+        let names: Vec<String> = names.collect();
+        all.retain(|own| {
+            let device = member_in(own.unique_id());
+            device.is_some_and(|device| !names.iter().any(|name| name == device))
+        });
+        all
+    }
+
+    /// Those of them that belong to the same device as `entity_id`, if that is
+    /// one of them.
+    fn left_over_with(&self, entity_id: &str) -> Option<Vec<OwnEntity>> {
+        let mut left = self.left_over();
+        let is_it = |own: &&OwnEntity| own.id().as_deref() == Some(entity_id);
+        let device = member_in(left.iter().find(is_it)?.unique_id())?.to_owned();
+        left.retain(|own| member_in(own.unique_id()) == Some(&device));
+        Some(left)
     }
 
     /// The device the entity `entity_id` belongs to.

@@ -33,6 +33,12 @@ const IN_ONE_QUESTION: usize = 9;
 /// What a device answers when it does not have something, or does not show it to
 /// us: the access, the endpoint, the attribute or the cluster (8.10).
 const IS_NOT_THERE: [u8; 4] = [0x7E, 0x7F, 0x86, 0xC3];
+/// What it answers when it cannot say something now, and can later: it has no
+/// room for it, it takes too long, or it is busy.
+const NOT_NOW: [u8; 3] = [0x89, 0x94, 0x9C];
+/// How often it is asked for something in one session. Many bridges have what
+/// they can never say, and a device with a battery wakes up for a question.
+const MOST_QUESTIONS: u8 = 8;
 
 /// Whether `at` says what the device is made of: its parts and their kinds, who
 /// has made it, and what its locks and buttons can do.
@@ -45,12 +51,25 @@ fn is_about_parts(at: Attribute) -> bool {
     }
 }
 
+/// Whether `at` says what there is, how it is called, or what belongs together.
+const fn is_about_all(at: Attribute) -> bool {
+    matches!(at.cluster, DESCRIPTOR | BASIC | BRIDGED) || at.attribute >= COMMANDS
+}
+
 /// Whether `reports` leaves open what the device is made of. Whoever took it for
-/// an answer would remove what the device has.
+/// an answer would remove what the device has. Its parts and their kinds have to
+/// be said, whatever the reason is that they are not. Of the rest, what it can
+/// never say, or not why, leaves nothing open: the others are there.
 pub fn is_incomplete(reports: &[AttributeReport]) -> bool {
     let is_open = |report: &AttributeReport| {
         let status = report.value.as_ref().err();
-        status.is_some_and(|status| !IS_NOT_THERE.contains(status))
+        status.is_some_and(|status| {
+            if report.at.cluster == DESCRIPTOR {
+                !IS_NOT_THERE.contains(status)
+            } else {
+                NOT_NOW.contains(status)
+            }
+        })
     };
     let mut reports = reports.iter();
     reports.any(|report| is_about_parts(report.at) && is_open(report))
@@ -59,8 +78,8 @@ pub fn is_incomplete(reports: &[AttributeReport]) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct Picture {
     all: BTreeMap<Attribute, Value>,
-    /// What it has and could not say.
-    open: BTreeSet<Attribute>,
+    /// What it has and could not say, and how often it was asked for that.
+    open: BTreeMap<Attribute, u8>,
 }
 
 /// What has changed in a picture.
@@ -73,9 +92,7 @@ pub enum Changes {
 
 impl Changes {
     fn add(&mut self, at: Attribute) {
-        // What there is, how it is called, and what belongs together.
-        let is_about_all = [DESCRIPTOR, BASIC, BRIDGED].contains(&at.cluster);
-        if is_about_all || at.attribute >= COMMANDS {
+        if is_about_all(at) {
             *self = Self::All;
         } else if let Self::Of(endpoints) = self {
             endpoints.insert(at.endpoint);
@@ -95,7 +112,7 @@ impl Picture {
             if !is_open {
                 self.open.remove(&report.at);
             } else if self.open.len() < MOST_OPEN {
-                self.open.insert(report.at);
+                self.open.entry(report.at).or_default();
             }
             let value = match report.value {
                 Ok(value) => value,
@@ -128,11 +145,52 @@ impl Picture {
         changes
     }
 
-    /// What the device has and could not say, as much of it as fits into one
-    /// question.
-    pub fn open(&self) -> Vec<AttributePath> {
-        let first = self.open.iter().take(IN_ONE_QUESTION);
-        first.map(|at| AttributePath::from(*at)).collect()
+    /// Whether there is something the device could not say that is still worth
+    /// a question.
+    pub fn is_open(&self) -> bool {
+        self.open.values().any(|asked| *asked < MOST_QUESTIONS)
+    }
+
+    /// What to ask the device for next, as much of it as fits into one question,
+    /// and whether everything has had its turn with that.
+    pub fn next_questions(&mut self) -> (Vec<AttributePath>, bool) {
+        let fewest = self.open.values().min().copied().unwrap_or_default();
+        let is_next = |asked: &u8| *asked == fewest && fewest < MOST_QUESTIONS;
+        let mut paths = Vec::new();
+        for (at, asked) in self.open.iter_mut().filter(|(_, asked)| is_next(asked)) {
+            if paths.len() == IN_ONE_QUESTION {
+                return (paths, false);
+            }
+            *asked += 1;
+            paths.push(AttributePath::from(*at));
+        }
+        (paths, true)
+    }
+
+    /// What the device was asked for and still does not say is not known any
+    /// more, whatever it was before: a lock that was locked can be open. Returns
+    /// what is new.
+    pub fn let_go(&mut self) -> Changes {
+        let mut changes = Changes::Of(BTreeSet::new());
+        for (at, _) in self.open.iter().filter(|(_, asked)| **asked > 0) {
+            // What there is does not go by itself.
+            if is_about_all(*at) {
+                continue;
+            }
+            let value = self.all.get_mut(at);
+            if let Some(value) = value.filter(|value| **value != Value::Null) {
+                *value = Value::Null;
+                changes.add(*at);
+            }
+        }
+        changes
+    }
+
+    /// Whether the device has not said what `endpoint` can do, or who has made
+    /// it. Then nobody knows whether something of it has gone.
+    pub fn is_unsure(&self, endpoint: u16) -> bool {
+        let mut open = self.open.keys();
+        open.any(|at| at.endpoint == endpoint && is_about_parts(*at))
     }
 
     /// Whether the device has said nothing yet.
@@ -285,7 +343,13 @@ mod tests {
             (SWITCHES, FEATURES),
         ];
         for (cluster, attribute) in of_parts {
-            assert!(is_open(cluster, attribute, 0x9C), "{cluster}");
+            for status in NOT_NOW {
+                assert!(is_open(cluster, attribute, status), "{cluster} {status}");
+            }
+            // What it says when it does not know itself why. That can be so for
+            // the first minute after a power cut, and nothing goes for it.
+            let decides = cluster == DESCRIPTOR;
+            assert_eq!(is_open(cluster, attribute, 0x01), decides, "{cluster}");
             for status in IS_NOT_THERE {
                 assert!(!is_open(cluster, attribute, status), "{cluster} {status}");
             }
@@ -311,10 +375,42 @@ mod tests {
         let mut picture = Picture::default();
         picture.take((0..20).map(|one| report(one, Err(0x9C))).collect());
         picture.take(vec![report(0, Ok(Value::Bool(true))), report(1, Err(0x86))]);
-        let expected: Vec<AttributePath> = (2..11).map(|one| at(one).into()).collect();
-        assert_eq!(picture.open(), expected);
+        let some = |from: u32, to: u32| -> Vec<AttributePath> {
+            (from..to).map(|one| at(one).into()).collect()
+        };
+        // Everything has its turn before anything has a second one.
+        assert_eq!(picture.next_questions(), (some(2, 11), false));
+        assert_eq!(picture.next_questions(), (some(11, 20), true));
+        assert_eq!(picture.next_questions(), (some(2, 11), false));
         picture.take((2..20).map(|one| report(one, Err(0x7F))).collect());
-        assert_eq!(picture.open().len(), 0);
+        assert!(!picture.is_open());
+        assert_eq!(picture.next_questions(), (vec![], true));
+    }
+
+    #[test]
+    fn a_device_is_not_asked_for_ever() {
+        let at = Attribute {
+            endpoint: 1,
+            cluster: 6,
+            attribute: 0,
+        };
+        let never = || {
+            vec![AttributeReport {
+                at,
+                value: Err(0x01),
+                is_added: false,
+            }]
+        };
+        let mut picture = Picture::default();
+        picture.take(never());
+        let mut count = 0;
+        while picture.is_open() {
+            assert_eq!(picture.next_questions(), (vec![at.into()], true));
+            picture.take(never());
+            count += 1;
+        }
+        assert_eq!(count, 8);
+        assert_eq!(picture.next_questions(), (vec![], true));
     }
 
     #[test]
