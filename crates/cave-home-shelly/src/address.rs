@@ -3,7 +3,7 @@
 
 use hyper::http::uri::Authority;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -67,8 +67,10 @@ impl FromStr for Address {
             let bare = host
                 .strip_prefix('[')
                 .and_then(|host| host.strip_suffix(']'));
+            let is_ipv6 = |bare: &str| bare.parse::<Ipv6Addr>().is_ok();
+            let is_one = bare.map_or_else(|| is_a_host(host), is_ipv6);
             let host = bare.unwrap_or(host).to_ascii_lowercase();
-            (!host.is_empty()).then_some(Self { host, port })
+            is_one.then_some(Self { host, port })
         };
         // What is before it may be a password.
         let named = || {
@@ -77,6 +79,15 @@ impl FromStr for Address {
         };
         read().ok_or_else(|| NoAddress(named().chars().take(100).collect()))
     }
+}
+
+/// Whether `host` is the number of a device or can be its name. What ends in a
+/// number and is none is a slip: no name does.
+fn is_a_host(host: &str) -> bool {
+    let is_fine = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    let end = host.trim_end_matches('.').rsplit('.').next();
+    let is_number = end.is_some_and(|end| end.chars().all(|c| c.is_ascii_digit()));
+    host.chars().all(is_fine) && (!is_number || host.parse::<Ipv4Addr>().is_ok())
 }
 
 /// As it is written: without the port if it is the usual one.
@@ -107,6 +118,7 @@ mod tests {
             ("192.0.2.10:80", "192.0.2.10"),
             ("Boiler.example.net:8080", "boiler.example.net:8080"),
             ("[2001:db8::7]", "[2001:db8::7]"),
+            ("shelly_1-a.local", "shelly_1-a.local"),
         ] {
             assert_eq!(written.parse::<Address>()?.to_string(), meant);
         }
@@ -117,7 +129,16 @@ mod tests {
 
     #[test]
     fn what_is_no_address_is_named() {
-        for written in ["", "http://", "192.0.2.10:0", "192.0.2.10:x"] {
+        for written in [
+            "",
+            "http://",
+            "192.0.2.10:0",
+            "192.0.2.10:x",
+            "192.0.2.310",
+            "192.0.2",
+            "192,0,2,10",
+            "[hall]",
+        ] {
             let error = written
                 .parse::<Address>()
                 .map_err(|error| error.to_string());

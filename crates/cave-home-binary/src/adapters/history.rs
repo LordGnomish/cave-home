@@ -331,6 +331,7 @@ history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_g
             folder: folder.clone(),
             devices: None,
             address: String::new(),
+            for_devices: String::new(),
             hiding: Arc::default(),
             orders: crate::orders::Orders::default(),
             memory: Memory::default(),

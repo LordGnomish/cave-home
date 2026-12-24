@@ -164,17 +164,19 @@ fn save(path: &Path, devices: BTreeMap<String, Kept>) -> io::Result<()> {
     if u64::try_from(text.len()).map_or(true, |length| length > MOST) {
         return Err(io::Error::other("there are too many of them"));
     }
-    let new = path.with_extension("new");
+    // A copy of the home leaves out what has such a name.
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let unfinished = path.with_file_name(format!(".{name}.unfinished"));
     // One may be left from a hub that has lost its power.
-    match std::fs::remove_file(&new) {
+    match std::fs::remove_file(&unfinished) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    let mut file = cave_home_files::create(&new)?;
+    let mut file = cave_home_files::create(&unfinished)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(new, path)
+    std::fs::rename(unfinished, path)
 }
 
 #[cfg(test)]

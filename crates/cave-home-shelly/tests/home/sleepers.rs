@@ -107,8 +107,10 @@ async fn a_sensor_that_does_not_come_any_more_is_gone_after_its_time() -> TestRe
         })
     };
     is_in_file(true).await?;
-    hub.until_it_is("sensor.bath_humidity", "unavailable")
-        .await?;
+    hub.until("the sensor is gone", |hub| {
+        hub.state("sensor.bath_humidity").is_none()
+    })
+    .await?;
     // Not before twice its period and a bit.
     assert!(
         started.elapsed() >= Duration::from_millis(2200),
@@ -143,6 +145,26 @@ async fn a_sensor_that_is_awake_is_told_where_the_hub_is() -> TestResult {
     bath.with(|model| model.status["humidity:0"]["rh"] = json!(64.0));
     let is_damp = async { hub.until_it_is("sensor.bath_humidity", "64.0").await };
     bath.wakes_up(hub.visitors()?, is_damp).await?;
+    hub.stop().await
+}
+
+/// The household may have chosen one address for its devices, and the way to a
+/// sensor may begin at another one.
+#[tokio::test]
+async fn a_sensor_is_told_the_address_at_which_the_hub_listens() -> TestResult {
+    let bath = Modern::plug_in(bath()).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        visitors: Some("127.0.0.2:0".parse()?),
+        ..settings(vec![bath.told()?])?
+    })?;
+    bath.is_asked("Ws.SetConfig", 1).await?;
+    let door = hub.visitors()?;
+    assert_eq!(door.ip().to_string(), "127.0.0.2");
+    let told = bath.asked_for("Ws.SetConfig");
+    assert_eq!(
+        told[0]["config"]["server"],
+        json!(format!("ws://{door}/api/shelly/ws"))
+    );
     hub.stop().await
 }
 
@@ -220,6 +242,27 @@ async fn nobody_else_gets_in_by_calling() -> TestResult {
     let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
     guest.wakes_up(door, is_there).await?;
     drop(silent);
+    hub.stop().await
+}
+
+/// A copy of the home leaves out what has such a name: it is half of a file.
+#[tokio::test]
+async fn a_file_that_is_not_finished_has_a_name_that_says_so() -> TestResult {
+    let bath = Modern::plug_in(bath()).await?;
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    // The hub has lost its power while it was writing.
+    let unfinished = memory.with_file_name(".shelly.json.unfinished");
+    std::fs::write(&unfinished, "{")?;
+    hub.look_after(ShellyConfig {
+        memory: Some(memory.clone()),
+        ..settings(Vec::new())?
+    })?;
+    let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_there).await?;
+    hub.stop_adapter().await?;
+    assert!(!unfinished.exists());
+    assert!(std::fs::read_to_string(&memory)?.contains("humidity:0"));
     hub.stop().await
 }
 
@@ -336,8 +379,7 @@ async fn what_was_said_too_long_ago_is_not_shown() -> TestResult {
     std::fs::write(&memory, kept.to_string())?;
     hub.look_after(config()?)?;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let state = hub.state("sensor.bath_humidity");
-    assert_eq!(state.as_deref(), Some("unavailable"));
+    assert_eq!(hub.state("sensor.bath_humidity"), None);
     hub.stop().await
 }
 

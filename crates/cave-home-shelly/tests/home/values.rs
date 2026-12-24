@@ -4,6 +4,7 @@
 use crate::modern::{Fault, Model, Modern};
 use crate::support::{Hub, TestResult, impatient, settings};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 fn made(key: &str, name: &str, ui: &Value, more: &Value, value: &Value) -> Value {
     let mut config = json!({"name": name, "meta": {"ui": ui}});
@@ -271,4 +272,141 @@ async fn a_device_that_knows_no_such_values_has_none() -> TestResult {
         hub.stop().await?;
     }
     Ok(())
+}
+
+/// A device with so many switches that its household has made.
+fn many(count: usize) -> Model {
+    let mut model = Model::new("shellyblugwg3", "S3GW-1DBT001", "00005E005362").called("Garden");
+    let view = json!({"view": "toggle"});
+    model.components = (0..count)
+        .map(|number| {
+            let (key, name) = (
+                format!("boolean:{}", 200 + number),
+                format!("Value {number}"),
+            );
+            made(&key, &name, &view, &json!({}), &json!(false))
+        })
+        .collect();
+    model
+}
+
+/// Wait until the hub has read everything of a device again that is called
+/// `name` now.
+async fn is_read_again(hub: &Hub, name: &str) -> TestResult {
+    let name = format!("{name} Update");
+    let is_called = |hub: &Hub| {
+        let state = hub.home.states().get("update.garden_update");
+        state.is_some_and(|state| state.name() == name)
+    };
+    hub.until("the device has its new name", is_called).await
+}
+
+#[tokio::test]
+async fn only_a_whole_list_says_what_is_gone() -> TestResult {
+    let garden = Modern::plug_in(watering()).await?;
+    let hub = Hub::with(vec![garden.told()?])?;
+    let id = "switch.garden_automatic";
+    hub.until_it_is(id, "off").await?;
+    hub.home.entities().rename(id, Some("Watering"))?;
+    let room = hub.home.areas().create("Terrace")?;
+    hub.home.entities().set_area(id, Some(&room.id))?;
+    // There are seven, and nothing is on the page; there is no page at all; it
+    // does not say how many there are.
+    let one = watering().components.remove(6);
+    for (name, answer) in [
+        (
+            "One",
+            json!({"components": [], "cfg_rev": 11, "offset": 0, "total": 7}),
+        ),
+        ("Two", json!({"cfg_rev": 11, "offset": 0, "total": 7})),
+        (
+            "Three",
+            json!({"components": [one], "cfg_rev": 11, "offset": 0}),
+        ),
+    ] {
+        garden.is_set_up(|model| {
+            model.config["sys"]["device"]["name"] = json!(name);
+            let fault = Fault::Says(answer);
+            model
+                .answers
+                .insert("Shelly.GetComponents".to_owned(), fault);
+        });
+        is_read_again(&hub, name).await?;
+        let entity = hub.home.entities().get(id).ok_or("it is gone")?;
+        assert_eq!(entity.name.as_deref(), Some("Watering"), "{name}");
+        assert_eq!(entity.area_id, Some(room.id.clone()), "{name}");
+        assert_eq!(hub.state(id).as_deref(), Some("off"), "{name}");
+    }
+    // And a whole one does.
+    garden.is_set_up(|model| {
+        model.config["sys"]["device"]["name"] = json!("Four");
+        model.answers.clear();
+        model.components.remove(0);
+    });
+    is_read_again(&hub, "Four").await?;
+    assert_eq!(hub.state(id), None);
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_list_that_changes_while_it_is_read_is_not_whole() -> TestResult {
+    let garden = Modern::plug_in(watering()).await?;
+    let hub = Hub::with(vec![garden.told()?])?;
+    let id = "select.garden_program";
+    hub.until_it_is(id, "A little").await?;
+    hub.home.entities().rename(id, Some("Roses"))?;
+    let asked = garden.asked_for("Shelly.GetComponents").len();
+    let slow = Fault::Slow(Duration::from_millis(100));
+    garden.is_set_up(|model| {
+        model.config["sys"]["device"]["name"] = json!("Terrace");
+        model
+            .answers
+            .insert("Shelly.GetComponents".to_owned(), slow);
+    });
+    // Somebody deletes the first one after the first page: the one that was the
+    // first of the second page is the last of the first page now.
+    garden.is_asked("Shelly.GetComponents", asked + 1).await?;
+    garden.with(|model| {
+        model.components.remove(0);
+        model.config["sys"]["cfg_rev"] = json!(13);
+    });
+    is_read_again(&hub, "Terrace").await?;
+    let entity = hub.home.entities().get(id).ok_or("it is gone")?;
+    assert_eq!(entity.name.as_deref(), Some("Roses"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_may_have_a_hundred_values_and_more() -> TestResult {
+    let garden = Modern::plug_in(many(130)).await?;
+    let hub = Hub::with(vec![garden.told()?])?;
+    hub.until_it_is("switch.garden_value_129", "off").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_value_that_finds_no_room_is_not_gone() -> TestResult {
+    let mut model = many(512);
+    model.page = 100;
+    let garden = Modern::plug_in(model).await?;
+    let hub = Hub::with(vec![garden.told()?])?;
+    let id = "switch.garden_value_511";
+    hub.until_it_is(id, "off").await?;
+    hub.home.entities().rename(id, Some("Watering"))?;
+    // One more than the hub knows of a device, in front of all others.
+    let more = json!({"key": "bthomesensor:200", "config": {"name": null}, "status": {"value": 1}});
+    garden.is_set_up(|model| {
+        model.config["sys"]["device"]["name"] = json!("Terrace");
+        model.components.insert(0, more);
+    });
+    is_read_again(&hub, "Terrace").await?;
+    let entity = hub.home.entities().get(id).ok_or("it is gone")?;
+    assert_eq!(entity.name.as_deref(), Some("Watering"));
+    garden.is_set_up(|model| {
+        model.config["sys"]["device"]["name"] = json!("Garden");
+        model.components.remove(0);
+    });
+    is_read_again(&hub, "Garden").await?;
+    assert_eq!(hub.state(id).as_deref(), Some("off"));
+    hub.stop().await
 }

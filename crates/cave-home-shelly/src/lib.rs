@@ -32,19 +32,23 @@
 //! | The device has | The home has |
 //! |---|---|
 //! | a relay | `switch`, or `light` if the household has said that a lamp is connected (`consumption_type`, `appliance_type`) |
-//! | a dimmer, white, colours | `light` with the color modes it knows |
+//! | a circuit breaker | `switch`, and `binary_sensor` for its safety switch |
+//! | a dimmer, white, colours, a panel of light | `light` with the color modes and the effects it knows |
 //! | an output for a blind | `cover` with a position if it is calibrated, and with slats if it has some |
+//! | a fan | `fan` with its speed, by hand or by itself, and `switch` for its boost |
 //! | a button | `event`, and `shelly.click` on the bus of the home |
+//! | a button of a remote control it has learned | `button`, of the device it is for |
 //! | a switch on the wall | `binary_sensor` |
 //! | a meter | `sensor` for power, energy, voltage, current; a part for each phase |
 //! | temperature, humidity, light, battery | `sensor` |
-//! | water, smoke, gas, a door, movement | `binary_sensor` with the class for it |
+//! | water, smoke, gas, a door, movement, somebody who is there | `binary_sensor` with the class for it |
 //! | a thermostat, the valve of a radiator | `climate`, and `number` for the position of the valve |
 //! | values and buttons the household has made | `switch`, `number`, `select`, `text`, `button`, `sensor` or `binary_sensor`, by how it wants to see them |
 //! | newer software | `update`, which only says so |
 //!
-//! Ids, names, classes and units are those of Home Assistant 2026.5.2. A box
-//! with several outputs is one device with a part for each.
+//! Ids, classes and units are those of Home Assistant 2026.12.3, and so are the
+//! orders: `tests/home/asked.rs` compares both, for devices of all generations. A
+//! box with several outputs is one device with a part for each.
 //!
 //! # How it behaves
 //!
@@ -57,7 +61,9 @@
 //!   ([`Pace`]). A wrong password is tried every five minutes only.
 //! - **A sensor that sleeps is not gone.** It stays in the home for 2.2 of its
 //!   periods, also after a restart of the hub if there is a file for its last
-//!   words ([`ShellyConfig::memory`]).
+//!   words ([`ShellyConfig::memory`]). One that has found the hub by itself leaves
+//!   the home then, unless a person has given a name or a room to anything of it,
+//!   and has its entity ids again when it is back.
 //! - **A device is known by its MAC address.** Another one at the same address
 //!   is another device. With [`ShellyDevice::mac`], nothing else is let in, and
 //!   a password goes to nobody else.
@@ -72,9 +78,10 @@
 //!
 //! # What is missing
 //!
-//! Devices are not found by themselves, and `cave-home run` does not start
-//! this yet. The whole list is in `parity.manifest.toml`, the sources are in
-//! `SOURCES.md`.
+//! The whole list is in `parity.manifest.toml`, the sources are in `SOURCES.md`.
+//! `cave-home run` starts this with the devices below `shelly:` in the settings of
+//! the household (`docs/devices/shelly.md`), and `cave-home-finder` finds those
+//! that are new.
 
 mod adapter;
 mod address;

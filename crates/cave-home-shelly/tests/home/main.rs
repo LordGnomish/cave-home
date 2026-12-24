@@ -7,7 +7,10 @@ mod classic;
 mod modern;
 mod support;
 
+mod asked;
 mod blinds;
+mod guests;
+mod kinds;
 mod lights;
 mod log;
 mod meters;

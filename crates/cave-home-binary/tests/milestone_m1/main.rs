@@ -36,6 +36,7 @@ mod program;
 mod robots;
 #[path = "../scratch/mod.rs"]
 mod scratch;
+mod shelly;
 mod stop;
 mod support;
 mod tasmota;

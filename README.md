@@ -258,6 +258,9 @@ corrected, that part of the file is as it was before.
   has noticed, and what to do with each ([more](docs/finding-devices.md)).
 - **[A Hue bridge](docs/devices/hue.md)** needs no line there: `sudo cave-home
   hue pair`, and a press on its button when the command asks for it.
+- **[Shelly devices](docs/devices/shelly.md)** are their addresses there, below
+  `shelly:`. Sensors with a battery find your home by themselves. Nobody has
+  tried a real one yet.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
@@ -302,6 +305,10 @@ which address of the computer:
   So whoever forwards the port, or publishes it from a container, has to keep
   its number (`-p 6443:6443`), or say another one with `--port`, and ask for
   `localhost` or for one of the other names.
+
+A part of the home that somebody has written into its settings can open more.
+With `shelly:` these are 8126, for [sensors with a battery](docs/devices/shelly.md)
+that call the home, and UDP 5683, for older devices that tell of a change.
 
 There are no cameras and no voice control yet, and some commands are not
 ready, `status` and `node list` among them: `cargo run --bin cave-home -- help`

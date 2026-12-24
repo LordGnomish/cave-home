@@ -149,7 +149,7 @@ async fn a_command_is_done_when_the_device_says_so() -> TestResult {
         .await?;
     assert_eq!(
         why,
-        "switch.boiler: the device cannot be reached: it did not take the command — try it again"
+        "switch.boiler: the device has not done it: it did not take the command — try it again"
     );
     assert!(changes.so_far("switch.boiler").is_empty(), "{nothing}");
     assert_eq!(hub.state("switch.boiler").as_deref(), Some("on"));

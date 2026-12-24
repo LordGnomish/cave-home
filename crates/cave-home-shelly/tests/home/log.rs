@@ -173,7 +173,31 @@ async fn a_door_that_is_taken_is_named_and_the_rest_works() -> TestResult {
         lines[1].starts_with("battery sensors by Shelly do not find your home"),
         "{lines:?}"
     );
+    for line in lines {
+        let what_to_do = "already — stop it, and start your home again";
+        assert!(line.contains(what_to_do), "{line}");
+    }
     hub.until_it_is("switch.boiler", "off").await?;
+    hub.stop().await
+}
+
+/// Nobody looks for another program where there is none.
+#[tokio::test]
+async fn a_door_that_cannot_be_opened_is_named_with_the_reason() -> TestResult {
+    let (log, _listening) = Log::new();
+    let mut config = settings(Vec::new())?;
+    config.visitors = Some("192.0.2.9:8126".parse()?);
+    if let Some(changes) = &mut config.changes {
+        changes.listen = "192.0.2.9:5683".parse()?;
+    }
+    let hub = Hub::set_up(config)?;
+    log.line(2).await?;
+    let lines = log.lines.lock().clone();
+    for (line, address) in lines.iter().zip(["192.0.2.9:5683", "192.0.2.9:8126"]) {
+        let why = format!("nobody can listen at {address} (");
+        assert!(line.contains(&why), "{line}");
+        assert!(!line.contains("another program"), "{line}");
+    }
     hub.stop().await
 }
 

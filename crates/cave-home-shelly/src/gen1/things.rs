@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
-// Source: home-assistant/core@2026.5.2 homeassistant/components/shelly/{sensor,binary_sensor,switch,light,cover,climate,event,number,update,entity,utils,const}.py
+// Source: home-assistant/core@2026.12.3 homeassistant/components/shelly/{sensor,binary_sensor,switch,light,cover,climate,event,number,update,entity,utils,const}.py
 //! What a device of the first generation has, as things of the home: which
 //! entities, with which unique ids, names, classes and units.
 
@@ -453,8 +453,10 @@ impl<'a> View<'a> {
             whites: lamp.whites,
             rgb: rgb.map(|((red, green), blue)| (byte(red), byte(green), byte(blue))),
             white: part("white").map(byte),
-            effects: lamp.effects,
-            effect,
+            effects: lamp
+                .effects
+                .map(|effects| effects.iter().map(ToString::to_string).collect()),
+            effect: effect.map(str::to_owned),
         };
         // This one has another path for each of its two forms.
         let path = match text(&known.settings, &["mode"]) {
@@ -472,11 +474,19 @@ impl<'a> View<'a> {
         };
         let has_position = self.settings(block)["positioning"] == json!(true);
         let position = known.number(block, "rollerPos").map(whole);
-        let state = match (moves, position) {
+        // One that has never measured its way is parked at 101, and knows where
+        // it went last.
+        let is_closed = if has_position {
+            position.map(|position| position == 0)
+        } else {
+            known.went(block).map(|way| way == "close")
+        };
+        let state = match (moves, is_closed) {
             ("open", _) => "opening",
             ("close", _) => "closing",
-            (_, Some(0)) => "closed",
-            _ => "open",
+            (_, Some(true)) => "closed",
+            (_, Some(false)) => "open",
+            (_, None) => thing::UNKNOWN,
         };
         let features = if has_position {
             thing::COVER_BASE | thing::COVER_POSITION
@@ -489,7 +499,7 @@ impl<'a> View<'a> {
             // -1 is one it does not know.
             position: position.filter(|position| has_position && *position >= 0),
             tilt: None,
-            is_assumed: false,
+            is_assumed: !has_position,
         };
         let shown = (Reading::Is(state.to_owned()), blind.attributes());
         self.whole_block(
@@ -955,8 +965,8 @@ mod tests {
         Ok(())
     }
 
-    /// The only thing of a device with this block and these values.
-    fn only(model: &str, settings: Value, block: &str, values: &Value) -> Option<Thing> {
+    /// A device with this block and these values.
+    fn known(model: &str, settings: Value, block: &str, values: &Value) -> Option<Known> {
         let info = Info::read(&json!({"type": model, "mac": "00005E005311"}))?;
         let values: Vec<(&String, &Value)> = values.as_object()?.iter().collect();
         let named = values.iter().enumerate();
@@ -966,6 +976,12 @@ mod tests {
         let said = values.iter().enumerate();
         let said = said.map(|(id, (_, value))| json!([0, id, value]));
         known.is_now(&json!({"G": said.collect::<Vec<_>>()}));
+        Some(known)
+    }
+
+    /// The only thing it has.
+    fn only(model: &str, settings: Value, block: &str, values: &Value) -> Option<Thing> {
+        let known = known(model, settings, block, values)?;
         let mut things = things(&known, "192.0.2.10", Language::English);
         things.pop().filter(|_| things.is_empty())
     }
@@ -980,22 +996,46 @@ mod tests {
             ("stop", 100, "open"),
             ("stop", -1, "open"),
         ] {
-            for has_position in [true, false] {
-                let settings =
-                    json!({"mode": "roller", "rollers": [{"positioning": has_position}]});
-                let values = json!({"roller": moves, "rollerPos": position});
-                let thing = only("SHSW-25", settings, "roller_0", &values).ok_or("no blind")?;
-                assert_eq!(thing.reading, Reading::Is(state.to_owned()));
-                let shown = &thing.attributes;
-                assert_eq!(shown["is_closed"], json!(state == "closed"));
-                assert_eq!(
-                    shown["supported_features"],
-                    json!(if has_position { 15 } else { 11 })
-                );
-                let place = shown.get("current_position");
-                let known = (has_position && position >= 0).then(|| json!(position));
-                assert_eq!(place, known.as_ref());
-            }
+            let settings = json!({"mode": "roller", "rollers": [{"positioning": true}]});
+            let values = json!({"roller": moves, "rollerPos": position});
+            let thing = only("SHSW-25", settings, "roller_0", &values).ok_or("no blind")?;
+            assert_eq!(thing.reading, Reading::Is(state.to_owned()));
+            let shown = &thing.attributes;
+            assert_eq!(shown["is_closed"], json!(state == "closed"));
+            assert_eq!(shown["supported_features"], json!(15));
+            assert_eq!(shown.get("assumed_state"), None);
+            let known = (position >= 0).then(|| json!(position));
+            assert_eq!(shown.get("current_position"), known.as_ref());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_blind_without_a_position_is_where_it_went() -> Result<(), &'static str> {
+        for (moves, last, state) in [
+            ("stop", "close", "closed"),
+            ("stop", "open", "open"),
+            // Nobody has moved it since it has power.
+            ("stop", "", "unknown"),
+            // What it does now is newer than what it has written down.
+            ("open", "close", "opening"),
+            ("close", "open", "closing"),
+        ] {
+            let settings = json!({"mode": "roller", "rollers": [{"positioning": false}]});
+            // It is parked there.
+            let values = json!({"roller": moves, "rollerPos": 101});
+            let mut known = known("SHSW-25", settings, "roller_0", &values).ok_or("no device")?;
+            known.status = json!({"rollers": [{"last_direction": last}]});
+            known.is_now(&json!({"G": []}));
+            let blind = things(&known, "192.0.2.10", Language::English).pop();
+            let blind = blind.ok_or("no blind")?;
+            assert_eq!(blind.reading, Reading::Is(state.to_owned()));
+            let shown = &blind.attributes;
+            let is_closed = (state != "unknown").then_some(state == "closed");
+            assert_eq!(shown["is_closed"], json!(is_closed));
+            assert_eq!(shown["supported_features"], json!(11));
+            assert_eq!(shown["assumed_state"], json!(true));
+            assert_eq!(shown.get("current_position"), None);
         }
         Ok(())
     }

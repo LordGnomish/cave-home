@@ -34,7 +34,7 @@ says nothing about the way they were built in the end.
 
 | Part | What it is for in a home | What leaves the home | Upstream and licence | How it was built | In `cave-home run` |
 |---|---|---|---|---|---|
-| Shelly (#86, #101, #116, #137) | relays behind the switch at the wall, dimmers, plugs, blinds, meters, sensors | nothing | Home Assistant 2026.5.2 and `aioshelly` 13.25.0, Apache-2.0; the documentation of the maker | behaviour, written anew | not yet |
+| Shelly (#86, #101, #116, #137) | relays behind the switch at the wall, dimmers, plugs, blinds, meters, sensors | nothing | Home Assistant 2026.12.3 and `aioshelly` 14.9.0, Apache-2.0; the documentation of the maker | behaviour, compared with the answers of its own code | yes |
 | Devices that introduce themselves over MQTT (#63) | what signs in at the broker is there, with name and room | nothing | Home Assistant 2026.5.2, Apache-2.0 | behaviour, compared with the answers of its own code | not yet (#110) |
 | Matter (#78, #99, #136) | a device of any maker with the code from its box | nothing | `connectedhomeip` 1.3, `matter.js` 0.18.2, Home Assistant, all Apache-2.0 | behaviour, a structure of our own; the vectors that the first one has published | not yet (#119) |
 | Robot vacuums (ADR-017; #98, #115, #134) | clean the kitchen when nobody is there | nothing | Valetudo 2026.12.0, Home Assistant, Apache-2.0 | behaviour | yes |
@@ -47,7 +47,8 @@ says nothing about the way they were built in the end.
 
 2. **Shelly is the one part of this table that no word of §3 covers.** It is
    taken in because it is local, needs no account, and Home Assistant has it.
-   If the founder says no, 9,783 lines go that no program uses yet.
+   If the founder says no, `cave-home-shelly` goes, with one adapter of the
+   program and its page.
 3. **An address that the household writes down itself is its own choice**: a
    calendar, a mail server, another ntfy server. The home asks nobody else.
 4. **A forecast of what the roofs make asks nobody.** ROADMAP.md planned a

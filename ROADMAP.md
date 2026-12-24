@@ -71,6 +71,12 @@ sequentially; we don't start M(N+1) until M(N) is at parity.
     its home, and this has not been tried on a real phone or device.
   - `cargo clippy` for the whole workspace is red in CI. The reason is
     in crates from before (TLS set-up, with rustls 0.23.49).
+- **What came next to it (2026-12-24):** devices by Shelly are in the
+  running home too: relays, plugs, dimmers, blinds, meters and sensors,
+  the other family that most homes have. They need no broker, and an
+  address in `configuration.yaml` is all there is to write
+  (`cave-home-shelly`, docs/devices/shelly.md). Tried with imitated
+  devices, and with what ten real ones have said to somebody else.
 
 ## M2 — Zigbee + Orchestration Phase 1 (months 3–4)
 
