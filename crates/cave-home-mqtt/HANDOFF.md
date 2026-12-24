@@ -1155,9 +1155,12 @@ What was decided where they leave room:
   (`mailbox::memory_of`). That is more than it takes: 200 000 messages of a
   few bytes, for a client that takes none, let the process grow by about 9
   MiB (`tests/runtime_memory_local_client.rs`).
-- *`publish` returns when the broker has the message.* It says whether some
-  client is subscribed (`Accepted`, the 0x00 and 0x10 of a PUBACK), at every
-  QoS, and not that anybody has received it. A topic that is not valid, a
+- *`publish` returns when the broker has the message.* It says whether it is on
+  its way to some client or waits for one (`Accepted`), at every QoS, and not
+  that anybody has received it. A client that is away and whose session is kept
+  counts at QoS 1 and 2 only: at QoS 0 nothing waits for it, and whoever has
+  given an order has to know that nobody hears it. (A PUBACK says whether there
+  is a subscription, 0x00 or 0x10, 5.0 §3.4.2.1.) A topic that is not valid, a
   message above the maximum packet size, a veto of the hook, and a client
   that is closed are errors. The size is that of the packet a 5.0 device
   would have sent: what is too large from a device is too large from the

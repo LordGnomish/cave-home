@@ -81,13 +81,13 @@ pub enum LocalClientError {
 /// device has done what it was told, it says itself, in a message of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accepted {
-    /// Some client is subscribed to the topic and may hear the message. It may
-    /// be one whose session the broker keeps while it is away, or the
-    /// publishing client itself.
+    /// The message is on its way to a client that is subscribed to the topic, which
+    /// may be the publishing client itself. Or it waits for one that is away and
+    /// whose session the broker keeps, which happens at `QoS` 1 and 2 only.
     ForSubscribers,
-    /// There is no such client, and the message goes to nobody (5.0 §3.4.2.1,
-    /// Reason Code 0x10). A device a command is meant for is not connected
-    /// then. A message that is to be retained is kept all the same.
+    /// There is no such client, and the message goes to nobody. A device a command
+    /// is meant for is not connected then. A message that is to be retained is
+    /// kept all the same.
     NoSubscribers,
 }
 
@@ -485,7 +485,7 @@ impl State {
         if !self.is_current(registration) {
             return Err(LocalClientError::Closed);
         }
-        let (subscribers, actions) = self
+        let (served, actions) = self
             .broker
             .publish_local(&registration.client_id, message)
             .map_err(|reason| match reason {
@@ -493,7 +493,7 @@ impl State {
                 _ => LocalClientError::Rejected,
             })?;
         self.apply(actions);
-        Ok(if subscribers == 0 {
+        Ok(if served == 0 {
             Accepted::NoSubscribers
         } else {
             Accepted::ForSubscribers

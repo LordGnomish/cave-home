@@ -113,6 +113,16 @@ struct News {
     portions: u32,
 }
 
+/// Whom a message is for.
+struct Reach {
+    /// How many sessions have a matching subscription and a client that may hear
+    /// it. With none a PUBACK says No matching subscribers (§3.4.2.1).
+    subscribed: usize,
+    /// To how many of these clients it is on its way, or for how many it waits. One
+    /// that is away gets nothing at `QoS` 0 ([`Broker::deliver`]).
+    served: usize,
+}
+
 /// The clean-room MQTT broker decision core.
 pub struct Broker {
     config: BrokerConfig,
@@ -594,10 +604,9 @@ impl Broker {
     /// every `QoS`: `message` needs no packet identifier, and there is no
     /// acknowledgement among the actions.
     ///
-    /// Returns how many sessions it is for, and what is to be done: those
-    /// with a matching subscription whose clients may hear it. With none the
-    /// message has been taken all the same; a PUBACK says No matching
-    /// subscribers then (§3.4.2.1).
+    /// Returns how many clients it is on its way to or waits for, and what is to
+    /// be done. A client that is away does not count when nothing is kept for it,
+    /// at `QoS` 0. With none the message has been taken all the same.
     ///
     /// # Errors
     /// The Reason Code of a message that is not taken: Topic Name invalid,
@@ -608,9 +617,9 @@ impl Broker {
         message: &PublishV5,
     ) -> Result<(usize, Vec<Action>), ReasonCode> {
         self.admit_publish(client_id, message)?;
-        let (subscribers, mut actions) = self.take_publish(client_id, message);
+        let (reach, mut actions) = self.take_publish(client_id, message);
         self.end_surplus_sessions(&mut actions);
-        Ok((subscribers, actions))
+        Ok((reach.served, actions))
     }
 
     /// Whether the topic rules let the client `client_id` do `action` on
@@ -685,32 +694,36 @@ impl Broker {
     /// acknowledged is not kept: a message at `QoS` 0 is sent at once or, for
     /// a client that is not connected, not at all (§4.1), and so is every
     /// message to a client inside the process ([`Self::connect_local`]).
+    ///
+    /// Returns whether it is on its way or waits. One that is too large for the
+    /// client counts as sent (§3.1.2.11.4 `[MQTT-3.1.2-25]`).
     fn deliver(
         &mut self,
         client_id: &str,
         message: PublishV5,
         expires: Option<Instant>,
         actions: &mut Vec<Action>,
-    ) {
+    ) -> bool {
         let Some(sess) = self.sessions.get_mut(client_id) else {
-            return;
+            return false;
         };
         if message.qos == QoS::AtMostOnce || sess.local {
             if !sess.connected {
-                return;
+                return false;
             }
             if sess.outgoing.takes(&message) {
                 actions.push(publish_to(client_id, message));
             } else {
                 self.metrics.on_deliveries_dropped(1);
             }
-            return;
+            return true;
         }
         // What has waited too long is not in its way. The message itself has
         // not waited: with an interval of 0 it is sent now or not at all.
         sess.outgoing.drop_expired(self.now);
         sess.outgoing.push(message, expires);
         self.fill_places(client_id, actions);
+        true
     }
 
     /// Send `client_id` what may be sent now of the messages that wait for it.
@@ -977,9 +990,8 @@ impl Broker {
     }
 
     /// Store the message `p` of the client `client_id` if it is to be
-    /// retained, and route it. Returns how many sessions it is for, and the
-    /// Send actions.
-    fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
+    /// retained, and route it. Returns whom it is for, and the Send actions.
+    fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (Reach, Vec<Action>) {
         if p.retain && self.config.retain_available {
             self.retain(client_id, p);
         }
@@ -1029,8 +1041,8 @@ impl Broker {
             return ack_publish_error(client_id, p, reason);
         }
 
-        let (delivered, mut actions) = self.take_publish(client_id, p);
-        let reason = if delivered > 0 {
+        let (reach, mut actions) = self.take_publish(client_id, p);
+        let reason = if reach.subscribed > 0 {
             ReasonCode::Success
         } else {
             ReasonCode::NoMatchingSubscribers
@@ -1064,8 +1076,7 @@ impl Broker {
     }
 
     /// Fan a message out to every session with a matching subscription whose
-    /// client may hear it. Returns the delivery count (sent or queued) and the
-    /// Send actions.
+    /// client may hear it. Returns whom it is for, and the Send actions.
     fn route_publish(
         &mut self,
         publisher: Option<&str>,
@@ -1074,7 +1085,7 @@ impl Broker {
         payload: &Bytes,
         properties: &[Property],
         retain_src: bool,
-    ) -> (usize, Vec<Action>) {
+    ) -> (Reach, Vec<Action>) {
         // Resolve targets first to avoid aliasing the session map.
         let targets: Vec<(String, QoS, bool)> = self
             .sessions
@@ -1100,7 +1111,10 @@ impl Broker {
 
         let expires = self.expiry_of(properties);
         let mut actions = Vec::new();
-        let delivered = targets.len();
+        let mut reach = Reach {
+            subscribed: targets.len(),
+            served: 0,
+        };
         for (id, qos, rap) in targets {
             let pkt = PublishV5 {
                 topic: topic.to_owned(),
@@ -1111,12 +1125,12 @@ impl Broker {
                 properties: properties.to_vec(),
                 payload: payload.clone(),
             };
-            self.deliver(&id, pkt, expires, &mut actions);
+            reach.served += usize::from(self.deliver(&id, pkt, expires, &mut actions));
         }
-        for _ in 0..delivered {
+        for _ in 0..reach.subscribed {
             self.metrics.on_message_sent(payload.len());
         }
-        (delivered, actions)
+        (reach, actions)
     }
 
     // ---- DISCONNECT / network teardown -----------------------------------
