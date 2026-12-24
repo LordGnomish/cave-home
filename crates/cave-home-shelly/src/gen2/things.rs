@@ -191,8 +191,8 @@ const LEVELS: [(&str, &str, Words, &[&str]); 2] = [
 pub const BY_ITSELF: &str = "auto";
 pub const BY_HAND: &str = "manual";
 
-/// The sensor for water that notices whether its cable is plugged in
-/// (`MODEL_FLOOD_G4`).
+/// The sensor for water that notices whether its cable is plugged in. Home
+/// Assistant goes by the model as well.
 const WITH_CABLE: &str = "S4SN-0071A";
 
 /// What can be wrong with something that switches power.
