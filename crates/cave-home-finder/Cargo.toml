@@ -9,7 +9,7 @@ repository.workspace   = true
 description = "cave-home-finder — looks around in the network and at the USB ports of the hub and says which devices are there: mDNS/DNS-SD, SSDP, KNXnet/IP and UniFi search, serial sticks (first-party, from the public specifications)"
 
 [package.metadata.cave-home]
-upstream    = "none (first-party); how a device is known: home-assistant/core 2026.5.2 (Apache-2.0)"
+upstream    = "none (first-party); how a device is known: home-assistant/core (Apache-2.0)"
 port-method = "first-party"
 
 [dependencies]

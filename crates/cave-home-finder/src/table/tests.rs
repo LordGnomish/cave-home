@@ -635,6 +635,13 @@ fn sticks_for_zigbee_thread_and_z_wave() {
             ZigbeeStick,
         ),
         (
+            0x303a,
+            0x4001,
+            "SONOFF",
+            "SONOFF Dongle Max CC2674P10",
+            ZigbeeStick,
+        ),
+        (
             0x1cf1,
             0x0030,
             "dresden elektronik",
@@ -719,6 +726,7 @@ fn what_a_unifi_device_is_by_its_model() {
                 name: text("Front"),
                 platform: text(platform),
                 model: None,
+                addresses: Vec::new(),
                 is_console,
             },
             at("192.0.2.9"),
@@ -730,6 +738,19 @@ fn what_a_unifi_device_is_by_its_model() {
     assert_eq!(kind("UVC G4 Bullet", false), Some(Kind::UnifiCamera));
     assert_eq!(kind("UDMPRO", true), Some(Kind::UnifiConsole));
     assert_eq!(kind("U7PG2", false), Some(Kind::UnifiNetwork));
+}
+
+#[test]
+fn a_console_is_at_all_its_addresses_and_first_where_it_has_answered() {
+    let reply = crate::unifi::Reply {
+        mac: Some("02005eaa0040".to_owned()),
+        addresses: vec![[192, 0, 2, 1].into(), [198, 51, 100, 1].into()],
+        is_console: true,
+        ..crate::unifi::Reply::default()
+    };
+    let seen = by_unifi(&reply, at("198.51.100.1"), Instant::now());
+    let places: Vec<_> = seen.iter().flat_map(Sighting::ips).collect();
+    assert_eq!(places, [at("198.51.100.1"), at("192.0.2.1")]);
 }
 
 #[test]
