@@ -394,14 +394,7 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
         Domain::Sensor => {
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
             let status = match state.number("value") {
-                Some(v) => {
-                    let unit = state.text("unit");
-                    let number = trim_float(v, unit, lang);
-                    match unit {
-                        Some(unit) => format!("{number} {unit}"),
-                        None => number,
-                    }
-                }
+                Some(v) => measured(v, state.text("unit"), lang),
                 None if !state.state.is_empty() => state.state.clone(),
                 None => Phrase::Unavailable.text(lang).to_string(),
             };
@@ -497,6 +490,36 @@ fn on_and_off(class: Option<&str>, lang: Lang) -> [&'static str; 2] {
         "safety" => words([words::NOT_SAFE, words::SAFE]),
         "presence" => words([words::AT_HOME, words::AWAY]),
         _ => phrases([Phrase::On, Phrase::Off]),
+    }
+}
+
+/// Whether a device of `domain` in this `state` is on, open or unlocked, as its
+/// tile shows it.
+pub(crate) fn is_active(domain: Domain, state: &EntityState) -> bool {
+    render_domain(domain, state, Lang::En).1
+}
+
+/// What `device` calls on and off. For a sensor that is up to its class, which
+/// its `state` has.
+pub(crate) fn names_of_on_and_off(
+    domain: Domain,
+    state: &EntityState,
+    lang: Lang,
+) -> [&'static str; 2] {
+    match domain {
+        Domain::BinarySensor => on_and_off(state.text("device_class"), lang),
+        Domain::Cover => on_and_off(Some("opening"), lang),
+        Domain::Lock => on_and_off(Some("lock"), lang),
+        _ => on_and_off(None, lang),
+    }
+}
+
+/// A measured number with its unit: `21.5 °C`.
+pub(crate) fn measured(value: f64, unit: Option<&str>, lang: Lang) -> String {
+    let number = trim_float(value, unit, lang);
+    match unit {
+        Some(unit) => format!("{number} {unit}"),
+        None => number,
     }
 }
 

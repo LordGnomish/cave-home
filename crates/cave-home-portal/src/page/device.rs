@@ -7,7 +7,7 @@
 //! a step further, and another one that sends where the slider is. The script
 //! hides that one and sends by itself.
 
-use super::{ANY_DIRECTION, Pages, Section, hidden, looks, shown};
+use super::{ANY_DIRECTION, Pages, PastView, Section, hidden, looks, shown};
 use crate::area::{Area, Domain, Entity};
 use crate::control::{self, Choice, Control, Moves, Part};
 use crate::html::{Attribute, Markup};
@@ -27,6 +27,8 @@ pub struct DeviceView<'a> {
     pub device: &'a Entity,
     /// When its state has changed last.
     pub changed: Option<Moment>,
+    /// What it has done, `None` if nobody remembers that.
+    pub past: Option<PastView<'a>>,
     /// What else belongs to the same device: the temperature next to the
     /// motion.
     pub others: &'a [Entity],
@@ -102,6 +104,7 @@ impl Pages<'_> {
         let DeviceView {
             device,
             changed,
+            past,
             others,
             states,
             rooms,
@@ -124,6 +127,11 @@ impl Pages<'_> {
                 main.element("section", &place, |section| {
                     self.panel_in(section, device, states.get(&device.id), changed);
                 });
+                if let Some(past) = &past {
+                    let unknown = EntityState::unavailable();
+                    let state = states.get(&device.id).unwrap_or(&unknown);
+                    self.past(main, (device, state), past);
+                }
                 if !others.is_empty() {
                     let others = Section {
                         id: "same-device".to_owned(),
@@ -361,7 +369,7 @@ impl Pages<'_> {
         }
     }
 
-    const fn says(&self, words: Words) -> &'static str {
+    pub(super) const fn says(&self, words: Words) -> &'static str {
         words.text(self.lang)
     }
 

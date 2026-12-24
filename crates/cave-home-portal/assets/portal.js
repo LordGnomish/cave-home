@@ -229,7 +229,7 @@
     loading = meanwhile;
     let done = false;
     try {
-      const [request] = ask(location.pathname, 30000);
+      const [request] = ask(location.pathname + location.search, 30000);
       const answer = await request;
       done = leave(answer);
       if (!done && answer.ok) {
@@ -281,10 +281,14 @@
     // The way back, which has the name of a room in it.
     const [head, now] = [document, page].map((one) => one.querySelector("header"));
     if (head.innerHTML !== now.innerHTML) head.replaceWith(now);
+    // What a device has done is another drawing each time. The rest of the page
+    // does not have to go for that.
+    const past = (root) => root.querySelector("[data-past]");
     // Everything but the tiles, and but what somebody has opened or pressed.
     const frame = (root) => {
       const copy = root.cloneNode(true);
       for (const place of places(copy)) place.textContent = "";
+      if (past(copy)) past(copy).textContent = "";
       for (const one of copy.querySelectorAll("*")) {
         for (const name of ["aria-busy", "open", "tabindex"]) one.removeAttribute(name);
       }
@@ -297,6 +301,12 @@
         if (place.dataset.panel || !has(place, tile.innerHTML)) {
           fill(place, tile.firstElementChild);
         }
+      }
+      // Whoever reads the numbers, or is at a link, keeps them.
+      const old = past(main);
+      if (!old || old.contains(document.activeElement)) return;
+      if ([...old.querySelectorAll("details")].every((one) => !one.open)) {
+        old.replaceWith(past(fresh));
       }
       return;
     }

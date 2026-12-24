@@ -23,6 +23,7 @@
 //!   it can do, and nothing else.
 //! - [`together`] — what is done to everything of one kind at once.
 //! - [`moment`] — when something happened, in words.
+//! - [`past`] — what a device has done in the last day, week or month.
 //! - [`view_mode`] — the Resident vs Developer toggle (default Resident; hidden
 //!   on mobile), Charter §6.3.
 //! - [`theme`] — theme/branding + responsive breakpoint → column hints.
@@ -125,6 +126,7 @@ pub mod metrics;
 pub mod moment;
 pub mod page;
 pub mod palette;
+pub mod past;
 pub mod serving;
 pub mod theme;
 pub mod together;
@@ -149,7 +151,7 @@ pub use jarvis::{Interaction, JarvisPage, MicStatus, UnderstoodBy};
 pub use label::{Lang, Phrase};
 pub use metrics::{MetricsPage, NodeUsageTile, WorkloadUsageTile};
 pub use moment::Moment;
-pub use page::{DeviceSignIn, DeviceView, Entry, HomeView, Pages, Problem};
+pub use page::{DeviceSignIn, DeviceView, Entry, HomeView, Pages, PastView, Problem};
 pub use palette::{Colour, Palette};
 pub use theme::{Breakpoint, Mode, Theme, ThemeError};
 pub use view_mode::{Surface, ViewMode};

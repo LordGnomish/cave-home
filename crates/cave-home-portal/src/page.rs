@@ -24,6 +24,7 @@
 
 mod device;
 mod names;
+mod past;
 mod question;
 mod room;
 mod sign_out;
@@ -46,6 +47,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 pub use device::DeviceView;
+pub use past::PastView;
 pub use room::RoomView;
 
 /// From this many rooms on, the page begins with links to them. Fewer are
