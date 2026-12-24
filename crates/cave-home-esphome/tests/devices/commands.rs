@@ -209,6 +209,35 @@ async fn a_blind_has_slats() -> TestResult {
     hub.stop().await
 }
 
+/// The slats of newer blinds stop on their way, and the blind goes on.
+#[tokio::test]
+async fn slats_that_stop() -> TestResult {
+    let scratch = Scratch::new()?;
+    let blind = ListEntitiesCoverResponse {
+        supports_tilt: true,
+        supports_stop_tilt: true,
+        ..door()
+    };
+    let (hub, mut node) = started(&scratch, setup().with(&blind).being(&moves(1.0, 0))).await?;
+    hub.until_it_is(DOOR, "open").await?;
+    let features = hub.attributes(DOOR)["supported_features"].clone();
+    assert_eq!(features, json!(255));
+    for (service, stop, stop_tilt) in [
+        ("cover.stop_cover_tilt", false, true),
+        ("cover.stop_cover", true, false),
+    ] {
+        hub.call(service, DOOR, json!({})).await?;
+        let expected = CoverCommandRequest {
+            key: 1,
+            stop,
+            stop_tilt,
+            ..Default::default()
+        };
+        assert_eq!(node.is_told::<CoverCommandRequest>().await?, expected);
+    }
+    hub.stop().await
+}
+
 /// What a service does not take is an error, and nobody has been asked.
 #[tokio::test]
 async fn a_call_with_something_wrong_does_nothing() -> TestResult {
@@ -384,7 +413,7 @@ async fn heating_shows_what_it_does() -> TestResult {
         "fan_modes": ["auto", "low", "Whisper"], "fan_mode": "auto",
         "swing_modes": ["off", "both"], "swing_mode": "both",
         "preset_modes": ["home", "away", "Guests"], "preset_mode": "Guests",
-        "supported_features": 445,
+        "supported_features": 445, "temperature_unit": "°C",
     });
     assert_eq!(hub.attributes(HEATING), expected);
     // It decides itself, and says nothing about the temperature in the room.
@@ -400,10 +429,75 @@ async fn heating_shows_what_it_does() -> TestResult {
     hub.until_it_is(HEATING, "auto").await?;
     expected["hvac_action"] = json!("idle");
     expected["current_temperature"] = Value::Null;
-    expected["temperature"] = Value::Null;
     expected["fan_mode"] = json!("Whisper");
     expected["preset_mode"] = json!("away");
     assert_eq!(hub.attributes(HEATING), expected);
+    // A heat pump in winter.
+    node.says(&ClimateStateResponse {
+        action: 7,
+        ..warm()
+    });
+    hub.until_it_is(HEATING, "heat").await?;
+    assert_eq!(hub.attributes(HEATING)["hvac_action"], json!("defrosting"));
+    node.says(&ClimateStateResponse {
+        missing_state: true,
+        ..warm()
+    });
+    hub.until_it_is(HEATING, "unknown").await?;
+    assert_eq!(hub.attributes(HEATING)["temperature"], Value::Null);
+    hub.stop().await
+}
+
+/// It counts in Fahrenheit, and the home in Celsius. The expected numbers are
+/// those of `display_temp` and `_celsius_to_fahrenheit` in Home Assistant.
+#[tokio::test]
+async fn heating_that_counts_in_other_degrees() -> TestResult {
+    let scratch = Scratch::new()?;
+    let heating = ListEntitiesClimateResponse {
+        visual_min_temperature: 41.0,
+        visual_max_temperature: 85.0,
+        temperature_unit: 1,
+        // Two temperatures are possible, and one.
+        feature_flags: 1 | 2,
+        ..heating()
+    };
+    let state = ClimateStateResponse {
+        current_temperature: 68.9,
+        target_temperature_low: 70.0,
+        target_temperature_high: 80.6,
+        ..warm()
+    };
+    let (hub, mut node) = started(&scratch, setup().with(&heating).being(&state)).await?;
+    hub.until_it_is(HEATING, "heat").await?;
+    let shown = hub.attributes(HEATING);
+    for (name, expected) in [
+        ("min_temp", json!(5.0)),
+        ("max_temp", json!(29.4)),
+        ("current_temperature", json!(20.5)),
+        ("temperature", json!(21.1)),
+        ("target_temp_low", json!(21.1)),
+        ("target_temp_high", json!(27.0)),
+        ("temperature_unit", json!("°C")),
+    ] {
+        assert_eq!(shown[name], expected, "{name}");
+    }
+    let set = "climate.set_temperature";
+    let range = json!({ "target_temp_low": 21.5, "target_temp_high": 29.4 });
+    for (data, low, high) in [
+        (json!({ "temperature": 21.5 }), Some(70.7), None),
+        (range, Some(70.7), Some(84.92)),
+    ] {
+        hub.call(set, HEATING, data).await?;
+        let expected = ClimateCommandRequest {
+            key: 1,
+            has_target_temperature_low: low.is_some(),
+            target_temperature_low: low.unwrap_or_default(),
+            has_target_temperature_high: high.is_some(),
+            target_temperature_high: high.unwrap_or_default(),
+            ..Default::default()
+        };
+        assert_eq!(node.is_told::<ClimateCommandRequest>().await?, expected);
+    }
     hub.stop().await
 }
 
@@ -595,7 +689,7 @@ async fn heating_and_cooling_have_two_temperatures() -> TestResult {
             "hvac_modes": ["heat_cool", "off", "cool", "heat"],
             "min_temp": 5.0, "max_temp": 30.0, "target_temp_step": 0.5,
             "current_temperature": 19.0, "target_temp_low": 18.0, "target_temp_high": 24.0,
-            "supported_features": 386,
+            "supported_features": 386, "temperature_unit": "°C",
         })
     );
     let range = json!({ "target_temp_low": 17, "target_temp_high": 23.5 });
@@ -620,12 +714,12 @@ async fn heating_and_cooling_have_two_temperatures() -> TestResult {
     hub.call("climate.turn_on", HEATING, json!({})).await?;
     let told = node.is_told::<ClimateCommandRequest>().await?;
     assert!(told.has_mode && told.mode == 1, "{told:?}");
-    // When it decides itself, nobody knows what it wants to reach.
+    // It decides itself when to do which, between the two.
     node.says(&ClimateStateResponse { mode: 6, ..state });
     hub.until_it_is(HEATING, "auto").await?;
     let attributes = hub.attributes(HEATING);
-    assert_eq!(attributes["target_temp_low"], Value::Null);
-    assert_eq!(attributes["target_temp_high"], Value::Null);
+    assert_eq!(attributes["target_temp_low"], json!(18.0));
+    assert_eq!(attributes["target_temp_high"], json!(24.0));
     hub.stop().await
 }
 

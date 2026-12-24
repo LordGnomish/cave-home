@@ -77,7 +77,7 @@ pub enum Wrong {
     Character(char),
     TemplateWithoutQuotes,
     /// `*name` without `&name`.
-    UnknownBlock(String),
+    UnknownBlock,
     BlockInItself,
     /// The name of a field is no text.
     FieldName,
@@ -299,7 +299,7 @@ impl Builder<'_, '_> {
             Event::UnresolvedAlias { name, .. } => {
                 let is_name = name.starts_with(|c: char| c.is_alphanumeric() || c == '_');
                 let why = if is_name {
-                    Wrong::UnknownBlock(shown(&name))
+                    Wrong::UnknownBlock
                 } else {
                     // `*/5`, which is no name but a text of its own.
                     Wrong::Character('*')
@@ -871,9 +871,10 @@ impl Display for Wrong {
             Self::TemplateWithoutQuotes => {
                 f.write_str("a template has to stand in quotes, as in `\"{{ … }}\"`")
             }
-            Self::UnknownBlock(name) => write!(
-                f,
-                "`*{name}` repeats a block that is marked `&{name}`, and there is none above"
+            // Without its name, which can be a password that begins with `*`.
+            Self::UnknownBlock => f.write_str(
+                "`*` repeats a block that is marked `&` with the same name, and there is none \
+                 above; a text that starts with `*` has to stand in quotes",
             ),
             Self::BlockInItself => f.write_str("this block would contain itself"),
             Self::FieldName => f.write_str("the name of a field has to be a word"),
