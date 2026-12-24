@@ -54,6 +54,9 @@ const KNOWN_BY_NAME: [&str; 2] = ["opendtu", "valetudo"];
 /// What says only that somebody has seen a device, and not how it is.
 const SEEN: &str = "device_tracker";
 
+/// The network of the house can keep a device out, and does not speak to it.
+const NETWORK: &str = "unifi";
+
 /// The devices that the hub speaks to itself, by what they can be known by here.
 #[derive(Default, PartialEq, Eq)]
 struct Native {
@@ -911,7 +914,8 @@ impl Devices {
         // By the device: whether its family has names for it.
         let mut own: HashMap<String, bool> = HashMap::new();
         for entity in self.home.entities().list() {
-            if entity.platform == PLATFORM || entity.domain == SEEN {
+            let knows_nothing = [PLATFORM, NETWORK].contains(&&*entity.platform);
+            if knows_nothing || entity.domain == SEEN {
                 continue;
             }
             if let Some(device) = entity.device_id {
