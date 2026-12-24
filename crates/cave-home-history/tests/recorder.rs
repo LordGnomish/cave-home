@@ -357,6 +357,76 @@ async fn a_text_that_is_a_password_is_in_no_file() -> TestResult {
     Ok(())
 }
 
+/// The home remembers over a restart that a text was a password. So one that
+/// says something else at once is still one until the start after that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_that_was_a_password_is_one_until_the_second_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let garage = add(&home, "text", "Garage")?;
+    home.report(&garage, "open please", mode("password"))?;
+    home.stop().await?;
+    for (says, lamp, expected) in [("a poem", "Hall", &[][..]), ("a song", "Bath", &["a song"])] {
+        let home = scratch.home()?;
+        assert_eq!(add(&home, "text", "Garage")?, garage);
+        let recorder = scratch.record(&home)?;
+        let history = recorder.history();
+        home.report(&garage, says, mode("text"))?;
+        let lamp = add(&home, "light", lamp)?;
+        home.report(&lamp, "on", Attributes::new())?;
+        has(&history, &lamp, 2).await?;
+        let mut told = told(&history, &garage);
+        // At first nobody knows what it says.
+        told.retain(|state| !["unknown", "unavailable"].contains(&&**state));
+        assert_eq!(told, expected);
+        recorder.stop().await?;
+        home.stop().await?;
+    }
+    assert!(!is_written(&scratch, "open please")?);
+    assert!(!is_written(&scratch, "a poem")?);
+    Ok(())
+}
+
+/// Many texts that turn out to be passwords, one after the other, are taken out
+/// together.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_that_become_passwords_are_taken_out_together() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let lamp = add(&home, "light", "Hall")?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&history, &lamp, 2).await?;
+    let names = || -> Result<Vec<_>, TestError> {
+        let mut names = Vec::new();
+        for file in std::fs::read_dir(scratch.0.join(FOLDER_NAME))? {
+            names.push(file?.file_name());
+        }
+        names.sort();
+        Ok(names)
+    };
+    let before = names()?;
+    for number in 0..20 {
+        let text = add(&home, "text", &format!("Note {number}"))?;
+        home.report(&text, "open please", mode("text"))?;
+        has(&history, &text, 2).await?;
+        home.report(&text, "open please", mode("password"))?;
+        let start = Instant::now();
+        while !told(&history, &text).is_empty() {
+            assert!(start.elapsed() < WAIT, "{text} is still there");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    // The files are put in order once a minute.
+    assert_eq!(names()?, before);
+    recorder.stop().await?;
+    drop(history);
+    assert!(!is_written(&scratch, "open please")?);
+    home.stop().await?;
+    Ok(())
+}
+
 /// Other kinds have a `mode` as well, with any word in it, and it is no secret.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_text_can_be_a_password() -> TestResult {
