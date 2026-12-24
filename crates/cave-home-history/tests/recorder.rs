@@ -255,6 +255,19 @@ async fn where_people_are_is_never_recorded_whatever_is_included() -> TestResult
     Ok(())
 }
 
+/// Wait until some file of the history has `text` in it. The history knows
+/// it a little earlier.
+async fn gets_written(scratch: &Scratch, text: &str) -> TestResult {
+    let start = Instant::now();
+    while !is_written(scratch, text)? {
+        if start.elapsed() > WAIT {
+            return Err(format!("{text:?} is in no file").into());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    Ok(())
+}
+
 /// Whether some file of the history has `text` in it.
 fn is_written(scratch: &Scratch, text: &str) -> Result<bool, TestError> {
     for file in std::fs::read_dir(scratch.0.join(FOLDER_NAME))? {
@@ -316,8 +329,7 @@ async fn a_text_that_is_a_password_is_in_no_file() -> TestResult {
     home.report(&late, "open please 2", mode("password"))?;
     let garage = add(&home, "text", "Garage")?;
     home.report(&garage, "open please 3", mode("text"))?;
-    has(&history, &garage, 2).await?;
-    assert!(is_written(&scratch, "open please 3")?);
+    gets_written(&scratch, "open please 3").await?;
     home.report(&garage, "open please 4", mode("password"))?;
     // It says nothing of that while it is away, and is one all the same.
     home.set_available(&garage, false)?;
