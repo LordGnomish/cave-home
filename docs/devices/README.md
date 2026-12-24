@@ -24,6 +24,7 @@ its name leads there.
 | [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
 | Awnings, blinds, gates and garage doors of Somfy | [`somfy:`](somfy.md) |
 | A garage door with OpenGarage | [`opengarage:`](opengarage.md) |
+| [Door locks and Openers of Nuki](nuki.md) | nothing for a lock with Wi-Fi or Thread; `nuki:` for a bridge, a code or names |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
