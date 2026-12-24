@@ -4,6 +4,7 @@
 
     python3 -I scripts/recordings.py matter <core> <out> aqara_u200 ...
     python3 -I scripts/recordings.py hue <core> <out>
+    python3 -I scripts/recordings.py shelly <core> <out> 2pm_gen3 ...
 
 `<core>` is the unpacked source of a release, `<out>` the folder
 `tests/recordings/home-assistant` of a crate. For each recording it writes what
@@ -33,19 +34,21 @@ OF_THE_NETWORK = {31, 42, 48, 49, 51, 52, 53, 54, 60, 62, 63, 70}
 SERIAL, UNIQUE_ID, PLACE = "0/40/15", "0/40/18", "0/40/6"
 
 
-def states(snapshots, wanted, is_left_out=lambda unique_id: False):
+def states(snapshots, wanted, is_left_out=lambda unique_id: False, by_unique_id=False):
     """The states in `snapshots` of the tests that have `wanted` in brackets, but
     for entities whose unique id `is_left_out`."""
-    found, left_out = {}, set()
+    found, left_out, unique_ids = {}, set(), {}
     for file in sorted(snapshots.glob("*.ambr")):
         for name, body in BLOCK.findall(file.read_text(encoding="utf-8")):
-            if f"[{wanted}]" not in name and f"[{wanted}-" not in name:
+            is_of_it = f"[{wanted}]" in name or f"[{wanted}-" in name
+            if not is_of_it and not name.startswith(f"{wanted}["):
                 continue
             if name.endswith(("-entry]", "-entry")):
                 entity, unique_id = (
                     re.search(rf"'{field}': '([^']*)'", body)[1]
                     for field in ("entity_id", "unique_id")
                 )
+                unique_ids[entity] = unique_id
                 if is_left_out(unique_id):
                     left_out.add(entity)
                 continue
@@ -60,6 +63,8 @@ def states(snapshots, wanted, is_left_out=lambda unique_id: False):
                 "state": state["state"],
                 "attributes": attributes,
             }
+    if by_unique_id:
+        return {unique_ids[name]: found[name] for name in sorted(found, key=unique_ids.get)}
     return {name: found[name] for name in sorted(found) if name not in left_out}
 
 
@@ -108,9 +113,55 @@ def hue(core, out, _):
     write(out / "devices/v2_resources.json", known)
 
 
+# What Home Assistant calls the test of a recording that has one of its own.
+SHELLY_TESTS = {
+    "2pm_gen3": "test_shelly_2pm_gen3_no_relay_names",
+    "2pm_gen3_cover": "test_shelly_2pm_gen3_cover",
+    "pro_3em": "test_shelly_pro_3em",
+}
+
+
+PLACES = {
+    "bssid": "00:00:5e:00:53:02",
+    "lat": 0.0,
+    "lon": 0.0,
+    "ssid": "example",
+    "tz": "UTC",
+}
+
+
+def without_places(said):
+    """The same without where the device is and the networks around it."""
+    if isinstance(said, list):
+        return [without_places(one) for one in said]
+    if not isinstance(said, dict):
+        return said
+    return {
+        name: PLACES[name] if name in PLACES and value is not None else without_places(value)
+        for name, value in said.items()
+    }
+
+
+def shelly(core, out, names):
+    """What a device says it is, how it is set up and how it is. Home Assistant
+    has replaced its address, and shows it under a name and an address of the
+    tests, so what it shows is listed by component."""
+    tests = core / "tests/components/shelly"
+    for name in names:
+        text = (tests / f"fixtures/{name}.json").read_text(encoding="utf-8")
+        for theirs, ours in (("AABBCCDDEEFF", "00005E005301"), ("aabbccddeeff", "00005e005301")):
+            text = text.replace(theirs, ours)
+        text = re.sub(r"\b192\.168\.\d+\.\d+\b", "192.0.2.20", text)
+        write(out / f"devices/{name}.json", without_places(json.loads(text)))
+        wanted = SHELLY_TESTS.get(name, name)
+        shown = states(tests / "snapshots", wanted, by_unique_id=True)
+        shown = {key.split("-", 1)[-1]: one for key, one in shown.items()}
+        write(out / f"shown/{name}.json", shown)
+
+
 def main():
     family, core, out, *names = sys.argv[1:]
-    {"hue": hue, "matter": matter}[family](Path(core), Path(out), names)
+    {"hue": hue, "matter": matter, "shelly": shelly}[family](Path(core), Path(out), names)
 
 
 if __name__ == "__main__":
