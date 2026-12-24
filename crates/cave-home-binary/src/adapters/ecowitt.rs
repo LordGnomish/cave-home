@@ -13,7 +13,7 @@ use crate::log::log_line;
 use cave_home_configuration::{Expected, Value};
 use cave_home_garden::Lang;
 use cave_home_garden::ecowitt::{Heard, Listener, MOST_STATIONS, Stations, StationsConfig};
-use cave_home_portal_server::Delivery;
+use cave_home_portal_server::{Delivered, Delivery};
 use std::fmt::Write as _;
 use std::fs;
 use std::future::{Future, ready};
@@ -77,12 +77,13 @@ fn listen(settings: &StationsConfig, with: &With) -> Result<Running, NotNow> {
     let stations = Stations::start(settings.clone(), &with.home);
     let teller = Teller {
         listener: stations.listener(),
-        has_told: AtomicBool::new(false),
+        is_wrong: AtomicBool::new(false),
+        is_full: AtomicBool::new(false),
         is_there: AtomicBool::new(false),
     };
     let delivery = with
         .deliveries
-        .open(&word, move |fields| teller.hear(fields))
+        .open(&word, move |delivered| teller.hear(delivered))
         .ok_or_else(|| {
             let what = format!(
                 "the address in {shown} is none: it needs 32 or more small letters and digits \
@@ -99,25 +100,32 @@ fn listen(settings: &StationsConfig, with: &With) -> Result<Running, NotNow> {
 /// Says once what a household has to know about what arrives.
 struct Teller {
     listener: Listener,
-    has_told: AtomicBool,
+    /// Told that something else came.
+    is_wrong: AtomicBool,
+    /// Told that there is no place for one more.
+    is_full: AtomicBool,
+    /// Told that a station is there.
     is_there: AtomicBool,
 }
 
 impl Teller {
-    fn hear(&self, fields: &[(String, String)]) -> bool {
-        let heard = self.listener.hear(fields);
+    fn hear(&self, delivered: Delivered<'_>) -> bool {
+        let heard = match delivered {
+            Delivered::Form(fields) => self.listener.hear(fields),
+            Delivered::Other => Heard::NoStation,
+        };
         let is_first = |told: &AtomicBool| !told.swap(true, Ordering::Relaxed);
         match heard {
             Heard::Taken if is_first(&self.is_there) => {
                 log_line("your weather station has said something for the first time");
             }
-            Heard::NoStation if is_first(&self.has_told) => log_line(
+            Heard::NoStation if is_first(&self.is_wrong) => log_line(
                 "something that is no message of an Ecowitt station has come to the address of \
                  your weather station: choose the protocol `Ecowitt` in its settings",
             ),
-            Heard::TooMany if is_first(&self.has_told) => log_line(&format!(
+            Heard::TooMany if is_first(&self.is_full) => log_line(&format!(
                 "one more weather station has sent something, and your home has {MOST_STATIONS} \
-                 already: remove one that you do not have any more"
+                 already; it is heard as soon as one of them has said nothing for three days"
             )),
             _ => {}
         }

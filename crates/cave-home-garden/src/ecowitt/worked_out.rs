@@ -7,7 +7,7 @@
 //! asks: the formulas of the National Weather Service of the USA for the wind and the
 //! heat, and that of Arden Buck for the dew.
 
-use super::message::{celsius, field, number, short};
+use super::message::{amount, celsius, field, number, short};
 use super::sensors::{Name, What};
 
 /// One thing that a message says.
@@ -49,8 +49,9 @@ pub fn add(fields: &[(String, String)], readings: &mut Vec<Reading>) {
         });
     };
     // Whether the station says it at all, and what.
-    let said = |name: &str| field(fields, name).map(number);
-    if let Some(sun) = said("solarradiation") {
+    let said_as = |name: &str, read: fn(&str) -> Option<f64>| field(fields, name).map(read);
+    let said = |name: &str| said_as(name, number);
+    if let Some(sun) = said_as("solarradiation", amount) {
         let light = sun.and_then(|sun| short(sun / LUX));
         add(
             "solarradiation_lux".to_owned(),
@@ -61,7 +62,7 @@ pub fn add(fields: &[(String, String)], readings: &mut Vec<Reading>) {
         );
     }
     let (warmth, humidity) = (said("tempf"), said("humidity"));
-    if let (Some(warmth), Some(wind)) = (warmth, said("windspeedmph")) {
+    if let (Some(warmth), Some(wind)) = (warmth, said_as("windspeedmph", amount)) {
         let both = warmth.zip(wind);
         let state = both.and_then(|(warmth, wind)| short(celsius(windchill(warmth, wind)?)));
         add(

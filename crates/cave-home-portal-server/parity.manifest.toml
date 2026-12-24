@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 19 entries under [[mapped]], 11 under [[unmapped]].
-fill_ratio          = 0.63
-fill_ratio_basis    = "19 [[mapped]] of 30 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 20 entries under [[mapped]], 11 under [[unmapped]].
+fill_ratio          = 0.65
+fill_ratio_basis    = "20 [[mapped]] of 31 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.63 / (0.63 + (1-0.63)*(1-1.00))
+honest_ratio        = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -117,6 +117,10 @@ ours = "src/streams.rs::Streams, src/events.rs::Events"
 [[mapped]]
 spec = "What the person at the hub reads, in the words of the home and with nothing of the household's in it"
 ours = "src/words.rs, src/error.rs, src/settings.rs::Log, docs/ui-language.md"
+
+[[mapped]]
+spec = "An address for devices that only send, such as a weather station: a form, without a sign-in, at a path that nobody can guess (Deliveries, `/api/webhook/` as in Home Assistant). Without somebody who listens there is none. Of each device it takes so many in a minute, and it knows so many devices (src/limits.rs). Whoever asks there gets the answer for a page that does not exist, and the listener is told"
+ours = "src/deliveries.rs, src/door.rs::Door::answer"
 
 # ---- unmapped (not in this crate) --------------------------------------------
 

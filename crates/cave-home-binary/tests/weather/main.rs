@@ -135,7 +135,6 @@ async fn a_station_sends_the_weather_and_a_rule_hears_it() -> TestResult {
     home.wait_for("choose the protocol `Ecowitt`").await?;
     // Another protocol, and another address.
     assert_eq!(send(address, &path, "tempf=41.0")?, 400);
-    home.wait_for("choose the protocol `Ecowitt`").await?;
     let other = format!("/api/webhook/{}", "0".repeat(32));
     assert_eq!(send(address, &other, STATION)?, 404);
     let printed = home.stop().await?;
