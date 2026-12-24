@@ -1036,7 +1036,7 @@ fn a_home_with_damaged_files_starts_and_says_what_to_do() -> TestResult {
         let said: Vec<&String> = printed.iter().filter(|line| line.contains(aside)).collect();
         let said = said
             .first()
-            .ok_or(format!("nothing about {aside}: {printed:?}"))?;
+            .ok_or_else(|| format!("nothing about {aside}: {printed:?}"))?;
         assert!(
             said.contains(&*folder.join(name).to_string_lossy()),
             "{said}"
