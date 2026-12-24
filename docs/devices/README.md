@@ -14,6 +14,7 @@ its name leads there.
 | [Zigbee](zigbee.md), with a stick | `zigbee:` |
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
+| [Light strips with WLED](wled.md) | `wled:` |
 | [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |
 | Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |
@@ -26,6 +27,7 @@ its name leads there.
 | Awnings, blinds, gates and garage doors of Somfy | [`somfy:`](somfy.md) |
 | A garage door with OpenGarage | [`opengarage:`](opengarage.md) |
 | [Door locks and Openers of Nuki](nuki.md) | nothing for a lock with Wi-Fi or Thread; `nuki:` for a bridge, a code or names |
+| [UniFi](unifi.md): who is at home by their phones, the Wi-Fi for guests, cameras, the doorbell, doors | `unifi:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |

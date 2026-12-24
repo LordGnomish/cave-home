@@ -91,6 +91,9 @@ pub enum Command {
         to: String,
         flags: Box<ConfigLayer>,
     },
+    /// Show what is on the Wi-Fi of the `UniFi` console, for whoever chooses whom
+    /// the home follows.
+    UnifiPhones { flags: Box<ConfigLayer> },
     /// Print the resolved configuration.
     ConfigShow,
     /// Join this node to an existing home (carries the invite the wizard
@@ -246,6 +249,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "certificate" => parse_certificate(rest),
         "found" => parse_found(rest),
         "hue" => parse_hue(rest),
+        "unifi" => parse_unifi(rest),
         "zigbee" => parse_zigbee(rest),
         "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
@@ -381,6 +385,8 @@ enum Look {
     Find,
     /// At the bridge that is named.
     Forget,
+    /// At what is on the Wi-Fi.
+    Phones,
 }
 
 /// `--data-dir`, which is that of `run`, and one file or none for the rules, or the
@@ -398,6 +404,7 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
                     Look::Rules => "check-automations",
                     Look::Settings => "check-config",
                     Look::Pair | Look::Find | Look::Forget => "hue",
+                    Look::Phones => "unifi",
                 };
                 return Ok(Command::Help {
                     topic: Some(topic.to_string()),
@@ -428,6 +435,7 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
             ask_hue,
             flags,
         },
+        Look::Phones => Command::UnifiPhones { flags },
         Look::Find => Command::FindHue { ask_hue, flags },
         Look::Forget => Command::ForgetHue {
             bridge: file,
@@ -516,6 +524,19 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
             topic: Some("hue".to_string()),
         }),
         other => Err(ParseError::UnknownCommand(format!("hue {other}"))),
+    }
+}
+
+fn parse_unifi(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument("unifi action (phones)"));
+    };
+    match sub.as_str() {
+        "phones" => parse_look(tail, Look::Phones),
+        other if is_help_flag(other) => Ok(Command::Help {
+            topic: Some("unifi".to_string()),
+        }),
+        other => Err(ParseError::UnknownCommand(format!("unifi {other}"))),
     }
 }
 
@@ -1079,6 +1100,25 @@ cave-home hue pair — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+/// The page about the phones that a `UniFi` console knows.
+const UNIFI_PAGE: &str = "\
+cave-home unifi phones — see which phones are on the Wi-Fi of your UniFi console
+
+  Your home follows only the phones that stand in its settings. This command
+  shows what is on the Wi-Fi at this moment, with the lines to copy for each.
+  Take only those of the people who have agreed.
+
+  The console has to stand in the file configuration.yaml already, below
+  `unifi:`: its address, and the name and the password for your home.
+
+  Your home can keep running. Its files are for the user it runs as: if the
+  system started your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// The page about Zigbee devices.
 const ZIGBEE_PAGE: &str = "\
 cave-home zigbee — let Zigbee devices join your home, or remove them
@@ -1160,6 +1200,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("certificate") => CERTIFICATE_PAGE.to_string(),
         Some("found") => FOUND_PAGE.to_string(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("unifi") => UNIFI_PAGE.to_string(),
         Some("zigbee") => ZIGBEE_PAGE.to_string(),
         Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
@@ -1213,6 +1254,7 @@ cave-home — your home, in one place
     hue pair           make your Hue bridge a part of your home
     hue find           show the Hue bridges in your network
     hue forget         have your home forget a Hue bridge
+    unifi phones       see which phones are on the Wi-Fi of your UniFi console
     zigbee join        let a Zigbee device join your home
     zigbee devices     show your Zigbee devices
     zigbee remove      remove a Zigbee device
@@ -1948,6 +1990,7 @@ mod tests {
             "hue pair",
             "hue find",
             "hue forget",
+            "unifi phones",
             "config show",
             "backup",
             "restore",
@@ -1972,6 +2015,7 @@ mod tests {
             "check-config",
             "found",
             "hue",
+            "unifi",
             "zigbee",
             "config",
             "version",
@@ -2216,7 +2260,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 27] = [
+        let commands: [(&[&str], &str); 29] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -2228,6 +2272,8 @@ mod tests {
             (&["hue", "pair"], "hue"),
             (&["hue", "find"], "hue"),
             (&["hue", "forget"], "hue"),
+            (&["unifi"], "unifi"),
+            (&["unifi", "phones"], "unifi"),
             (&["zigbee"], "zigbee"),
             (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
@@ -2275,6 +2321,7 @@ mod tests {
             Some("check-config"),
             Some("certificate"),
             Some("hue"),
+            Some("unifi"),
             Some("zigbee"),
             Some("server"),
             Some("agent"),
@@ -2450,6 +2497,34 @@ mod tests {
             (&["--port"], ParseError::UnknownFlag("--port".to_string())),
         ] {
             assert_eq!(parsed(arguments).err(), Some(error), "{arguments:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_phones_of_a_console_are_shown() -> TestResult {
+        let parsed = |arguments: &[&str]| parse(&argv(&[&["unifi"], arguments].concat()));
+        let mut flags = ConfigLayer::empty(Layer::Flags);
+        flags.data_dir = Some("/srv/ch".to_string());
+        let command = Command::UnifiPhones {
+            flags: Box::new(flags),
+        };
+        assert_eq!(parsed(&["phones", "--data-dir", "/srv/ch"])?, command);
+        for (arguments, expected) in [
+            (
+                &[][..],
+                ParseError::MissingArgument("unifi action (phones)"),
+            ),
+            (
+                &["phones", "192.0.2.1"],
+                ParseError::UnexpectedArgument("192.0.2.1".to_string()),
+            ),
+            (
+                &["doors"],
+                ParseError::UnknownCommand("unifi doors".to_string()),
+            ),
+        ] {
+            assert_eq!(parsed(arguments).err(), Some(expected), "{arguments:?}");
         }
         Ok(())
     }

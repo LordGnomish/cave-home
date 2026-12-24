@@ -63,6 +63,8 @@ on a page of its own.
 | Busch-Jaeger free@home | `freeathome:` | a simulated system |
 | Robot vacuums with Valetudo | `valetudo:`, or they sign in at your home | simulated robots |
 | Door locks and Openers of Nuki | they sign in at your home, or `nuki:` | simulated ones, some with messages that owners of real ones have published |
+| Light strips with WLED | `wled:` | simulated strips |
+| UniFi: phones, guests, cameras, the doorbell, doors | `unifi:` | a simulated console |
 | Awnings, blinds, gates and garage doors of Somfy | `somfy:` | a simulated box |
 | A garage door with OpenGarage | `opengarage:` | a simulated controller |
 | Garden with OpenSprinkler | `opensprinkler:` | a simulated controller |
@@ -94,14 +96,9 @@ whatever you write into the settings.
 | Shelly | `cave-home-shelly` | yes; tried with simulated ones |
 | Heating, Viessmann heat pumps | `cave-home-hvac` | yes; tried with simulated ones |
 | Weather from MET Norway | `cave-home-weather` | yes; tried with a simulated server |
-| UniFi | `cave-home-unifi` | yes; tried with a simulated console |
-| … network | `cave-home-unifi-network` | by way of `cave-home-unifi` |
-| … cameras | `cave-home-unifi-protect` | by way of `cave-home-unifi` |
-| … doors | `cave-home-unifi-access` | by way of `cave-home-unifi` |
-| … calls | `cave-home-unifi-talk` | no |
+| UniFi: calls | `cave-home-unifi-talk` | no |
 | Tesla Powerwall | `cave-home-tesla` | no |
 | Z-Wave | `cave-home-zwave` | no |
-| WLED | `cave-home-lighting-wled` | no |
 | Doorbells | `cave-home-doorbell` | no |
 | Alarm panels | `cave-home-alarm` | no |
 | Cameras: zones and clips | `cave-home-camera` | no |
@@ -216,6 +213,9 @@ file says how you can choose a password yourself), the names of your devices
 (`names-and-rooms.json`), your rules, and the key that your phones trust
 (`certificates`).
 [Save a copy of it](docs/install.md#save-your-home) now and then.
+
+Names and rooms are changed on the page. The hub reads the file with them only when
+it starts, so stop it first if you want to change something in there.
 
 ### Write the first rule
 

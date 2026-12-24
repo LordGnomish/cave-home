@@ -183,6 +183,30 @@ async fn it_goes_when_the_hub_begins_to_speak_to_it_and_comes_back_when_it_ends(
     hub.stop().await
 }
 
+/// The network of the house has a switch that keeps the device out, and knows
+/// nothing else of it.
+#[tokio::test]
+async fn one_that_only_the_network_knows_is_added() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::without_adapter(&scratch, crate::support::broker().into())?;
+    let pause = NewEntity {
+        platform: "unifi".to_owned(),
+        unique_id: format!("block-{ADDRESS}"),
+        ..plug()
+    };
+    let pause = hub.home.add_entity(pause, None)?;
+    hub.listen().await?;
+    let device = hub.device("plug").await?;
+    let info = json!({ "name": "Announced", "connections": [["mac", ADDRESS]] });
+    device
+        .say_for_later("homeassistant/switch/plug/config", announced(&info))
+        .await?;
+    device.say_for_later("stat/plug/POWER", "ON").await?;
+    hub.until_it_is("switch.announced", "on").await?;
+    assert_eq!(hub.ids(), ["switch.announced".to_owned(), pause]);
+    hub.stop().await
+}
+
 /// It was announced before the restart, and since then the hub speaks to it.
 #[tokio::test]
 async fn one_from_before_the_restart_goes_as_well() -> TestResult {

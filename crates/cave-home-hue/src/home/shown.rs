@@ -328,8 +328,10 @@ impl Shown {
         let is_there = before.is_some_and(|entity| entity.own.id().is_some());
         let own = if thing.enables.is_some() {
             self.home.add_setting(new, control)?
-        } else {
+        } else if thing.is_available {
             self.home.add(new, control)?
+        } else {
+            self.home.add_unavailable(new, control)?
         };
         let before = self.entities.remove(key);
         let (reported, pressed) = before

@@ -28,6 +28,7 @@ use cave_home_binary::names;
 use cave_home_binary::options;
 use cave_home_binary::orders;
 use cave_home_binary::pairing::{self, Person};
+use cave_home_binary::phones;
 use cave_home_binary::server::{self, RuntimeConfig};
 use cave_home_binary::version::BuildInfo;
 
@@ -105,6 +106,7 @@ fn dispatch(command: &Command) -> ExitCode {
             Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
             Err(code) => code,
         },
+        Command::UnifiPhones { flags } => unifi_phones(flags),
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
             Ok(cfg) => {
                 let folder = Path::new(&cfg.data_dir);
@@ -323,6 +325,18 @@ fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> 
     match tokio::runtime::Runtime::new() {
         Ok(runtime) => say(runtime.block_on(work(|words| println!("{words}")))),
         Err(error) => say(Err(format!("cave-home cannot ask the bridge: {error}"))),
+    }
+}
+
+/// Ask the `UniFi` console of the home which phones there are.
+fn unifi_phones(flags: &ConfigLayer) -> ExitCode {
+    let cfg = match resolve(Some(flags)) {
+        Ok(cfg) => cfg,
+        Err(code) => return code,
+    };
+    match tokio::runtime::Runtime::new() {
+        Ok(runtime) => say(runtime.block_on(phones::list(Path::new(&cfg.data_dir)))),
+        Err(error) => say(Err(format!("cave-home cannot ask the console: {error}"))),
     }
 }
 

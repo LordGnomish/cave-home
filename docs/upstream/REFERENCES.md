@@ -92,7 +92,9 @@ founder wholesale approval 2026-05-15. Clean-room markers are normative
 | open3e/open3e | Apache-2.0 | Python | Viessmann heat pump on its own bus, over MQTT | line-by-line | ADR-012 |
 | OpenSprinkler API (documentation of the maker) | Public API | — | Irrigation + sprinkler control | from the documentation | ADR-013 |
 | home-assistant/core (modbus) | Apache-2.0 | Python | Smart water-meter integration | line-by-line | ADR-013 |
-| wled/WLED | EUPL-1.2-or-later (copyleft) | C++ | Addressable LED-strip firmware (reference only) | **clean-room** (source NOT read) | ADR-014 |
+| wled/WLED (Aircoookie/WLED before)                                                  | EUPL-1.2 since 0.15.0-b7, MIT before          | C++         | Addressable LED-strip firmware (reference only)                                                | **clean-room** (source NOT read)                                  | ADR-014 |
+| wled/WLED-Docs (kno.wled.ge)                                                        | MIT                                           | Markdown    | What a WLED strip says and understands                                                         | facts only                                                        | ADR-014 |
+| frenck/python-wled                                                                  | MIT                                           | Python      | The WLED client library of Home Assistant                                                      | facts only                                                        | ADR-014 |
 | home-assistant/core (opengarage) | Apache-2.0 | Python | Garage controller | line-by-line | ADR-015 |
 | ESPHome cover bindings | MIT (Python) + GPL-3.0 (C++) | C++/Python | ESP-based cover/blind firmware | **hybrid**, as for esphome/esphome | ADR-015 |
 | Somfy RTS protocol                                                                  | Proprietary (public spec / RE write-ups)      | —           | Somfy awning / blind RF protocol                                                               | **clean-room** (public spec only; RE-repos NOT read)              | ADR-015 |
