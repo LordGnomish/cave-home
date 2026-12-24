@@ -421,6 +421,13 @@ impl Kind for Cover {
 }
 
 impl Cover {
+    /// Whether it lets in nothing but light. One that does not say what it is can
+    /// be a gate.
+    pub fn is_a_blind(&self) -> bool {
+        let class = self.class.unwrap_or_default();
+        ["blind", "curtain", "shade", "shutter"].contains(&class)
+    }
+
     /// The names and values the templates for a position can use.
     fn limits(&self, around: &Around<'_>) -> Variables {
         let mut variables = around.variables();

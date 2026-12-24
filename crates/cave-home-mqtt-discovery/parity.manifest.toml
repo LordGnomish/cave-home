@@ -37,13 +37,13 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 32 entries under [[mapped]], 15 under [[unmapped]].
+# Counted, not estimated: 33 entries under [[mapped]], 15 under [[unmapped]].
 # The scope is what these two lists say.
-fill_ratio          = 0.68
-fill_ratio_basis    = "32 [[mapped]] of 47 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.69
+fill_ratio_basis    = "33 [[mapped]] of 48 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.68 / (0.68 + (1-0.68)*(1-1.00))
+honest_ratio        = 1.00  # 0.69 / (0.69 + (1-0.69)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -66,6 +66,10 @@ ours     = "src/entity.rs"
 [[mapped]]
 upstream = "entity.py::MqttAttributesMixin — attributes of a device's own, without those that belong to the kind"
 ours     = "src/entity.rs. At most 128 with 16 KiB"
+
+[[mapped]]
+upstream = "entity.py::MqttEntity.async_publish_with_config, schemas.py::valid_message_expiry_interval — how a device is told what somebody wants of it: `qos`, `retain` and `message_expiry_interval`"
+ours     = "src/entity.rs::Way, src/adapter.rs. What opens something and does not say how long a message counts is told for ten seconds, once and not kept (docs/adr/ADR-040)"
 
 [[mapped]]
 upstream = "entity.py::device_info_from_specifications, schemas.py::MQTT_ENTITY_DEVICE_INFO_SCHEMA — the device with identifiers, connections, names, versions, suggested area and the one it is reached by"
@@ -183,9 +187,9 @@ priority = "phase-1b"
 note     = "The home has services for them. The announcement is named in the log."
 
 [[unmapped]]
-area     = "Senders of infrared light (infrared.py), and how long a message to a device counts (`message_expiry_interval`)"
+area     = "Senders of infrared light (infrared.py)"
 priority = "phase-2"
-note     = "The home has no kind of thing for the first; the announcement is named in the log. The second is checked and not used: the broker inside the hub gives a message to a device at once or not at all, and one that is kept (`retain`) is kept."
+note     = "The home has no kind of thing for them. The announcement is named in the log."
 
 [[unmapped]]
 area     = "`trigger: device` in a rule, for a trigger that a device has announced"
@@ -255,7 +259,7 @@ note     = "What cannot be shown is in the log."
 # ---- spec_test ----------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "571 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-eight steps that are listed with the reason in src/devices/tests.rs"
+designed_for = "575 announcements of every kind, with messages and commands; states, attributes, devices and what a device is told are those of Home Assistant, but for twenty-eight steps that are listed with the reason in src/devices/tests.rs"
 ours         = "tests/data/{announcements,home_assistant}.json, src/devices/tests.rs"
 
 [[spec_test]]
