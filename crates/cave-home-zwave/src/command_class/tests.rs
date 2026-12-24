@@ -539,6 +539,7 @@ fn on_is_all_of_it() {
     assert_eq!(dim(SWITCH_ON).to_value(), Some(Value::Level(99)));
     assert_eq!(dim(0xFE).to_value(), None);
     assert_eq!(dim(100).to_value(), None);
+    assert_eq!(dim(0).to_value(), Some(Value::Level(0)));
     assert_eq!(dim(99).to_value(), Some(Value::Level(99)));
 }
 

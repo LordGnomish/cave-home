@@ -325,6 +325,7 @@ mod tests {
 
     #[test]
     fn compose_meta_rejects_bad_fields() {
+        assert_eq!(compose_meta(2, 1, 4), Ok(0x4C));
         assert!(compose_meta(8, 0, 2).is_err());
         assert!(compose_meta(0, 4, 2).is_err());
         assert_eq!(
