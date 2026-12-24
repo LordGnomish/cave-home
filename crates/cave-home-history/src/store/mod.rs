@@ -203,6 +203,7 @@ mod hot;
 mod log;
 mod page;
 mod query;
+mod recent;
 mod segment;
 mod tidy;
 mod value;
@@ -215,6 +216,7 @@ mod tests;
 pub use history::{FOLDER_NAME, History};
 pub use page::{Amount, Moment, NoSpan, Page, Series, Span, Stretch};
 pub use query::{Entity, EntityStates, Event, Known, Point, StateAt, Statistics};
+pub use recent::{IsOn, On, Part, Piece, Recent};
 pub use value::{Change, Description, Entry, LAST_RESET, Number, Value, part, split};
 pub use zone::{Period, Zone};
 
