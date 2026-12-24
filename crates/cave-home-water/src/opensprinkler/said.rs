@@ -392,6 +392,21 @@ mod tests {
     }
 
     #[test]
+    fn a_station_is_opened_by_those_that_name_it() {
+        // Stations 2, 3 and 4; station 10; one on another controller; nonsense.
+        let said = json!({
+            "0": { "st": 7, "sd": "0E00" }, "4": { "st": 7, "sd": "0202" },
+            "5": { "st": 2, "sd": "FFFFFFFF005001" }, "6": { "st": 7, "sd": "ü" },
+            "7": { "st": 7 }, "x": { "st": 7, "sd": "FFFF" },
+        });
+        for (station, leaders) in [(0, vec![]), (1, vec![0, 4]), (3, vec![0]), (9, vec![4])] {
+            assert_eq!(leaders_of(&said, station), leaders, "{station}");
+        }
+        assert!(leaders_of(&said, 16).is_empty());
+        assert!(leaders_of(&json!({ "result": 32 }), 0).is_empty());
+    }
+
+    #[test]
     fn two_programs_with_one_name_are_two() {
         let said = json!({ "pd": [
             [1, 0, 0, [], [], "Lawn"], [2, 0, 0, [], [], "Beds"], [3, 0, 0, [], [], "Lawn"],
