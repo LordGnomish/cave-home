@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! WebSocket opening-handshake helpers (RFC 6455 §4).
 //!
 //! Self-contained, dependency-free: a small SHA-1 and base64 implementation

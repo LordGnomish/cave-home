@@ -3,7 +3,7 @@
 //! to, and the difference between that and what the home knows already.
 
 use super::kinds::{Kind, Shows, entities};
-use super::member::Order;
+use super::member::{Order, away};
 use super::picture::{BASIC, BRIDGED, Changes, Picture, one_line};
 use super::states::{Shown, locked_by, press, presses, shown};
 use super::tell::Way;
@@ -18,6 +18,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 use time::macros::format_description;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::timeout;
 
 /// The name of this device family in the home.
 pub const PLATFORM: &str = "matter";
@@ -79,8 +80,15 @@ impl Control for Outlet {
                 asked,
                 answer,
             };
-            self.orders.send(order).await.map_err(|_| ended())?;
-            answered.await.unwrap_or_else(|_| Err(ended()))
+            let done = async {
+                self.orders.send(order).await.map_err(|_| ended())?;
+                answered.await.unwrap_or_else(|_| Err(ended()))
+            };
+            // Whoever looks after the device gives up an order nobody waits for.
+            match self.way.counts_for() {
+                Some(limit) => timeout(limit, done).await.unwrap_or_else(|_| Err(away())),
+                None => done.await,
+            }
         })
     }
 }

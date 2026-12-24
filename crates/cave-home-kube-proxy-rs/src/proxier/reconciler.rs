@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! Debounced sync runner — port of upstream
 //! `k8s.io/apimachinery/pkg/util/async.BoundedFrequencyRunner` /
 //! `pkg/proxy/iptables/proxier.go syncRunner`.
