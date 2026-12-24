@@ -16,6 +16,8 @@ port-method = "first-party"
 # The lock on the data folder, and the running home that the nightly copy
 # belongs to.
 cave-home-hub = { path = "../cave-home-hub" }
+# Whose the files in the data folder are.
+cave-home-files = { path = "../cave-home-files" }
 # The encryption of a copy, in the format of the `age` tool, so that a copy can
 # be opened without this program. 0.12 has a pre-release of `kem` that cannot be
 # in one program with the `ml-kem` of cave-home-orchestration, and 0.13 needs a

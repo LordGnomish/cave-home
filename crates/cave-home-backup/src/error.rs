@@ -161,6 +161,15 @@ pub enum BackupError {
     )]
     Running { folder: PathBuf },
 
+    /// The folder in which the home is to be put together was made by somebody
+    /// else, or others may write in it.
+    #[error(
+        "`{}` is in the way, and it was not made by this command — look what it is, move it away, \
+         and try again",
+        folder.display()
+    )]
+    NotOurs { folder: PathBuf },
+
     #[error(
         "`{0}` is a disk of its own, and a home can only be put in the place of a folder — \
          restore it to `{0}/home`, and start your home with `--data-dir {0}/home`",

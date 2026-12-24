@@ -6,15 +6,14 @@
 //! key. [`STATUS`] says how the last ones went. It is about this disk, and in
 //! no copy.
 
+use crate::BackupError;
 use crate::contents::{warning, when};
 use crate::keep::Keep;
-use crate::{BackupError, owner};
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const SETTINGS: &str = "backup.json";
@@ -186,7 +185,6 @@ fn save(data_dir: &Path, name: &str, what: &impl Serialize) -> Result<(), Backup
     let path = data_dir.join(name);
     let unfinished = data_dir.join(format!(".{name}.unfinished"));
     let written = write(&unfinished, what)
-        .and_then(|()| owner::like(Some(&fs::metadata(data_dir)?), &unfinished))
         .and_then(|()| fs::rename(&unfinished, &path))
         .and_then(|()| File::open(data_dir)?.sync_all());
     written.map_err(|reason| {
@@ -202,11 +200,7 @@ fn write(path: &Path, what: &impl Serialize) -> io::Result<()> {
     }
     let mut text = serde_json::to_vec_pretty(what)?;
     text.push(b'\n');
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = cave_home_files::create(path)?;
     file.write_all(&text)?;
     file.sync_all()
 }

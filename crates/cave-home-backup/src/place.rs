@@ -112,6 +112,12 @@ impl Place {
         })
     }
 
+    /// Its device and its number, which tell it from all other folders.
+    pub fn identity(&self) -> Result<(u64, u64), BackupError> {
+        let about = self.folder.metadata().map_err(|error| self.failed(error))?;
+        Ok((about.dev(), about.ino()))
+    }
+
     /// Whether it is on the same disk as `folder`.
     pub fn is_on_the_disk_of(&self, folder: &Path) -> io::Result<bool> {
         Ok(self.folder.metadata()?.dev() == std::fs::metadata(folder)?.dev())

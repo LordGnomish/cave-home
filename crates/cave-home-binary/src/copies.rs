@@ -234,6 +234,9 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
             "\nThe home that was there before is in {aside}. Delete it when everything works."
         );
     }
+    if let Some(warning) = restored.warning {
+        let _ = write!(said, "\nYour home is all right, but {warning}.");
+    }
     Ok(said)
 }
 

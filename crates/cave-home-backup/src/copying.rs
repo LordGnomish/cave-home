@@ -105,12 +105,13 @@ impl Copying<'_> {
     /// # Errors
     /// It cannot be made.
     pub fn scratch(&self) -> Result<&Path, BackupError> {
-        let made = DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(self.scratch);
+        // It was removed before the copy began, so what is there now is that of
+        // this copy, unless it is a link.
+        let is_there = std::fs::symlink_metadata(self.scratch).is_ok_and(|about| about.is_dir());
+        let made = DirBuilder::new().mode(0o700).create(self.scratch);
         match made {
             Ok(()) => Ok(self.scratch),
+            Err(_) if is_there => Ok(self.scratch),
             Err(reason) => Err(BackupError::Unreadable {
                 path: self.scratch.to_owned(),
                 reason,

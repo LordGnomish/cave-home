@@ -273,8 +273,8 @@ fn a_file_that_nobody_has_told_the_copies_of_is_in_them() -> TestResult {
     restore_to(&to, &file_of(&made), &key)?;
     for name in names {
         assert_eq!(fs::read(to.join(name))?, name.as_bytes());
-        let mode = fs::metadata(to.join(name))?.permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "{name}");
+        let permissions = fs::metadata(to.join(name))?.permissions();
+        assert_eq!(permissions.mode() & 0o777, 0o600, "{name}");
     }
     assert!(!to.join("orders.sock").exists());
     Ok(())

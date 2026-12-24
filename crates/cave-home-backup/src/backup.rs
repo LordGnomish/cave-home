@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The copies of one home.
 
+use crate::BackupError;
 use crate::contents::{About, Contents};
 use crate::copying::{Copying, Order, Part, hex};
 use crate::folder::Files;
@@ -10,7 +11,6 @@ use crate::key::{Lock, RecoveryKey};
 use crate::place::{Place, Unfinished};
 use crate::reading::{Nowhere, read};
 use crate::settings::{LOCK, Made, Problem, SCRATCH, STATUS, Settings, Status};
-use crate::{BackupError, owner};
 use cave_home_hub::Clock;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -365,11 +365,13 @@ impl Backup {
             path: path.clone(),
             reason,
         };
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(false).mode(0o600);
-        let file = options.open(&path).map_err(failed)?;
-        let about = fs::metadata(&self.data_dir).map_err(failed)?;
-        owner::like(Some(&about), &path).map_err(failed)?;
+        // It has just been made, or it is there. Nothing else counts, and least
+        // of all a link to something.
+        let file = match cave_home_files::create(&path) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => open_itself(&path),
+            file => file,
+        };
+        let file = file.map_err(failed)?;
         Held::new(file).map_err(failed)?.ok_or(BackupError::Busy)
     }
 
@@ -397,7 +399,7 @@ impl Backup {
             scratch: &scratch.0,
         };
         let copy = place.begin()?;
-        let (contents, bytes) = self.write(&order, &copy, &once)?;
+        let (contents, bytes) = self.write(&order, place.identity()?, &copy, &once)?;
         drop(scratch);
         let failed = |reason| BackupError::writing(&settings.folder, reason);
         let made = Made {
@@ -419,6 +421,7 @@ impl Backup {
     fn write(
         &self,
         order: &Order<'_>,
+        copies: (u64, u64),
         copy: &Unfinished<'_>,
         once: &RecoveryKey,
     ) -> Result<(Contents, u64), BackupError> {
@@ -438,7 +441,7 @@ impl Backup {
             },
         );
         let contents = order
-            .write(&mut out, |copying| self.copy(copying))
+            .write(&mut out, |copying| self.copy(copying, copies))
             .and_then(|contents| {
                 out.flush().map_err(failed)?;
                 Ok(contents)
@@ -467,13 +470,14 @@ impl Backup {
         }
     }
 
-    fn copy(&self, copying: &mut Copying<'_>) -> Result<(), BackupError> {
+    fn copy(&self, copying: &mut Copying<'_>, copies: (u64, u64)) -> Result<(), BackupError> {
         for part in &self.parts {
             part.copy(copying)?;
         }
         let files = Files {
             root: &self.data_dir,
             without: &self.without,
+            copies,
         };
         files.copy(copying)
     }
@@ -488,6 +492,13 @@ impl Backup {
         }
         Ok(())
     }
+}
+
+/// The file at `path`, open, unless a link has that name.
+pub fn open_itself(path: &Path) -> io::Result<File> {
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+    let flags = i32::try_from(flags.bits()).map_err(io::Error::other)?;
+    OpenOptions::new().read(true).custom_flags(flags).open(path)
 }
 
 /// The folder for what the parts need while they copy.

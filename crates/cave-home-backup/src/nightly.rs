@@ -266,6 +266,8 @@ impl Copies {
             Err(BackupError::Settings { path, reason })
         });
         let now = now(&self.home);
+        // The clock may have been wrong at the start: it is never longer than that.
+        self.not_before = self.not_before.min(now + signed(self.settings.not_before));
         let mut state = State {
             is_being_made: running.is_some(),
             ..State::default()

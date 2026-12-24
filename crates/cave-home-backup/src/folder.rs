@@ -63,6 +63,9 @@ pub struct Files<'a> {
     pub root: &'a Path,
     /// Paths in `root`.
     pub without: &'a [PathBuf],
+    /// The device and the number of the folder with the copies: a link may lead
+    /// there, and no copy is to have the others in it.
+    pub copies: (u64, u64),
 }
 
 /// What is in a folder, by its path in the data folder.
@@ -185,7 +188,7 @@ impl Files<'_> {
                 let mut seen = Seen::default();
                 let root = fs::metadata(self.root);
                 let root = root.map_err(|reason| unreadable(Path::new(""), reason))?;
-                let mut above = vec![(root.dev(), root.ino())];
+                let mut above = vec![(root.dev(), root.ino()), self.copies];
                 self.below(path, &mut above, &mut seen)?;
                 Ok(seen)
             }
@@ -193,7 +196,8 @@ impl Files<'_> {
     }
 
     /// Add the folder at `path` and all that is in it to `found`. `above` are
-    /// the folders it is in: a link may lead back to one of them.
+    /// the folders it is in, to which a link may lead back, and that with the
+    /// copies.
     fn below(
         &self,
         path: &Path,
