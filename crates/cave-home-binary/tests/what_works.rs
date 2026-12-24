@@ -168,3 +168,15 @@ fn the_pages_say_who_sees_the_phones() -> TestResult {
     }
     Ok(())
 }
+
+/// The page of the home shows the energy of the days that it remembers, and
+/// nothing else of them yet.
+#[test]
+fn the_page_about_the_past_says_what_a_home_shows_of_it() -> TestResult {
+    let history = page("docs/devices/history.md")?;
+    let energy = page("docs/devices/energy.md")?;
+    assert!(energy.contains("## On the page of your home"), "{energy}");
+    assert!(history.contains("(energy.md#on-the-page-of-your-home)"));
+    assert!(!history.contains("The page of your home does not show it yet"));
+    Ok(())
+}
