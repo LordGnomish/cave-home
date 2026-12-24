@@ -28,6 +28,12 @@ const MOST_STEPS: i64 = 300_000;
 /// for every second is followed for eight hours.
 const CLOCK: i64 = 10;
 
+/// The most starts of one round. A rule with more is not followed.
+const MOST_OF_A_ROUND: usize = 100_000;
+
+/// How long the lists of a rule can be until looking at a day counts twice.
+const LONG_LIST: usize = 50;
+
 /// How often a rule comes round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Often {
@@ -93,7 +99,10 @@ fn signed(text: &str, last: i16) -> Option<Vec<i16>> {
         let number: i16 = text.trim().parse().ok()?;
         (number != 0 && (-last..=last).contains(&number)).then_some(number)
     });
-    numbers.collect()
+    let mut numbers = numbers.collect::<Option<Vec<_>>>()?;
+    numbers.sort_unstable();
+    numbers.dedup();
+    Some(numbers)
 }
 
 fn from_zero(text: &str, last: i8) -> Option<Vec<i8>> {
@@ -118,7 +127,10 @@ fn week_days(text: &str) -> Option<Vec<(i16, Weekday)>> {
         let number: i16 = number.parse().ok()?;
         (number != 0 && (-53..=53).contains(&number)).then_some((number, day))
     });
-    days.collect()
+    let mut days = days.collect::<Option<Vec<_>>>()?;
+    days.sort_unstable_by_key(|(number, day)| (*number, day.to_monday_zero_offset()));
+    days.dedup();
+    Some(days)
 }
 
 impl Repeat {
@@ -218,10 +230,16 @@ impl Repeat {
             }
         }
         let times = if self.often < Often::Hourly {
-            self.times(start.hour(), start.minute(), start.second())
+            self.times(start.time(), effort)
         } else {
             Vec::new()
         };
+        let lists = days.in_months.len()
+            + days.of_month.len()
+            + days.of_week.len()
+            + self.year_days.len()
+            + self.weeks.len();
+        let of_a_day = i64::try_from(lists / LONG_LIST).unwrap_or(MOST_STEPS) + 1;
         Starts {
             rule: self,
             days,
@@ -237,6 +255,7 @@ impl Repeat {
             left: self.count,
             found: Vec::new().into_iter(),
             steps: 0,
+            of_a_day,
             effort,
         }
     }
@@ -255,22 +274,26 @@ impl Repeat {
         last.filter(|_| starts.left == Some(0))
     }
 
-    /// The times on a day that this meets. What it does not say about them is
-    /// given here.
-    fn times(&self, hour: i8, minute: i8, second: i8) -> Vec<Time> {
-        let or = |said: &[i8], given: i8| {
-            if said.is_empty() {
+    /// The times that this meets on a day or, if a round is shorter, in the hour,
+    /// the minute or the second of `given`. That is also taken for what the rule
+    /// does not say.
+    fn times(&self, given: Time, effort: &Effort) -> Vec<Time> {
+        let or = |said: &[i8], given: i8, shorter: Often| {
+            if said.is_empty() || self.often >= shorter {
                 vec![given]
             } else {
                 said.to_vec()
             }
         };
-        let (hours, minutes, seconds) = (
-            or(&self.hours, hour),
-            or(&self.minutes, minute),
-            or(&self.seconds, second),
-        );
-        let mut times = Vec::with_capacity(hours.len() * minutes.len() * seconds.len());
+        let hours = or(&self.hours, given.hour(), Often::Hourly);
+        let minutes = or(&self.minutes, given.minute(), Often::Minutely);
+        let seconds = or(&self.seconds, given.second(), Often::Secondly);
+        // Not more than there are seconds in a day.
+        let count = hours.len() * minutes.len() * seconds.len();
+        if !effort.spend(i64::try_from(count).map_or(MOST_STEPS, |count| count - 1)) {
+            return Vec::new();
+        }
+        let mut times = Vec::with_capacity(count);
         for hour in hours {
             for minute in &minutes {
                 let time = |second: &i8| Time::new(hour, *minute, *second, 0).ok();
@@ -340,11 +363,31 @@ pub struct Effort {
 }
 
 impl Effort {
+    /// For one question.
     pub const fn new() -> Self {
+        Self::of(10)
+    }
+
+    /// For all time zones that one calendar describes.
+    pub const fn of_zones() -> Self {
+        Self::of(60)
+    }
+
+    const fn of(rules: i64) -> Self {
         Self {
-            left: Cell::new(10 * MOST_STEPS),
+            left: Cell::new(rules * MOST_STEPS),
             is_short: Cell::new(false),
         }
+    }
+
+    /// Returns whether there was still something left.
+    fn spend(&self, steps: i64) -> bool {
+        let left = self.left.get();
+        self.left.set(left.saturating_sub(steps));
+        if left < 0 {
+            self.is_short.set(true);
+        }
+        left >= 0
     }
 
     /// Whether something was left out because it would have taken too long.
@@ -370,6 +413,8 @@ pub struct Starts<'r> {
     found: std::vec::IntoIter<DateTime>,
     /// How many days or times it has looked at.
     steps: i64,
+    /// How many of them looking at one day counts for.
+    of_a_day: i64,
     effort: &'r Effort,
 }
 
@@ -440,7 +485,7 @@ impl Starts<'_> {
         if from > self.last.date() {
             return None;
         }
-        self.spend(days_between(from, to) + 1);
+        self.spend((days_between(from, to) + 1) * self.of_a_day);
         let mut days = Vec::new();
         let mut day = from;
         while day <= to {
@@ -450,12 +495,32 @@ impl Starts<'_> {
             let Ok(next) = day.tomorrow() else { break };
             day = next;
         }
-        Some(chosen(&days, &self.times, &self.rule.places))
+        let times = std::mem::take(&mut self.times);
+        let chosen = self.choose(&days, &times);
+        self.times = times;
+        chosen
+    }
+
+    /// What of this round counts, or `None` if that is too much.
+    fn choose(&mut self, days: &[Date], times: &[Time]) -> Option<Vec<DateTime>> {
+        let places = &self.rule.places;
+        let mut count = days.len().saturating_mul(times.len());
+        if !places.is_empty() {
+            count = count.min(places.len());
+        }
+        if count > MOST_OF_A_ROUND {
+            self.effort.is_short.set(true);
+            return None;
+        }
+        // Those days were counted when they were looked at.
+        let more = count.saturating_sub(days.len());
+        self.spend(i64::try_from(more).unwrap_or(MOST_STEPS));
+        Some(chosen(days, times, places))
     }
 
     fn spend(&mut self, steps: i64) {
-        self.steps += steps;
-        self.effort.left.set(self.effort.left.get() - steps);
+        self.steps = self.steps.saturating_add(steps);
+        self.effort.spend(steps);
     }
 
     /// The same for a rule whose rounds are shorter than a day.
@@ -486,13 +551,8 @@ impl Starts<'_> {
         if !is_met {
             return Some(Vec::new());
         }
-        let mut at = rule.times(now.hour(), now.minute(), now.second());
-        at.retain(|time| {
-            time.hour() == now.hour()
-                && (rule.often < Often::Minutely || time.minute() == now.minute())
-                && (rule.often < Often::Secondly || time.second() == now.second())
-        });
-        Some(chosen(&[now.date()], &at, &rule.places))
+        let at = rule.times(now.time(), self.effort);
+        self.choose(&[now.date()], &at)
     }
 
     /// Whether the rule has starts on `day`.
