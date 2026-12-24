@@ -485,3 +485,76 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
     log.take(0).await?;
     hub.stop().await
 }
+
+/// It is said once for a device, not for each of its things, and not again with
+/// the next message.
+#[tokio::test]
+async fn a_device_that_takes_too_long_is_named_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("slow").await?;
+    for number in 0..256 {
+        let template = format!(
+            "{{% for a in value_json %}}{{% if 'x' in value_json %}}{{% endif %}}{{% endfor %}}{number}"
+        );
+        let says = json!({
+            "state_topic": "s", "value_template": template, "unique_id": format!("u{number}"),
+            "name": format!("n{number}"), "device": { "identifiers": "slow", "name": "slow" },
+        });
+        let topic = format!("homeassistant/sensor/n{number}/config");
+        device.say(&topic, says).await?;
+    }
+    let message = Value::from(vec![1; 1000]).to_string();
+    device.say("s", &message).await?;
+    let lines = log.take(1).await?;
+    let (before, rest) = lines[0].split_once("sensor/n").ok_or("no place")?;
+    assert_eq!(
+        before,
+        "your hub takes too long to read what the device at `homeassistant/"
+    );
+    assert!(
+        rest.ends_with("/config` says, so a part of it can be out of date in your home"),
+        "{rest}"
+    );
+    device.say("s", &message).await?;
+    // Something of it is there, and what comes after it is heard.
+    device.say(&place("reading"), lamp("reading")).await?;
+    hub.until_it_is("light.hall_reading", "unavailable").await?;
+    log.take(0).await?;
+    hub.stop().await
+}
+
+/// One line for a device there is no room for, however many things it has, and
+/// each at a topic of its own.
+#[tokio::test]
+async fn a_device_there_is_no_room_for_is_named_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("large").await?;
+    let words: Vec<String> = (0..3000).map(|number| format!("{number:x}")).collect();
+    for name in ["one", "two"] {
+        for number in 0..30 {
+            let says = json!({
+                "command_topic": "c", "options": words, "unique_id": format!("{name}{number}"),
+                "name": null, "device": { "identifiers": name, "name": name },
+            });
+            let topic = format!("homeassistant/select/{name}{number}/config");
+            device.say(&topic, says).await?;
+        }
+        let lines = log.take(1).await?;
+        assert!(
+            lines[0].starts_with(&format!("the device at `homeassistant/select/{name}")),
+            "{lines:?}"
+        );
+        assert!(
+            lines[0].ends_with(": your hub has no room left for all that it says about itself"),
+            "{lines:?}"
+        );
+    }
+    device.say(&place("reading"), lamp("reading")).await?;
+    hub.until_it_is("light.hall_reading", "unavailable").await?;
+    log.take(0).await?;
+    hub.stop().await
+}

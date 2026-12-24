@@ -287,7 +287,7 @@ designed_for = "An automation from the text of an automations.yaml that switches
 ours         = "tests/discovery/rules.rs"
 
 [[spec_test]]
-designed_for = "Ten thousand announcements of one device; a home that is full; how often it is told; what is in the log"
+designed_for = "Ten thousand announcements of one device; a home that is full; how often it is told; how long a message takes; how many bytes there is room for; what is in the log"
 ours         = "tests/discovery/limits.rs, tests/discovery/log.rs"
 
 [[spec_test]]

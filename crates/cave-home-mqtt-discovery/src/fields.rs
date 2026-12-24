@@ -56,6 +56,8 @@ pub enum Problem {
     Failed,
     /// The device has as many things as one can have.
     DeviceFull,
+    /// There is no room for as much as this device says, by what it is known by.
+    NoRoom(Option<String>),
     /// The home has as many things, or devices, as there is room for.
     HomeFull,
 }
@@ -100,6 +102,9 @@ impl fmt::Display for Problem {
             Self::ListensToAll => f.write_str("it wants to hear everything your devices say"),
             Self::ListenersFull => f.write_str("too many parts listen to many topics at once"),
             Self::DeviceFull => f.write_str("its device has too many parts"),
+            Self::NoRoom(_) => {
+                f.write_str("your hub has no room left for all that it says about itself")
+            }
             Self::HomeFull => f.write_str("there are more devices than your hub has room for"),
         }
     }
