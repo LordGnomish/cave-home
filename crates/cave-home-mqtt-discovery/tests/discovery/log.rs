@@ -16,6 +16,8 @@ use tracing::{Event, Level, Metadata, Subscriber};
 #[derive(Clone, Default)]
 struct Log {
     lines: Arc<Mutex<Vec<String>>>,
+    /// How important the last line was.
+    level: Arc<Mutex<Option<Level>>>,
     news: Arc<Notify>,
 }
 
@@ -45,7 +47,7 @@ impl Log {
 
 impl Subscriber for Log {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target() == "cave_home_mqtt_discovery" && *metadata.level() <= Level::WARN
+        metadata.target() == "cave_home_mqtt_discovery" && *metadata.level() <= Level::INFO
     }
 
     fn new_span(&self, _span: &Attributes<'_>) -> Id {
@@ -69,6 +71,9 @@ impl Subscriber for Log {
         event.record(&mut text);
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         lines.push(text.0);
+        let mut level = self.level.lock().unwrap_or_else(PoisonError::into_inner);
+        *level = Some(*event.metadata().level());
+        drop(level);
         drop(lines);
         self.news.notify_one();
     }
@@ -323,6 +328,9 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
             "the device at `homeassistant/sensor/gate/config` is not shown: such locks are left to `nuki`"
         ]
     );
+    // A home has nothing less than that in its log.
+    let level = *log.level.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(level, Some(Level::WARN));
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert_eq!(hub.ids(), ["switch.garden_gate_gate"]);
     // With the lock itself all of it goes.

@@ -60,8 +60,8 @@ struct Native {
     /// Their hardware addresses.
     addresses: HashSet<String>,
     names: HashSet<String>,
-    /// What is announced here and left to another part of the home
-    /// ([`Description::left_to`]), by what each is known by first.
+    /// The devices of the locks that are announced here and left to another part
+    /// of the home ([`Description::left_to`]), by what each is known by first.
     left: HashSet<String>,
 }
 
@@ -902,7 +902,8 @@ impl Devices {
 
     /// The devices that the hub speaks to itself now.
     fn native_devices(&self) -> Native {
-        let left = self.held.values().filter(|held| held.is_left());
+        let is_lock = |held: &&Held| held.is_left() && held.id.0 == "lock";
+        let left = self.held.values().filter(is_lock);
         let mut native = Native {
             left: left.filter_map(|held| held.device.clone()).collect(),
             ..Native::default()
@@ -941,7 +942,7 @@ impl Devices {
             && device.is_none_or(|device| !self.is_native(device))
     }
 
-    /// Whether another thing of its device is left to another part of the home.
+    /// Whether the lock of its device is left to another part of the home.
     fn is_of_one_left(&self, held: &Held) -> bool {
         let device = held.device.as_ref();
         device.is_some_and(|device| self.native.left.contains(device))
@@ -957,9 +958,9 @@ impl Devices {
             other.is_said_to_be_left && (is_same || other.id == held.id)
         });
         if let Some(part) = held.entity.description.left_to.filter(|_| !is_said) {
-            tracing::info!(
+            tracing::warn!(
                 target: "cave_home_mqtt_discovery",
-                "the device at `{}` is left to `{part}`, the part of your home that has such locks",
+                "the device at `{}` is not shown: such locks are left to `{part}`",
                 held.source
             );
         }
