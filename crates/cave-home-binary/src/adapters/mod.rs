@@ -40,9 +40,12 @@ mod presence;
 mod somfy;
 mod sunspec;
 mod tasmota;
+mod unifi;
 mod vacuums;
 mod wled;
 mod zigbee;
+
+pub use unifi::to_ask as unifi_console;
 
 use crate::Component;
 use crate::configuration::{HomeSettings, Reading};
@@ -83,6 +86,7 @@ const ALL: &[Entry] = &[
     entry::<opengarage::OpenGarage>(),
     entry::<freeathome::FreeAtHome>(),
     entry::<vacuums::Robots>(),
+    entry::<unifi::Console>(),
     // These two look at the sensors of all the others.
     entry::<forecast::Forecast>(),
     entry::<energy::Balance>(),

@@ -18,6 +18,10 @@ const FREE_AT_HOME: &str =
 /// The same for a Zigbee stick: it says which ones fit.
 const ZIGBEE: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/zigbee.md";
 
+/// The same for a `UniFi` console, which needs an account for the home, and for the
+/// cameras and doorbells that belong to it.
+const UNIFI: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/unifi.md";
+
 /// The place for a value in a sentence.
 const VALUE: &str = "{}";
 
@@ -132,6 +136,9 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _) => Step::Page(ZIGBEE.to_owned()),
+        (Kind::UnifiConsole | Kind::UnifiCamera | Kind::UnifiDoorbell, _) => {
+            Step::Page(UNIFI.to_owned())
+        }
         _ => Step::NotYet,
     }
 }
@@ -336,7 +343,12 @@ mod tests {
     fn the_pages_are_there() {
         assert!(todo(Kind::FreeAtHome, "").ends_with("docs/devices/free-at-home.md"));
         assert!(todo(Kind::ZigbeeStick, "").ends_with("docs/devices/zigbee.md"));
-        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE] {
+        // The console has the cameras and the doorbell.
+        for kind in [Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell] {
+            let todo = todo(kind, "");
+            assert!(todo.ends_with("docs/devices/unifi.md"), "{todo}");
+        }
+        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE, UNIFI] {
             let path = page.split_once("/blob/main/").map_or("", |(_, path)| path);
             let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             assert!(repository.join(path).is_file(), "{page}");

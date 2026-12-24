@@ -38,5 +38,6 @@ mod scratch;
 mod stop;
 mod support;
 mod tasmota;
+mod unifi;
 mod wire;
 mod zigbee;

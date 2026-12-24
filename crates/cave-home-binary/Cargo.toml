@@ -96,6 +96,7 @@ cave-home-lighting-wled       = { path = "../cave-home-lighting-wled" }
 cave-home-lock                = { path = "../cave-home-lock" }
 cave-home-notify              = { path = "../cave-home-notify" }
 cave-home-presence            = { path = "../cave-home-presence" }
+cave-home-unifi               = { path = "../cave-home-unifi" }
 cave-home-zigbee              = { path = "../cave-home-zigbee" }
 cave-home-water               = { path = "../cave-home-water" }
 
@@ -149,6 +150,8 @@ tls = ["dep:rustls", "dep:rustls-pemfile"]
 [dev-dependencies]
 # The Zigbee stick of the family in the tests.
 cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
+# A console of UniFi that runs on this computer, and the house it knows.
+cave-home-unifi = { path = "../cave-home-unifi", features = ["testing"] }
 # A device that answers over HTTP, for the tests with a wallbox.
 cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
 parking_lot      = "0.12"
