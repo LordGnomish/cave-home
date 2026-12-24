@@ -200,6 +200,10 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … | Orta | Medium | Mittel |
 | … | Yüksek | High | Hoch |
 | Any list: the device has not said which one it is | Lütfen seç | Please choose | Bitte wählen |
+| Garage, gate or door: before it opens, with its name and its room | {} açılsın mı? | Open {}? | {} öffnen? |
+| … the answer | Evet, aç | Yes, open | Ja, öffnen |
+| Lock: before it is unlocked, with its name and its room | {} kilidi açılsın mı? | Unlock {}? | {} entriegeln? |
+| … the answer | Evet, kilidi aç | Yes, unlock | Ja, entriegeln |
 | Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
@@ -236,6 +240,9 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene. | Nothing was changed. Look at the device itself, or try something else. | Es wurde nichts geändert. Sieh am Gerät selbst nach oder versuche etwas anderes. |
 | Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
 | … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
+| Garage, gate, door or lock: a page of before has not asked | Henüz bir şey açılmadı | Nothing has opened yet | Es ist noch nichts offen |
+| … what to do | Düğmeye bir kez daha bas ve soruyu yanıtla. | Press the button once more and answer the question. | Drücke den Knopf noch einmal und beantworte die Frage. |
+| … for somebody who sees the question | Önce soruyu yanıtla. | Answer the question first. | Beantworte zuerst die Frage. |
 | Room was removed | Bu oda artık evinde değil | This room is no longer in your home | Dieser Raum ist nicht mehr in deinem Zuhause |
 | … what to do about a device that was to go there | Hiçbir şey değişmedi. Başka bir oda seç. | Nothing was changed. Choose another room. | Es wurde nichts geändert. Wähle einen anderen Raum. |
 | Room: another one has the name | Bu adda bir oda zaten var | There is a room with this name already | Einen Raum mit diesem Namen gibt es schon |
@@ -243,6 +250,49 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do, for both | Hiçbir şey değişmedi. Başka bir ad yaz. | Nothing was changed. Write another name. | Es wurde nichts geändert. Schreib einen anderen Namen. |
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
+
+## Words about the protected connection
+
+Proposed 2026-12-23, together with ADR-037. They are on the page `/certificate`
+and in the command `cave-home certificate`
+(`crates/cave-home-portal/src/trust.rs`); a test compares the two. The menus of
+phones and computers say "certificate", so it stands there, in quotes, and nowhere
+else. Nobody who grew up with German or Turkish has read them yet, and the names of
+the menus have not been compared with every phone.
+
+`{}` is what the file is called.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Heading | Evinle bağlantını koru | Protect the connection to your home | Die Verbindung zu deinem Zuhause schützen |
+| Why somebody does it | Böylece ağındaki başka kimse, örneğin şifreni, okuyamaz. Bunu her telefonda, tablette ve bilgisayarda bir kez yap. | Then nobody else in your network can read along, your password for example. Do this once on each phone, tablet and computer. | Dann kann niemand sonst in deinem Netzwerk mitlesen, zum Beispiel dein Passwort. Mach das einmal auf jedem Handy, Tablet und Computer. |
+| Button for the file | Dosyayı indir | Load the file | Datei laden |
+| How to know that it is the right file | Telefonun ya da bilgisayarın dosya için bu harfleri ve rakamları gösteriyorsa doğru dosyadır. Hub'ın da onları şununla gösterir: sudo cave-home certificate | It is the right file if your phone or computer shows these letters and digits for it. Your hub shows them too, with: sudo cave-home certificate | Es ist die richtige Datei, wenn dein Handy oder Computer diese Buchstaben und Ziffern dafür zeigt. Auch dein Hub zeigt sie, mit: sudo cave-home certificate |
+| … where the hub is | Sayfa ve telefonun aynı harfleri ve rakamları göstermeli: | The page and your phone have to show the same letters and digits: | Die Seite und dein Handy müssen dieselben Buchstaben und Ziffern zeigen: |
+| In the command: in front of the address of the page | Telefonda, tablette ya da bilgisayarda bu sayfayı aç: | Open this page on the phone, tablet or computer: | Öffne diese Seite auf dem Handy, Tablet oder Computer: |
+| … `{}` is a file | Sertifika yetkilisinin sertifikasını isteyen cihazlar için: {} | For devices that want the certificate of the authority: {} | Für Geräte, die das Zertifikat der Zertifizierungsstelle wollen: {} |
+| … in a home with a certificate from the internet | Her telefon, tablet ve bilgisayar evine zaten güveniyor. Yapacak bir şey yok. | Every phone, tablet and computer trusts your home already. There is nothing to do. | Jedes Handy, Tablet und jeder Computer vertraut deinem Zuhause schon. Es gibt nichts zu tun. |
+| In front of the address of the protected page | Sonra evini buradan aç ve bir kez daha giriş yap: | Then open your home here, and sign in once more: | Öffne dein Zuhause danach hier und melde dich noch einmal an: |
+| For whom: Apple | iPhone'da ya da iPad'de | On an iPhone or iPad | Auf einem iPhone oder iPad |
+| … Android | Android telefonda ya da tablette | On an Android phone or tablet | Auf einem Handy oder Tablet mit Android |
+| … Windows | Windows bilgisayarda | On a computer with Windows | Auf einem Computer mit Windows |
+| … Mac | Mac'te | On a Mac | Auf einem Mac |
+| … Firefox | Bilgisayardaki Firefox'ta | In Firefox on a computer | In Firefox auf einem Computer |
+| Somebody has come under a name the home does not know | Evin bu adı tanımıyor | Your home does not know this name | Dein Zuhause kennt diesen Namen nicht |
+| … where it is | Onu bu adresten aç: | Open it at this address: | Öffne es unter dieser Adresse: |
+| … what to do | Bu ad evine aitse onu evinin ayarlarında external_url'den sonra yaz. | If the name belongs to your home, write it into its settings, after external_url. | Wenn der Name zu deinem Zuhause gehört, trage ihn in seinen Einstellungen hinter external_url ein. |
+| Ios, step 1 | Bu sayfayı Safari'de aç, dosyayı indir ve izin ver. | Open this page in Safari, load the file and allow it. | Öffne diese Seite in Safari, lade die Datei und erlaube es. |
+| Ios, step 2 | “Ayarlar”ı aç, “Profil İndirildi”ye ve sonra “Yükle”ye dokun. | Open “Settings”, tap “Profile Downloaded” and then “Install”. | Öffne „Einstellungen“, tippe auf „Profil geladen“ und dann auf „Installieren“. |
+| Ios, step 3 | Sonra orada “Genel”, “Hakkında”, “Sertifika Güven Ayarları”nı aç ve “{}” seçeneğini etkinleştir. Bu adım olmadan hiçbir şey değişmez. | Then open “General”, “About”, “Certificate Trust Settings” there, and switch on “{}”. Without this step nothing changes. | Öffne dort dann „Allgemein“, „Info“, „Zertifikatsvertrauenseinstellungen“ und schalte „{}“ ein. Ohne diesen Schritt ändert sich nichts. |
+| Android, step 1 | Dosyayı indir. Sonraki adım için telefonunda ekran kilidi olmalı. | Load the file. Your phone needs a screen lock for the next step. | Lade die Datei. Für den nächsten Schritt braucht dein Handy eine Displaysperre. |
+| Android, step 2 | Ayarları aç ve “CA sertifikası”nı ara. Birçok telefonda “Güvenlik ve gizlilik”, “Şifreleme ve kimlik bilgileri”, “Sertifika yükle” altındadır. | Open the settings and look for “CA certificate”. On many phones it is below “Security & privacy”, “Encryption & credentials”, “Install a certificate”. | Öffne die Einstellungen und suche nach „CA-Zertifikat“. Auf vielen Handys steht es unter „Sicherheit & Datenschutz“, „Verschlüsselung & Anmeldedaten“, „Ein Zertifikat installieren“. |
+| Android, step 3 | Telefonun seni uyarır. Bu doğru: yalnızca kendi evinin dosyasını yükle. Devam et ve dosyayı seç. | Your phone warns you. That is right: only ever install the file of your own home. Go on and choose it. | Dein Handy warnt dich. Das ist richtig: Installiere immer nur die Datei deines eigenen Zuhauses. Mach weiter und wähle sie aus. |
+| Windows, step 1 | Dosyayı indir, aç ve “Sertifika Yükle”yi seç. | Load the file, open it and choose “Install Certificate”. | Lade die Datei, öffne sie und wähle „Zertifikat installieren“. |
+| Windows, step 2 | “Geçerli Kullanıcı”yı, depo olarak da “Güvenilen Kök Sertifika Yetkilileri”ni seç. | Choose “Current User”, and as the store “Trusted Root Certification Authorities”. | Wähle „Aktueller Benutzer“ und als Speicher „Vertrauenswürdige Stammzertifizierungsstellen“. |
+| Mac, step 1 | Dosyayı indir ve aç: artık “Anahtar Zinciri Erişimi”ndedir. | Load the file and open it: it is then in “Keychain Access”. | Lade die Datei und öffne sie: Sie ist dann in der „Schlüsselbundverwaltung“. |
+| Mac, step 2 | Orada “{}” öğesine çift tıkla, “Güven”i aç ve “Her Zaman Güven”i seç. | Double-click “{}” there, open “Trust” and choose “Always Trust”. | Klicke dort doppelt auf „{}“, öffne „Vertrauen“ und wähle „Immer vertrauen“. |
+| Firefox, step 1 | Dosyayı indir. Firefox'un ayarlarını aç ve “Sertifikaları göster”i ara. | Load the file. Open the settings of Firefox and look for “View Certificates”. | Lade die Datei. Öffne die Einstellungen von Firefox und suche nach „Zertifikate anzeigen“. |
+| Firefox, step 2 | Dosyayı “Makamlar” altında içe aktar ve web siteleri için izin ver. | Import the file below “Authorities”, and allow it for websites. | Importiere die Datei unter „Zertifizierungsstellen“ und erlaube sie für Websites. |
 
 ## What the Portal says at the hub
 
@@ -272,6 +322,10 @@ because the log puts `cave-home:` in front of it.
 | A button on the page did not work | evinin sayfasındaki bir düğme işe yaramadı: {} | a button on the page of your home did not work: {} | ein Knopf auf der Seite deines Zuhauses hat nicht funktioniert: {} |
 | No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
 | The page has another name than the home it asks for | {} sayfasındaki bir giriş ya da düğme işe yaramadı, çünkü evini {} adıyla istedi; ikisi de evinse önündeki proxy adı (`Host`) olduğu gibi iletmeli | a sign-in or a button on the page {} did nothing, because it asked for your home as {}; if both are your home, the proxy in front of it has to pass on the name (`Host`) as it is | eine Anmeldung oder ein Knopf auf der Seite {} hat nichts bewirkt, weil sie dein Zuhause als {} aufgerufen hat; wenn beides dein Zuhause ist, muss der Proxy davor den Namen (`Host`) unverändert weitergeben |
+| The page was opened under a name the home does not know | birisi evinin sayfasını {} adıyla açtı, evin bu adı tanımıyor; ad seninse configuration.yaml dosyasında `external_url`den sonra yaz, değilse başka biri bu adı evine yönlendiriyor | somebody has opened the page of your home as {}, a name your home does not know; if it is yours, write it after `external_url` in configuration.yaml, and if not, somebody else has it lead to your home | jemand hat die Seite deines Zuhauses als {} geöffnet, und diesen Namen kennt dein Zuhause nicht; wenn es deiner ist, trage ihn in configuration.yaml hinter `external_url` ein, und wenn nicht, lässt ihn jemand anderes zu deinem Zuhause führen |
+| … and was not shown | evinin sayfası {} adıyla gösterilmedi, çünkü evin bu adı tanımıyor; ad seninse configuration.yaml dosyasında `external_url`den sonra yaz | the page of your home was not shown as {}, because your home does not know this name; if it is yours, write it after `external_url` in configuration.yaml | die Seite deines Zuhauses wurde als {} nicht gezeigt, weil dein Zuhause diesen Namen nicht kennt; wenn es deiner ist, trage ihn in configuration.yaml hinter `external_url` ein |
+| A proxy that nobody has named says for whom it asks | {} proxy'si evinin sayfasını kimin için açtığını söylüyor, ama evin bunu dikkate almıyor; proxy seninse onu configuration.yaml dosyasında `trusted_proxies`ten sonra yaz | the proxy {} says for whom it opens the page of your home, and your home does not go by that; if the proxy is yours, write it after `trusted_proxies` in configuration.yaml | der Proxy {} sagt, für wen er die Seite deines Zuhauses öffnet, und dein Zuhause richtet sich nicht danach; wenn es deiner ist, trage ihn in configuration.yaml hinter `trusted_proxies` ein |
+| A proxy does not say how somebody came, and the page is only shown protected | {} proxy'si, biri evinin sayfasını açtığında başkalarının okuyup okuyamayacağını söylemiyor, bu yüzden sayfa orada açılmıyor; proxy `X-Forwarded-Proto` göndersin | the proxy {} does not say whether others can read along when somebody opens the page of your home, so the page does not open there; have the proxy send `X-Forwarded-Proto` | der Proxy {} sagt nicht, ob andere mitlesen können, wenn jemand die Seite deines Zuhauses öffnet, deshalb öffnet sie sich dort nicht; lass ihn `X-Forwarded-Proto` senden |
 | Everybody has been signed out | {} gündür evinin sayfasını kimse açmadı, bu yüzden herkesin bir kez daha giriş yapması gerekiyor; açan olduysa hub'ının tarihini kontrol et | nobody has opened the page of your home for {} days, so everybody has to sign in once more; if somebody has, check the date on your hub | seit {} Tagen hat niemand die Seite deines Zuhauses geöffnet, darum müssen sich alle noch einmal anmelden; wenn doch, prüfe das Datum auf deinem Hub |
 | The page has ended by itself | evinin sayfası artık açılamıyor ({}) — hub'ını yeniden başlat | the page of your home can no longer be opened ({}) — restart your hub | die Seite deines Zuhauses kann nicht mehr geöffnet werden ({}) — starte deinen Hub neu |
 

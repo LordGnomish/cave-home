@@ -56,7 +56,11 @@ impl Hands {
     /// however it is set in the meantime.
     pub async fn sleep_until(&self, time: Duration) {
         match self {
-            Self::System(began) => sleep_until(*began + time).await,
+            Self::System(began) => match began.checked_add(time) {
+                Some(end) => sleep_until(end).await,
+                // Longer than there is a time for.
+                None => std::future::pending().await,
+            },
             Self::Test(turned) => turned.sleep_until(time).await,
         }
     }

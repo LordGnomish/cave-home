@@ -313,20 +313,20 @@ async fn a_panic_while_something_is_written_costs_nothing() -> TestResult {
         // Then it is as before: one file, which grows. How often a new one is
         // begun until then depends on how busy the computer is.
         let file = scratch.0.join("messages");
-        let id = || fs::metadata(&file).map(|file| (file.dev(), file.ino(), file.len()));
+        let id = || fs::metadata(&file).map(|file| ((file.dev(), file.ino()), file.len()));
         until("it is saved", || id().is_ok()).await?;
         let mut is_one_file = false;
         for round in 2..12 {
-            let before = id()?;
+            let (before, length) = id()?;
             commands
                 .publish_retained("a", round.to_string(), QoS::AtLeastOnce)
                 .await?;
             until("the next one is saved", || {
-                id().is_ok_and(|now| now != before)
+                id().is_ok_and(|now| now != (before, length))
             })
             .await?;
-            let now = id()?;
-            is_one_file = (now.0, now.1) == (before.0, before.1) && now.2 > before.2;
+            let (now, longer) = id()?;
+            is_one_file = now == before && longer > length;
             if is_one_file {
                 break;
             }
