@@ -121,6 +121,12 @@ pub struct Timing {
     /// doubles each time, up to `retry_most`.
     pub retry: Duration,
     pub retry_most: Duration,
+    /// How long after an order a lock is asked where it is, one time after the
+    /// other.
+    pub lock_looks: [Duration; 4],
+    /// How long nothing has to be heard of a lock that does not report before it
+    /// is asked, and how long it may take to answer that.
+    pub lock_silence: Duration,
     /// How long after a command a device is asked what it has made of it.
     pub settle: Duration,
 }
@@ -135,6 +141,8 @@ impl Default for Timing {
             look: Duration::from_secs(60),
             retry: Duration::from_secs(1),
             retry_most: Duration::from_secs(30),
+            lock_looks: [2, 5, 10, 20].map(Duration::from_secs),
+            lock_silence: Duration::from_secs(5 * 60),
             settle: Duration::from_millis(1500),
         }
     }
@@ -695,6 +703,31 @@ impl Mesh {
         });
         self.inner.look_later(address, endpoint, Duration::ZERO);
         Ok(())
+    }
+
+    #[cfg(feature = "home")]
+    pub(crate) fn timing(&self) -> Timing {
+        self.inner.config.timing
+    }
+
+    /// Send a command of a cluster that is answered with whether the device
+    /// obeys, as those of a lock are. It is not sent again once it has arrived.
+    ///
+    /// # Errors
+    /// [`MeshError::Refused`]: the device says no. [`MeshError::NoReply`]: it has
+    /// the command, and says nothing. Otherwise it cannot be reached.
+    #[cfg(feature = "home")]
+    pub(crate) async fn order(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), MeshError> {
+        self.inner
+            .order(address, endpoint, cluster, command, payload)
+            .await
     }
 
     /// Give attributes of a device other values, all of them or an error. A little

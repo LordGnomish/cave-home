@@ -11,6 +11,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 
+use super::abilities::LOCK;
 use super::device::NOWHERE;
 use super::file::{Devices, Key, StoredNetwork};
 use super::interview::{BASIC, ZCL_VERSION, is_asked_by_buttons};
@@ -725,6 +726,20 @@ impl Inner {
             }
             return;
         }
+        let is_of_a_lock = aps.cluster == LOCK && to_client && frame.mfr_code.is_none();
+        if is_of_a_lock && matches!(frame.command_id, 0x00 | 0x01) {
+            // Whether it obeys (ZCL revision 8, 7.3.2.16.1, 7.3.2.16.2).
+            let question = Question::Zcl {
+                address,
+                cluster: aps.cluster,
+                sequence: frame.tsn,
+            };
+            if let Some(waiting) = self.asker(question) {
+                let _ = waiting.send(incoming.message.clone());
+            }
+            self.answer(&incoming, &frame, default_response(&frame, 0x00));
+            return;
+        }
         if frame.mfr_code.is_some() {
             // Of its maker, whose documents say what it means.
             self.answer(&incoming, &frame, default_response(&frame, 0x81));
@@ -756,6 +771,11 @@ impl Inner {
                 }
                 _ => {}
             }
+        } else if is_of_a_lock && frame.command_id == 0x20 {
+            // Something has happened at the door (7.3.2.16.27). How it is now, the
+            // lock says when it is asked.
+            let inner = self.clone();
+            self.spawn(async move { inner.refresh(address, Urgency::Question).await });
         } else if !to_client && is_asked_by_buttons(aps.cluster) {
             self.button(address, aps, &frame);
         } else {

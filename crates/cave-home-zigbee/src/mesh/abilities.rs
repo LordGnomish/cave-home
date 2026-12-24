@@ -60,7 +60,12 @@ fn limits(values: &Values, pairs: [(u16, u16); 2], usual: (i16, i16)) -> (i16, i
 
 impl Inner {
     /// Ask an endpoint for what it can do and will not say again.
-    pub async fn learn(&self, address: Eui64, endpoint: &mut Endpoint) -> Result<(), MeshError> {
+    pub async fn learn(
+        &self,
+        address: Eui64,
+        endpoint: &mut Endpoint,
+        lock_reports: bool,
+    ) -> Result<(), MeshError> {
         let id = endpoint.id;
         let ask = async |cluster, attributes: &[u16]| {
             let read = self.read(address, id, cluster, attributes, Urgency::Question);
@@ -86,8 +91,22 @@ impl Inner {
             });
         }
         if endpoint.serves(LOCK) {
-            let values = ask(LOCK, &[NEEDS_CODE]).await?;
+            let read = self.read(
+                address,
+                id,
+                LOCK,
+                &[LOCK_STATE, NEEDS_CODE],
+                Urgency::Question,
+            );
+            // One that says nothing at all may be a lock.
+            let values = answered(read.await)?;
+            let has_state = values
+                .as_ref()
+                .is_none_or(|values| value(values, LOCK_STATE).is_some());
+            let values = values.unwrap_or_default();
             endpoint.lock = Some(DoorLock {
+                has_state,
+                reports: lock_reports,
                 needs_code: small(&values, NEEDS_CODE) == Some(1),
             });
         }

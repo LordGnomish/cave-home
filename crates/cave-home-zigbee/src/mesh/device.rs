@@ -131,8 +131,12 @@ impl Thermostat {
 /// The lock of a door (ZCL revision 8, 7.3).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DoorLock {
+    /// Whether it has a state. Some devices have the cluster and are no locks.
+    pub has_state: bool,
     /// Whether it obeys only with a code.
     pub needs_code: bool,
+    /// Whether it has agreed to say when it is locked and unlocked.
+    pub reports: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

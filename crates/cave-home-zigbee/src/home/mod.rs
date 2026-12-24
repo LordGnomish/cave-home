@@ -63,11 +63,11 @@ use cave_home_hub::{Context, Control, Event, EventOrigin, Home, OwnEntity, Refus
 use serde_json::json;
 use time::OffsetDateTime;
 use time::macros::format_description;
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::mesh::{Device, Eui64, Mesh, MeshEvent};
+use crate::mesh::{Device, Eui64, LOCK, LOCK_STATE, Mesh, MeshEvent};
 use crate::zcl::data_type::AttributeValue;
 use entities::{Thing, What};
 
@@ -125,6 +125,7 @@ struct Told {
     values: BTreeMap<(u8, u16, u16), AttributeValue>,
     device: Option<Device>,
     before: lights::Before,
+    locks: locks::Watches,
     available: bool,
 }
 
@@ -132,6 +133,8 @@ struct Adapter {
     home: Home,
     mesh: Mesh,
     devices: HashMap<Eui64, Told>,
+    /// Tells of a lock that is to be shown otherwise.
+    news: UnboundedSender<(Eui64, u8)>,
 }
 
 impl Zigbee {
@@ -143,14 +146,16 @@ impl Zigbee {
     #[must_use = "it ends when nobody holds it"]
     pub fn start(home: Home, mesh: Mesh) -> Self {
         let (stop, stopped) = oneshot::channel();
+        let (news, changed) = unbounded_channel();
         let adapter = Adapter {
             home,
             mesh,
             devices: HashMap::new(),
+            news,
         };
         Self {
             stop,
-            running: tokio::spawn(adapter.run(stopped)),
+            running: tokio::spawn(adapter.run(stopped, changed)),
         }
     }
 
@@ -166,13 +171,17 @@ impl Zigbee {
 }
 
 impl Adapter {
-    async fn run(mut self, stopped: oneshot::Receiver<()>) {
+    async fn run(
+        mut self,
+        stopped: oneshot::Receiver<()>,
+        changed: UnboundedReceiver<(Eui64, u8)>,
+    ) {
         let (known, events) = self.mesh.subscribe();
         // The only error is that the home has stopped, and then this is over.
         if self.begin(known).is_ok() {
             tokio::select! {
                 _ = stopped => {}
-                Err(_) = self.follow(events) => {}
+                Err(_) = self.follow(events, changed) => {}
                 else => {}
             }
         }
@@ -216,11 +225,27 @@ impl Adapter {
     }
 
     /// Take what the network tells, until it ends.
-    async fn follow(&mut self, mut events: UnboundedReceiver<MeshEvent>) -> Result<(), Refused> {
+    async fn follow(
+        &mut self,
+        mut events: UnboundedReceiver<MeshEvent>,
+        mut changed: UnboundedReceiver<(Eui64, u8)>,
+    ) -> Result<(), Refused> {
         let mut day = tokio::time::interval(DAY);
+        // Often enough that nobody waits much longer than the lock itself.
+        let mut look = tokio::time::interval(self.mesh.timing().lock_silence / 5);
         loop {
             let event = tokio::select! {
+                // First what the locks say, then what is to be shown of it.
+                biased;
                 event = events.recv() => event,
+                Some(place) = changed.recv() => {
+                    self.lock(place)?;
+                    continue;
+                }
+                _ = look.tick() => {
+                    self.look_at_locks();
+                    continue;
+                }
                 _ = day.tick() => {
                     self.clear()?;
                     continue;
@@ -262,7 +287,18 @@ impl Adapter {
         let things = entities::things(&device, has_battery);
         let mut added = Vec::new();
         for thing in things {
-            let control = control(&self.mesh, &device, &thing, &mut told.before);
+            let control = if let What::Lock(_) = thing.what {
+                let place = (device.address, thing.endpoint);
+                let watch = told.locks.entry(thing.endpoint);
+                let watch =
+                    watch.or_insert_with(|| Arc::new(locks::Watch::new(place, self.news.clone())));
+                Some(Arc::new(locks::Door {
+                    mesh: self.mesh.clone(),
+                    watch: watch.clone(),
+                }) as Arc<dyn Control>)
+            } else {
+                control(&self.mesh, &device, &thing, &mut told.before)
+            };
             let entity = entities::entity(&device, &thing);
             let own = match self.home.add(entity, control) {
                 Ok(own) => own,
@@ -294,6 +330,7 @@ impl Adapter {
         if !available {
             // It may be otherwise when it is back.
             told.values.retain(|place, _| entities::is_battery(*place));
+            told.locks.values().for_each(|lock| lock.is_away());
         }
         for added in &told.entities {
             ended(added.own.set_available(available))?;
@@ -302,6 +339,33 @@ impl Adapter {
             }
         }
         Ok(())
+    }
+
+    /// Show the lock at `endpoint` of a device as it is now.
+    fn lock(&self, (address, endpoint): (Eui64, u8)) -> Result<(), Refused> {
+        let Some(told) = self.devices.get(&address).filter(|told| told.available) else {
+            return Ok(());
+        };
+        let is_it = |added: &&Added| {
+            added.thing.endpoint == endpoint && matches!(added.thing.what, What::Lock(_))
+        };
+        for added in told.entities.iter().filter(is_it) {
+            show(&self.home, told, added)?;
+        }
+        Ok(())
+    }
+
+    /// Ask the locks of which nothing has been heard for long.
+    fn look_at_locks(&self) {
+        for told in self.devices.values().filter(|told| told.available) {
+            for added in &told.entities {
+                if let What::Lock(lock) = added.thing.what {
+                    if let Some(watch) = told.locks.get(&added.thing.endpoint) {
+                        watch.look(&self.mesh, lock);
+                    }
+                }
+            }
+        }
     }
 
     fn removed(&mut self, address: Eui64) -> Result<(), Refused> {
@@ -327,6 +391,10 @@ impl Adapter {
         // before their entity is there.
         if !entities::comes_early(place) && !told.entities.iter().any(|added| concerned(&added)) {
             return Ok(());
+        }
+        let lock = told.locks.get(&place.0);
+        if let Some(lock) = lock.filter(|_| (place.1, place.2) == (LOCK, LOCK_STATE)) {
+            lock.heard(&value);
         }
         let is_first = told.values.insert(place, value).is_none();
         if is_first && entities::is_battery(place) {
@@ -406,11 +474,6 @@ fn control(
             endpoint,
             kind,
         }),
-        What::Lock(_) => Arc::new(locks::Door {
-            mesh,
-            address,
-            endpoint,
-        }),
         _ => Arc::new(lights::Lamp::new(mesh, device, thing, before)?),
     })
 }
@@ -427,7 +490,13 @@ fn show(home: &Home, told: &Told, added: &Added) -> Result<(), Refused> {
     }
     let value =
         |cluster: u16, attribute: u16| told.values.get(&(added.thing.endpoint, cluster, attribute));
+    let instead = told.locks.get(&added.thing.endpoint);
+    let instead = instead.filter(|_| matches!(added.thing.what, What::Lock(_)));
+    let instead = instead.and_then(|lock| lock.instead());
     match entities::state(&added.thing.what, &value) {
+        Some((_, attributes)) if instead.is_some() => {
+            ended(added.own.report(instead.unwrap_or_default(), attributes))
+        }
         Some((state, attributes)) => ended(added.own.report(&state, attributes)),
         None => Ok(()),
     }
@@ -478,6 +547,7 @@ mod tests {
             home: home.clone(),
             mesh: mesh.clone(),
             devices: HashMap::new(),
+            news: unbounded_channel().0,
         };
         let address = Eui64(7);
         let mut lamp = Device::new(address, 1);

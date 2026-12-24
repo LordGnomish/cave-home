@@ -11,11 +11,14 @@ use parking_lot::Mutex;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
+use super::abilities::LOCK;
 use super::device::NOWHERE;
 use super::{Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, MeshError, MeshEvent, Question, zdo};
 use crate::ezsp::ncp::{ApsFrame, Ncp, Status, aps_option};
 use crate::zcl::data_type::AttributeValue;
 use crate::zcl::foundation::{ReadAttributes, ReadAttributesResponse, WriteAttributes};
+#[cfg(feature = "home")]
+use crate::zcl::frame::FrameType;
 use crate::zcl::frame::ZclFrame;
 
 /// How often a device that is awake is asked, and how often it is told to do
@@ -65,6 +68,12 @@ pub struct Letter<'a> {
     /// Writes the message with its sequence number, and with the short
     /// address of the device: some have that in them.
     pub message: &'a (dyn Fn(u8, u16) -> Vec<u8> + Send + Sync),
+}
+
+impl Letter<'_> {
+    const fn is_for_a_lock(&self) -> bool {
+        self.profile != 0 && self.cluster == LOCK
+    }
 }
 
 /// Somebody who waits for an answer that is told by `key`. However the wait
@@ -164,7 +173,14 @@ impl Inner {
             cluster: letter.cluster,
             source_endpoint: if letter.profile == 0 { 0 } else { HUB_ENDPOINT },
             destination_endpoint: letter.endpoint,
-            options: aps_option::RETRY | aps_option::ENABLE_ROUTE_DISCOVERY,
+            options: aps_option::RETRY
+                | aps_option::ENABLE_ROUTE_DISCOVERY
+                | if letter.is_for_a_lock() {
+                    // With the key that the hub shares with this device.
+                    aps_option::ENCRYPTION
+                } else {
+                    0
+                },
         };
         let Ok(_place) = places.acquire().await else {
             return false;
@@ -257,7 +273,8 @@ impl Inner {
                 }
                 if arrived {
                     silences += 1;
-                    if silences == TRIES {
+                    let is_enough = letter.is_for_a_lock() && urgency == Urgency::Order;
+                    if silences == TRIES || is_enough {
                         return Err(MeshError::NoReply);
                     }
                     // It was awake just now.
@@ -383,6 +400,55 @@ impl Inner {
                 });
             }
         });
+    }
+
+    /// Send a command, and wait for the answer of the cluster: a command with the
+    /// same number, and a status in it. A device that does not know the command
+    /// says so with a Default Response.
+    #[cfg(feature = "home")]
+    pub async fn order(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), MeshError> {
+        let turn = self.with_known(address, |known| {
+            let turn = known.turns.entry(endpoint).or_default();
+            turn.clone()
+        });
+        // As for a command.
+        let turn = turn.ok_or(MeshError::NoDevice)?;
+        let _turn = turn.lock().await;
+        let message = |sequence, _: u16| {
+            ZclFrame::cluster_specific(sequence, command, payload.to_vec()).encode()
+        };
+        let letter = Letter {
+            endpoint,
+            profile: self.profile(address, endpoint),
+            cluster,
+            message: &message,
+        };
+        let question = |_, sequence| {
+            Some(Question::Zcl {
+                address,
+                cluster,
+                sequence,
+            })
+        };
+        let answer = |bytes: Vec<u8>| {
+            let frame = ZclFrame::decode(&bytes).ok()?;
+            let status = match frame.control.frame_type {
+                FrameType::ClusterSpecific if frame.command_id == command => frame.payload.first(),
+                // The command it is about, and the status.
+                FrameType::ProfileWide if frame.command_id == 0x0b => frame.payload.get(1),
+                _ => None,
+            };
+            (status == Some(&0)).then_some(())
+        };
+        self.try_until(address, &letter, Urgency::Order, question, answer)
+            .await
     }
 
     pub async fn write(

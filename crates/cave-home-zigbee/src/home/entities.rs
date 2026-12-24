@@ -139,7 +139,7 @@ pub fn things(device: &Device, has_battery: bool) -> Vec<Thing> {
         if let Some(climate) = endpoint.climate {
             add(What::Climate(climate));
         }
-        if let Some(lock) = endpoint.lock {
+        if let Some(lock) = endpoint.lock.filter(|lock| lock.has_state) {
             add(What::Lock(lock));
         }
         if let Some(zone) = endpoint.zone {

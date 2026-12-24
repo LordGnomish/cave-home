@@ -311,6 +311,7 @@ impl Inner {
         let address = device.address;
         let mut endpoints = std::mem::take(&mut device.endpoints);
         for endpoint in &mut endpoints {
+            let mut lock_reports = false;
             for cluster in endpoint.inputs.clone() {
                 let records: Vec<u8> = wanted(cluster).iter().flat_map(record).collect();
                 if records.is_empty() {
@@ -325,10 +326,12 @@ impl Inner {
                         Urgency::Question,
                         0x06,
                         &records,
-                        |_| Some(()),
+                        // A single success stands for all of them (2.5.8).
+                        |frame| Some(frame.command_id == 0x07 && frame.payload == [0]),
                     )
                     .await;
-                answered(done)?;
+                let reports = answered(done)?.unwrap_or(false);
+                lock_reports |= cluster == LOCK && reports;
             }
             for cluster in endpoint.outputs.clone() {
                 if is_asked_by_buttons(cluster) {
@@ -338,7 +341,7 @@ impl Inner {
             if endpoint.serves(COLOUR) {
                 endpoint.colour = self.colour(address, endpoint.id).await?;
             }
-            self.learn(address, endpoint).await?;
+            self.learn(address, endpoint, lock_reports).await?;
             if endpoint.serves(IAS_ZONE) {
                 endpoint.zone = self.enrol(address, endpoint, hub).await?;
             }
@@ -544,7 +547,7 @@ impl Inner {
                 endpoint.map(|endpoint| endpoint.inputs.clone())
             });
             let served = served.flatten().unwrap_or_default();
-            for cluster in [ON_OFF, LEVEL, COLOUR, COVER, CLIMATE, LOCK] {
+            for cluster in [ON_OFF, LEVEL, COLOUR, COVER, CLIMATE] {
                 let attributes = state_of(cluster);
                 if served.contains(&cluster) {
                     let read = inner
