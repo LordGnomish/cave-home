@@ -260,7 +260,7 @@ which address of the computer:
   what to write for the others, is on a page of its own. Any other device can
   use it to reach its own kind.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `cargo run --bin cavehomectl -- get nodes`. A web page gets no answer
+  as `kubectl --server=http://127.0.0.1:6443 get nodes`. A web page gets no answer
   there. It does not ask for a sign-in yet: whoever reaches it can change the
   home. Think of that before you open it to other computers with `--bind`. It
   then answers a page that only asks to read something, too, because a browser
