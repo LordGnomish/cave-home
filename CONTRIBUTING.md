@@ -35,6 +35,11 @@ In practice:
 
 - We don't fork-and-diverge. We track upstream tip-of-stable and
   document any local deltas.
+- A home behaves as Home Assistant does. Where it does otherwise on
+  purpose, the difference has a row in
+  [`docs/adr/ADR-040-otherwise-than-home-assistant.md`](docs/adr/ADR-040-otherwise-than-home-assistant.md),
+  with the reason. Whoever makes a difference adds its row in the same
+  pull request, and whoever takes one back removes it.
 - We don't ship a `TODO("integration")` and call it integrated.
 - Tests are written against real upstream behaviour (captured
   fixtures, conformance vectors), not against our stubs. Mocks are
