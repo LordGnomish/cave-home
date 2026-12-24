@@ -338,7 +338,10 @@ async fn a_lock() -> TestResult {
         );
     }
     let refused = hub.refused("lock.unlock", vault, json!({})).await?;
-    assert!(refused.contains("needs a `code` of the form"), "{refused}");
+    assert!(
+        refused.contains("needs a `code` that suits it"),
+        "{refused}"
+    );
     let refused = hub
         .refused("lock.open", vault, json!({ "code": "2580" }))
         .await?;

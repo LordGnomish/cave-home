@@ -7,7 +7,7 @@
 //! a step further, and another one that sends where the slider is. The script
 //! hides that one and sends by itself.
 
-use super::{ANY_DIRECTION, Pages, Section, hidden, looks, shown};
+use super::{ANY_DIRECTION, MOVES, Pages, Section, hidden, looks, shown};
 use crate::area::{Area, Domain, Entity};
 use crate::control::{self, Choice, Control, Moves, Part};
 use crate::html::{Attribute, Markup};
@@ -55,6 +55,8 @@ pub(super) struct Forms<'a> {
     address: String,
     device: &'a str,
     token: &'a str,
+    /// Whether the device has a motor.
+    moves: bool,
 }
 
 impl Forms<'_> {
@@ -67,6 +69,9 @@ impl Forms<'_> {
         content: impl FnOnce(&mut Markup),
     ) {
         let mut all = vec![("method", "post"), ("action", &*self.address)];
+        if self.moves {
+            all.push(MOVES);
+        }
         all.extend_from_slice(attributes);
         markup.element("form", &all, |form| {
             hidden(form, field::ENTITY, self.device);
@@ -171,6 +176,7 @@ impl Pages<'_> {
             address: format!("{}#{HERE}", address.forms()),
             device: &device.id,
             token: self.form_token,
+            moves: device.domain.has_a_motor(),
         };
         let tile = viewmodel::tile(device, state, self.lang);
         markup.element("div", &[("class", "panel")], |panel| {

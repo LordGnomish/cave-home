@@ -269,6 +269,50 @@ async fn what_is_set_on_the_page_of_a_thermostat_arrives_there() -> TestResult {
     arrives("climate", "heat", cases).await
 }
 
+/// Somebody sets both temperatures one after the other, and the device takes its
+/// time to say what it has heard of the first one.
+#[tokio::test]
+async fn the_second_of_two_temperatures_leaves_the_first_as_it_is_wanted() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let (id, mut asked) = hub.add_switched("climate", "Device", "heat_cool", Does::Silently)?;
+    let says = json!({
+        "supported_features": 2,
+        "target_temp_low": 19,
+        "target_temp_high": 24.5,
+        "min_temp": 16,
+        "max_temp": 30,
+    });
+    hub.report(&id, "heat_cool", says)?;
+    let mut browser = hub.signed_in("en").await?;
+    let token = browser.get("/sign-out").await?.token()?;
+    for (word, value, other, low, high) in [
+        ("low", "20", "26", 20.0, 26.0),
+        ("high", "24", "17.5", 17.5, 24.0),
+        // The page knows nothing of the other one, or something that cannot be.
+        ("low", "20", "", 20.0, 24.5),
+        ("low", "20", "warm", 20.0, 24.5),
+        ("low", "20", "19.5", 20.0, 24.5),
+        ("low", "20", "30.5", 20.0, 24.5),
+        ("high", "24", "15.5", 19.0, 24.0),
+        ("high", "24", "24.5", 19.0, 24.0),
+    ] {
+        let fields = [
+            ("entity", &*id),
+            ("action", word),
+            ("value", value),
+            ("other", other),
+            ("token", &*token),
+        ];
+        let answer = browser.post(&format!("/device/{id}"), &fields).await?;
+        assert_eq!(answer.status, 303, "{word} {other}: {answer:?}");
+        let to = Temperature::Between(low, high);
+        let warm = Command::Climate(Climate::Temperature { to, mode: None });
+        assert_eq!(asked.try_recv(), Ok(warm), "{word} {other}");
+    }
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn what_the_page_does_not_offer_is_not_done() -> TestResult {
     let folder = Scratch::new()?;

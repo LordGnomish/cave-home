@@ -13,6 +13,7 @@ mod home;
 mod html;
 mod live;
 mod locks;
+mod motors;
 mod names;
 mod other_names;
 mod other_pages;

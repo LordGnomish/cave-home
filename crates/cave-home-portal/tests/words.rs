@@ -58,6 +58,16 @@ fn the_place_for_a_value_is_in_every_language() {
     }
 }
 
+/// Whoever reads "hub" on one page finds the same word on the next one.
+#[test]
+fn the_hub_has_the_same_name_everywhere() {
+    for text in words::ALL {
+        let is_about_it = |lang| text.text(lang).to_lowercase().contains("hub");
+        let [en, de, tr] = Lang::ALL.map(is_about_it);
+        assert_eq!((en, en), (de, tr), "{text:?}");
+    }
+}
+
 /// docs/ui-language.md is the source: whoever changes a word there or here
 /// changes it in both.
 #[test]

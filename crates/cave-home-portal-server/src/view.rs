@@ -6,6 +6,7 @@
 //! (`cave_home_portal::viewmodel`). Everything is in the order of the ids,
 //! which stay when somebody changes a name.
 
+use cave_home_hub::command::Code;
 use cave_home_hub::{Home, State, color};
 use cave_home_portal::area::{self, Area, Domain, Entity};
 use cave_home_portal::palette::Colour;
@@ -120,9 +121,13 @@ fn reported(domain: Domain, state: &State) -> EntityState {
         Domain::Light => return light(shown, state),
         Domain::Cover => return cover(shown, state),
         Domain::Lock => {
-            return match text("code_format") {
-                Some(format) => shown.with_string("code_format", format),
-                None => shown,
+            let Some(format) = text("code_format") else {
+                return shown;
+            };
+            let shown = shown.with_string("code_format", format);
+            return match Code::suits(format, "") {
+                Some(true) => shown.with_string("code_may_be_empty", "yes"),
+                _ => shown,
             };
         }
         Domain::Climate => return thermostat(shown, state),
