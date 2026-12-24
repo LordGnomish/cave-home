@@ -22,6 +22,7 @@
 //! right to left does not turn what is next to it: `dir="auto"` where the name
 //! is all there is in a line, and `<bdi>` in the middle of one.
 
+mod days;
 mod device;
 mod names;
 mod player;
@@ -47,6 +48,7 @@ use question::Place;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+pub use days::{Day, DaysView, Planned};
 pub use device::DeviceView;
 pub use room::RoomView;
 
@@ -92,6 +94,8 @@ pub struct HomeView<'a> {
     pub mode: ViewMode,
     /// For the page of a home without a device.
     pub device_sign_in: DeviceSignIn<'a>,
+    /// Whether the home has a calendar. Then there is a way to [`Pages::days`].
+    pub has_calendars: bool,
 }
 
 /// What a person enters in the settings of a device, so that it finds the
@@ -305,6 +309,9 @@ impl Pages<'_> {
                 header.text_in("h1", &[ANY_DIRECTION], &self.theme.brand);
             });
             body.element("main", &[], |main| {
+                if view.has_calendars {
+                    self.way_to_the_days(main);
+                }
                 if sections.is_empty() {
                     self.first_device(main, view.device_sign_in);
                 } else {

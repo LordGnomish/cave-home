@@ -14,6 +14,7 @@
 //! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], [`field::TOKEN`], and [`field::NAMED`] for everything closed | the same, for everything in the home or in the room |
 //! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
 //! | `POST` [`Address::Room`] with [`REMOVE_ROOM`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`HOME`], or as for [`ACTION`] |
+//! | `GET` [`DAYS`] | [`Pages::days`], with [`PAGE_HEADERS`] |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
 //! | `GET` [`EVENTS`] | the events of [`crate::live`] for the home, with [`EVENT_HEADERS`] |
@@ -23,8 +24,8 @@
 //! | `GET` of an address [`file()`] knows | the file, with [`File::headers`]; without a sign-in, the page for signing in needs them too |
 //!
 //! Somebody who has to sign in first is sent to [`SIGN_IN`] with `303 See
-//! Other`, from [`HOME`], [`ACTION`], [`EVENTS`] and every [`Address`] alike:
-//! the script of the page follows and opens the sign-in.
+//! Other`, from [`HOME`], [`DAYS`], [`ACTION`], [`EVENTS`] and every
+//! [`Address`] alike: the script of the page follows and opens the sign-in.
 //!
 //! No page is the answer to a form that a browser sends by itself: nobody could
 //! go back to it later, because the browser would have to send the form once
@@ -41,6 +42,7 @@
 //! [`Together`]: crate::together::Together
 //! [`Pages::device`]: crate::page::Pages::device
 //! [`Pages::room`]: crate::page::Pages::room
+//! [`Pages::days`]: crate::page::Pages::days
 //! [`Pages::sign_out`]: crate::page::Pages::sign_out
 //! [`Pages::home`]: crate::page::Pages::home
 //! [`Pages::sign_in`]: crate::page::Pages::sign_in
@@ -75,6 +77,9 @@ pub const TRUST_FILE: &str = "/certificate/cave-home.crt";
 
 /// By this a phone knows what to do with it.
 pub const TRUST_FILE_TYPE: &str = "application/x-x509-ca-cert";
+
+/// The page with what is in the calendars for the next days.
+pub const DAYS: &str = "/days";
 
 /// The page for signing out, and where its forms go.
 pub const SIGN_OUT: &str = "/sign-out";

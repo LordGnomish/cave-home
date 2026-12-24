@@ -273,6 +273,25 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do, for both | Hiçbir şey değişmedi. Başka bir ad yaz. | Nothing was changed. Write another name. | Es wurde nichts geändert. Schreib einen anderen Namen. |
 | Anything else that went wrong | Hub'ında bir sorun oldu | Your hub had a problem | Dein Hub hatte ein Problem |
 | … what to do | Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat. | Wait a moment and try again. If it happens again, restart your hub. | Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen Hub neu. |
+| Page with what is in the calendars: heading, link at the top of the home | Önümüzdeki günler | The next days | Die nächsten Tage |
+| … what the link is about, for a screen reader; a calendar without a name | Takvim | Calendar | Kalender |
+| … before the date: this day | Bugün | Today | Heute |
+| … the day after it | Yarın | Tomorrow | Morgen |
+| … with the date: the day of the week | Pazartesi | Monday | Montag |
+| … | Salı | Tuesday | Dienstag |
+| … | Çarşamba | Wednesday | Mittwoch |
+| … | Perşembe | Thursday | Donnerstag |
+| … | Cuma | Friday | Freitag |
+| … | Cumartesi | Saturday | Samstag |
+| … | Pazar | Sunday | Sonntag |
+| … an entry without a time | bütün gün | all day | ganztägig |
+| … when it begins, if it goes on over midnight | başlangıç {} | from {} | ab {} |
+| … when it ends, on its last day | bitiş {} | until {} | bis {} |
+| … an entry without a name | Başlıksız | No title | Ohne Titel |
+| … an entry that may not take place | henüz kesin değil | not certain yet | noch nicht sicher |
+| … nothing in any calendar | Önümüzdeki iki hafta için bir plan yok. | Nothing is planned for the next two weeks. | In den nächsten zwei Wochen ist nichts geplant. |
+| … a calendar that cannot be read | {} şu anda açılamıyor. İçindekiler burada eksik. | {} cannot be reached right now. Its entries are missing here. | {} ist gerade nicht erreichbar. Die Einträge daraus fehlen hier. |
+| … more than fits on it | Takvimlerinde bu sayfaya sığandan fazlası var. | There is more in your calendars than fits on this page. | In deinen Kalendern steht mehr, als auf diese Seite passt. |
 
 ## Words about the protected connection
 
