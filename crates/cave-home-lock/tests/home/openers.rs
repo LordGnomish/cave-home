@@ -94,7 +94,7 @@ async fn a_ring_is_an_event_and_only_once() -> TestResult {
     bridge.is_asked("list", 3).await?;
     bridge.happens(OPENER, "ringactionTimestamp", ago(3600)?);
     bridge.is_asked("list", 3).await?;
-    assert!(rings.so_far().is_empty());
+    assert_eq!(rings.so_far(), Vec::<serde_json::Value>::new());
     assert_eq!(hub.state(BELL), Some(first));
     hub.stop().await
 }
@@ -119,7 +119,7 @@ async fn a_ring_that_is_over_is_no_event() -> TestResult {
         bridge.is_rung(OPENER, &ago(seconds)?, flag);
         assert_eq!(rings.next().await?["type"], "ring", "{flag:?}");
     }
-    assert!(rings.so_far().is_empty());
+    assert_eq!(rings.so_far(), Vec::<serde_json::Value>::new());
     hub.stop().await
 }
 
@@ -197,6 +197,6 @@ async fn an_opener_that_is_connected_itself_rings_as_well() -> TestResult {
     let later = [("ringactionTimestamp", later.as_str())];
     let _opener = Lock::connect(&hub, &but(says, &later)).await?;
     hub.until_it_is(STREET, "locked").await?;
-    assert!(rings.so_far().is_empty());
+    assert_eq!(rings.so_far(), Vec::<serde_json::Value>::new());
     hub.stop().await
 }

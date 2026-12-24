@@ -281,7 +281,7 @@ async fn a_lock_that_a_bridge_has_twice_is_in_the_home_once() -> TestResult {
     hub.until_it_is(FRONT_DOOR, "locked").await?;
     let mut changes = Events::of(&hub.home, "state_changed");
     bridge.is_asked("list", 3).await?;
-    assert!(changes.so_far().is_empty());
+    assert_eq!(changes.so_far(), Vec::<serde_json::Value>::new());
     let mut shown = hub.shown();
     shown.sort();
     let expected = [

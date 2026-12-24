@@ -17,6 +17,9 @@ use std::net::Ipv4Addr;
 
 pub struct Nuki;
 
+/// Everything that can stand in the section.
+const FIELDS: [&str; 4] = ["bridges", "listen_port", "code", "people"];
+
 /// What the household has written, and its language.
 #[derive(Default)]
 pub struct Settings {
@@ -37,7 +40,8 @@ impl Adapter for Nuki {
         let mut settings = reading.section("nuki", settings).unwrap_or_default();
         // There may be a code that nobody can read. The door is not open to
         // everybody because of that.
-        let is_in_doubt = reading.is_in_doubt("nuki")
+        let is_in_doubt = reading.is_misplaced("nuki", &FIELDS)
+            || reading.is_in_doubt("nuki")
             || reading.is_as_before("nuki")
             || reading.is_misspelt("nuki");
         if settings.unlocking == Unlocking::Free && is_in_doubt {
@@ -327,6 +331,38 @@ mod tests {
         Ok(())
     }
 
+    /// Some spaces too few or too many, and nobody reads it any more.
+    #[test]
+    fn a_code_in_the_wrong_place_leaves_nobody_to_unlock() -> TestResult {
+        for text in [
+            "nuki:\ncode: !secret front_door\n",
+            "nuki:\nbridges: [{host: 192.0.2.30, token: a1b2c3}]\ncode: !secret front_door\n",
+            "nuki:\n  listen_port: 8124\ncode: !secret front_door\n",
+            "homeassistant:\n  nuki:\n    code: !secret front_door\n",
+            "homeassistant:\n  nuki:\n  code: !secret front_door\n",
+            "light:\n  nuki:\n    code: !secret front_door\n",
+            "nu ki:\n  code: !secret front_door\n",
+        ] {
+            let home = Starts::new("place")?;
+            assert_eq!(home.with(text, SECRETS)?, Unlocking::Never, "{text}");
+            assert_eq!(home.with(WITH_A_CODE, SECRETS)?, the_code()?);
+            assert_eq!(home.with(text, SECRETS)?, Unlocking::Never, "{text}");
+        }
+        let text = "nuki:\n  listen_port: 8124\ncode: 4711\nlight:\n  nuki: {}\n";
+        let (_, told) = read(text, &HomeSettings::default())?;
+        assert_eq!(
+            told,
+            [
+                "line 3: `code` belongs into the section `nuki`; put two spaces in front of it, and in \
+                 front of every line below it that belongs to it",
+                "line 4: your home does nothing with `light` yet",
+                "line 5: `nuki` is a section of its own; it begins at the left margin, without a space \
+                 in front of it",
+            ]
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_code_that_is_new_next_to_a_mistake_counts_as_one() -> TestResult {
         let home = Starts::new("new")?;
@@ -360,7 +396,7 @@ mod tests {
                     bridges:\n    - host: 192.0.2.30\n    - {host: \"\", token: a1b2c3, port: \
                     0}\n  listen: 8124\n";
         let (settings, told) = read(text, &HomeSettings::default())?;
-        assert!(settings.bridges.is_empty());
+        assert_eq!(settings.bridges, Vec::<BridgeConfig>::new());
         assert_eq!(settings.unlocking, Unlocking::Never);
         let all = told.join("\n");
         for part in [
