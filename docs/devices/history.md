@@ -77,6 +77,8 @@ Whatever stands in the lists:
 - what says in another way who is at home: a sensor of the class `presence`, which
   is `on` while somebody or their phone is there, whatever says `not_home`, and a
   group with one of all these in it
+- who was let in at a door that knows them, and when: `event.front_door_access` for
+  example
 - when somebody got a message: `notify`
 - a text that is a password: a `text` or an `input_text` with the `mode`
   `password`. If a text becomes one later, what was written down about it before
