@@ -57,6 +57,8 @@ pub struct Garden {
     pub bundles: BTreeMap<usize, Vec<usize>>,
     /// A station that was stopped is in the queue for a moment longer.
     pub is_slow: bool,
+    /// The next answer to this question gets lost.
+    pub loses: Option<&'static str>,
     /// Every question but its password, in the order in which they came.
     pub asked: Vec<String>,
 }
@@ -106,6 +108,7 @@ impl Garden {
             refuses_with: 17,
             bundles: BTreeMap::new(),
             is_slow: false,
+            loses: None,
             asked: Vec::new(),
         }
     }
@@ -140,7 +143,11 @@ impl Garden {
     /// Have the bits show what the leaders that run hold open.
     fn shows_bundles(&mut self) {
         let before = self.settings["bap"][0].as_i64().unwrap_or_default();
-        let runs = |sid: &usize| self.settings["ps"][*sid][0] != json!(0);
+        let now = self.devt();
+        let runs = |sid: &usize| {
+            let run = &self.settings["ps"][*sid];
+            run[0] != json!(0) && run[2].as_i64().is_some_and(|begins| begins <= now)
+        };
         let held = self.bundles.iter().filter(|(leader, _)| runs(leader));
         let held = held.flat_map(|(_, members)| members);
         let held = held.fold(0, |held, member| held | 1_i64 << member);
@@ -396,8 +403,9 @@ async fn talk(
         if mood == Mood::ForgetfulOnce && !path.starts_with("/j") {
             garden.mood = Mood::Good;
         }
+        let is_lost = garden.loses.take_if(|lost| *lost == path).is_some();
         drop(garden);
-        (mood, answer)
+        (if is_lost { Mood::Gone } else { mood }, answer)
     };
     let is_order = !path.starts_with("/j");
     let start = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n";
