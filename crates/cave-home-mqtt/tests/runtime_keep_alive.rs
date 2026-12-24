@@ -481,7 +481,7 @@ async fn listeners() -> Result<Listeners, TestError> {
     let server = Server::new(Broker::new(BrokerConfig::default(), auth));
 
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
-    let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
+    let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.signing_key.serialize_pem())?;
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
     // The client side uses the crypto provider the listener was given.

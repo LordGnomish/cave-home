@@ -106,6 +106,15 @@ files     = [
     "crates/cave-home-shelly/src/gen1/things.rs",
     "crates/cave-home-shelly/src/gen2/things.rs",
 ]
+data      = [
+    "crates/cave-home-cover/tests/home/recorded/*.json",
+    "crates/cave-home-hue/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-hvac/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-knx/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-lighting-wled/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-matter/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-shelly/tests/recordings/home-assistant/*.json",
+]
 read_for  = [
     "cave-home-alarm",
     "cave-home-automation",
