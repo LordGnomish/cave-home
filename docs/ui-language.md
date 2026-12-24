@@ -219,6 +219,14 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
 | … after some others, so that the next try has to wait | Bir sonraki deneme birkaç saniye sürebilir. | The next try can take a few seconds. | Der nächste Versuch kann ein paar Sekunden dauern. |
+| Above everything, on every page: smoke | Duman! | Smoke! | Rauch! |
+| … what to do then | Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın. | Everybody leave the house now, and close the doors behind you. Then call the fire service. | Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die Feuerwehr. |
+| … gas that burns | Havada gaz var! | Gas in the air! | Gas in der Luft! |
+| … what to do then | Ateş yakmayın, düğmelere ve fişlere dokunmayın. Pencereleri açın, evden çıkın ve yardımı ancak dışarıdan arayın. | No flame, and touch no switch and no plug. Open the windows, leave the house, and call for help only from outside. | Keine Flamme, und fasst keinen Schalter und keinen Stecker an. Öffnet die Fenster, geht aus dem Haus und ruft erst draußen Hilfe. |
+| … carbon monoxide | Kokusu olmayan zehirli gaz! | Poisonous gas that nobody smells! | Giftiges Gas, das niemand riecht! |
+| … what to do then | Herkes hemen temiz havaya çıksın. Kendinizi iyi hissetseniz de sonra itfaiyeyi arayın. | Everybody go out into the fresh air now. Then call the fire service, even if you feel well. | Geht jetzt alle an die frische Luft. Ruft dann die Feuerwehr, auch wenn es euch gut geht. |
+| … water | Olmaması gereken yerde su var! | Water where none should be! | Wasser, wo keines sein soll! |
+| … what to do then | Ana su vanasını kapatın. Islanmış elektrikli hiçbir şeye dokunmayın. | Turn off the main water tap. Do not touch anything electric that is wet. | Dreht den Haupthahn für das Wasser zu. Fasst nichts Elektrisches an, das nass ist. |
 | Signing in: below the form, for whoever does not know the password | Şifreyi mi unuttun? | Forgotten the password? | Passwort vergessen? |
 | … behind it | Evdeki herkesin şifresi aynıdır, belki bir başkası biliyordur. | Everybody in your home has the same password, so somebody else may know it. | Alle in deinem Zuhause haben dasselbe Passwort, vielleicht weiß es also jemand anders. |
 | … and then, with the name of the file | Evini çalıştıran bilgisayardaki {} dosyasında da yazıyor. O bilgisayarı kim kurduysa oraya bakabilir. | It is also in the file {} on the computer that runs your home. Whoever has set that up can look there. | Es steht auch in der Datei {} auf dem Computer, auf dem dein Zuhause läuft. Wer ihn eingerichtet hat, kann dort nachsehen. |

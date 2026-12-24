@@ -6,7 +6,9 @@
 //! (`cave_home_portal::viewmodel`). Everything is in the order of the ids,
 //! which stay when somebody changes a name.
 
+use crate::changes::Changes;
 use cave_home_hub::{Home, State, color};
+use cave_home_portal::alarm::Alarm;
 use cave_home_portal::area::{self, Area, Domain, Entity};
 use cave_home_portal::palette::Colour;
 use cave_home_portal::viewmodel::{self, EntityState, OPENS};
@@ -39,6 +41,23 @@ impl View {
             states,
         }
     }
+}
+
+/// What is dangerous at this moment, for every page.
+pub fn alarms(home: &Home, changes: &Changes) -> Vec<Alarm> {
+    let dangers = changes.dangers().into_iter();
+    dangers
+        .filter_map(|(id, danger)| {
+            let name = home.states().get(&id)?.name().to_owned();
+            let room = home.entities().area_of(&id).map(|room| room.name);
+            Some(Alarm {
+                danger,
+                id,
+                name,
+                room,
+            })
+        })
+        .collect()
 }
 
 /// The rooms of `home`, in the order of their ids.

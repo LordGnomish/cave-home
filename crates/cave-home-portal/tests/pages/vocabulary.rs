@@ -6,6 +6,7 @@ use crate::{
     DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
     page_of_a_room, page_with_a_question, pages,
 };
+use cave_home_portal::alarm::{Alarm, Danger};
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::{Entry, Pages, Problem};
@@ -70,6 +71,14 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         let refused = Some(problem);
         all.push(html::document(&Pages { refused, ..pages }.sign_out())?);
     }
+    let alarms = Danger::ALL.map(|danger| Alarm {
+        danger,
+        id: "binary_sensor.a".to_owned(),
+        name: "Ding-1".to_owned(),
+        room: Some("Zimmer-A".to_owned()),
+    });
+    let alarms = &alarms;
+    all.push(html::fragment(&Pages { alarms, ..pages }.alarm())?);
     for (domain, state) in devices_with_a_page() {
         all.push(page_of_a_device(domain, state, lang)?);
     }

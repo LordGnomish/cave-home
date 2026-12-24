@@ -22,6 +22,7 @@
 //! right to left does not turn what is next to it: `dir="auto"` where the name
 //! is all there is in a line, and `<bdi>` in the middle of one.
 
+mod alarm;
 mod device;
 mod names;
 mod question;
@@ -29,6 +30,7 @@ mod room;
 mod sign_out;
 mod warmth;
 
+use crate::alarm::Alarm;
 use crate::area::{Area, Domain, Entity, Home};
 use crate::card::Card;
 use crate::dashboard::Dashboard;
@@ -45,6 +47,7 @@ use crate::words::{self, Words};
 use std::collections::HashMap;
 use std::fmt::Write;
 
+pub(crate) use alarm::ALARM;
 pub use device::DeviceView;
 pub use room::RoomView;
 
@@ -70,6 +73,9 @@ pub struct Pages<'a> {
     /// the page: it must not be anything that opens the home by itself, like
     /// the value of the cookie of a sign-in.
     pub form_token: &'a str,
+    /// What is dangerous at this moment. The pages with devices on them say it
+    /// above everything else.
+    pub alarms: &'a [Alarm],
     /// Why the form this reader has just sent has led to nothing, if it has.
     /// The page they are back on says it. That it says it once is for the
     /// server to see to.
@@ -476,7 +482,10 @@ impl Pages<'_> {
                 ("data-back", says(words::BACK)),
                 ("data-failed", says(words::FAILED)),
             ];
-            html.element("body", &connection, content);
+            html.element("body", &connection, |body| {
+                self.place_of_alarms(body);
+                content(body);
+            });
         });
         format!("<!doctype html>{}", document.finish())
     }

@@ -4,8 +4,8 @@
 use super::{Reader, Site};
 use crate::answer::{self, Answer};
 use crate::names;
-use crate::view::View;
-use cave_home_portal::page::{Problem, RoomView};
+use crate::view::{self, View};
+use cave_home_portal::page::{Pages, Problem, RoomView};
 use cave_home_portal::serving;
 use hyper::StatusCode;
 
@@ -20,7 +20,12 @@ impl Site {
             return reader.problem(Problem::NoRoom);
         };
         let token = signed_in.cookie.form_token();
-        let html = reader.pages(&token).room(&RoomView {
+        let alarms = &view::alarms(&self.home, &self.changes);
+        let pages = Pages {
+            alarms,
+            ..reader.pages(&token)
+        };
+        let html = pages.room(&RoomView {
             room,
             devices: &view.home.entities_in(id),
             states: &view.states,

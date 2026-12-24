@@ -38,6 +38,7 @@ fn the_page_has_the_file_its_name_and_the_steps_for_every_system() {
             theme: &theme,
             lang,
             form_token: "",
+            alarms: &[],
             refused: None,
         };
         let page = pages.trust(VIEW);

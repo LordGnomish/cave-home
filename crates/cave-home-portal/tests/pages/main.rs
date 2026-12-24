@@ -6,6 +6,7 @@
 //! what a page must not contain. No test compares a whole page letter by
 //! letter.
 
+mod alarms;
 mod browsers;
 mod device;
 mod entrances;
@@ -180,6 +181,7 @@ const fn pages(theme: &Theme, lang: Lang) -> Pages<'_> {
         theme,
         lang,
         form_token: FORM_TOKEN,
+        alarms: &[],
         refused: None,
     }
 }

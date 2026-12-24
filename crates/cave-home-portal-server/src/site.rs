@@ -20,7 +20,7 @@ use crate::settings::HubAddress;
 use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
 use crate::tries::{Tried, Tries};
-use crate::view::View;
+use crate::view::{self, View};
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
@@ -159,7 +159,12 @@ impl Site {
         let view = View::of(&self.home);
         let hub_address = self.hub_address.get();
         let token = signed_in.cookie.form_token();
-        let html = reader.pages(&token).home(&HomeView {
+        let alarms = &view::alarms(&self.home, &self.changes);
+        let pages = Pages {
+            alarms,
+            ..reader.pages(&token)
+        };
+        let html = pages.home(&HomeView {
             home: &view.home,
             dashboard: &auto_dashboard(&view.home, reader.lang),
             states: &view.states,
@@ -306,6 +311,7 @@ impl Reader {
             theme: &self.theme,
             lang: self.lang,
             form_token,
+            alarms: &[],
             refused: match self.message {
                 Some(Message::Refused(problem)) => Some(problem),
                 _ => None,

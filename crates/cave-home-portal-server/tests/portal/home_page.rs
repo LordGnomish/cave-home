@@ -312,7 +312,8 @@ async fn what_the_page_has_no_tile_for_is_left_out() -> TestResult {
     }
     let mut browser = hub.signed_in("en").await?;
     let page = browser.get("/").await?.body;
-    assert_eq!(page.matches("data-entity=").count(), 1, "{page}");
+    // The lamp, and the place for a danger.
+    assert_eq!(page.matches("data-entity=").count(), 2, "{page}");
     assert!(!page.contains("Gadget"), "{page}");
     hub.stop().await
 }

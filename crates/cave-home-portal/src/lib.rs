@@ -87,6 +87,7 @@
 //!     theme: &Theme::default_in(Lang::Tr),
 //!     lang: Lang::Tr,
 //!     form_token: "from the server",
+//!     alarms: &[],
 //!     refused: None,
 //! };
 //! let html = pages.home(&HomeView {
@@ -108,6 +109,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod alarm;
 pub mod area;
 pub mod autogen;
 pub mod card;

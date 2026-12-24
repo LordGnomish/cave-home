@@ -7,7 +7,9 @@
 //! a change is that it says something else.
 
 use cave_home_hub::{Event, State};
+use cave_home_portal::alarm::Danger;
 use parking_lot::Mutex;
+use serde_json::Value;
 use std::collections::HashMap;
 use time::OffsetDateTime;
 
@@ -19,6 +21,16 @@ struct Said {
     state: String,
     /// `None` as long as it is what the device said first.
     since: Option<OffsetDateTime>,
+    /// What a sensor has noticed that is dangerous. A smoke detector that does
+    /// not answer any more has not said that it is over.
+    danger: Option<Danger>,
+}
+
+/// What the sensor `id` that says `state` has noticed, if that is dangerous.
+/// `class` is its device class.
+fn danger(id: &str, state: &str, class: &Value) -> Option<Danger> {
+    let is_on = state == "on" && id.starts_with("binary_sensor.");
+    Danger::of_class(class.as_str().filter(|_| is_on)?)
 }
 
 /// What a device has not said itself, in the words of the home: nobody knows how
@@ -34,6 +46,10 @@ impl Changes {
                 let first = Said {
                     state: state.state.clone(),
                     since: None,
+                    danger: state
+                        .attributes
+                        .get("device_class")
+                        .and_then(|class| danger(&state.entity_id, &state.state, class)),
                 };
                 said.entry(state.entity_id.clone()).or_insert(first);
             }
@@ -55,15 +71,22 @@ impl Changes {
         if NOTHING.contains(&state) {
             return;
         }
+        let class = &event.data["new_state"]["attributes"]["device_class"];
+        let danger = danger(id, state, class);
         match said.get_mut(id) {
-            Some(before) if before.state == state => {}
+            Some(before) if before.state == state => before.danger = danger,
             Some(before) => {
+                before.danger = danger;
                 state.clone_into(&mut before.state);
                 before.since = Some(event.time_fired);
             }
             None => {
-                let (id, state) = (id.to_owned(), state.to_owned());
-                said.insert(id, Said { state, since: None });
+                let first = Said {
+                    state: state.to_owned(),
+                    since: None,
+                    danger,
+                };
+                said.insert(id.to_owned(), first);
             }
         }
     }
@@ -72,6 +95,19 @@ impl Changes {
     /// before the home was started, or nobody knows.
     pub fn since(&self, id: &str) -> Option<OffsetDateTime> {
         self.0.lock().get(id)?.since
+    }
+
+    /// The sensors that have noticed a danger and have not said that it is over,
+    /// in the order of their ids.
+    pub fn dangers(&self) -> Vec<(String, Danger)> {
+        let said = self.0.lock();
+        let dangers = said
+            .iter()
+            .filter_map(|(id, said)| Some((id.clone(), said.danger?)));
+        let mut dangers: Vec<_> = dangers.collect();
+        drop(said);
+        dangers.sort_unstable();
+        dangers
     }
 }
 

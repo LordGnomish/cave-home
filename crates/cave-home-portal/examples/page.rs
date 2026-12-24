@@ -223,6 +223,7 @@ fn printed(arguments: &[String]) -> Option<String> {
         theme: &theme,
         lang,
         form_token: "example",
+        alarms: &[],
         refused: what.strip_prefix("refused-").and_then(problem),
     };
     let home = if what == "start" {

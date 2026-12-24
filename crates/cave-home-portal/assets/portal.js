@@ -277,6 +277,8 @@
     const fresh = page.querySelector("main");
     const main = document.querySelector("main");
     if (!fresh) return;
+    const [alarm, danger] = [document, page].map((one) => one.getElementById("alarm"));
+    if (!has(alarm, danger.innerHTML)) put(alarm, danger.firstElementChild);
     document.title = page.title;
     // The way back, which has the name of a room in it.
     const [head, now] = [document, page].map((one) => one.querySelector("header"));

@@ -419,6 +419,8 @@ fn colours(accent: Colour) -> (String, String) {
             ("quiet", look.quiet),
             ("accent", look.accent),
             ("on-accent", look.on_accent),
+            ("alarm", look.alarm),
+            ("on-alarm", look.on_alarm),
             ("warm", warm),
             ("white", white),
             ("cold", cold),

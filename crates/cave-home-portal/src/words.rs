@@ -932,6 +932,72 @@ pub const RENAME_ROOM: Words = Words {
     tr: "Odanın adını değiştir",
 };
 
+// ---- a danger ---------------------------------------------------------------
+
+/// A sensor has noticed smoke.
+pub const SMOKE: Words = Words {
+    en: "Smoke!",
+    de: "Rauch!",
+    tr: "Duman!",
+};
+
+/// What to do then.
+pub const SMOKE_NEXT: Words = Words {
+    en: "Everybody leave the house now, and close the doors behind you. Then call the fire \
+         service.",
+    de: "Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die \
+         Feuerwehr.",
+    tr: "Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın.",
+};
+
+/// A sensor has noticed gas that burns.
+pub const GAS: Words = Words {
+    en: "Gas in the air!",
+    de: "Gas in der Luft!",
+    tr: "Havada gaz var!",
+};
+
+/// What to do then. A switch or a plug can make a spark.
+pub const GAS_NEXT: Words = Words {
+    en: "No flame, and touch no switch and no plug. Open the windows, leave the house, and \
+         call for help only from outside.",
+    de: "Keine Flamme, und fasst keinen Schalter und keinen Stecker an. Öffnet die Fenster, \
+         geht aus dem Haus und ruft erst draußen Hilfe.",
+    tr: "Ateş yakmayın, düğmelere ve fişlere dokunmayın. Pencereleri açın, evden çıkın ve \
+         yardımı ancak dışarıdan arayın.",
+};
+
+/// A sensor has noticed carbon monoxide, which nobody smells.
+pub const MONOXIDE: Words = Words {
+    en: "Poisonous gas that nobody smells!",
+    de: "Giftiges Gas, das niemand riecht!",
+    tr: "Kokusu olmayan zehirli gaz!",
+};
+
+/// What to do then.
+pub const MONOXIDE_NEXT: Words = Words {
+    en: "Everybody go out into the fresh air now. Then call the fire service, even if you \
+         feel well.",
+    de: "Geht jetzt alle an die frische Luft. Ruft dann die Feuerwehr, auch wenn es euch \
+         gut geht.",
+    tr: "Herkes hemen temiz havaya çıksın. Kendinizi iyi hissetseniz de sonra itfaiyeyi \
+         arayın.",
+};
+
+/// A sensor has noticed water.
+pub const WATER: Words = Words {
+    en: "Water where none should be!",
+    de: "Wasser, wo keines sein soll!",
+    tr: "Olmaması gereken yerde su var!",
+};
+
+/// What to do then.
+pub const WATER_NEXT: Words = Words {
+    en: "Turn off the main water tap. Do not touch anything electric that is wet.",
+    de: "Dreht den Haupthahn für das Wasser zu. Fasst nichts Elektrisches an, das nass ist.",
+    tr: "Ana su vanasını kapatın. Islanmış elektrikli hiçbir şeye dokunmayın.",
+};
+
 // ---- signing in -------------------------------------------------------------
 
 /// The heading of the page and its button.
@@ -1349,6 +1415,14 @@ pub const ALL: &[Words] = &[
     TAKE_ALONG,
     SAVE,
     RENAME_ROOM,
+    SMOKE,
+    SMOKE_NEXT,
+    GAS,
+    GAS_NEXT,
+    MONOXIDE,
+    MONOXIDE_NEXT,
+    WATER,
+    WATER_NEXT,
     SIGN_IN,
     WRONG_ENTRY,
     SLOW_ENTRY,
