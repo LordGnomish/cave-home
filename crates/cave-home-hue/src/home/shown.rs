@@ -102,6 +102,12 @@ impl Shown {
     /// [`Refused::Stopped`]
     pub fn show(&mut self, view: &View, deleted: &HashSet<String>) -> Result<Outcome, Refused> {
         let mut outcome = Outcome::default();
+        if self.entities.is_empty() {
+            // An earlier version has taken two devices with one address for one.
+            let devices = view.things.iter();
+            let devices = devices.flat_map(|thing| thing.device.identifiers.iter().cloned());
+            self.home.devices().tell_apart(&devices.collect())?;
+        }
         let to_place = self.rename_rooms(&view.rooms)?;
         for thing in &view.things {
             match self.show_one(thing, &view.rooms, &to_place) {
@@ -334,7 +340,11 @@ impl Shown {
         // The home has forgotten how it was if somebody has removed it.
         let is_there = before.is_some_and(|entity| entity.own.id().is_some());
         let own = if thing.switched.is_some() {
-            self.home.add_setting(new, control)?
+            if thing.is_available {
+                self.home.add_setting(new, control)?
+            } else {
+                self.home.add_unavailable_setting(new, control)?
+            }
         } else if thing.is_available {
             self.home.add(new, control)?
         } else {
