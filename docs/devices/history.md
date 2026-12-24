@@ -73,7 +73,10 @@ than a `domains`. `sudo cave-home devices` shows the names.
 
 Whatever stands in the lists:
 
-- where people are: `person`, `device_tracker` and `zone`
+- where people are: `person`, `device_tracker` and `zone`, and a `group` with one of
+  them in it
+- who was let in at a door that knows them, and when: `event.front_door_access` for
+  example
 - when somebody got a message: `notify`
 - a text that is a password. If a text becomes one later, what was written down
   about it before goes as well.

@@ -251,6 +251,43 @@ group:
     lived.stop().await
 }
 
+/// Somebody who is followed and was not seen yet may be at home. Whoever is not
+/// followed is never known and keeps nobody from leaving.
+#[tokio::test]
+async fn a_family_has_left_when_everybody_who_is_followed_has() -> TestResult {
+    let text = "\
+group:
+  family: {entities: [person.ada, person.ben, person.eda]}
+  phones: {entities: [device_tracker.ada, device_tracker.ben]}
+  everybody: {all: true, entities: [person.ada, person.ben]}
+  household: {entities: [person.ada, person.ben, input_boolean.guest]}
+";
+    let (known, followed) = (json!({}), json!({"device_trackers": ["device_tracker.x"]}));
+    let unknown = json!({"state": "unknown", "attributes": followed});
+    let members = json!({
+        "person.ada": unknown, "person.ben": unknown, "person.eda": {"state": "unknown"},
+        "device_tracker.ada": {"state": "unavailable"}, "input_boolean.guest": {"state": "off"},
+    });
+    let lived = Lived::new(text, &members)?;
+    let states = || {
+        ["family", "phones", "everybody", "household"]
+            .map(|name| lived.state(&format!("group.{name}")).unwrap_or_default())
+    };
+    assert_eq!(states(), ["unknown"; 4]);
+    lived.becomes("person.ada", "not_home", &followed)?;
+    lived.becomes("device_tracker.ben", "not_home", &known)?;
+    assert_eq!(states(), ["unknown"; 4]);
+    lived.becomes("device_tracker.ada", "not_home", &known)?;
+    lived.becomes("person.ben", "home", &followed)?;
+    assert_eq!(states(), ["home", "not_home", "not_home", "on"]);
+    lived.becomes("person.ben", "not_home", &followed)?;
+    assert_eq!(states(), ["not_home", "not_home", "not_home", "off"]);
+    lived.becomes("person.ben", "unknown", &followed)?;
+    lived.becomes("person.ada", "home", &followed)?;
+    assert_eq!(states(), ["home", "not_home", "unknown", "on"]);
+    lived.stop().await
+}
+
 /// An action that is there already stays what it is.
 #[tokio::test]
 async fn a_group_for_messages_takes_no_name_from_another_action() -> TestResult {
