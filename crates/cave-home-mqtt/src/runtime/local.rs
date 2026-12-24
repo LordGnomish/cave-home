@@ -534,6 +534,7 @@ mod tests {
     use crate::packet::QoS;
     use crate::v5::codec::encode_v5;
     use crate::v5::packet::{PacketV5, PublishV5};
+    use crate::v5::property::Property;
     use bytes::Bytes;
     use futures_util::FutureExt;
 
@@ -543,24 +544,27 @@ mod tests {
     fn the_size_of_a_message_is_the_length_of_its_packet() -> TestResult {
         // Around the lengths at which the Remaining Length takes a byte more
         // (5.0 §1.5.5).
-        for edge in [16, 127, 16_383, 2_097_151] {
-            for payload in (edge - 12)..(edge + 4) {
-                for (qos, packet_id) in [
-                    (QoS::AtMostOnce, None),
-                    (QoS::AtLeastOnce, Some(1)),
-                    (QoS::ExactlyOnce, Some(1)),
+        for edge in [20, 127, 16_383, 2_097_151] {
+            for payload in (edge - 17)..(edge + 4) {
+                for (qos, packet_id, lifetime) in [
+                    (QoS::AtMostOnce, None, None),
+                    (QoS::AtMostOnce, None, Some(10)),
+                    (QoS::AtLeastOnce, Some(1), None),
+                    (QoS::ExactlyOnce, Some(1), Some(10)),
                 ] {
+                    let expiry = lifetime.map(Property::MessageExpiryInterval);
                     let packet = PacketV5::Publish(PublishV5 {
                         topic: "a/b".to_owned(),
                         qos,
                         retain: false,
                         dup: false,
                         packet_id,
-                        properties: vec![],
+                        properties: expiry.into_iter().collect(),
                         payload: Bytes::from(vec![0; payload]),
                     });
                     let on_the_wire = encode_v5(&packet)?.len();
-                    assert_eq!(packet_size(3, payload, qos), on_the_wire, "{payload}");
+                    let size = packet_size(3, payload, qos, lifetime);
+                    assert_eq!(size, on_the_wire, "{payload}");
                 }
             }
         }
