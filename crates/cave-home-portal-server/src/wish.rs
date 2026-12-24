@@ -55,7 +55,7 @@ pub async fn carry_out(
         is_sure,
     } = asked;
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
-    let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
+    let (device, reported) = view::tile(home, &state).ok_or(Problem::NoDevice)?;
     let Some(wish) = Wish::read_with(device.domain, &reported, word, value, other) else {
         if device.domain == Domain::Cover && !action::is_silent(&device, &reported) {
             // A cover says itself which buttons it has.
@@ -83,9 +83,14 @@ pub async fn carry_out(
         }
         data["code"] = json!(code);
         let asked = action::call(home, &state.domain, service, data, &device.id);
-        return asked
-            .await
-            .map_err(|refusal| refusal.of_a_code(&device.id, code));
+        return asked.await.map_err(|refusal| {
+            let refusal = refusal.of_a_code(&device.id, code);
+            if refusal.problem == Problem::WrongCode && codes.has_had_enough(&device.id) {
+                // "Try again" would lead to nothing now.
+                return Refusal::no_more_codes(&device.id);
+            }
+            refusal
+        });
     }
     action::call(home, &state.domain, service, data, &device.id).await
 }
@@ -241,7 +246,11 @@ mod tests {
     /// Every one that says what it can do, and two that do not.
     fn covers() -> Vec<Said> {
         let covers = (0..=255).flat_map(|features| {
-            let half = json!({ "supported_features": features, "current_position": 40 });
+            let half = json!({
+                "supported_features": features,
+                "current_position": 40,
+                "device_class": "blind",
+            });
             let bare = json!({ "supported_features": features });
             [half, bare]
         });
@@ -359,7 +368,7 @@ mod tests {
                 .report(&id, state, serde_json::from_value(attributes)?)?;
             for (word, value) in WISHES {
                 let state: State = hub.home.states().get(&id).ok_or("it is gone")?;
-                let (entity, reported) = view::tile(&state).ok_or("no tile")?;
+                let (entity, reported) = view::tile(&hub.home, &state).ok_or("no tile")?;
                 let wish = Wish::read(entity.domain, &reported, word, value);
                 let before = *device.0.lock();
                 let asked_for = Asked {

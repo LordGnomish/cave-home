@@ -125,7 +125,8 @@ async fn doors_and_movement_are_on_and_off() -> TestResult {
     let sensors = plain()?
         .with(1, &[0x0015], [(0x45, 0, Value::Bool(true))])
         .with(2, &[0x0107], [(0x406, 0, Value::from(1_u8))])
-        .with(3, &[0x0043], [(0x45, 0, Value::Bool(false))]);
+        .with(3, &[0x0043], [(0x45, 0, Value::Bool(false))])
+        .with(4, &[0x0044], [(0x45, 0, Value::Bool(true))]);
     let (house, device) = House::with(sensors).await?;
     // The three of them have one attribute in common, which tells them apart by
     // their number only where they are the same thing.
@@ -140,6 +141,7 @@ async fn doors_and_movement_are_on_and_off() -> TestResult {
                 "occupancy",
                 ""
             ),
+            ("binary_sensor.example_lamp_rain_4", "on", "moisture", ""),
             (
                 "binary_sensor.example_lamp_water_leak_3",
                 "off",
@@ -148,6 +150,11 @@ async fn doors_and_movement_are_on_and_off() -> TestResult {
             ),
         ])
     );
+    // Rain is no leak.
+    for (id, danger) in [("rain_4", json!(false)), ("water_leak_3", json!(null))] {
+        let id = format!("binary_sensor.example_lamp_{id}");
+        assert_eq!(house.attribute(&id, "danger"), danger, "{id}");
+    }
     device.set(at(1, 0x45, 0), Value::Bool(false)).await;
     house.is("binary_sensor.example_lamp_door_1", "on").await?;
     device.set(at(2, 0x406, 0), Value::from(0_u8)).await;

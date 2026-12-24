@@ -18,6 +18,8 @@ async fn rain_and_soil_are_wet_or_dry() -> TestResult {
     hub.until_it_is("binary_sensor.garden_soil", "on").await?;
     for id in ["binary_sensor.garden_rain", "binary_sensor.garden_soil"] {
         assert_eq!(hub.attribute(id, "device_class"), "moisture");
+        // A garden may be wet.
+        assert_eq!(hub.attribute(id, "danger"), false);
     }
     garden.change(|garden| garden.settings["sn1"] = json!(1));
     hub.until_it_is("binary_sensor.garden_rain", "on").await?;

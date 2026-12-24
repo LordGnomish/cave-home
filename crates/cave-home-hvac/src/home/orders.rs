@@ -59,7 +59,9 @@ impl From<ControlError> for NotDone {
             ControlError::NotSupported => Self::CannotDoThat,
             ControlError::Unsuitable(why)
             | ControlError::Unreachable(why)
-            | ControlError::NotDone(why) => Self::Unsuitable(why),
+            | ControlError::NotDone(why)
+            | ControlError::WrongCode(why)
+            | ControlError::NoCodeNow(why) => Self::Unsuitable(why),
         }
     }
 }
