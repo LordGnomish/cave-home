@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Colours, from one way of writing them to another.
 //!
-//! The arithmetic is that of Home Assistant 2026.5.2 (`util/color.py`,
+//! The arithmetic is that of Home Assistant (`util/color.py`,
 //! Apache-2.0), with its rounding, so that a lamp shows the same colour here as
 //! there. The home uses it for what it asks of a light
 //! ([`Color`](crate::command::Color)), an adapter for the states it reports.
@@ -15,8 +15,9 @@
 //! - Kelvin: a white, the higher the colder. Some devices count in mired, a
 //!   million by the kelvin.
 //!
-//! Only RGBW and RGBWW say how bright something is. All others are the colour
-//! at full brightness.
+//! HS, XY and kelvin do not say how bright something is, and what is made of
+//! them is at full brightness. Only [`kelvin_to_rgbww`] is told how bright the
+//! light is to be.
 
 mod names;
 
@@ -254,7 +255,8 @@ pub fn kelvin_to_hs(kelvin: u32) -> (f64, f64) {
 }
 
 /// A white of `kelvin` with the cold and the warm lamps of a light, as bright
-/// as `brightness`. What is warmer or colder than they are is one of them.
+/// as `brightness`. What is warmer or colder than they are is one of them, and a
+/// light with only one white has it in its warm lamps.
 #[must_use]
 pub fn kelvin_to_rgbww(kelvin: u32, brightness: u8, whites: Whites) -> (u8, u8, u8, u8, u8) {
     let (coldest, warmest) = whites.in_mired();
@@ -273,11 +275,17 @@ pub fn kelvin_to_rgbww(kelvin: u32, brightness: u8, whites: Whites) -> (u8, u8, 
 }
 
 /// The white that is next to a colour, by an approximation of C. S. `McCamy`
-/// (<https://doi.org/10.1002/col.5080170211>). It is good from 2000 to 10,000
-/// kelvin.
+/// (<https://doi.org/10.1002/col.5080170211>).
+///
+/// It is good from 2000 to 10,000 kelvin. Where it has no answer, at a `y` of
+/// 0.1858, this is `u32::MAX`.
 #[must_use]
 pub fn xy_to_kelvin(x: f64, y: f64) -> u32 {
-    let slope = (x - 0.332) / (0.1858 - y);
+    let above = 0.1858 - y;
+    if above == 0.0 {
+        return u32::MAX;
+    }
+    let slope = (x - 0.332) / above;
     let terms = [
         437.0 * slope.powi(3),
         3601.0 * slope.powi(2),

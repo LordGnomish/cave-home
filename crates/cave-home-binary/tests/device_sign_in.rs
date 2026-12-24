@@ -166,18 +166,12 @@ fn a_damaged_file_is_refused_and_not_overwritten() -> TestResult {
         b"\n\n# only a remark\n".to_vec(),
         b"name: home\n".to_vec(),
         format!("password: {good}\n").into_bytes(),
-        // Cut off in the middle of the password, and just before its end.
+        // Cut off in the middle of the password.
         b"name: home\npassword: acde-fhjk-mn".to_vec(),
-        b"name: home\npassword: acde-fhjk-mnpr-twxy-3473-acd\n".to_vec(),
         b"name: home\npassword:\n".to_vec(),
         format!("name:\npassword: {good}\n").into_bytes(),
-        format!("name: somebody\npassword: {good}\n").into_bytes(),
-        // A character no password has, and capital letters.
-        b"name: home\npassword: acde-fhjk-mnpr-twxy-3473-acd0\n".to_vec(),
-        b"name: home\npassword: ACDE-FHJK-MNPR-TWXY-3473-ACDE\n".to_vec(),
         format!("name: home\npassword: {good}\npassword: {good}\n").into_bytes(),
         format!("name: home\npassword: {good}\nsomething else\n").into_bytes(),
-        format!("name: home\npassword: {good}{good}\n").into_bytes(),
         b"name: home\npassword: \xff\xfe\n".to_vec(),
         vec![b'#'; 1024 * 1024],
     ];
@@ -198,6 +192,50 @@ fn a_damaged_file_is_refused_and_not_overwritten() -> TestResult {
         assert_eq!(fs::read(&path)?, content, "{shown}");
         assert_eq!(names_in(folder.path())?, [FILE_NAME]);
     }
+    Ok(())
+}
+
+/// Somebody has written it into every lamp already, for the home they had
+/// before. Each of these is long enough for a password of one's own, also one
+/// from here with a slip in it.
+#[test]
+fn the_name_and_the_password_are_what_a_person_has_written() -> TestResult {
+    for (name, password) in [
+        ("somebody", "acde-fhjk-mnpr-twxy-3473-acde"),
+        ("home", "acde-fhjk-mnpr-twxy-3473-acd"),
+        ("home", "ACDE-FHJK-MNPR-TWXY-3473-ACDE"),
+        ("home", "acde-fhjk-mnpr-twxy-3473-acd0"),
+        // Pasted twice.
+        (
+            "home",
+            "acde-fhjk-mnpr-twxy-3473-acdeacde-fhjk-mnpr-twxy-3473-acde",
+        ),
+        ("Haus am See", "Wo ist denn der Schlüssel?"),
+    ] {
+        let folder = Scratch::new()?;
+        let path = folder.path().join(FILE_NAME);
+        fs::write(&path, format!("name: {name}\npassword: {password}\n"))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let sign_in = SignIn::load_or_create(folder.path())?;
+        assert!(!sign_in.is_new());
+        assert_eq!((sign_in.name(), sign_in.password()), (name, password));
+    }
+    Ok(())
+}
+
+/// The file says how, in the words of the message about one that is too short.
+#[test]
+fn the_file_says_how_long_a_password_of_ones_own_is() -> TestResult {
+    let folder = Scratch::new()?;
+    let sign_in = SignIn::load_or_create(folder.path())?;
+    assert_eq!(sign_in.name(), USER_NAME);
+    let text = fs::read_to_string(sign_in.path())?.replace("\n# ", " ");
+    assert!(text.contains("name and a password of your own"), "{text}");
+    let rule = "15 to 64 characters, and blanks and dashes do not count";
+    assert!(text.contains(rule), "{text}");
+    fs::write(sign_in.path(), "name: home\npassword: lamp\n")?;
+    let message = refusal(folder.path())?;
+    assert!(message.contains(rule), "{message}");
     Ok(())
 }
 
@@ -338,11 +376,15 @@ fn the_messages_use_the_words_of_the_home() -> TestResult {
         damaged.path().join(FILE_NAME),
         fs::Permissions::from_mode(0o600),
     )?;
+    let short = Scratch::new()?;
+    let sign_in = SignIn::load_or_create(short.path())?;
+    fs::write(sign_in.path(), "name: home\npassword: lamp\n")?;
     let open = Scratch::new()?;
     let sign_in = SignIn::load_or_create(open.path())?;
     fs::set_permissions(sign_in.path(), fs::Permissions::from_mode(0o644))?;
     for message in [
         refusal(damaged.path())?,
+        refusal(short.path())?,
         refusal(open.path())?,
         refusal(Path::new("/dev/null/folder"))?,
     ] {
