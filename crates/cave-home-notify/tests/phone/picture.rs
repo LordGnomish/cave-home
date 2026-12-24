@@ -200,6 +200,8 @@ async fn a_message_comes_without_a_picture_that_is_not_there() -> TestResult {
         assert!(last(&hub, "anna").await?["attachment"].is_null());
         log().line("`anna`", why).await?;
     }
+    // These are no cameras, whatever would give a picture for them.
+    cameras(&hub, |_| Ok(jpeg(b"")));
     for wrong in [
         "/local/a.jpg",
         "/api/camera_proxy/light.hall",
