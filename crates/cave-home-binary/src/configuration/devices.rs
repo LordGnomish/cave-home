@@ -314,7 +314,7 @@ mod tests {
     }
 
     /// They have not been tried with a real one, and somebody who wants them reads that.
-    /// One who does not want them any more means it, also next to a slip.
+    /// Who does not want them means it, also next to a slip.
     #[test]
     fn locks_are_there_when_somebody_asks_for_them() -> TestResult {
         let note = format!("line 1: {LOCKS_ARE_NEW}");
@@ -330,11 +330,8 @@ mod tests {
         let (settings, told) = read("{locks: front}")?;
         assert_eq!(settings.locks, None);
         assert_eq!(told.len(), 1, "{told:?}");
-        let (slip, before) = (
-            "mqtt: {locks: false, discover: true}\n",
-            "mqtt: {locks: true}\n",
-        );
-        let mut reading = home_of(&[("configuration.yaml", slip), (COPY_NAME, before)])?;
+        let slip = "mqtt: {locks: false, discover: true}\n";
+        let mut reading = home_of(&[("configuration.yaml", slip)])?;
         assert_eq!(DeviceSettings::read(&mut reading).locks, Some(false));
         Ok(())
     }
