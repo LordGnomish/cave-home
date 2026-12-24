@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `number.set_value` with a `value` from `min` to `max`, which are 0 and 100
-//! for one that does not say (`components/number/__init__.py`).
+//! for one that does not say (`components/number/services.py`).
 
 use super::{Kind, Service};
 use crate::Command;

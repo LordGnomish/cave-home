@@ -39,6 +39,7 @@ use cave_home_hub::{Event, Home, ListenerHandle};
 use choice::{is_text, wants};
 use inbox::{Inbox, Report};
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -63,11 +64,14 @@ pub struct RecorderSettings {
     /// Assistant: an id that is named here decides before a pattern, and a
     /// pattern before a kind.
     ///
-    /// Nothing here has an entity recorded that [is private](is_private), or
-    /// a text (`text`, `input_text`) with the `mode` `password`, the state of
-    /// which is the password.
+    /// Nothing here has an entity recorded that [is private](is_private), a group
+    /// with one in it, or a text (`text`, `input_text`) with the `mode` `password`,
+    /// the state of which is the password.
     pub include: Choice,
     pub exclude: Choice,
+    /// What an `event` can be of which there is never a history, whatever the two
+    /// above say: `access_granted` tells when somebody came home.
+    pub private_events: BTreeSet<String>,
     /// How often what has happened is brought to the disk: a power cut costs
     /// so much at most. It is not written when nothing has happened.
     ///
@@ -86,6 +90,7 @@ impl Default for RecorderSettings {
             history: Settings::default(),
             include: Choice::default(),
             exclude: Choice::default(),
+            private_events: BTreeSet::new(),
             save_every: Duration::from_secs(1),
             queue: 20_000,
         }
@@ -157,14 +162,18 @@ impl Recorder {
         let mut writer = Writer::new(history.clone(), inbox.clone(), numbers.clone());
         writer.begin();
 
-        let (include, exclude) = (settings.include, settings.exclude);
-        let is_wanted = Arc::new(move |id: &str| wants(&include, &exclude, id));
-        let listening = (inbox.clone(), is_wanted.clone());
+        let wanted = Arc::new(Wanted {
+            home: home.clone(),
+            include: settings.include,
+            exclude: settings.exclude,
+            private_events: settings.private_events,
+        });
+        let listening = (inbox.clone(), wanted.clone());
         let listener = home.bus().async_listen_dyn(
             "state_changed",
             Arc::new(move |event| {
-                let (inbox, is_wanted) = &listening;
-                if let Some(report) = read(event, &**is_wanted) {
+                let (inbox, wanted) = &listening;
+                if let Some(report) = read(event, wanted) {
                     inbox.put(report);
                 }
             }),
@@ -172,7 +181,7 @@ impl Recorder {
         for state in home.states().all(None) {
             let attribute = |name: &str| state.attributes.get(name);
             let is_restored = attribute(ATTR_RESTORED).is_some();
-            let is_wanted = !is_restored && is_wanted(&state.entity_id);
+            let is_wanted = !is_restored && wanted.has(&state.entity_id, attribute);
             let said = Some(state.state.as_str().into());
             if let Some(report) = report(&state.entity_id, said, attribute, is_wanted) {
                 inbox.put(report);
@@ -273,16 +282,68 @@ impl Recorder {
 /// not been added since the start: its state says nothing.
 const ATTR_RESTORED: &str = "restored";
 
+/// Of what there is a history.
+struct Wanted {
+    home: Home,
+    include: Choice,
+    exclude: Choice,
+    private_events: BTreeSet<String>,
+}
+
+impl Wanted {
+    /// Whether the entity `id` with these attributes is to be recorded.
+    fn has<'a>(&self, id: &str, attribute: impl Fn(&'static str) -> Option<&'a Json>) -> bool {
+        wants(&self.include, &self.exclude, id)
+            && !self.is_private_event(attribute("event_types"))
+            && !self.has_somebody(attribute("entity_id"))
+    }
+
+    /// Whether something that can be of these `types` can be one of the private
+    /// events. The home knows that of an `event` also while nobody can reach it.
+    fn is_private_event(&self, types: Option<&Json>) -> bool {
+        let mut types = words(types).into_iter();
+        types.any(|one| self.private_events.contains(&one))
+    }
+
+    /// Whether one of the `members` of a group is private, also in a group among
+    /// them. A family says where somebody is, and with one person in it who.
+    fn has_somebody(&self, members: Option<&Json>) -> bool {
+        let (mut left, mut seen) = (words(members), BTreeSet::new());
+        while let Some(id) = left.pop() {
+            if is_private(&id) {
+                return true;
+            }
+            if id.starts_with("group.") && seen.insert(id.clone()) {
+                if let Some(group) = self.home.states().get(&id) {
+                    left.extend(words(group.attributes.get("entity_id")));
+                }
+            }
+        }
+        false
+    }
+}
+
+/// The words in `list`.
+fn words(list: Option<&Json>) -> Vec<String> {
+    let words = list.and_then(Json::as_array).into_iter().flatten();
+    let words = words.filter_map(Json::as_str);
+    words.map(str::to_owned).collect()
+}
+
 /// What a `state_changed` says, `None` if it is of no interest.
-fn read(event: &Event, is_wanted: impl Fn(&str) -> bool) -> Option<Report> {
+fn read(event: &Event, wanted: &Wanted) -> Option<Report> {
     let entity_id = event.data.get("entity_id")?.as_str()?;
-    let new = event.data.get("new_state").filter(|new| !new.is_null());
+    let state = |name| event.data.get(name).filter(|state| !state.is_null());
+    let new = state("new_state");
+    // One that is taken out says with its last state what it was.
+    let last = new.or_else(|| state("old_state"));
+    let is_wanted = wanted.has(entity_id, |name| last?.get("attributes")?.get(name));
     let attribute = |name: &str| new?.get("attributes")?.get(name);
     let state = match new {
         Some(new) => Some(new.get("state")?.as_str()?.into()),
         None => None,
     };
-    report(entity_id, state, attribute, is_wanted(entity_id))
+    report(entity_id, state, attribute, is_wanted)
 }
 
 /// What there is to write down about an entity that has the state `state`. Of a

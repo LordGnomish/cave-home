@@ -2,9 +2,8 @@
 //!
 //! Every operation here is **pure**: it takes the current model, validates the
 //! request, and either rejects it with a typed [`ControlError`] or produces a
-//! typed [`Command`]. A [`Command`] is *what the phase-1b controller adapter
-//! should send* — this crate never performs the I/O itself (network-bound,
-//! deferred per ADR-009). Keeping the decision and the I/O apart is what makes
+//! typed [`Command`]. A [`Command`] is *what `cave-home-unifi` sends to a
+//! console* — this crate never performs the I/O itself. Keeping the decision and the I/O apart is what makes
 //! the engine testable with no controller present.
 //!
 //! Ports `HA` `unifi`'s switch-platform semantics (block-client switch, `PoE`
