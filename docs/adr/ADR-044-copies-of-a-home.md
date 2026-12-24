@@ -97,8 +97,8 @@ a question for the founder.
 - **A service on the internet.** Charter §9 has no cloud in the critical path.
   A household that has its own server can mount it.
 - **A timer of the system that makes the copies as root.** It could write to every
-  stick. The home would not know how its copies are, its page could not say it, and
-  a program of root would run every night for something that a user can do.
+  stick. It would be a program of root that goes every night over what the home has
+  written, for something that a user can do as soon as the stick is open for it.
 
 ## Consequences
 

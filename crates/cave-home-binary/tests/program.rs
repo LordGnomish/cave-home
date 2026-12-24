@@ -33,6 +33,9 @@ const TECHNICAL: [&str; 6] = ["mqtt", "broker", "topic", "client", "credential",
 
 /// The file with the sign-in for the people of the home.
 const FAMILY: &str = "portal-sign-in.txt";
+/// What the entities of the home are for. Every home has two of its own, about its
+/// copies.
+const ABILITIES: &str = "what-devices-can-do.json";
 
 /// `cave-home <name>` with the home's own port at `api`, the one for the
 /// devices at `devices` and its data in `data_dir`. The page of the home is on
@@ -1573,6 +1576,7 @@ fn the_copy_is_for_its_owner_only_and_written_when_the_text_has_changed() -> Tes
             FILE_NAME,
             cave_home_hub::FILE_NAME,
             FAMILY,
+            ABILITIES,
         ];
         assert_eq!(names_in(data_dir.path())?, names);
         let found = fs::metadata(&copy)?;
@@ -1661,6 +1665,7 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
         FILE_NAME,
         cave_home_hub::FILE_NAME,
         FAMILY,
+        ABILITIES,
     ];
     assert_eq!(names_in(data_dir.path())?, names);
     Ok(())

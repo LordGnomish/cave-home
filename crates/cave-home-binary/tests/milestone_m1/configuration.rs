@@ -911,7 +911,12 @@ async fn a_home_remembers_what_happens_and_not_where_people_are() -> TestResult 
     let history = History::open(folder.path(), &store::Settings::default())?;
     let known = history.entities().into_iter();
     let known: Vec<String> = known.map(|one| one.entity_id.to_string()).collect();
-    assert_eq!(known, ["sun.sun"]);
+    let expected = [
+        "binary_sensor.backup_problem",
+        "sensor.last_backup",
+        "sun.sun",
+    ];
+    assert_eq!(known, expected);
     Ok(())
 }
 

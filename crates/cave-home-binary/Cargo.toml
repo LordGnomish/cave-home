@@ -173,8 +173,6 @@ futures-util = "0.3"
 # Self-signed certs generated in-test so the TLS serving path is exercised for
 # real without checked-in key material.
 rcgen = { version = "0.14.7", default-features = false, features = ["ring", "pem"] }
-# The moment at which the clock of a home begins in a test.
-time = { version = "0.3", features = ["macros"] }
 # A phone and a device that encrypt their connections.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 

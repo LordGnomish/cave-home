@@ -215,7 +215,8 @@ async fn a_home_that_stops_in_the_middle_of_a_copy_leaves_nothing_of_it() -> Tes
     fs::File::create(&large)?.set_len(20_000_000_000)?;
     let hub = family.start().await?;
     family.pass_until(&hub, 5, 0)?;
-    let is_unfinished = |name: &String| Path::new(name).extension().is_some_and(|end| end == "part");
+    let is_unfinished =
+        |name: &String| Path::new(name).extension().is_some_and(|end| end == "part");
     let begins = async {
         while !family.on_the_stick()?.iter().any(is_unfinished) {
             sleep(Duration::from_millis(5)).await;
