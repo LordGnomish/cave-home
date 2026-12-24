@@ -148,7 +148,7 @@ fn who_sets_up_a_home_hears_what_can_be_in_it() -> TestResult {
     Ok(())
 }
 
-/// Two parts of the program show phones: a UniFi console, and devices that
+/// Two parts of the program show phones: a `UniFi` console, and devices that
 /// introduce themselves.
 #[test]
 fn the_pages_say_who_sees_the_phones() -> TestResult {

@@ -2671,7 +2671,7 @@ mod tests {
         Ok(())
     }
 
-    /// The program has cameras of UniFi without their pictures, and no voice
+    /// The program has cameras of `UniFi` without their pictures, and no voice
     /// control yet (`crate::server::starts`).
     #[test]
     fn the_page_of_run_does_not_promise_what_is_not_there_yet() -> TestResult {

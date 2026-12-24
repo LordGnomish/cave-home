@@ -281,7 +281,7 @@ fn with_work(order: &[Component]) -> impl Iterator<Item = (Component, Work)> + '
 /// messaging is [`crate::messaging`], the home core
 /// ([`RuntimeConfig::home_core`]) follows the rules of the household, its
 /// devices are those of [`crate::adapters`], and the Portal is the page of the
-/// home. The cameras of a UniFi console are among these devices, without their
+/// home. The cameras of a `UniFi` console are among these devices, without their
 /// pictures: the part for cameras is not there yet, nor is voice control.
 #[must_use]
 pub const fn starts(part: crate::Component) -> bool {
