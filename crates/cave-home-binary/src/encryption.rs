@@ -52,9 +52,12 @@ impl Encryption {
         let names = names_of_the_home(&written, &bound);
         let files = page.certificate.clone();
         let certificates = Certificates::prepare(data_dir, files, &names, SystemTime::now(), say);
+        let certificates = certificates.map_err(io::Error::other)?;
+        // Nobody is led to a page that warns for a file that was never on this computer.
+        let is_for_real = page.https_only.is_some() || certificates.was_brought();
         Ok(Self {
-            certificates: certificates.map_err(io::Error::other)?,
-            is_https_only: page.is_https_only(),
+            certificates,
+            is_https_only: page.is_https_only() && is_for_real,
             page,
             written,
             bound,

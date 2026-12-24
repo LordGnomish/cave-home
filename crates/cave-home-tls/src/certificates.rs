@@ -2,6 +2,7 @@
 //! Which certificate a home shows.
 
 use crate::authority::Authority;
+use crate::files::{self, FOLDER};
 use crate::name::Name;
 use crate::own::Own;
 use crate::pair::{Files, Pair};
@@ -11,7 +12,7 @@ use parking_lot::RwLock;
 use rustls::ServerConfig;
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 use time::Duration;
@@ -21,6 +22,10 @@ use tokio_rustls::TlsAcceptor;
 /// the household. Those from the internet last for 90 days at most and are renewed a
 /// month before.
 const NEARLY_OVER: Duration = Duration::days(14);
+
+/// This file is in the folder since the household has brought a certificate for the
+/// first time.
+const BROUGHT: &str = "brought";
 
 /// What every new connection is shown.
 #[derive(Debug)]
@@ -35,6 +40,9 @@ impl ResolvesServerCert for Shown {
 /// The certificates of a home.
 pub struct Certificates {
     of_the_household: Option<Household>,
+    /// Whether its file is there, or was at any time before.
+    was_brought: bool,
+    folder: PathBuf,
     own: Own,
     names: Vec<Name>,
     shown: Arc<Shown>,
@@ -83,6 +91,9 @@ impl Certificates {
             before: None,
             said: None,
         });
+        let folder = data_dir.join(FOLDER);
+        let is_there = |household: &Household| household.files.certificate.exists();
+        let was_brought = of_the_household.as_ref().is_some_and(is_there);
         let brought = of_the_household
             .as_mut()
             .and_then(|household| household.look(now, true, &mut say));
@@ -96,13 +107,19 @@ impl Certificates {
             .map_err(|error| Trouble::NotMade(error.to_string()))?
             .with_no_client_auth()
             .with_cert_resolver(shown.clone());
-        Ok(Self {
+        let mut certificates = Self {
             of_the_household,
+            was_brought: folder.join(BROUGHT).exists(),
+            folder,
             own,
             names: names.to_vec(),
             shown,
             acceptor: TlsAcceptor::from(Arc::new(config)),
-        })
+        };
+        if was_brought {
+            certificates.is_brought();
+        }
+        Ok(certificates)
     }
 
     /// Look at the files, at the date and at what the home is called now, and show
@@ -113,6 +130,9 @@ impl Certificates {
             .of_the_household
             .as_mut()
             .and_then(|household| household.look(now, false, &mut say));
+        if brought.is_some() {
+            self.is_brought();
+        }
         let pair = match brought {
             Some(pair) => pair,
             None => match self.own.certificate(names, now, &mut say) {
@@ -137,6 +157,23 @@ impl Certificates {
         let good = self.of_the_household.as_ref();
         let good = good.and_then(|household| household.good.as_ref());
         good.map(|good| good.names().to_vec()).unwrap_or_default()
+    }
+
+    /// The file of the household is there. That is kept: a drive that is missing after
+    /// a power cut does not make it one that has never been there.
+    fn is_brought(&mut self) {
+        if !self.was_brought {
+            self.was_brought = true;
+            // Without it on the disk it is seen at the next start again.
+            let _ = files::keep(&self.folder, BROUGHT, "");
+        }
+    }
+
+    /// Whether the household has ever brought the certificate it has written down. If
+    /// not, the settings have come along from another computer, where the file is.
+    #[must_use]
+    pub const fn was_brought(&self) -> bool {
+        self.of_the_household.is_some() && self.was_brought
     }
 
     /// Whether the household has brought a certificate, and it is the one that is

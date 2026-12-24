@@ -424,6 +424,36 @@ fn a_household_brings_a_certificate_and_renews_it_while_the_home_runs() -> TestR
     home.stop()
 }
 
+/// The settings come from Home Assistant, and the file is on the computer it runs on.
+#[test]
+fn a_certificate_that_was_never_here_takes_the_page_from_nobody() -> TestResult {
+    let (folder, giver) = (Scratch::new()?, Giver::new()?);
+    let tls = folder.path().join("tls");
+    let http = "ssl_certificate: tls/fullchain.pem, ssl_key: tls/privkey.pem";
+    let home = Home::start(folder.path(), http, "")?;
+    assert!(home.said("tls/fullchain.pem`, a file for the certificate"));
+    assert!(home.plain("/sign-in")?.starts_with("HTTP/1.1 200"));
+    home.stop()?;
+
+    // Somebody brings it. When it is missing later, nothing goes back to a plain page.
+    fs::create_dir(&tls)?;
+    let files = Files {
+        certificate: tls.join("fullchain.pem"),
+        key: tls.join("privkey.pem"),
+    };
+    giver.give(&files, 100)?;
+    for is_there in [true, false] {
+        if !is_there {
+            fs::remove_dir_all(&tls)?;
+        }
+        let home = Home::start(folder.path(), http, "")?;
+        let answer = home.plain("/sign-in")?;
+        assert!(answer.starts_with("HTTP/1.1 307"), "{is_there}: {answer}");
+        home.stop()?;
+    }
+    Ok(())
+}
+
 /// A port that only root can open, as it stands in files for Home Assistant, or one
 /// that another program has.
 #[test]

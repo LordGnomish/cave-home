@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `http:`: how the page of the home is reached, with the names of Home Assistant
 //! (<https://www.home-assistant.io/integrations/http/>, `HTTP_SCHEMA` in
-//! `homeassistant/components/http/__init__.py` of release 2026.5.2), and two fields
-//! that it does not have:
+//! `homeassistant/components/http/__init__.py` of release 2026.12.3). That release
+//! takes the section into a store of its own once and asks people to remove it; here it
+//! goes on to count. Two fields are ours:
 //!
 //! - `https_only`: whether a plain request is led to the encrypted page. With a
 //!   certificate of the household it is, as in Home Assistant, and without one it is

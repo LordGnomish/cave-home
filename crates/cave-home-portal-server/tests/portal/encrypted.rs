@@ -309,6 +309,15 @@ async fn a_plain_request_is_led_to_the_encrypted_page_if_a_household_wants_that(
             assert_eq!(answer.header("cache-control"), Some("no-store"));
         }
     }
+    // No header can say where this one was meant to go.
+    let mut client = house.hub.client().await?;
+    client.send(house.head("GET /?\u{e4}") + "\r\n").await?;
+    let answer = client.head().await?;
+    assert_eq!(answer.status, 307);
+    assert_eq!(
+        answer.header("location"),
+        Some(&*format!("https://{address}/"))
+    );
     // A form from a page that was open before. Its password has been sent already,
     // and is not looked at.
     let mut browser: Browser = house.hub.browser("en");

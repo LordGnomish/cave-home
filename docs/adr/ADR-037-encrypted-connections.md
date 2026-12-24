@@ -82,7 +82,9 @@ makes it smaller.
    document that promises it, so it is a second line and not the first.
 4. **A certificate of the household comes first**: `ssl_certificate` and `ssl_key`
    in the section `http:`, as in Home Assistant. With one there are no plain
-   connections, as there, unless somebody writes `https_only: false`. The files are
+   connections, as there, unless somebody writes `https_only: false`. A file that has
+   never been on this computer does not count: the settings have come along from
+   another one, and an update locks nobody out. The files are
    looked at every ten seconds, and a new certificate is taken without a restart.
 5. **When that certificate cannot be used**, the home starts. It goes on with the
    one it had, if it runs and that one has not ended; otherwise it shows the one it
@@ -96,7 +98,7 @@ makes it smaller.
    somebody's domain for that. It can be built on top of this later.
 7. **A proxy** is believed when the household has named it: `use_x_forwarded_for`
    with `trusted_proxies`. Home Assistant refuses a request with such a header from
-   anybody else (`forwarded.py`, release 2026.5.2). This home answers it, leaves the
+   anybody else (`forwarded.py`, release 2026.12.3). This home answers it, leaves the
    header unread and says so in the log: a refusal after an update would lock out
    whoever has had a proxy so far.
 8. **Under which name.** The hub knows its addresses, its name, the names in the
@@ -136,5 +138,5 @@ makes it smaller.
 
 RFC 5280, 6265, 6797, 6761, 6762, 8375, 9110 and 9112; the pages linked above; the
 [section `http` of Home Assistant](https://www.home-assistant.io/integrations/http/)
-and its schema (`homeassistant/components/http/`, release 2026.5.2, Apache-2.0).
+and its schema (`homeassistant/components/http/`, release 2026.12.3, Apache-2.0).
 Nothing was copied from them.

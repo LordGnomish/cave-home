@@ -89,8 +89,8 @@ homeassistant:
 
 - Your home looks at the files every ten seconds and takes a new certificate without a
   restart. The log says until when it lasts.
-- The page is there with `https://` only, as in Home Assistant. `https_only: false`
-  keeps the other one as well.
+- The page is there with `https://` only, as in Home Assistant, from the first start at
+  which the file is there. `https_only: false` keeps the other one as well.
 - **When the certificate has ended or cannot be read**, your home goes on with the one
   it had, or with its own. The browser then warns, and the log says which file it is.
   Your home never goes back to an open connection because of that.

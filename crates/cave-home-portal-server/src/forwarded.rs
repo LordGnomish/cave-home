@@ -5,7 +5,7 @@
 //! front of that there can be anything: whoever comes to the proxy may have sent the
 //! header along. So it is read from the end, past the proxies of the household, and
 //! the first address that is none of them is the one. Home Assistant does the same
-//! (`homeassistant/components/http/forwarded.py`, release 2026.5.2).
+//! (`homeassistant/components/http/forwarded.py`, release 2026.12.3).
 
 use cave_home_tls::Network;
 use hyper::HeaderMap;
