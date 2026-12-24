@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/models/device.py
+// Source: home-assistant-libs/aiohue aiohue/v2/models/device.py
 //! v2 Device resource. Mirrors `aiohue.v2.models.device`.
 //!
 //! Reference: <https://developers.meethue.com/develop/hue-api-v2/api-reference/#resource_device>.
