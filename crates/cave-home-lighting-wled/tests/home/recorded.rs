@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Strips that somebody has: what they have said about themselves
-//! (`tests/recordings`), in the home, next to the lights that Home Assistant
-//! 2026.12.3 shows for the same recordings.
+//! What strips that somebody has have said about themselves, in the home, next to
+//! the lights that Home Assistant 2026.12.3 shows for the same recordings. The
+//! README in `tests/recordings` says what it has changed in them.
 
 use crate::strip::{Model, Strip, television};
 use crate::support::{Hub, TestError, TestResult};

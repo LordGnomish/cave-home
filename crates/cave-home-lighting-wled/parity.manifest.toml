@@ -275,8 +275,8 @@ ours         = "tests/home/"
 # ---- recordings of real devices ----------------------------------------------
 
 [[recording]]
-of       = "Five strips: one with two parts, two with one, one with white lights, one with warm and cold white"
+of       = "Two strips of 2024, with WLED 0.14.4 and 0.15.0-b3, in five recordings: two parts, one part, white lights, warm and cold white. Three of the five are one recording that Home Assistant has changed for its tests"
 upstream = "home-assistant/core 2026.12.3, tests/components/wled/fixtures (Apache-2.0)"
 compared = "home-assistant/core 2026.12.3, tests/components/wled/snapshots/test_light.ambr: the lights, their states and every attribute are the same"
 ours     = "tests/home/recorded.rs, tests/recordings/home-assistant/README.md"
-note     = "Only the lights are compared. How a strip is wired was not recorded, so the test gives an empty answer there."
+note     = "Only the lights are compared. How a strip is wired was not recorded, so the test gives an empty answer there. Nothing of WLED 16 was recorded."
