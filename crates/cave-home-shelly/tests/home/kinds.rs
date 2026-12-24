@@ -25,9 +25,10 @@ async fn a_breaker_that_has_tripped_says_so() -> TestResult {
     let tripped = Fault::Error(-110, "Remote control is disabled");
     board.with(|model| model.answers.insert("CB.Set".to_owned(), tripped));
     let why = hub.refused("switch.turn_on", id, json!({})).await?;
-    assert!(
-        why.contains("switched on at the circuit breaker itself"),
-        "{why}"
+    assert_eq!(
+        why,
+        "switch.workshop: the device has not done it: it has tripped and can only be switched on \
+         at the circuit breaker itself — find out why it has tripped before you do"
     );
     board.with(|model| model.answers.clear());
     board.changes("cb:0", of("on"));

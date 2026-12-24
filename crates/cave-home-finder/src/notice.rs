@@ -309,7 +309,7 @@ mod tests {
             todo(Kind::Tasmota, ""),
             "to take it in, open its settings at http://192.0.2.21 and enter your hub there"
         );
-        assert!(todo(Kind::Shelly, "").contains("cannot take it in yet"));
+        assert!(todo(Kind::HomeKit, "").contains("cannot take it in yet"));
         assert!(todo(Kind::Printer, "").contains("only sees it"));
     }
 
@@ -335,18 +335,20 @@ mod tests {
 
     /// There can be several, each with a section of its own.
     #[test]
-    fn a_light_strip_has_a_section_with_its_address() {
-        let mut strip = Found {
-            unique_id: "02005eaa0001".to_owned(),
-            ..found(Kind::Wled, &["[2001:db8::1]:80", "192.0.2.32:80"])
-        };
-        let step = |strip: &Found| Notice::of(strip, Language::English, "").step;
-        let expected = "wled 02005eaa0001: 192.0.2.32";
-        assert_eq!(step(&strip), Step::Line(expected.to_owned()));
-        strip.place = Place::Network(vec![SocketAddr::from(([192, 0, 2, 32], 8080))]);
-        strip.unique_id = "Shelf: 1".to_owned();
-        let expected = "wled Shelf__1: 192.0.2.32:8080";
-        assert_eq!(step(&strip), Step::Line(expected.to_owned()));
+    fn a_light_strip_and_a_shelly_have_a_section_with_their_address() {
+        for (kind, section) in [(Kind::Wled, "wled"), (Kind::Shelly, "shelly")] {
+            let mut device = Found {
+                unique_id: "02005eaa0001".to_owned(),
+                ..found(kind, &["[2001:db8::1]:80", "192.0.2.32:80"])
+            };
+            let step = |device: &Found| Notice::of(device, Language::English, "").step;
+            let expected = format!("{section} 02005eaa0001: 192.0.2.32");
+            assert_eq!(step(&device), Step::Line(expected));
+            device.place = Place::Network(vec![SocketAddr::from(([192, 0, 2, 32], 8080))]);
+            device.unique_id = "Shelf: 1".to_owned();
+            let expected = format!("{section} Shelf__1: 192.0.2.32:8080");
+            assert_eq!(step(&device), Step::Line(expected));
+        }
     }
 
     #[test]

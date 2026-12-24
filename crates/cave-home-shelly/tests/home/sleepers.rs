@@ -148,6 +148,26 @@ async fn a_sensor_that_is_awake_is_told_where_the_hub_is() -> TestResult {
     hub.stop().await
 }
 
+/// The household may have chosen one address for its devices, and the way to a
+/// sensor may begin at another one.
+#[tokio::test]
+async fn a_sensor_is_told_the_address_at_which_the_hub_listens() -> TestResult {
+    let bath = Modern::plug_in(bath()).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        visitors: Some("127.0.0.2:0".parse()?),
+        ..settings(vec![bath.told()?])?
+    })?;
+    bath.is_asked("Ws.SetConfig", 1).await?;
+    let door = hub.visitors()?;
+    assert_eq!(door.ip().to_string(), "127.0.0.2");
+    let told = bath.asked_for("Ws.SetConfig");
+    assert_eq!(
+        told[0]["config"]["server"],
+        json!(format!("ws://{door}/api/shelly/ws"))
+    );
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn something_that_happens_wakes_a_sensor_up() -> TestResult {
     let leak = format!("{}:0", cave_home_shelly::LEAK_SENSOR);

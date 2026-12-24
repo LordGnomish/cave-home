@@ -107,6 +107,7 @@ mod tests {
             ("192.0.2.10:80", "192.0.2.10"),
             ("Boiler.example.net:8080", "boiler.example.net:8080"),
             ("[2001:db8::7]", "[2001:db8::7]"),
+            ("shelly_1-a.local", "shelly_1-a.local"),
         ] {
             assert_eq!(written.parse::<Address>()?.to_string(), meant);
         }
@@ -117,7 +118,16 @@ mod tests {
 
     #[test]
     fn what_is_no_address_is_named() {
-        for written in ["", "http://", "192.0.2.10:0", "192.0.2.10:x"] {
+        for written in [
+            "",
+            "http://",
+            "192.0.2.10:0",
+            "192.0.2.10:x",
+            "192.0.2.310",
+            "192.0.2",
+            "192,0,2,10",
+            "[hall]",
+        ] {
             let error = written
                 .parse::<Address>()
                 .map_err(|error| error.to_string());

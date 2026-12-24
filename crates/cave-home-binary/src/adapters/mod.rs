@@ -38,6 +38,7 @@ mod opendtu;
 mod opengarage;
 mod opensprinkler;
 mod presence;
+mod shelly;
 mod somfy;
 mod sunspec;
 mod tasmota;
@@ -450,7 +451,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 28] = [
+    const FINDS: [(&str, &[Kind]); 29] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -465,6 +466,7 @@ mod tests {
             &[Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick],
         ),
         ("your light strips", &[Kind::Wled]),
+        ("your Shelly devices", &[Kind::Shelly]),
         ("your OpenSprinkler", &[]),
         ("your inverters and meters with SunSpec", &[]),
         ("evcc with your wallboxes", &[]),
@@ -610,6 +612,7 @@ mod tests {
                 folder,
                 devices: None,
                 address: String::new(),
+                for_devices: String::new(),
                 orders: Orders::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
@@ -623,6 +626,7 @@ mod tests {
                 folder: self.0.folder.clone(),
                 devices: None,
                 address: String::new(),
+                for_devices: String::new(),
                 orders: Orders::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
