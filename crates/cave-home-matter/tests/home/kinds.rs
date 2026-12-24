@@ -413,7 +413,7 @@ async fn more_sensors_have_the_units_of_a_household() -> TestResult {
         shown(&house),
         expected(&[
             ("sensor.example_lamp_flow", "unknown", "", "m³/h"),
-            ("sensor.example_lamp_frequency", "49.980", "frequency", "Hz"),
+            ("sensor.example_lamp_frequency", "49.98", "frequency", "Hz"),
             ("sensor.example_lamp_moisture", "37", "moisture", "%"),
             (
                 "sensor.example_lamp_power_factor",
@@ -439,7 +439,7 @@ async fn a_power_nobody_measures_is_not_shown() -> TestResult {
     let (house, device) = House::with(plug).await?;
     assert_eq!(house.entities(), ["sensor.example_lamp_voltage"]);
     device.set(at(1, 0x90, 8), signed(1000)).await;
-    house.is("sensor.example_lamp_power", "1.000").await?;
+    house.is("sensor.example_lamp_power", "1.0").await?;
     device.set(at(1, 0x90, 8), Value::Null).await;
     house.is("sensor.example_lamp_power", "unknown").await
 }
