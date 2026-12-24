@@ -95,18 +95,17 @@ async fn keep(watch: Weak<Watch>, mut course: Course) {
         let Some(watch) = watch.upgrade() else { return };
         let now = course.look(&watch);
         let since = course.since;
-        let pause = watch.around.sm.clock().sleep_until(course.running + LOOK);
         // A calendar can have much in it. Everything else in the home goes on
         // while it is searched.
-        let asked = spawn_blocking(move || (starts(&watch, since, now + LOOK), watch));
-        let Ok((starts, watch)) = asked.await else {
-            // It has failed, which somebody has logged. The next question may be
-            // answered.
-            pause.await;
-            continue;
+        let asked = spawn_blocking(move || {
+            let mut found = None;
+            watch.safely(|| found = Some(starts(&watch, since, now + LOOK)));
+            (found, watch)
+        });
+        let Ok((found, watch)) = asked.await else {
+            return;
         };
-        drop(pause);
-        let pause = course.hear(&watch, now, starts);
+        let pause = found.map_or(LOOK, |starts| course.hear(&watch, now, starts));
         // Counted from the look at the clock, and not from now.
         let next = watch.around.sm.clock().sleep_until(course.running + pause);
         drop(watch);
@@ -203,7 +202,7 @@ impl Course {
                 continue;
             }
             let fire = || watch.begins(&key.1, &said);
-            watch.around.bus.in_turn(&mut { fire });
+            watch.safely(|| watch.around.bus.in_turn(&mut { fire }));
             self.begun.push(key);
         }
         pause

@@ -9,8 +9,10 @@
 //! list these commands.
 
 use crate::automations::FILE_NAME as RULES;
+use crate::certificate;
 use crate::config::{ConfigLayer, Layer, LogLevel, NodeRole};
 use cave_home_configuration::FILE_NAME as SETTINGS;
+use cave_home_portal::label::Lang;
 use std::fmt;
 
 /// A fully-parsed command line.
@@ -45,6 +47,12 @@ pub enum Command {
     /// Look for mistakes in `configuration.yaml` and the files it includes,
     /// without starting anything.
     CheckConfig { flags: Box<ConfigLayer> },
+    /// `certificate`: how a phone comes to trust the home, in this language, or in
+    /// the one of the computer.
+    Certificate {
+        language: Option<Lang>,
+        flags: Box<ConfigLayer>,
+    },
     /// Show the devices that the home has found, or say that one of them is of no
     /// interest.
     Found {
@@ -94,6 +102,8 @@ pub enum Command {
     /// named.
     Backup {
         dest: Option<String>,
+        /// Show a new key although nobody seems to be there to see it.
+        print_key: bool,
         flags: Box<ConfigLayer>,
     },
     /// See whether the copy `file` is whole.
@@ -101,8 +111,16 @@ pub enum Command {
         file: String,
         flags: Box<ConfigLayer>,
     },
+    /// Say how many copies are kept: of days, weeks and months.
+    BackupKeep {
+        keep: [u16; 3],
+        flags: Box<ConfigLayer>,
+    },
     /// Make up another key for the copies from now on.
-    BackupNewKey { flags: Box<ConfigLayer> },
+    BackupNewKey {
+        print_key: bool,
+        flags: Box<ConfigLayer>,
+    },
     /// Say how the copies are doing.
     BackupStatus { flags: Box<ConfigLayer> },
     /// Restore the home from the copy `src`, in the place of one that is there
@@ -225,6 +243,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "devices" => parse_look(rest, Look::Devices),
         "check-automations" => parse_look(rest, Look::Rules),
         "check-config" => parse_look(rest, Look::Settings),
+        "certificate" => parse_certificate(rest),
         "found" => parse_found(rest),
         "hue" => parse_hue(rest),
         "zigbee" => parse_zigbee(rest),
@@ -414,6 +433,39 @@ fn parse_look(rest: &[String], look: Look) -> Result<Command, ParseError> {
             bridge: file,
             flags,
         },
+    })
+}
+
+/// `--data-dir` and `--language`.
+fn parse_certificate(rest: &[String]) -> Result<Command, ParseError> {
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut language = None;
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => {
+                return Ok(Command::Help {
+                    topic: Some("certificate".to_string()),
+                });
+            }
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            "--language" => {
+                let value = take(&mut it, arg)?;
+                let known = certificate::language(&value);
+                language = Some(known.ok_or_else(|| ParseError::BadValue {
+                    flag: arg.clone(),
+                    value,
+                })?);
+            }
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    Ok(Command::Certificate {
+        language,
+        flags: Box::new(flags),
     })
 }
 
@@ -611,7 +663,7 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
         CopiesParse::Help(help) => return Ok(help),
         CopiesParse::Words(copies) => copies,
     };
-    let (mut words, flags) = (copies.words.into_iter(), copies.flags);
+    let (mut words, flags, print_key) = (copies.words.into_iter(), copies.flags, copies.option);
     let dest = words.next();
     let command = match dest.as_deref() {
         Some("check") => Command::BackupCheck {
@@ -620,9 +672,28 @@ fn parse_backup(rest: &[String]) -> Result<Command, ParseError> {
                 .ok_or(ParseError::MissingArgument("copy to check"))?,
             flags,
         },
-        Some("new-key") => Command::BackupNewKey { flags },
+        Some("keep") => {
+            let mut many = || {
+                let value = words
+                    .next()
+                    .ok_or(ParseError::MissingArgument("days, weeks and months"))?;
+                value.parse().map_err(|_| ParseError::BadValue {
+                    flag: "keep".to_string(),
+                    value,
+                })
+            };
+            Command::BackupKeep {
+                keep: [many()?, many()?, many()?],
+                flags,
+            }
+        }
+        Some("new-key") => Command::BackupNewKey { print_key, flags },
         Some("status") => Command::BackupStatus { flags },
-        _ => Command::Backup { dest, flags },
+        _ => Command::Backup {
+            dest,
+            print_key,
+            flags,
+        },
     };
     words.next().map_or(Ok(command), |extra| {
         Err(ParseError::UnexpectedArgument(extra))
@@ -643,7 +714,7 @@ fn parse_restore(rest: &[String]) -> Result<Command, ParseError> {
     }
     Ok(Command::Restore {
         src,
-        replace: copies.replace,
+        replace: copies.option,
         flags: copies.flags,
     })
 }
@@ -656,16 +727,17 @@ enum CopiesParse {
 
 struct Copies {
     words: Vec<String>,
-    replace: bool,
+    /// `--replace`, or `--print-key`.
+    option: bool,
     flags: Box<ConfigLayer>,
 }
 
-/// `--data-dir`, which is that of `run`, `--replace` for `restore`, and the
-/// words between them.
+/// `--data-dir`, which is that of `run`, `--replace` for `restore`, `--print-key`
+/// for `backup`, and the words between them.
 fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseError> {
     let mut copies = Copies {
         words: Vec::new(),
-        replace: false,
+        option: false,
         flags: Box::new(ConfigLayer::empty(Layer::Flags)),
     };
     let mut it = rest.iter();
@@ -677,7 +749,8 @@ fn parse_copies(rest: &[String], command: &str) -> Result<CopiesParse, ParseErro
                 }));
             }
             "--data-dir" => copies.flags.data_dir = Some(take(&mut it, arg)?),
-            "--replace" if command == "restore" => copies.replace = true,
+            "--replace" if command == "restore" => copies.option = true,
+            "--print-key" if command == "backup" => copies.option = true,
             other if other.starts_with('-') => {
                 return Err(ParseError::UnknownFlag(other.to_string()));
             }
@@ -840,6 +913,26 @@ cave-home devices — show what your devices are called in your rules
                          you say otherwise)
 ";
 
+/// The page about the certificate of the home.
+const CERTIFICATE_PAGE: &str = "\
+cave-home certificate — have your phones trust your home
+
+  The page of your home is also there over a connection that nobody else in
+  your network can read along. Your home signs for it by itself, and a phone,
+  a tablet or a computer believes that once you have installed a file on it.
+  This command says how, and shows the letters and digits by which you know
+  that it is the right file.
+
+  It changes nothing, and your home can keep running. Its files are for the
+  user it runs as: if the system started your home, put `sudo` in front.
+
+  Options:
+    --language <tag>     en, de or tr (the language of this computer unless
+                         you say otherwise)
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// The page about the rules of the home.
 fn rules_page() -> String {
     format!(
@@ -877,6 +970,9 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   backup status        say when the last good copy was made, and what is wrong
   backup check <file>  see whether a copy is whole and your key opens it
                        (changes nothing)
+  backup keep <days> <weeks> <months>
+                       keep the last copy of each of so many days, weeks and
+                       months (7, 4 and 12 unless you say otherwise)
   backup new-key       make up another key for the copies from now on
 
   Everything is in a copy: rooms, names, rules, sign-ins, paired bridges and
@@ -886,10 +982,12 @@ cave-home backup — keep a copy of your home for the day its disk breaks
   Nobody can open a copy without it, not even you.
 
   Your home does not make copies by itself yet: say `cave-home backup` now
-  and then. Old copies are removed: those of the last seven days, four weeks
-  and twelve months stay.
+  and then. Old copies are removed by themselves. All of the last two days
+  stay, and always the last one that has everything in it.
 
   Options:
+    --print-key          show a new key also where no person seems to read it,
+                         in a script for example
     --data-dir <path>    where your home's data is (/var/lib/cave-home unless
                          you say otherwise)
 ";
@@ -1055,6 +1153,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("devices") => DEVICES_PAGE.to_string(),
         Some("check-automations") => rules_page(),
         Some("check-config") => settings_page(),
+        Some("certificate") => CERTIFICATE_PAGE.to_string(),
         Some("found") => FOUND_PAGE.to_string(),
         Some("hue") => HUE_PAGE.to_string(),
         Some("zigbee") => ZIGBEE_PAGE.to_string(),
@@ -1105,6 +1204,7 @@ cave-home — your home, in one place
     devices            show what your devices are called in your rules
     check-automations  look for mistakes in your rules
     check-config       look for mistakes in the settings of your home
+    certificate        have your phones trust your home
     found              see which new devices your home has found
     hue pair           make your Hue bridge a part of your home
     hue find           show the Hue bridges in your network
@@ -1635,6 +1735,7 @@ mod tests {
             parse(&argv(&["backup"]))?,
             Command::Backup {
                 dest: None,
+                print_key: false,
                 flags: flags()
             }
         );
@@ -1642,6 +1743,7 @@ mod tests {
             parse(&argv(&["backup", "/tmp/b"]))?,
             Command::Backup {
                 dest: Some("/tmp/b".to_string()),
+                print_key: false,
                 flags: flags()
             }
         );
@@ -1686,10 +1788,31 @@ mod tests {
                 flags: flags.clone(),
             }
         );
-        let new_key = Command::BackupNewKey {
+        let new_key = |print_key| Command::BackupNewKey {
+            print_key,
             flags: flags.clone(),
         };
-        assert_eq!(with(&["backup", "new-key"])?, new_key);
+        assert_eq!(with(&["backup", "new-key"])?, new_key(false));
+        assert_eq!(with(&["backup", "new-key", "--print-key"])?, new_key(true));
+        let keep = Command::BackupKeep {
+            keep: [3, 2, 1],
+            flags: flags.clone(),
+        };
+        assert_eq!(with(&["backup", "keep", "3", "2", "1"])?, keep);
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2"]),
+            Err(ParseError::MissingArgument(_))
+        ));
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2", "-1"]),
+            Err(ParseError::UnknownFlag(_))
+        ));
+        assert!(matches!(
+            with(&["backup", "keep", "3", "2", "many"]),
+            Err(ParseError::BadValue { .. })
+        ));
+        let unknown = ParseError::UnknownFlag("--print-key".to_string());
+        assert_eq!(with(&["restore", "a", "--print-key"]), Err(unknown));
         assert_eq!(
             with(&["backup", "status"])?,
             Command::BackupStatus { flags }
@@ -2089,12 +2212,13 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 26] = [
+        let commands: [(&[&str], &str); 27] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
             (&["check-automations", "rules.yaml"], "check-automations"),
             (&["check-config"], "check-config"),
+            (&["certificate"], "certificate"),
             (&["found"], "found"),
             (&["hue"], "hue"),
             (&["hue", "pair"], "hue"),
@@ -2145,6 +2269,7 @@ mod tests {
             Some("devices"),
             Some("check-automations"),
             Some("check-config"),
+            Some("certificate"),
             Some("hue"),
             Some("zigbee"),
             Some("server"),

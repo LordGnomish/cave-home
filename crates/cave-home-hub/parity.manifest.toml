@@ -210,7 +210,7 @@ ours     = "src/home.rs::Home::stop, src/bus.rs — a runtime of the home's own,
 
 [[mapped]]
 upstream = "homeassistant/core.py::HomeAssistant.{async_start,async_stop} — homeassistant_start and homeassistant_started a moment after the start, homeassistant_stop before the stop, with some time for what follows from it"
-ours     = "src/rules.rs::Inner::{serve_rules,tell_the_stop}"
+ours     = "src/rules.rs::Inner::{serve_rules,tell_the_stop}, Home::stop_automations for a program that ends its devices first"
 
 [[mapped]]
 upstream = "homeassistant/helpers/{area,device,entity}_registry.py as templates and targets see them"

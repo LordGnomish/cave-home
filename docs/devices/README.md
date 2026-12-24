@@ -24,12 +24,14 @@ its name leads there.
 | [Busch-Jaeger free@home](free-at-home.md) | `freeathome:` |
 | Awnings, blinds, gates and garage doors of Somfy | [`somfy:`](somfy.md) |
 | A garage door with OpenGarage | [`opengarage:`](opengarage.md) |
+| [Door locks and Openers of Nuki](nuki.md) | nothing for a lock with Wi-Fi or Thread; `nuki:` for a bridge, a code or names |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | [The weather](weather.md) outside, and what is to come | `weather:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | [What has happened](history.md) | `recorder:` |
 | New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
+| The page with `https://`, and devices that encrypt | nothing, or [`http:` and `mqtt:`](https.md) |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 
 ## Passwords
