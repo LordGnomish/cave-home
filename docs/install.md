@@ -300,7 +300,8 @@ if its number is higher than the one your home has.
 Your home can be installed without it, and never asks for it. On a computer that
 has the internet, [get the file](#get-the-file) and copy it to a USB stick. Plug
 the stick into the computer of your home. The first line shows its folder. Write
-that in the second line, in the place of `/media/stick`:
+that in the second line, in the place of `/media/stick`, with the marks around it
+if there are any:
 
 ```sh
 ls -d /media/*/*

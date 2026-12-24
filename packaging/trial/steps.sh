@@ -263,7 +263,8 @@ before_the_restart() {
 
     step "A command of root reaches the home that runs"
     # There is no stick here, and only the home itself can say so.
-    asked() { { cave-home zigbee devices 2>&1 || true; } | grep --quiet "runs without this part"; }
+    # shellcheck disable=SC2329  # `soon` runs it
+    asked() { grep --quiet "runs without this part" <<<"$(cave-home zigbee devices 2>&1 || true)"; }
     soon asked
 
     step "A rule of the household"
@@ -653,6 +654,17 @@ after_the_restart() {
     bash -e /tmp/advice >/dev/null 2>&1 || fail "the advice of the package"
     soon answers
     purge
+
+    step "With a unit that starts the program of the package a purge deletes the home"
+    apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1 || fail "the installation"
+    soon answers
+    cp /usr/lib/systemd/system/cave-home.service /etc/systemd/system/
+    systemctl daemon-reload
+    apt-get purge --yes cave-home </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the purge"; }
+    if answers; then fail "the home still runs"; fi
+    [ ! -e "$data" ] || fail "the home is still there"
+    rm /etc/systemd/system/cave-home.service
+    systemctl daemon-reload
 
     step "The start with the computer cannot be set up"
     mount --bind /etc/systemd/system /etc/systemd/system
