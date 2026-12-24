@@ -148,8 +148,12 @@ impl House {
         match event {
             LineEvent::Up { address } => {
                 self.own = address;
-                self.told.trouble = None;
-                tracing::info!(target: LOG, "connected to {}", self.way);
+                // Whoever was told that there is none is told this as well.
+                if self.told.trouble.take().is_some() {
+                    tracing::warn!(target: LOG, "connected to {}", self.way);
+                } else {
+                    tracing::info!(target: LOG, "connected to {}", self.way);
+                }
                 self.is_up = true;
                 self.asking.begin(now);
                 for place in 0..self.entities.len() {

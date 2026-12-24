@@ -104,7 +104,7 @@ async fn a_device_without_power_is_not_available() -> TestResult {
     let mut node = setup.plug_in_at(address).await?;
     hub.until_it_is(PLUG, "on").await?;
     assert_eq!(changes.so_far(PLUG), ["unavailable", "unknown", "on"]);
-    let back = "the device at `127.0.0.1` is there again";
+    let back = "the device at `127.0.0.1` answers now";
     assert_eq!(log.line(2).await?, back);
     assert_eq!(log.warnings(), [gone.as_str(), back]);
     // What was wanted while it was away is over.

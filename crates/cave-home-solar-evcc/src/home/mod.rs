@@ -330,7 +330,9 @@ impl Listener {
         }
         self.shown = now;
         self.misses = 0;
-        self.is_said = false;
+        if std::mem::take(&mut self.is_said) {
+            tracing::warn!(target: LOG, "evcc at {} answers now", self.config.address);
+        }
         Ok(())
     }
 
