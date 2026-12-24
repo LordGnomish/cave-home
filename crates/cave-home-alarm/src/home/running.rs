@@ -462,17 +462,18 @@ impl Running {
         };
         let Some(typed) = typed else {
             tell();
-            return refused("the alarm needs its `code`");
+            return refused(Code::UNSUITABLE);
         };
         let is_right = || is_the_same(code.as_str(), typed.as_str());
         match unit.tries.look_at(self.home.clock(), is_right).await {
             Tried::Right => Ok(()),
             Tried::NotNow => {
-                refused("others are trying codes at this moment; try it again in a moment")
+                let why = "others are trying codes at this moment";
+                Err(ControlError::NotDone(why.to_owned()))
             }
             Tried::Wrong => {
                 tell();
-                refused("this is not the code of the alarm")
+                refused(Code::UNSUITABLE)
             }
         }
     }
