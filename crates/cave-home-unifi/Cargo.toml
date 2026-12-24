@@ -27,26 +27,26 @@ cave-home-hub           = { path = "../cave-home-hub" }
 # Whose the files in the data folder are.
 cave-home-files         = { path = "../cave-home-files" }
 async-trait = "0.1"
-base64      = "0.22"
+base64      = "0.23"
 # The messages of Protect may be compressed (zlib). In pure Rust.
 flate2      = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 parking_lot = "0.12"
-rcgen       = { version = "0.13", default-features = false, features = ["ring"], optional = true }
+rcgen       = { version = "0.14.7", default-features = false, features = ["ring"], optional = true }
 reqwest     = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # A console makes its certificate itself, so it is compared with the one it had
 # before (`src/tls.rs`). reqwest has no such check of its own and takes a rustls
-# configuration; the other two are what that is made of. All three are in
-# reqwest already.
+# configuration. The cryptography is that of the whole program, and ring makes the
+# SHA-256 of a certificate.
+cave-home-tls-provider = { path = "../cave-home-tls-provider" }
 rustls      = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring        = "0.17"
-webpki      = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 thiserror   = "2"
 tokio       = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["rustls-tls-native-roots", "connect"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["rustls-tls-native-roots", "connect"] }
 # The time of an event, as Home Assistant writes it, and the time in an answer.
 time        = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tracing     = "0.1"

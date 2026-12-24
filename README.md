@@ -46,7 +46,13 @@ of your home. As soon as there is a release, it is one file and one command:
 [`docs/install.md`](docs/install.md) shows them, for somebody who has never
 used Linux. Until then you build the program once, on that computer.
 
-**1. Build it.** On Debian, Ubuntu or Raspberry Pi OS (the second and the
+cave-home is made for Linux 7.1 or newer with 64 bits, on Debian 14 or another
+system that is as new, from the class of a Raspberry Pi 5 on
+([ADR-043](docs/adr/ADR-043-package-systems-and-updates.md)). Debian 14 is not
+released yet. On an older system it may work all the same, and nobody promises
+it.
+
+**1. Build it.** On a system with `apt`, such as Debian (the second and the
 third line are for a computer without Rust):
 
 ```sh
@@ -117,7 +123,8 @@ Everything your home knows is in `/var/lib/cave-home`: the two sign-ins (each
 file says how you can choose a password yourself), the names of your devices
 (`names-and-rooms.json`), your rules, and the key that your phones trust
 (`certificates`).
-[Save a copy of it](docs/install.md#save-your-home) now and then.
+[Save a copy of it](docs/backup.md) on a USB stick now and then, and before every
+update: that is one command.
 
 Names and rooms are changed on the page. The hub reads the file with them only when
 it starts, so stop it first if you want to change something in there.
@@ -282,8 +289,10 @@ which address of the computer:
   use it to reach its own kind.
 - **0.0.0.0:8883**, the same port for devices that encrypt their connection.
 - **127.0.0.1:6443**, the home's own port, for programs on this computer such
-  as `kubectl --server=http://127.0.0.1:6443 get nodes`. A web page gets no answer
-  there. It does not ask for a sign-in yet: whoever reaches it can change the
+  as `kubectl --server=http://127.0.0.1:6443 get nodes`, a program of Kubernetes that
+  you [install yourself](https://kubernetes.io/docs/tasks/tools/). `get pods -A`
+  shows the pods of all namespaces, `get pods` only those in `default`. A web page
+  gets no answer there. It does not ask for a sign-in yet: whoever reaches it can change the
   home. Think of that before you open it to other computers with `--bind`. It
   then answers a page that only asks to read something, too, because a browser
   does not say there that a page asks; but it does not let the page see the

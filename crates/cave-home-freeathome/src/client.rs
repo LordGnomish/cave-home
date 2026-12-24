@@ -22,10 +22,10 @@ use reqwest::{StatusCode, Upgraded};
 use serde_json::Value as Json;
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_tungstenite::WebSocketStream;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 
 use crate::config::{ClientConfig, without_sign_in};
 use crate::error::{FreeAtHomeError, Result};
@@ -34,6 +34,9 @@ use crate::metrics::Metrics;
 use crate::model::DeviceListResponse;
 use crate::rest::{HttpMethod, RestRequest};
 use crate::tls::AccessPointCertificate;
+
+/// So much is read from a connection at once, and kept for it as long as it lasts.
+const READ_AT_ONCE: usize = 4 * 1024;
 
 /// How long the access point has to take a connection.
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
@@ -302,11 +305,10 @@ impl FreeAtHomeClient {
         let stream = timeout(ANSWER_LIMIT, opening)
             .await
             .map_err(|_| FreeAtHomeError::WebSocket("no answer in time".to_string()))??;
-        let limits = WebSocketConfig {
-            max_message_size: Some(LONGEST_MESSAGE),
-            max_frame_size: Some(LONGEST_MESSAGE),
-            ..WebSocketConfig::default()
-        };
+        let limits = WebSocketConfig::default()
+            .read_buffer_size(READ_AT_ONCE)
+            .max_message_size(Some(LONGEST_MESSAGE))
+            .max_frame_size(Some(LONGEST_MESSAGE));
         let socket = WebSocketStream::from_raw_socket(stream, Role::Client, Some(limits)).await;
         let now = Instant::now();
         Ok(Events {
@@ -403,7 +405,7 @@ impl Events {
                 }
                 Err(_) => {
                     self.asked_at = Instant::now();
-                    let ping = self.socket.send(Message::Ping(Vec::new()));
+                    let ping = self.socket.send(Message::Ping(Bytes::new()));
                     if let Ok(sent) = timeout_at(deaf_at, ping).await {
                         sent.map_err(|e| FreeAtHomeError::WebSocket(e.to_string()))?;
                     }

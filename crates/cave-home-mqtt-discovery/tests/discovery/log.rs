@@ -450,6 +450,10 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
         ("other", "nukis/1/set"),
         ("far", "home/nuki/1/set"),
         ("make", "nuki/gate/set"),
+        ("number", "nuki/1/set"),
+        ("nobody", "nuki/0/lockAction"),
+        ("long", "nuki/123456789/lockAction"),
+        ("deep", "nuki/2B00F1C4/lockAction/set"),
     ] {
         let other = json!({ "name": name, "command_topic": topic, "unique_id": name });
         device
@@ -457,7 +461,18 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
             .await?;
         hub.until_it_is(&format!("lock.{name}"), "unlocked").await?;
     }
-    assert_eq!(hub.ids(), ["lock.far", "lock.make", "lock.other"]);
+    assert_eq!(
+        hub.ids(),
+        [
+            "lock.deep",
+            "lock.far",
+            "lock.long",
+            "lock.make",
+            "lock.nobody",
+            "lock.number",
+            "lock.other"
+        ]
+    );
     // Once it is another one, it is there with all it has.
     let mut own = lock;
     own["~"] = json!("gate");
@@ -465,7 +480,7 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
         .say("homeassistant/lock/gate/config", says(own))
         .await?;
     device.say("homeassistant/sensor/gate/config", "").await?;
-    hub.until("all of it is there", |hub| hub.ids().len() == 5)
+    hub.until("all of it is there", |hub| hub.ids().len() == 9)
         .await?;
     log.take(0).await?;
     hub.stop().await
