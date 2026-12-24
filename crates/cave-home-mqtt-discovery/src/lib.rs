@@ -114,8 +114,8 @@
 //! announcement is removed then. It comes back when the other one has gone.
 //!
 //! A lock of Nuki is left to the part of the home for these locks, whatever it
-//! calls itself: a device with a topic below `nuki/`, for a state or for
-//! commands, is not shown from here with anything it has.
+//! calls itself: what has a topic below `nuki/`, for a state or for commands, is
+//! not shown from here, and if that is a lock, nothing else of its device is.
 //!
 //! # Templates
 //!
@@ -141,7 +141,8 @@
 //! | things that belong to no device | [`MAX_ENTITIES_WITHOUT_DEVICE`] | the next one is left out |
 //! | a template | 4096 bytes, 64 products, 10 000 steps, fewer the more there is to look at, 256 KiB of text; its filters can add four times what it is given, or 4 KiB, and look at 20 000 items; what goes to every item of a list has 255 bytes; a list is sorted by four names | the announcement is left out, or the message is not used |
 //! | a word that a device says of itself | 255 bytes | it is not used |
-//! | attributes of a thing | 128, with 16 KiB | the message is not used |
+//! | attributes of a thing | 128, with 16 KiB, and 64 KiB of memory | the first ones that have room are used |
+//! | what an event has with it | 16 KiB, and 64 KiB of memory | the event is not used |
 //! | what the home is told of one thing | 20 states at once, then 5 a second | the last state is told when it is time |
 //! | topics with a wildcard | 8 for a device, 64 in all | the next thing is left out |
 //! | names of a device, rooms that devices make | 8 of a kind, 64 | the next name, or the room, is not used |
@@ -185,6 +186,7 @@ mod routes;
 mod template;
 mod text;
 mod version;
+mod weight;
 mod wish;
 
 pub use adapter::{MqttDiscovery, Settings};

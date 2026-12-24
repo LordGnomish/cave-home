@@ -983,6 +983,92 @@ fn an_event_has_a_size() -> TestResult {
     Ok(())
 }
 
+/// What is empty has a weight as well.
+#[test]
+fn what_a_thing_keeps_has_a_weight() -> TestResult {
+    let folder = Folder::new("weight")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({ "json_attributes_topic": "more" }))?;
+    let button = r#"{"state_topic": "press", "event_types": ["press"], "name": "Button"}"#;
+    room.say("homeassistant/event/button/config", button, false)?;
+    for (item, fits, is_too_much) in [
+        (json!(""), 1900, 2100),
+        (json!([]), 1900, 2100),
+        (json!(null), 1900, 2100),
+        (json!({}), 1900, 2100),
+        (json!({ "b": "" }), 85, 100),
+        (json!([[[""]]]), 480, 530),
+        (json!("x".repeat(68)), 200, 700),
+    ] {
+        for (count, is_kept) in [(fits, true), (is_too_much, false)] {
+            let list = vec![item.clone(); count];
+            room.say("more", &json!({ "list": list }).to_string(), false)?;
+            let plug = room.home.states().get("switch.a").ok_or("no plug")?;
+            assert_eq!(
+                plug.attributes.contains_key("list"),
+                is_kept,
+                "{item} {count}"
+            );
+            let press = json!({ "event_type": "press", "count": count, "list": list });
+            room.say("press", &press.to_string(), false)?;
+            let button = room.home.states().get("event.button").ok_or("no button")?;
+            let is_there = button.attributes.get("count") == Some(&json!(count));
+            assert_eq!(is_there, is_kept, "{item} {count}");
+            room.wait(EACH)?;
+        }
+    }
+    // The first ones that have room are used.
+    let many: Map<String, Value> = (0..200).map(|at| (format!("{at:03}"), json!(1))).collect();
+    room.say("more", &Value::Object(many).to_string(), false)?;
+    let plug = room.home.states().get("switch.a").ok_or("no plug")?;
+    assert!(plug.attributes.contains_key("127") && !plug.attributes.contains_key("128"));
+    Ok(())
+}
+
+/// Only a text is a password, and it stays one.
+#[test]
+fn only_a_text_is_a_password() -> TestResult {
+    let folder = Folder::new("password")?;
+    let mut room = Room::new(folder.home()?)?;
+    let has = |room: &Room, id: &str, name: &str| {
+        let state = room.home.states().get(id);
+        state.and_then(|state| state.attributes.get(name).cloned())
+    };
+    plug(&mut room, "a", json!({ "json_attributes_topic": "more" }))?;
+    let keypad = r#"{"state_topic": "press", "event_types": ["unlock"], "name": "Keypad"}"#;
+    room.say("homeassistant/event/keypad/config", keypad, false)?;
+    for (mode, expected) in [("eco", Some(json!("eco"))), ("password", None)] {
+        room.say(
+            "more",
+            &json!({ "mode": mode, "b": mode }).to_string(),
+            false,
+        )?;
+        assert_eq!(has(&room, "switch.a", "mode"), expected);
+        assert_eq!(has(&room, "switch.a", "b"), Some(json!(mode)));
+        let press = json!({ "event_type": "unlock", "mode": mode, "b": mode });
+        room.say("press", &press.to_string(), false)?;
+        assert_eq!(has(&room, "event.keypad", "mode"), expected);
+        assert_eq!(has(&room, "event.keypad", "b"), Some(json!(mode)));
+    }
+    let mut text =
+        json!({ "name": "Note", "state_topic": "note", "command_topic": "c", "mode": "password" });
+    let place = "homeassistant/text/note/config";
+    room.say(place, &text.to_string(), false)?;
+    room.say("note", "1234", false)?;
+    assert!(room.home.states().is_state("text.note", "1234"));
+    text["icon"] = json!("mdi:lock");
+    room.say(place, &text.to_string(), false)?;
+    assert!(room.home.states().is_state("text.note", "1234"));
+    text["mode"] = json!("text");
+    room.say(place, &text.to_string(), false)?;
+    assert!(room.home.states().is_state("text.note", "unknown"));
+    room.say("note", "hello", false)?;
+    text["max"] = json!(9);
+    room.say(place, &text.to_string(), false)?;
+    assert!(room.home.states().is_state("text.note", "hello"));
+    Ok(())
+}
+
 /// A program that speaks for many devices says for all of them on one topic
 /// that it is there.
 #[test]
