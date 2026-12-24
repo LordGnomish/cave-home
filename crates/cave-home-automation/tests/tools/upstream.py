@@ -7,7 +7,7 @@ Each file `name.txt` in the folder has several courses, and the answers go to
 `name.json` next to it. `read` below says what the lines mean; the Rust test
 `tests/rules/courses.rs` reads the same files.
 
-It wants an environment with `homeassistant==2026.12.3`, `time-machine` and what
+It wants an environment with `homeassistant`, `time-machine` and what
 the components ask for (see README.md). Time does not pass by itself: the loop
 puts its clock forward whenever nothing is left to do.
 """

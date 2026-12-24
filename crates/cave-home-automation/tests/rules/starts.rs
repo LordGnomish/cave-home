@@ -3,7 +3,7 @@
 //! (described at <https://www.home-assistant.io/docs/configuration/events/>),
 //! which other rules can follow. It is sent when the rule counts as running
 //! and before its first step (`started_action` in
-//! `components/automation/__init__.py` of release 2026.5.2).
+//! `components/automation/entity.py`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -80,7 +80,11 @@ async fn a_rule_says_that_it_begins() -> TestResult {
         .map(|event| event.event_type.as_str())
         .collect();
     assert_eq!(kinds, ["automation_triggered", "call_service"]);
-    assert_eq!(events[0].data, json!({ "name": "The bell at the gate" }));
+    let said = json!({
+        "name": "The bell at the gate", "item_id": "bell",
+        "source": "state of binary_sensor.button",
+    });
+    assert_eq!(events[0].data, said);
     // One context for the whole run, which says what it follows.
     let [begins, called] = events.as_slice() else {
         return Err("there are two events".into());
@@ -122,7 +126,8 @@ async fn a_rule_that_does_not_begin_says_nothing() -> TestResult {
     press(&home)?;
     assert_eq!(starts(&events), NOTHING, "it is turned off");
     assert!(home.engine.run_manual("bell", None, true).await?);
-    assert_eq!(starts(&events), [json!({ "name": "The bell at the gate" })]);
+    let said = json!({ "name": "The bell at the gate", "item_id": "bell" });
+    assert_eq!(starts(&events), [said]);
     Ok(())
 }
 

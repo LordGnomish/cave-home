@@ -294,3 +294,46 @@ true
 "Example None"
 true
 ["light.hall"]
+# of release 2026.12
+"1 hour"
+"2 days 3 hours"
+"59 seconds"
+"1 hour"
+"0 seconds"
+"x"
+"1 year 1 month 5 days"
+"1 year"
+"12 months 4 days"
+"2 months"
+true
+false
+false
+"1 hour"
+"1 hour 31 minutes"
+"1 year"
+"2 minutes"
+"1 year"
+0.0
+0.0
+3.0
+50.0
+50.0
+50.0
+0.4666666666666666
+"none"
+"none"
+"none"
+"none"
+"none"
+"none"
+"none"
+"none"
+"none"
+true
+[{"x": 1, "entity_id": "calendar.a", "value_key": "events"}, {"y": 2, "entity_id": "calendar.b"}]
+[{"y": 2, "entity_id": "calendar.b"}, {"x": 1, "entity_id": "calendar.a", "value_key": "events"}]
+!
+{"a": 2, "b": 1}
+"2026-01-02 03:04:05+01:02:03"
+1767319445.0
+2026

@@ -1,6 +1,7 @@
 # The same rules in Home Assistant
 
-These programs ask release 2026.5.2 of Home Assistant what it does, and write
+These programs ask Home Assistant what it does, in the release that stands in
+`../../parity.manifest.toml`, and write
 the answers down. The tests of `cave-home-automation` compare a home here with
 these answers. CI runs the tests, not the programs.
 
@@ -13,7 +14,7 @@ The rules, the templates and the courses of events are ours. Home Assistant is
 installed from PyPI (Apache-2.0) and nothing of it is kept here.
 
     python3.14 -m venv ha
-    ha/bin/pip install homeassistant==2026.5.2 time-machine tzdata
+    ha/bin/pip install homeassistant==2026.12.3 time-machine tzdata
     ha/bin/python upstream.py ../rules/courses
     ha/bin/python answers.py ../rules/answers/templates.txt > ../rules/answers/upstream.txt
 
