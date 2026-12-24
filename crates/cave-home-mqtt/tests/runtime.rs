@@ -8,6 +8,7 @@ use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::Server;
 use cave_home_mqtt::runtime::frame::{read_packet, write_packet};
+use cave_home_mqtt::runtime::tls::ring_provider;
 use cave_home_mqtt::v5::packet::*;
 use cave_home_mqtt::v5::property::Property;
 use cave_home_mqtt::v5::reason::ReasonCode;
@@ -213,7 +214,8 @@ async fn tls_handshake_then_connect() -> TestResult {
     // Client trusts the self-signed cert.
     let mut roots = RootCertStore::empty();
     roots.add(cert_der)?;
-    let client_config = ClientConfig::builder()
+    let client_config = ClientConfig::builder_with_provider(ring_provider())
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
     let connector = TlsConnector::from(std::sync::Arc::new(client_config));

@@ -346,20 +346,33 @@ mod real {
 
     impl TungsteniteConnector {
         /// Build a connector that trusts the console's self-signed certificate.
-        #[must_use]
-        pub fn new() -> Self {
-            let tls = rustls::ClientConfig::builder()
+        ///
+        /// # Errors
+        /// [`UnifiError::WebSocket`] if the crypto provider does not support
+        /// the default protocol versions.
+        pub fn new() -> Result<Self> {
+            let tls = rustls::ClientConfig::builder_with_provider(ring_provider())
+                .with_safe_default_protocol_versions()
+                .map_err(|e| UnifiError::WebSocket(e.to_string()))?
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(no_verify::NoVerify::new()))
                 .with_no_client_auth();
-            Self { tls: Arc::new(tls) }
+            Ok(Self { tls: Arc::new(tls) })
         }
     }
 
-    impl Default for TungsteniteConnector {
-        fn default() -> Self {
-            Self::new()
-        }
+    /// The crypto provider the connector's TLS configuration is built with:
+    /// the ring provider of rustls.
+    ///
+    /// rustls marks this constructor as deprecated since 0.23.48 ("no support
+    /// for post-quantum algorithms") and has no other constructor for the ring
+    /// provider before 0.24, where the provider moves to a crate of its own.
+    #[expect(
+        deprecated,
+        reason = "the only constructor of the ring provider in rustls 0.23"
+    )]
+    fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+        Arc::new(rustls::crypto::ring::default_provider())
     }
 
     /// The live connection: a tungstenite stream mapped to [`WsMessage`].
@@ -457,14 +470,9 @@ mod real {
 
         impl NoVerify {
             pub fn new() -> Self {
-                // The provider rustls selects from its crate features: ring,
-                // the only one this workspace enables (the same provider the
-                // connector's own config is built with).
-                // `ring::default_provider()` is deprecated since rustls 0.23.48.
+                // The same provider the connector's own config is built with.
                 Self {
-                    algorithms: rustls::ClientConfig::builder()
-                        .crypto_provider()
-                        .signature_verification_algorithms,
+                    algorithms: super::ring_provider().signature_verification_algorithms,
                 }
             }
         }
@@ -509,11 +517,12 @@ mod real {
     mod tests {
         use super::TungsteniteConnector;
         use super::no_verify::NoVerify;
+        use crate::error::UnifiError;
         use rustls::client::danger::ServerCertVerifier;
 
         #[test]
-        fn the_connector_offers_the_ring_provider_defaults() {
-            let connector = TungsteniteConnector::new();
+        fn the_connector_offers_the_ring_provider_defaults() -> Result<(), UnifiError> {
+            let connector = TungsteniteConnector::new()?;
             let provider = connector.tls.crypto_provider();
             let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
             let ring_groups: Vec<_> = rustls::crypto::ring::DEFAULT_KX_GROUPS
@@ -525,11 +534,13 @@ mod real {
                 provider.cipher_suites,
                 rustls::crypto::ring::DEFAULT_CIPHER_SUITES
             );
+            Ok(())
         }
 
         #[test]
-        fn the_verifier_accepts_the_signature_schemes_of_the_connector_provider() {
-            let connector = TungsteniteConnector::new();
+        fn the_verifier_accepts_the_signature_schemes_of_the_connector_provider()
+        -> Result<(), UnifiError> {
+            let connector = TungsteniteConnector::new()?;
             let provider_schemes = connector
                 .tls
                 .crypto_provider()
@@ -538,6 +549,7 @@ mod real {
             let schemes = NoVerify::new().supported_verify_schemes();
             assert_ne!(schemes, Vec::<rustls::SignatureScheme>::new());
             assert_eq!(schemes, provider_schemes);
+            Ok(())
         }
     }
 }
@@ -652,9 +664,10 @@ mod tests {
     }
 
     #[test]
-    fn real_connector_constructs() {
+    fn real_connector_constructs() -> Result<()> {
         // Build the real connector (exercises the rustls dangerous config path);
         // an actual connect needs a live console, covered by integration only.
-        let _c = TungsteniteConnector::new();
+        let _c = TungsteniteConnector::new()?;
+        Ok(())
     }
 }

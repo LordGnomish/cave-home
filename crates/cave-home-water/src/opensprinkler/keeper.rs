@@ -54,7 +54,7 @@ pub struct Keeper {
     settings: ControllerSettings,
     orders: Arc<Orders>,
     entities: Entities,
-    known: Option<Known>,
+    known: Option<Box<Known>>,
     /// When to look next, and when at the settings as well.
     next: Instant,
     settings_at: Instant,
@@ -174,9 +174,9 @@ impl Keeper {
 
     async fn look_again(
         &mut self,
-        before: Option<Known>,
+        before: Option<Box<Known>>,
         begin: Instant,
-    ) -> Result<Known, (Option<Known>, End)> {
+    ) -> Result<Box<Known>, (Option<Box<Known>>, End)> {
         let is_due = before.is_none() || self.settings_at <= begin;
         let settings = if is_due {
             match self.read_settings().await {
@@ -250,7 +250,7 @@ impl Keeper {
         if is_due {
             self.settings_at = begin + self.pace().settings;
         }
-        Ok(Known {
+        Ok(Box::new(Known {
             id,
             options,
             stations,
@@ -258,7 +258,7 @@ impl Keeper {
             now,
             behind,
             turns_today,
-        })
+        }))
     }
 
     async fn read_settings(&self) -> Result<(Options, Vec<said::Station>, Vec<Program>), End> {

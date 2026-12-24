@@ -160,17 +160,27 @@ impl ResolvesServerCert for SniResolver {
 /// # Errors
 /// [`TlsError::Sign`] if the protocol-version set is rejected by the provider.
 pub fn server_config(resolver: Arc<SniResolver>) -> Result<ServerConfig, TlsError> {
-    // The provider rustls selects from its crate features: ring, the only one
-    // this workspace enables. `ring::default_provider()` is deprecated since
-    // rustls 0.23.48; the default builder is the remaining public route to it.
-    let provider = Arc::clone(ServerConfig::builder().crypto_provider());
-    let mut cfg = ServerConfig::builder_with_provider(provider)
+    let mut cfg = ServerConfig::builder_with_provider(ring_provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| TlsError::Sign(e.to_string()))?
         .with_no_client_auth()
         .with_cert_resolver(resolver);
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(cfg)
+}
+
+/// The crypto provider every rustls configuration of this crate is built
+/// with: the ring provider of rustls.
+///
+/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
+/// post-quantum algorithms") and has no other constructor for the ring
+/// provider before 0.24, where the provider moves to a crate of its own.
+#[expect(
+    deprecated,
+    reason = "the only constructor of the ring provider in rustls 0.23"
+)]
+fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 #[cfg(test)]

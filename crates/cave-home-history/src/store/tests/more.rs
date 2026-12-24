@@ -187,7 +187,7 @@ fn an_attribute_has_a_history_and_is_no_entity() -> TestResult {
             history.attributes("climate.bath"),
             ["current_temperature", "hvac_action"].map(Arc::from)
         );
-        assert!(history.attributes("climate.ba").is_empty());
+        assert_eq!(history.attributes("climate.ba"), []);
         let events = history.events(&[], START, now, 10);
         let told: Vec<_> = events.iter().map(|e| (&*e.entity_id, &*e.state)).collect();
         assert_eq!(told, [("climate.bath", "heat")]);

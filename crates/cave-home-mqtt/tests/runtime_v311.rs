@@ -15,6 +15,7 @@ use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::Server;
 use cave_home_mqtt::runtime::frame::{read_packet, write_packet};
+use cave_home_mqtt::runtime::tls::ring_provider;
 use cave_home_mqtt::v5::packet::{
     ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PubAckV5, PublishV5, RetainHandling, SubAckV5,
     SubscribeV5, SubscriptionV5,
@@ -1092,7 +1093,8 @@ async fn tls_serves_v311_clients() -> TestResult {
 
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
-    let config = ClientConfig::builder()
+    let config = ClientConfig::builder_with_provider(ring_provider())
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
         .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(config));

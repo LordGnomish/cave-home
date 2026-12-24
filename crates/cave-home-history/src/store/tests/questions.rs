@@ -200,9 +200,9 @@ fn a_line_has_no_more_points_than_it_may() -> TestResult {
         assert_eq!(shown.count(), numbers.count());
         history.tidy(now, true)?;
     }
-    assert!(history.line(id, now, now, 10).is_empty());
-    assert!(history.line(id, now - DAY, now, 0).is_empty());
-    assert!(history.line("sensor.none", now - DAY, now, 10).is_empty());
+    assert_eq!(history.line(id, now, now, 10), []);
+    assert_eq!(history.line(id, now - DAY, now, 0), []);
+    assert_eq!(history.line("sensor.none", now - DAY, now, 10), []);
     Ok(())
 }
 
@@ -270,7 +270,7 @@ fn the_logbook_tells_what_happened_in_its_order() -> TestResult {
         assert_eq!(told(&[], 0, 1), expected(&all[..1]), "{tidied}");
         // Both of the same moment.
         assert_eq!(told(&[], 11, 2), expected(&all[1..]), "{tidied}");
-        assert!(told(&[], 0, 0).is_empty());
+        assert_eq!(told(&[], 0, 0), []);
         history.tidy(START + 20 * DAY, true)?;
     }
     let events = history.events(&["binary_sensor.door"], START, START + DAY, 1);

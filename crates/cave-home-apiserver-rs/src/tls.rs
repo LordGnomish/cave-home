@@ -35,16 +35,19 @@ fn to_io<E: std::fmt::Display>(e: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
-/// The crypto provider this crate builds every rustls config with: the one
-/// rustls selects from its crate features, which is `ring` — the only provider
-/// feature this crate enables.
+/// The crypto provider this crate builds every rustls config with: the ring
+/// provider of rustls.
 ///
-/// `rustls::crypto::ring::default_provider()` is deprecated since rustls
-/// 0.23.48; the default builder is the remaining public route to the same
-/// provider.
+/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
+/// post-quantum algorithms") and has no other constructor for the ring
+/// provider before 0.24, where the provider moves to a crate of its own.
 #[must_use]
+#[expect(
+    deprecated,
+    reason = "the only constructor of the ring provider in rustls 0.23"
+)]
 pub fn ring_provider() -> Arc<CryptoProvider> {
-    Arc::clone(ServerConfig::builder().crypto_provider())
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Parse every PEM `CERTIFICATE` block from `pem`.

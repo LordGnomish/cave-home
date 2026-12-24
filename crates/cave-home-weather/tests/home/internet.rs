@@ -161,7 +161,7 @@ async fn nothing_new_and_nothing_old() -> TestResult {
     next_after(&rig, &server, 5).await?;
     assert_eq!(rig.state(HOME), "unavailable");
     let told = rig.forecast("daily").await.err().ok_or("it was answered")?;
-    assert!(!told.to_string().is_empty());
+    assert_ne!(told.to_string(), "");
     rig.stop().await?;
     Ok(())
 }

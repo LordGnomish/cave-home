@@ -235,7 +235,7 @@ fn a_page_has_an_end_however_much_happened() -> TestResult {
                 );
             } else {
                 assert!(series.line.len() > 30 && (span == Span::Hours || series.step > 0));
-                assert!(series.stretches.is_empty());
+                assert_eq!(series.stretches, []);
             }
         }
     }

@@ -41,13 +41,14 @@ fn self_signed(
     (cert_path, key_path, cert_der)
 }
 
-/// A rustls client config that trusts exactly the given server certificate.
-/// The crypto provider is the one rustls selects from its crate features
-/// (`ring`, the only one this workspace enables).
+/// A rustls client config that trusts exactly the given server certificate,
+/// built with the crypto provider the server side uses.
 fn client_config(server_cert: CertificateDer<'static>) -> ClientConfig {
     let mut roots = RootCertStore::empty();
     roots.add(server_cert).expect("add trust anchor");
-    ClientConfig::builder()
+    ClientConfig::builder_with_provider(cave_home_binary::tls::ring_provider())
+        .with_safe_default_protocol_versions()
+        .expect("default protocol versions")
         .with_root_certificates(roots)
         .with_no_client_auth()
 }

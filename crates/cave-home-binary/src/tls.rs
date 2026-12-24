@@ -127,6 +127,21 @@ fn load_key(path: &Path) -> Result<rustls::pki_types::PrivateKeyDer<'static>, Tl
         .ok_or_else(|| TlsError::NoPrivateKey(path.to_path_buf()))
 }
 
+/// The crypto provider every rustls configuration of this crate is built
+/// with: the ring provider of rustls.
+///
+/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
+/// post-quantum algorithms") and has no other constructor for the ring
+/// provider before 0.24, where the provider moves to a crate of its own.
+#[must_use]
+#[expect(
+    deprecated,
+    reason = "the only constructor of the ring provider in rustls 0.23"
+)]
+pub fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Build a [`RootCertStore`] of client-CA anchors from a PEM bundle (for mTLS).
 fn load_client_roots(path: &Path) -> Result<RootCertStore, TlsError> {
     let anchors = load_certs(path)?;
@@ -150,17 +165,14 @@ pub fn load_server_config(cfg: &TlsConfig) -> Result<Arc<ServerConfig>, TlsError
     let certs = load_certs(&cfg.cert)?;
     let key = load_key(&cfg.key)?;
 
-    // The provider rustls selects from its crate features: ring, the only one
-    // this workspace enables. `ring::default_provider()` is deprecated since
-    // rustls 0.23.48; the default builder is the remaining public route to it.
-    let provider = Arc::clone(ServerConfig::builder().crypto_provider());
-    let builder = ServerConfig::builder_with_provider(provider)
+    let provider = ring_provider();
+    let builder = ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(|e| TlsError::Rustls(e.to_string()))?;
 
     let config = if let Some(ca) = &cfg.client_ca {
         let roots = load_client_roots(ca)?;
-        let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+        let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
             .build()
             .map_err(|e| TlsError::Rustls(e.to_string()))?;
         builder

@@ -191,14 +191,14 @@ mod tests {
         assert_eq!(routes.next_new().as_deref(), Some("b"));
         assert_eq!(routes.next_new(), None);
         assert_eq!(numbers(&mut routes, "a", true), [1]);
-        assert!(numbers(&mut routes, "a", true).is_empty());
+        assert_eq!(numbers(&mut routes, "a", true), [0_u64; 0]);
         routes.listen(2, &filters(&["a"]), &[]);
         assert_eq!(routes.next_new().as_deref(), Some("a"));
         assert_eq!(numbers(&mut routes, "a", true), [2]);
         assert_eq!(numbers(&mut routes, "a", false), [1, 2]);
         // Something new was said on b before what was kept arrived.
         assert_eq!(numbers(&mut routes, "b", false), [1]);
-        assert!(numbers(&mut routes, "b", true).is_empty());
+        assert_eq!(numbers(&mut routes, "b", true), [0_u64; 0]);
         routes.ask_again();
         assert_eq!(numbers(&mut routes, "a", true), [1, 2]);
         assert_eq!(routes.next_new(), None);
@@ -216,7 +216,7 @@ mod tests {
         while routes.next_new().is_some() {}
         routes.listen(1, &filters(&["c"]), &filters(&["a", "b/+"]));
         assert_eq!(routes.take_over(), ["b/+"]);
-        assert!(numbers(&mut routes, "b/1", false).is_empty());
+        assert_eq!(numbers(&mut routes, "b/1", false), [0_u64; 0]);
         assert_eq!(numbers(&mut routes, "a", false), [2]);
         routes.listen(2, &[], &filters(&["a"]));
         // It is wanted again before anybody was told.
