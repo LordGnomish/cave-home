@@ -235,10 +235,14 @@ fn a_cover_offers_what_it_has_said_it_can_do() -> TestResult {
 #[test]
 fn other_devices_have_the_button_of_their_tile_and_no_more() -> TestResult {
     for domain in Domain::ALL {
-        if matches!(domain, Domain::Light | Domain::Cover) {
+        let has_a_page_of_its_own = matches!(
+            domain,
+            Domain::Light | Domain::Cover | Domain::Fan | Domain::MediaPlayer
+        );
+        if has_a_page_of_its_own {
             continue;
         }
-        // A thermostat and a speaker with everything Home Assistant has.
+        // A thermostat with everything Home Assistant has.
         let state = EntityState::on_off("on")
             .with_number("current_temperature", 20.0)
             .with_number("supported_features", 4095.0)
@@ -1087,6 +1091,13 @@ fn a_page_says_since_when() -> TestResult {
             "Last change: 21 December, 9:30",
             "Letzte Änderung: 21. Dezember, 9:30",
             "Son değişiklik: 21 Aralık, 9:30",
+        ),
+        // The clock may have been set back since.
+        (
+            moment(-1, 2026, 12, 24, 6, 5),
+            "Last change: tomorrow, 6:05",
+            "Letzte Änderung: morgen, 6:05",
+            "Son değişiklik: yarın, 6:05",
         ),
         // The new year is nothing special,
         (

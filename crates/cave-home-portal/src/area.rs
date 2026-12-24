@@ -16,6 +16,8 @@ pub enum Domain {
     Light,
     /// A switch / smart plug.
     Switch,
+    /// A fan, on the ceiling or on a table.
+    Fan,
     /// A door lock.
     Lock,
     /// A blind, curtain, garage door — anything that opens and closes.
@@ -36,9 +38,10 @@ pub enum Domain {
 
 impl Domain {
     /// All domains, for exhaustive iteration in tests and auto-generation.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Light,
         Self::Switch,
+        Self::Fan,
         Self::Lock,
         Self::Cover,
         Self::Climate,
@@ -64,6 +67,7 @@ impl Domain {
             self,
             Self::Light
                 | Self::Switch
+                | Self::Fan
                 | Self::Lock
                 | Self::Cover
                 | Self::Climate

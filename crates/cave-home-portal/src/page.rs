@@ -24,6 +24,7 @@
 
 mod device;
 mod names;
+mod player;
 mod question;
 mod room;
 mod sign_out;
@@ -42,6 +43,7 @@ use crate::together::Kinds;
 use crate::view_mode::ViewMode;
 use crate::viewmodel::{self, EntityState, Tile};
 use crate::words::{self, Words};
+use question::Place;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -665,7 +667,7 @@ impl Pages<'_> {
                 });
             }
             for one in tile.actions.iter().filter(|one| asks(one.kind)) {
-                self.question(div, entity, one.kind, action, false);
+                self.question(div, entity, one.kind, action, Place::Tile);
             }
         });
     }
@@ -828,6 +830,7 @@ const fn hint(domain: Domain) -> Option<Words> {
     match domain {
         Domain::Light
         | Domain::Switch
+        | Domain::Fan
         | Domain::Cover
         | Domain::Climate
         | Domain::Camera

@@ -228,6 +228,15 @@ summary::after {
   opacity: 0.6;
 }
 
+/* The one of several that it is now. The line around it is for whoever does not
+   see the colour. */
+button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
 /* It would do nothing at the moment. */
 button:disabled,
 button[aria-disabled="true"] {
@@ -430,6 +439,11 @@ h2 a::after {
   position: relative;
   z-index: 1;
   background: var(--page);
+}
+
+/* Two answers are below each other, as wide as each other. */
+.tile .question form {
+  margin: 0;
 }
 
 .tile a:focus-visible {

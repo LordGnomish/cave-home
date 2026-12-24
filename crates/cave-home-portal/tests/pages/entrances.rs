@@ -6,6 +6,7 @@ use crate::html::{self, Element};
 use crate::serving::style_sheet;
 use crate::{FORM_TOKEN, States, TestResult, page_of, page_of_a_room, pages};
 use cave_home_portal::area::{Area, Domain, Entity, Home};
+use cave_home_portal::control::{A_LITTLE, Wish};
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::viewmodel::EntityState;
@@ -181,6 +182,66 @@ fn the_question_names_the_door_and_its_room() -> TestResult {
     let tile = html::fragment(&pages(&theme, Lang::En).tile(&alone, Some(&lock)))?;
     let question = tile.only("details")?;
     assert_eq!(question.only("p")?.words(), "Unlock Tor?");
+    Ok(())
+}
+
+/// Far enough for the cat, and for nobody else. That is behind the question as
+/// well, on the page of a door that can stop on its way.
+#[test]
+fn a_door_that_is_closed_can_be_opened_a_little() -> TestResult {
+    let nearly = f64::from(A_LITTLE) - 1.0;
+    for (state, features, position, has_it) in [
+        ("closed", Some(15.0), Some(0.0), true),
+        ("closed", Some(15.0), None, true),
+        // It says where it is, so it can be told where to go.
+        ("closed", None, Some(0.0), true),
+        ("open", Some(15.0), Some(nearly), true),
+        ("closing", Some(15.0), Some(nearly), true),
+        // This would close it.
+        ("open", Some(15.0), Some(f64::from(A_LITTLE)), false),
+        ("open", Some(15.0), Some(40.0), false),
+        // Nobody knows how far it is open.
+        ("open", Some(15.0), None, false),
+        ("unknown", Some(15.0), None, false),
+        ("opening", Some(15.0), Some(nearly), false),
+        // It goes all the way or not at all.
+        ("closed", Some(11.0), Some(0.0), false),
+        ("closed", Some(6.0), Some(0.0), false),
+    ] {
+        for class in ["door", "garage", "gate", "blind"] {
+            let mut state = cover(state, class);
+            for (name, number) in [("supported_features", features), ("position", position)] {
+                if let Some(number) = number {
+                    state = state.with_number(name, number);
+                }
+            }
+            let has_it = has_it && class != "blind";
+            let panel = panel(Domain::Cover, &state, Lang::En)?;
+            let (_, behind) = asked(&panel);
+            assert_eq!(behind.contains(&"a_little"), has_it, "{state:?}");
+            assert_eq!(behind.last() == Some(&"a_little"), has_it, "{state:?}");
+            let wish = Wish::read(Domain::Cover, &state, "a_little", "");
+            assert_eq!(wish, has_it.then_some(Wish::ALittle), "{state:?}");
+            // The tile is for what people do most.
+            let tile = tile(Domain::Cover, &state, Lang::En)?;
+            assert!(!asked(&tile).1.contains(&"a_little"));
+        }
+    }
+    let state = cover("closed", "garage").with_number("supported_features", 15.0);
+    for (lang, says) in Lang::ALL
+        .into_iter()
+        .zip(["Open a little", "Etwas öffnen", "Biraz aç"])
+    {
+        let panel = panel(Domain::Cover, &state, lang)?;
+        let question = panel.only("details")?;
+        let answers = question.all("form");
+        let words: Vec<String> = answers.iter().map(|form| form.words()).collect();
+        assert_eq!(words.len(), 2, "{words:?}");
+        assert_eq!(words[1], says);
+        // It is an answer, and the door takes its time for it.
+        assert_eq!(sent(answers[1]).get("sure"), Some(&"yes"));
+        assert!(answers[1].get("data-moves").is_some());
+    }
     Ok(())
 }
 

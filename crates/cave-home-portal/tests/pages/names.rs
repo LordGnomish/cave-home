@@ -242,7 +242,11 @@ fn a_name_is_text_wherever_it_stands() -> TestResult {
         for input in page.all("input") {
             let value = input.get("value").ok_or("no value")?;
             match input.get("name") {
-                Some("entity") => assert_eq!(value[1..], *name),
+                // The number of the device goes before it.
+                Some("entity") => {
+                    let number = value.strip_suffix(&*name).ok_or("another name")?;
+                    assert!(number.parse::<usize>().is_ok(), "{value}");
+                }
                 Some("token") => assert_eq!(value, name),
                 _ => {}
             }
