@@ -110,7 +110,12 @@ impl Pages<'_> {
 
     /// The two buttons, the colder one first.
     fn half_a_degree(&self, row: &mut Markup, forms: &Forms<'_>, shown: &Shown) {
-        let &Shown { word, dial, .. } = shown;
+        let &Shown {
+            word, label, dial, ..
+        } = shown;
+        // Two temperatures have the same buttons. The eye sees which one of them
+        // a button is for.
+        let for_which = shown.other.map(|_| format!(": {}", label.text(self.lang)));
         let by = dial.by().to_string();
         let ends = [
             (format!("-{by}"), "minus", words::COLDER),
@@ -128,7 +133,12 @@ impl Pages<'_> {
                 }
                 form.element("button", &button, |button| {
                     button.drawing(icon::drawing(sign, false));
-                    button.text_in("span", &[], says.text(self.lang));
+                    button.element("span", &[], |span| {
+                        span.text(says.text(self.lang));
+                        if let Some(which) = &for_which {
+                            span.text_in("span", &[("class", "unseen")], which);
+                        }
+                    });
                 });
             });
         }
