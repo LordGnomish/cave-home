@@ -64,21 +64,28 @@ pub fn id_now(moves: &[Move], number: u64, id: &Arc<str>) -> Option<Arc<str>> {
     later.try_fold(id.clone(), |id, it| it.now(&id))
 }
 
-/// Whether `segment` has an entity that is called something else now.
-fn is_due(moves: &[Move], segment: &Segment) -> bool {
-    let now = |listed: &Listed| id_now(moves, segment.about.number, &listed.id);
+/// Whether `it` is about something that is in `segment`.
+fn is_about(it: &Move, segment: &Segment) -> bool {
     let mut entities = segment.entities().iter();
-    entities.any(|listed| now(listed).as_ref() != Some(&listed.id))
+    it.before > segment.about.number && entities.any(|listed| it.concerns(&listed.id))
 }
 
-/// Those of `moves` that are not in every file: some of `segments` need them,
-/// or a file that could not be read may.
+/// Whether `segment` has an entity that got another id, also if it got the
+/// first one back: as long as it is not written anew it needs all of `moves`.
+fn is_due(moves: &[Move], segment: &Segment) -> bool {
+    moves.iter().any(|it| is_about(it, segment))
+}
+
+/// Those of `moves` that are not done yet: from the first one on that some of
+/// `segments` waits for, or a file that could not be read may. None of them is
+/// left out, for the later ones go on from the earlier ones.
 fn needed(moves: &[Move], segments: &[Arc<Segment>], unread: &[u64]) -> Vec<Move> {
-    let due = segments.iter().filter(|segment| is_due(moves, segment));
-    let numbers = due.map(|s| s.about.number).chain(unread.iter().copied());
-    let first = numbers.min().unwrap_or(u64::MAX);
-    let needed = moves.iter().filter(|it| it.before > first);
-    needed.cloned().collect()
+    let is_needed = |it: &Move| {
+        unread.iter().any(|number| *number < it.before)
+            || segments.iter().any(|segment| is_about(it, segment))
+    };
+    let first = moves.iter().position(is_needed);
+    first.map_or_else(Vec::new, |first| moves[first..].to_vec())
 }
 
 /// Whether nothing waits for a file that was not read.
@@ -151,7 +158,17 @@ impl History {
         Ok(())
     }
 
-    fn write(&self, about: About, entities: impl Iterator<Item = Entity>) -> Result<Arc<Segment>> {
+    /// Write a file with `entities`, which come from `sources`. It is there only
+    /// if all of those could be read, because they go then.
+    fn write(
+        &self,
+        about: About,
+        sources: &[Arc<Segment>],
+        entities: impl Iterator<Item = Entity>,
+    ) -> Result<Arc<Segment>> {
+        for source in sources {
+            source.begin_reading();
+        }
         let unfinished = format!("{UNFINISHED}{}", about.number);
         let name = about.name();
         let write = || {
@@ -159,12 +176,18 @@ impl History {
             for entity in entities {
                 writer.add(&entity)?;
             }
+            for source in sources {
+                source.all_read()?;
+            }
             writer.finish()
         };
         write().map(Arc::new).map_err(|error| {
             // It takes room that is needed, under whichever name it has.
             let _ = self.disk.remove(&unfinished);
             let _ = self.disk.remove(&name);
+            // It may say that others are not needed. So it is gone before
+            // anything else is.
+            let _ = self.disk.sync_folder();
             match error {
                 Unreadable::Disk(error) => error,
                 other => Error::other(other),
@@ -211,7 +234,7 @@ impl History {
                     // Only now is all of it in segments.
                     about.replaces.clone_from(&unfinished.logs);
                 }
-                new.push(self.write(about, entities_of(&frozen, *day))?);
+                new.push(self.write(about, &[], entities_of(&frozen, *day))?);
             }
             Ok(())
         };
@@ -305,10 +328,42 @@ impl History {
         self.move_entity(id, Some(to.into()))
     }
 
+    /// The first half of [`remove`](Self::remove), which costs next to nothing:
+    /// nobody finds anything about the entity `id` any more, and the next
+    /// [`save`](Self::save) writes down that it is gone. The files go on having
+    /// it until [`finish`](Self::finish) or the next [`tidy`](Self::tidy), which
+    /// write them anew once for all that was taken out until then. If neither
+    /// comes, the next opening does it.
+    pub fn take_out(&self, id: &str) {
+        self.note(&mut self.unfinished.lock(), id, None);
+    }
+
+    /// Bring everything that was [taken out](Self::take_out) to the files.
+    ///
+    /// # Errors
+    /// The disk did not take something. It goes on with the next
+    /// [`tidy`](Self::tidy).
+    pub fn finish(&self) -> Result<()> {
+        self.finish_moves(&mut self.unfinished.lock())
+    }
+
     fn move_entity(&self, id: &str, to: Option<Arc<str>>) -> Result<()> {
         let mut unfinished = self.unfinished.lock();
         // Those that wait come first, also if they go on waiting.
         let waiting = self.finish_moves(&mut unfinished);
+        let moved = if self.note(&mut unfinished, id, to) {
+            self.finish_moves(&mut unfinished)
+        } else {
+            waiting
+        };
+        let moved = moved.and_then(|()| all_read(&unfinished));
+        drop(unfinished);
+        moved
+    }
+
+    /// Have the entity `id` go to `to`, or away, in all that is read from now
+    /// on, and tell the log. Returns whether there is anything to do.
+    fn note(&self, unfinished: &mut Unfinished, id: &str, to: Option<Arc<str>>) -> bool {
         let it = Move {
             from: id.into(),
             to,
@@ -317,24 +372,26 @@ impl History {
         let mut log = self.log.lock();
         let mut view = self.view.write();
         let is_known = view.entities.keys().any(|id| it.concerns(id));
-        let is_told = |old: &Move| (&old.from, &old.to) == (&it.from, &it.to);
-        // One that nobody knows may be in a file that nobody could read.
-        let is_new = !unfinished.unread.is_empty() && !unfinished.moves.iter().any(is_told);
+        // One that nobody knows may be in a file that nobody could read, unless
+        // the last that was told about it is the same, and later than all those.
+        let is_about_it = |old: &&Move| old.from == it.from || old.to.as_ref() == Some(&it.from);
+        let last = unfinished.moves.iter().rev().find(is_about_it);
+        let newest = unfinished.unread.iter().max();
+        let is_told = last.is_some_and(|last| {
+            let is_same = (&last.from, &last.to) == (&it.from, &it.to);
+            is_same && newest.is_none_or(|newest| *newest < last.before)
+        });
+        let is_new = newest.is_some() && !is_told;
         if !is_known && !is_new {
-            return waiting.and_then(|()| all_read(&unfinished));
+            return false;
         }
         view.move_entity(&it);
         drop(view);
         log.tell(Op::Move(it.clone()));
-        let saved = log.write_out(self.settings.keep_free);
         drop(log);
         unfinished.moves.push(it);
         unfinished.is_in_logs = true;
-        let moved = saved
-            .and_then(|()| self.finish_moves(&mut unfinished))
-            .and_then(|()| all_read(&unfinished));
-        drop(unfinished);
-        moved
+        true
     }
 
     /// Bring what was moved to all files that can be read, the logs as well,
@@ -380,7 +437,7 @@ impl History {
                 let parts = parts.into_iter().map(|listed| whole(&old, listed));
                 together(id, parts)
             });
-            let new = self.write(about, entities)?;
+            let new = self.write(about, std::slice::from_ref(&old), entities)?;
             self.replace(unfinished, vec![new], std::slice::from_ref(&old))?;
         }
         if unfinished.is_in_logs {
@@ -498,7 +555,7 @@ impl History {
             }
             Some(entity)
         });
-        self.write(about, entities)
+        self.write(about, sources, entities)
     }
 
     /// What was known about the entity at the time `at`.
@@ -528,13 +585,14 @@ impl History {
         &self,
         unfinished: &Unfinished,
         mut about: About,
-        old: &Segment,
+        old: &Arc<Segment>,
     ) -> Result<Arc<Segment>> {
         self.room_for(old.size, 4)?;
         about.replaces.push(old.about.number);
         about.replaces.extend(unfinished.left.keys());
         let entities = old.entities().iter();
-        self.write(about, entities.map(|listed| whole(old, listed)))
+        let entities = entities.map(|listed| whole(old, listed));
+        self.write(about, std::slice::from_ref(old), entities)
     }
 
     /// Put the files of a day together that is not over, when there are many.
@@ -687,7 +745,7 @@ impl History {
             about.replaces.extend(unfinished.left.keys());
             let entities = detail.entities().iter();
             let entities = entities.filter_map(|listed| self.averages(detail, listed, kind));
-            let new = self.write(about, entities)?;
+            let new = self.write(about, std::slice::from_ref(detail), entities)?;
             self.replace(unfinished, vec![new], &old)?;
         }
         Ok(())

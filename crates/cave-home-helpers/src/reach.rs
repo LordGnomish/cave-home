@@ -147,6 +147,24 @@ pub fn calls(
     }
 }
 
+/// Whether `wanted` opens an entity of `domain`: a cover, by however little, or a
+/// lock. A number may be a text, as in the call, and what turns the slats of a
+/// blind moves a door.
+pub fn opens(domain: &str, wanted: &Shown) -> bool {
+    let state = wanted.state.as_str();
+    match domain {
+        "cover" => {
+            let goes_up = |part: &Movement| {
+                let position = wanted.get(part.attribute).and_then(value::number);
+                position.is_some_and(|open| open > 0.0)
+            };
+            matches!(state, "open" | "opening") || [WHOLE, SLATS].iter().any(goes_up)
+        }
+        "lock" => matches!(state, "unlocked" | "unlocking" | "open" | "opening"),
+        _ => false,
+    }
+}
+
 /// The colour that stands for a `color_mode`: the attribute with it, and what
 /// the service calls it.
 fn colour_of(mode: &str) -> Option<(&'static str, &'static str)> {

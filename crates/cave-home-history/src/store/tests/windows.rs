@@ -99,6 +99,22 @@ fn a_meter_grows_and_may_begin_again() {
     assert!(close(&growth(Meter::None, &states), [0.0; 4]));
 }
 
+/// From 102.5 to 103 is half a kilowatt hour, although 103 has no decimals.
+#[test]
+fn a_meter_grows_by_as_many_decimals_as_it_ever_said() {
+    let states = [
+        at(100, "102.5"),
+        at(200, "103"),
+        at(300, "103.25"),
+        at(400, "104"),
+    ];
+    for meter in [Meter::Total, Meter::Increasing] {
+        let windows = windows(Some("100"), &states, 500, meter);
+        let growth: Vec<f64> = windows.iter().map(|w| w.5).collect();
+        assert_eq!(growth, [0.0, 2.5, 0.5, 0.25, 0.75]);
+    }
+}
+
 #[test]
 fn windows_add_up() {
     let states = [at(20, "10"), at(170, "40"), at(250, "unavailable")];

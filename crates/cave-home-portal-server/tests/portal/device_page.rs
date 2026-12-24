@@ -216,15 +216,19 @@ async fn what_is_set_on_the_page_of_a_lamp_arrives_there() -> TestResult {
 #[tokio::test]
 async fn what_is_set_on_the_page_of_a_blind_arrives_there() -> TestResult {
     let half = Percent::new(50).ok_or("no percent")?;
-    let slats = json!({ "current_position": 40, "current_tilt_position": 40 });
-    let open = json!({ "current_position": 100 });
-    let somewhere = json!({});
+    let class = "blind";
+    let slats =
+        json!({ "device_class": class, "current_position": 40, "current_tilt_position": 40 });
+    let open = json!({ "device_class": class, "current_position": 100 });
+    let somewhere = json!({ "device_class": class });
     let level = json!({
+        "device_class": class,
         "current_tilt_position": 50,
         "open_tilt_position": 50,
         "closed_tilt_positions": [0, 100],
     });
     let turned = json!({
+        "device_class": class,
         "current_tilt_position": 100,
         "open_tilt_position": 50,
         "closed_tilt_positions": [0, 100],

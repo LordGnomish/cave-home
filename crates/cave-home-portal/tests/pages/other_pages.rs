@@ -80,6 +80,31 @@ fn the_sign_in_asks_for_a_name_and_a_password() -> TestResult {
     Ok(())
 }
 
+/// Whoever does not know the password any more finds out what to do, and does not
+/// have to try first.
+#[test]
+fn whoever_has_forgotten_the_password_reads_what_to_do() -> TestResult {
+    for lang in Lang::ALL {
+        let theme = Theme::default_in(lang);
+        for entry in [Entry::First { name: "home" }, Entry::Wrong { name: "home" }] {
+            let page = html::document(&pages(&theme, lang).sign_in(entry))?;
+            let help = page.only("details")?;
+            assert_eq!(help.get("open"), None);
+            assert_eq!(help.only("summary")?.words(), words::FORGOTTEN.text(lang));
+            let says = help.all("p").into_iter().map(Element::words);
+            let says: Vec<String> = says.collect();
+            let [others, hub] = [words::FORGOTTEN_OTHERS, words::FORGOTTEN_HUB];
+            let hub = hub.text(lang).replace("{}", serving::SIGN_IN_FILE);
+            assert_eq!(says, [others.text(lang), &hub]);
+            // It is below the form, where it is in nobody's way.
+            let main = page.only("main")?.words();
+            let place = |text: &str| main.find(text).ok_or("not there");
+            assert!(place(words::FORGOTTEN.text(lang))? > place(words::PASSWORD.text(lang))?);
+        }
+    }
+    Ok(())
+}
+
 /// The name is the same for everybody and makes no difference, so it is the
 /// password that somebody has to look at.
 #[test]
