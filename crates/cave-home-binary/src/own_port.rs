@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The home's own port: where programs on this computer, `cavehomectl` and
-//! `kubectl` among them, ask for what [`crate::apirest`] has. It is for them and
+//! The home's own port: where programs on this computer, `kubectl`
+//! among them, ask for what [`crate::apirest`] has. It is for them and
 //! for nothing else ([`who`]), and none of them can keep the others from it
 //! ([`limits`]).
 

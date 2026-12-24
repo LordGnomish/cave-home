@@ -123,6 +123,8 @@ whatever you write into the settings.
 | … their network | `cave-home-cni-flannel` | no program starts it |
 | … their names | `cave-home-coredns-rs` | no program starts it |
 | … ways to them | `cave-home-kube-proxy-rs` | no program starts it |
+| … ways to them from outside | `cave-home-traefik-rs` | no program starts it |
+| … an address for them | `cave-home-klipper-lb-rs` | nothing to reach |
 | … where each one runs | `cave-home-scheduler-rs` | nothing to reach |
 | … packages of them | `cave-home-helm-controller-rs` | no |
 | An app | `cave-home-mobile` | no: [a mock-up](crates/cave-home-mobile/flutter_app/README.md) on invented data |

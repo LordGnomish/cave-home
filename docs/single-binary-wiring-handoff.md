@@ -76,6 +76,12 @@ the start what that means: the port asks nobody for a sign-in. `status`, `node
 list` and `node join` say that they are not ready yet and end with exit code 1.
 `backup` and `restore` do their work: docs/backup.md.)
 
+(2026-12-24, one change later: `traefik`, `servicelb` and `cni` had a loop that
+worked on an empty or a fixed list and dropped the result; `kine`, `apiserver`,
+`kube-proxy` and `helm-controller` had one that did nothing. None of them is
+started any more. What runs is `scheduler`, `controller-manager` and `kubelet`,
+next to the registry and the listener.)
+
 (2026-12-24: `cavehomectl` is gone. Most of its commands answered with invented
 data or with "not yet attached". What `cavehomectl get nodes` did, `kubectl
 --server=http://127.0.0.1:6443 get nodes` does; for `cavehomectl get pods` it is

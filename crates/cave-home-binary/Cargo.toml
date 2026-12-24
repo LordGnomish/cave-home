@@ -39,8 +39,6 @@ cave-home-apiserver-rs        = { path = "../cave-home-apiserver-rs" }
 cave-home-kine-rs             = { path = "../cave-home-kine-rs" }
 cave-home-controller-manager-rs = { path = "../cave-home-controller-manager-rs" }
 cave-home-kubelet-rs          = { path = "../cave-home-kubelet-rs" }
-cave-home-traefik-rs          = { path = "../cave-home-traefik-rs" }
-cave-home-klipper-lb-rs       = { path = "../cave-home-klipper-lb-rs" }
 
 # Device messaging: the MQTT broker and its listeners, in this process. The
 # feature `runtime` brings the listeners (TCP, TLS and WebSocket together; the
