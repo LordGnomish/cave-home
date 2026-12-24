@@ -7,6 +7,7 @@
 //! letter.
 
 mod browsers;
+mod days;
 mod device;
 mod entrances;
 mod fan;
@@ -217,6 +218,7 @@ fn page_of(home: &Home, states: &States, lang: Lang) -> Result<html::Element, St
         states,
         mode: ViewMode::resident(Surface::Portal),
         device_sign_in: DEVICE_SIGN_IN,
+        has_calendars: false,
     };
     html::document(&pages(&theme, lang).home(&view))
 }
