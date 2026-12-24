@@ -402,8 +402,8 @@ mod tests {
         for (station, leaders) in [(0, vec![]), (1, vec![0, 4]), (3, vec![0]), (9, vec![4])] {
             assert_eq!(leaders_of(&said, station), leaders, "{station}");
         }
-        assert!(leaders_of(&said, 16).is_empty());
-        assert!(leaders_of(&json!({ "result": 32 }), 0).is_empty());
+        assert_eq!(leaders_of(&said, 16), Vec::<usize>::new());
+        assert_eq!(leaders_of(&json!({ "result": 32 }), 0), Vec::<usize>::new());
     }
 
     #[test]

@@ -569,7 +569,7 @@ async fn a_station_runs_for_some_minutes_and_the_others_go_on() -> TestResult {
     hub.until_it_has("valve.lawn", "minutes_left", json!(2))
         .await?;
     assert!(garden.garden.lock().is_open(1));
-    assert!(garden.asked("sid=2").is_empty());
+    assert_eq!(garden.asked("sid=2"), Vec::<String>::new());
     hub.stop().await
 }
 
