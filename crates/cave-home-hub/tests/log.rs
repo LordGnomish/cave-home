@@ -159,6 +159,67 @@ fn that_nobody_knows_what_the_devices_can_do_is_said_once() -> TestResult {
     Ok(())
 }
 
+/// Somebody writes a name into the file while the home runs, which reads it when it
+/// starts and never again. Then something else changes, and the home writes the file
+/// anew. The name is not lost: what somebody has written is in a file next to it.
+#[test]
+fn a_file_that_somebody_has_changed_meanwhile_is_kept() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("by-hand");
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.clone(),
+    })?;
+    let path = scratch.join(FILE_NAME);
+    let aside = scratch.join("names-and-rooms.changed-by-hand.json");
+    let until_it_has = |name: &str| -> TestResult {
+        let begun = Instant::now();
+        while !fs::read_to_string(&path).is_ok_and(|text| text.contains(name)) {
+            assert!(begun.elapsed() < WAIT, "`{name}` is not in the file");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    };
+    home.areas().create("Kitchen")?;
+    until_it_has("Kitchen")?;
+    // What the home has written itself is no news.
+    home.areas().create("Hall")?;
+    until_it_has("Hall")?;
+    assert!(!aside.exists());
+
+    let by_hand = fs::read_to_string(&path)?.replace("Kitchen", "Cooking");
+    fs::write(&path, &by_hand)?;
+    home.areas().create("Attic")?;
+    let expected = format!(
+        "somebody has changed `{}` while your home was running, and it goes by what it knew \
+         before: that file is `{}` now — change names and rooms on the page of your home, or stop \
+         your home first",
+        path.display(),
+        aside.display()
+    );
+    assert_eq!(lines.recv_timeout(WAIT)?, expected);
+    until_it_has("Attic")?;
+    assert!(fs::read_to_string(&path)?.contains("Kitchen"));
+    assert_eq!(fs::read_to_string(&aside)?, by_hand);
+
+    // It is gone, which nobody has to keep, and then there is one that somebody else
+    // has written. A stop looks as well.
+    fs::remove_file(&path)?;
+    fs::remove_file(&aside)?;
+    home.areas().create("Cellar")?;
+    until_it_has("Cellar")?;
+    assert!(!aside.exists());
+    fs::write(&path, "rooms")?;
+    home.areas().create("Bath")?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(home.stop())?;
+    assert_eq!(fs::read_to_string(&aside)?, "rooms");
+    assert!(fs::read_to_string(&path)?.contains("Bath"));
+    assert_eq!(lines.try_iter().collect::<Vec<_>>(), [expected]);
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
 /// A device that does whatever it is asked for.
 struct Obedient;
 
