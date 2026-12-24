@@ -198,6 +198,10 @@ async fn no_line_says_an_address() -> TestResult {
             "the calendar `Bins` can be read again",
         ]
     );
+    // The same calendar comes again, with the same line in it.
+    hands.pass(Duration::from_secs(3600));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(log.ours().len(), 4);
     server.abort();
     hands.pass(Duration::from_secs(3600));
     until(|| log.ours().len() == 5).await?;

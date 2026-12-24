@@ -306,9 +306,9 @@ priority = "later"
 note     = "Mosquitto features beyond the core broker; out of scope for the unified-binary embedded broker."
 
 [[unmapped]]
-area     = "cavehomectl / portal / automation wiring"
+area     = "portal / automation wiring"
 priority = "later"
-note     = "The hub program (crates/cave-home-binary/src/messaging.rs) runs the broker on plain TCP. Server::local_client is the client the hub hears its devices with, and Broker exposes Broker::prometheus() and a BrokerHook seam; nothing in the hub uses them yet, and cavehomectl + portal are a cross-crate follow-up."
+note     = "The hub program (crates/cave-home-binary/src/messaging.rs) runs the broker on plain TCP. Server::local_client is the client the hub hears its devices with, and Broker exposes Broker::prometheus() and a BrokerHook seam; nothing in the hub uses them yet, and the portal is a cross-crate follow-up."
 
 [[unmapped]]
 area     = "MQTT 5.0 message properties, No Local (§3.8.3.1) and shared subscriptions (§4.8.2) for a client inside the process"

@@ -36,6 +36,11 @@ impl Seen {
         self.is_all || self.domains.contains(domain) || self.entities.contains(entity_id)
     }
 
+    /// Whether it has looked at `entity_id` by its name.
+    pub fn names(&self, entity_id: &str) -> bool {
+        self.entities.contains(entity_id)
+    }
+
     pub fn add(&mut self, other: Self) {
         self.entities.extend(other.entities);
         self.domains.extend(other.domains);

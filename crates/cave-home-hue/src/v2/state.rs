@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/controllers/base.py (_handle_event, __handle_reconnect)
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/util.py (update_dataclass)
+// Source: home-assistant-libs/aiohue aiohue/v2/controllers/base.py (_handle_event, __handle_reconnect)
+// Source: home-assistant-libs/aiohue aiohue/util.py (update_dataclass)
 //! Everything a bridge has said about itself, kept up to date by its events.
 //!
 //! An event names only what has changed, so it is merged into what is known.

@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The service `calendar.get_events`.
 //!
-//! # Upstream: `homeassistant/components/calendar/__init__.py`
-//!   (`SERVICE_GET_EVENTS_SCHEMA`, `async_get_events_service`), release 2026.5.2
+//! # Upstream: `homeassistant/components/calendar/services.py`
+//!   (`SERVICE_GET_EVENTS_SCHEMA`, `async_get_events_service`)
 
 use super::calendars::PLATFORM;
 use crate::feed::{Calendar, Event, home_second};
 use cave_home_hub::service::{EntityService, Field, Fields, Whom};
-use cave_home_hub::{Clock, ControlError, SupportsResponse};
+use cave_home_hub::{Clock, ControlError, Said, SupportsResponse};
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 use time::OffsetDateTime;
 
-/// The most events in one answer.
+/// The most events in one answer, and the most bytes of their texts.
 const MOST: usize = 5000;
+const MOST_TEXT: usize = 4 * 1024 * 1024;
 
 /// The time somebody asks for.
 #[derive(Debug, Clone, Copy)]
@@ -107,6 +108,20 @@ pub fn answer(calendar: &Calendar, clock: &Clock, asked: Asked) -> Result<Value,
         let why = format!("there are more than {MOST} events — ask for a shorter time");
         return Err(ControlError::Unsuitable(why));
     }
+    let length = |event: &Event| {
+        let texts = [
+            event.description(),
+            event.location(),
+            event.uid(),
+            event.rrule(),
+        ];
+        let texts = texts.into_iter().flatten().map(str::len);
+        event.summary().len() + texts.sum::<usize>()
+    };
+    if events.iter().map(length).sum::<usize>() > MOST_TEXT {
+        let why = "the events say too much for one answer — ask for a shorter time";
+        return Err(unsuitable(why));
+    }
     let events: Vec<Value> = events
         .iter()
         .map(|event| Value::Object(said(event)))
@@ -126,11 +141,17 @@ fn said(event: &Event) -> Map<String, Value> {
     };
     say("description", event.description());
     say("location", event.location());
+    say("status", event.status());
     said
 }
 
-/// The same with what a rule knows besides (`CalendarEvent.as_dict`).
-pub fn said_to_rules(event: &Event) -> Map<String, Value> {
+/// The same with what a rule knows besides, once it asks (`CalendarEvent.as_dict`).
+pub fn said_later(event: &Event) -> Said {
+    let event = event.clone();
+    Said::new(move || said_to_rules(&event))
+}
+
+fn said_to_rules(event: &Event) -> Map<String, Value> {
     let mut said = said(event);
     for (name, text) in [
         ("uid", event.uid()),

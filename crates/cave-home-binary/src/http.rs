@@ -6,6 +6,7 @@
 //! by line, the length or the chunks of a body, an answer without one to
 //! `HEAD`. Here it is about what they say.
 
+use cave_home_apiserver_rs::status::Status;
 use hyper::http::request::Parts;
 
 /// A request that has arrived as a whole.
@@ -61,6 +62,41 @@ impl HttpRequest {
             (name == key).then_some(value)
         })
     }
+
+    /// The first value of `key` in the query as a text, an empty one if there is
+    /// only the name.
+    ///
+    /// # Errors
+    /// `BadRequest` if it is none, or if the name of anything before it cannot be
+    /// read: that could be the one.
+    pub fn query_text(&self, key: &str) -> Result<Option<String>, Status> {
+        let cannot = |what: &str| Status::bad_request(format!("{what} cannot be read"));
+        for pair in self.query.split('&').filter(|pair| !pair.is_empty()) {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let name = plain_text(name).ok_or_else(|| cannot("a name in the query"))?;
+            if name == key {
+                let value = plain_text(value);
+                let value = value.ok_or_else(|| cannot(&format!("the value of `{key}`")))?;
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// `text` as a form writes it: `+` is a blank, and percent signs stand for bytes
+/// (URL, "application/x-www-form-urlencoded parsing"). `None` if that is no text.
+fn plain_text(text: &str) -> Option<String> {
+    let mut read = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        read.push(match byte {
+            b'%' => (digit(bytes.next()?)? << 4) | digit(bytes.next()?)?,
+            b'+' => b' ',
+            byte => byte,
+        });
+    }
+    String::from_utf8(read).ok()
 }
 
 /// `path` with its percent signs read: `/he%61lthz` is `/healthz` (RFC 3986,
@@ -256,5 +292,21 @@ mod tests {
         ];
         assert_eq!(response.headers, expected);
         assert_eq!(response.body, b"{}");
+    }
+
+    #[test]
+    fn a_value_of_the_query_is_read_as_a_form_writes_it() -> TestResult {
+        let r = req(
+            "GET",
+            "/x?a=b%3Dc+d%2C%C3%BC&bad=%zz&half=%c3&empty=",
+            HOST,
+            b"",
+        )?;
+        assert_eq!(r.query_text("a"), Ok(Some("b=c d,\u{fc}".to_owned())));
+        assert_eq!(r.query_text("empty"), Ok(Some(String::new())));
+        assert_eq!(r.query_text("none"), Ok(None));
+        assert!(r.query_text("bad").is_err());
+        assert!(r.query_text("half").is_err());
+        Ok(())
     }
 }
