@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `cave-home-scheduler-rs` — line-by-line Phase 2 port of the
-//! Kubernetes scheduler (`pkg/scheduler/`).
+//! `cave-home-scheduler-rs` — a scheduler that behaves as the Kubernetes
+//! scheduler (`pkg/scheduler/`) is documented to. It is **not** a port by the
+//! line (ADR-034). No program uses it yet: `cave-home` has one node, and puts
+//! every pod there.
 //!
-//! Upstream: kubernetes/kubernetes @ v1.36.1
+//! Compared with: kubernetes/kubernetes @ v1.36.1
 //! SHA: `756939600b9a7180fc2df6550a4585b638875e67`
 //! Subpath: `pkg/scheduler`
 //!
