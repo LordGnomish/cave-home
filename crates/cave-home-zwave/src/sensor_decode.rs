@@ -38,17 +38,109 @@
 
 use crate::error::{ZwaveError, ZwaveResult};
 
-/// A decoded fixed-point value plus the metadata needed to interpret its unit.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A number as the devices write it: whole tenths or hundredths, and the scale.
+///
+/// It can only be made in a form that can be sent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FixedPoint {
-    /// The decoded real value (`raw / 10^precision`).
-    pub value: f64,
-    /// The unit-scale selector (0–3); its meaning is Command-Class specific.
-    pub scale: u8,
-    /// Decimal precision (number of fractional digits, 0–7).
-    pub precision: u8,
-    /// Number of value octets that followed the metadata byte (1, 2 or 4).
-    pub size: u8,
+    raw: i32,
+    scale: u8,
+    precision: u8,
+    size: u8,
+}
+
+impl FixedPoint {
+    /// `value` with as many digits after the point as it has, 7 at most, in as
+    /// few octets as hold it.
+    ///
+    /// # Errors
+    /// [`ZwaveError::OutOfRange`] if `scale` is above 3 or the number too large.
+    pub fn of(value: f64, scale: u8) -> ZwaveResult<Self> {
+        // 0.1 + 0.2 has one digit after the point and not seventeen.
+        let near = (value.abs() * 64.0 * f64::EPSILON).max(1e-9);
+        let precision = (0..7)
+            .find(|digits| {
+                let shift = 10f64.powi(i32::from(*digits));
+                ((value * shift).round() / shift - value).abs() < near
+            })
+            .unwrap_or(7);
+        Self::with(value, precision, scale, 1)
+            .or_else(|_| Self::with(value, precision, scale, 2))
+            .or_else(|_| Self::with(value, precision, scale, 4))
+    }
+
+    /// `value` in exactly this form.
+    ///
+    /// # Errors
+    /// [`ZwaveError`] if there is no such form, or the number does not fit.
+    pub fn with(value: f64, precision: u8, scale: u8, size: u8) -> ZwaveResult<Self> {
+        compose_meta(precision, scale, size)?;
+        let raw = (value * 10f64.powi(i32::from(precision))).round();
+        let (least, most) = match size {
+            1 => (f64::from(i8::MIN), f64::from(i8::MAX)),
+            2 => (f64::from(i16::MIN), f64::from(i16::MAX)),
+            _ => (f64::from(i32::MIN), f64::from(i32::MAX)),
+        };
+        if !(least..=most).contains(&raw) {
+            return Err(ZwaveError::OutOfRange {
+                field: "value",
+                value: raw.abs() as u32,
+            });
+        }
+        Ok(Self {
+            raw: raw as i32,
+            scale,
+            precision,
+            size,
+        })
+    }
+
+    /// The number.
+    #[must_use]
+    pub fn value(&self) -> f64 {
+        f64::from(self.raw) / 10f64.powi(i32::from(self.precision))
+    }
+
+    /// Which unit it is in, 0 to 3; what that means says the command.
+    #[must_use]
+    pub const fn scale(&self) -> u8 {
+        self.scale
+    }
+
+    /// How many digits it has after the point, 0 to 7.
+    #[must_use]
+    pub const fn precision(&self) -> u8 {
+        self.precision
+    }
+
+    /// How many octets the number takes: 1, 2 or 4.
+    #[must_use]
+    pub const fn size(&self) -> u8 {
+        self.size
+    }
+
+    /// The same number in another unit scale. Only the lowest two bits fit.
+    pub(crate) const fn in_scale(mut self, scale: u8) -> Self {
+        self.scale = scale & 0x03;
+        self
+    }
+
+    /// Another number in the same form, from its octets alone.
+    pub(crate) const fn like(mut self, octets: &[u8]) -> Self {
+        self.raw = signed(octets);
+        self
+    }
+
+    /// The octets of the number alone.
+    pub(crate) fn number(self) -> Vec<u8> {
+        self.raw.to_be_bytes()[4 - usize::from(self.size)..].to_vec()
+    }
+
+    /// The octets: form and number.
+    pub(crate) fn write(self, frame: &mut Vec<u8>) {
+        frame.push((self.precision << 5) | (self.scale << 3) | self.size);
+        frame.extend(self.number());
+    }
 }
 
 /// Split a metadata byte into `(precision, scale, size)`.
@@ -84,6 +176,16 @@ pub fn compose_meta(precision: u8, scale: u8, size: u8) -> ZwaveResult<u8> {
     Ok((precision << 5) | (scale << 3) | size)
 }
 
+/// One, two or four octets as a big-endian, two's-complement number.
+const fn signed(octets: &[u8]) -> i32 {
+    match *octets {
+        [only] => only as i8 as i32,
+        [high, low] => i16::from_be_bytes([high, low]) as i32,
+        [a, b, c, d] => i32::from_be_bytes([a, b, c, d]),
+        _ => 0,
+    }
+}
+
 /// Decode a metadata byte + value octets into a [`FixedPoint`].
 ///
 /// `bytes` must begin at the metadata byte; any trailing bytes beyond the value
@@ -107,17 +209,9 @@ pub fn decode(bytes: &[u8]) -> ZwaveResult<FixedPoint> {
             got: bytes.len(),
         });
     }
-    let raw = &bytes[1..=size_us];
-    // Big-endian, two's-complement signed.
-    let signed: i64 = match size {
-        1 => i64::from(raw[0] as i8),
-        2 => i64::from(i16::from_be_bytes([raw[0], raw[1]])),
-        // size == 4 by the match above.
-        _ => i64::from(i32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]])),
-    };
-    let divisor = 10f64.powi(i32::from(precision));
+    let raw = signed(&bytes[1..=size_us]);
     Ok(FixedPoint {
-        value: signed as f64 / divisor,
+        raw,
         scale,
         precision,
         size,
@@ -134,40 +228,9 @@ pub fn decode(bytes: &[u8]) -> ZwaveResult<FixedPoint> {
 /// - [`ZwaveError::OutOfRange`] if the scaled value does not fit the chosen
 ///   signed width.
 pub fn encode(value: f64, precision: u8, scale: u8, size: u8) -> ZwaveResult<Vec<u8>> {
-    let meta = compose_meta(precision, scale, size)?;
-    let scaled = (value * 10f64.powi(i32::from(precision))).round();
+    let number = FixedPoint::with(value, precision, scale, size)?;
     let mut out = Vec::with_capacity(1 + size as usize);
-    out.push(meta);
-    match size {
-        1 => {
-            if !(f64::from(i8::MIN)..=f64::from(i8::MAX)).contains(&scaled) {
-                return Err(ZwaveError::OutOfRange {
-                    field: "value",
-                    value: scaled.abs() as u32,
-                });
-            }
-            out.push(scaled as i8 as u8);
-        }
-        2 => {
-            if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&scaled) {
-                return Err(ZwaveError::OutOfRange {
-                    field: "value",
-                    value: scaled.abs() as u32,
-                });
-            }
-            out.extend_from_slice(&(scaled as i16).to_be_bytes());
-        }
-        // size == 4 (compose_meta rejected anything else).
-        _ => {
-            if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&scaled) {
-                return Err(ZwaveError::OutOfRange {
-                    field: "value",
-                    value: scaled.abs() as u32,
-                });
-            }
-            out.extend_from_slice(&(scaled as i32).to_be_bytes());
-        }
-    }
+    number.write(&mut out);
     Ok(out)
 }
 
@@ -189,10 +252,10 @@ mod tests {
     fn temperature_24_4_celsius() -> TestResult {
         // 0x22 = precision 1, scale 0 (Celsius), size 2; 0x00F4 = 244 => 24.4
         let fp = decode(&[0x22, 0x00, 0xF4])?;
-        assert!((fp.value - 24.4).abs() < 1e-9);
-        assert_eq!(fp.scale, 0);
-        assert_eq!(fp.precision, 1);
-        assert_eq!(fp.size, 2);
+        assert!((fp.value() - 24.4).abs() < 1e-9);
+        assert_eq!(fp.scale(), 0);
+        assert_eq!(fp.precision(), 1);
+        assert_eq!(fp.size(), 2);
         Ok(())
     }
 
@@ -200,7 +263,7 @@ mod tests {
     fn negative_temperature_two_complement() -> TestResult {
         // precision 1, size 2, raw 0xFF38 = -200 => -20.0
         let fp = decode(&[0x22, 0xFF, 0x38])?;
-        assert!((fp.value - (-20.0)).abs() < 1e-9);
+        assert!((fp.value() - (-20.0)).abs() < 1e-9);
         Ok(())
     }
 
@@ -208,9 +271,9 @@ mod tests {
     fn humidity_single_byte_no_fraction() -> TestResult {
         // precision 0, scale 0, size 1, raw 0x2A = 42 => 42 %
         let fp = decode(&[0x01, 0x2A])?;
-        assert!((fp.value - 42.0).abs() < 1e-9);
-        assert_eq!(fp.precision, 0);
-        assert_eq!(fp.size, 1);
+        assert!((fp.value() - 42.0).abs() < 1e-9);
+        assert_eq!(fp.precision(), 0);
+        assert_eq!(fp.size(), 1);
         Ok(())
     }
 
@@ -218,9 +281,9 @@ mod tests {
     fn luminance_four_byte() -> TestResult {
         // precision 0, scale 1 (lux), size 4, raw 0x0001_86A0 = 100000 => 100000 lux
         let fp = decode(&[0x0C, 0x00, 0x01, 0x86, 0xA0])?;
-        assert!((fp.value - 100_000.0).abs() < 1e-9);
-        assert_eq!(fp.scale, 1);
-        assert_eq!(fp.size, 4);
+        assert!((fp.value() - 100_000.0).abs() < 1e-9);
+        assert_eq!(fp.scale(), 1);
+        assert_eq!(fp.size(), 4);
         Ok(())
     }
 
@@ -248,7 +311,7 @@ mod tests {
         let bytes = encode(24.4, 1, 0, 2)?;
         assert_eq!(bytes, vec![0x22, 0x00, 0xF4]);
         let fp = decode(&bytes)?;
-        assert!((fp.value - 24.4).abs() < 1e-9);
+        assert!((fp.value() - 24.4).abs() < 1e-9);
         Ok(())
     }
 
@@ -268,5 +331,32 @@ mod tests {
             compose_meta(0, 0, 3),
             Err(ZwaveError::BadValueSize { size: 3 })
         );
+    }
+
+    #[test]
+    fn a_number_takes_the_shortest_form() -> TestResult {
+        // As node-zwave-js 15.34.1 writes them.
+        for (value, scale, octets) in [
+            (21.5, 0, vec![0x22, 0x00, 0xD7]),
+            (-4.1, 0, vec![0x21, 0xD7]),
+            (68.0, 1, vec![0x09, 0x44]),
+            (500.0, 0, vec![0x02, 0x01, 0xF4]),
+            (100_000.0, 1, vec![0x0C, 0x00, 0x01, 0x86, 0xA0]),
+            (0.1 + 0.2, 0, vec![0x21, 0x03]),
+            (1e-7, 0, vec![0xE1, 0x01]),
+        ] {
+            let mut written = Vec::new();
+            FixedPoint::of(value, scale)?.write(&mut written);
+            assert_eq!(written, octets, "{value}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_number_that_cannot_be_sent_is_no_number() {
+        assert!(FixedPoint::of(3e9, 0).is_err());
+        assert!(FixedPoint::of(f64::NAN, 0).is_err());
+        assert!(FixedPoint::of(f64::INFINITY, 0).is_err());
+        assert!(FixedPoint::of(20.0, 4).is_err());
     }
 }

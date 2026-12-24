@@ -1,201 +1,184 @@
 # cave-home-zwave — parity manifest.
 #
-# Phase 1 ships the Z-Wave *Command Class engine*: the CC framing, the typed
-# encode/decode for the core Command Classes a home actually uses (Basic,
-# Binary/Multilevel Switch, Binary/Multilevel Sensor, Meter, Color Switch,
-# Thermostat Setpoint, Configuration, Notification, Battery), the shared
-# precision/scale/size fixed-point value codec, a vendor-neutral Value model,
-# node/endpoint addressing, and grandma-friendly EN/DE/TR rendering. This is the
-# brain that turns a raw application payload into "Bedroom switch on" / "Sensor:
-# 21°" / "Battery low" and back to bytes. It is pure logic: std-only, no
-# network, no hardware, no crypto, no `unsafe`.
+# The commands of Z-Wave: twelve command classes, read and written as
+# node-zwave-js does it. No program of cave-home uses this crate yet, and nothing
+# here has spoken to a stick or to a device: the serial link, joining, the keys
+# and the entities are [[unmapped]] below and come next, in this order.
 #
-# The transport half of Z-Wave (Serial API / Z/IP to a 700/800-series
-# controller, inclusion/exclusion + S2 security, network management, association
-# groups, OTA) is hardware/serial/crypto-bound and is deferred to Phase 1b —
-# each item is enumerated below with a phase disposition.
-#
-# Port method: the CC encodings and value codec are implemented from the
-# *public* Silicon Labs Z-Wave Command Class specification (SDS13781 family).
-# node-zwave-js (MIT) was the ecosystem reference per ADR-001; this is a
-# clean-room first-party implementation of public protocol behavior. No GPL/AGPL
-# source was read or ported.
+# How it was compared: tests/original/frames.txt has 322 frames for all 61
+# commands of the twelve classes. tests/original/record.mjs plays them through
+# the original under Node.js, and tests/like_the_original.rs compares what both
+# read and what both write.
 
 [crate]
 name             = "cave-home-zwave"
-upstream_repo    = "zwave-js/node-zwave-js (MIT, ecosystem reference per ADR-001)"
-port_method      = "spec-based (clean-room; public Z-Wave Command Class specification)"
-upstream_license = "Apache-2.0 (this crate); reference ecosystem is MIT"
+upstream_repo    = "zwave-js/zwave-js"
+upstream_version = "15.34.1"
+upstream_license = "MIT"
+port_method      = "behavioural port of `@zwave-js/cc`, compared by playing the same frames through both"
 spec_sources     = [
-    "Silicon Labs Z-Wave Command Class Specification SDS13781 (public) — CC framing, Set/Get/Report model",
-    "Z-Wave CC spec — Basic CC (0x20): value 0..=99 + 0xFF",
-    "Z-Wave CC spec — Binary Switch CC (0x25): 0x00/0xFF on/off",
-    "Z-Wave CC spec — Multilevel Switch CC (0x26): 0..=99, Start/Stop Level Change",
-    "Z-Wave CC spec — Binary Sensor (0x30) + Multilevel Sensor (0x31) sensor-type/scale + precision/scale/size value encoding",
-    "Z-Wave CC spec — Meter CC (0x32) fixed-point reading",
-    "Z-Wave CC spec — Color Switch CC (0x33) component id + value",
-    "Z-Wave CC spec — Notification CC (0x71) type + event report",
-    "Z-Wave CC spec — Thermostat Setpoint CC (0x43) setpoint type + float encoding",
-    "Z-Wave CC spec — Configuration CC (0x70) parameter/size/value",
-    "Z-Wave CC spec — Battery CC (0x80) level 0..=100 + 0xFF low sentinel",
+    "@zwave-js/cc 15.34.1 of 11 December 2026 (MIT): the command classes, src/cc/*CC.ts and src/lib/_Types.ts",
+    "@zwave-js/core 15.34.1 (MIT): durations, numbers with a scale and bit masks, src/values",
+    "home-assistant/core 2026.12.3 (Apache-2.0), components/zwave_js: what the entities are to follow. Nothing of it is here yet",
 ]
-ported_at        = "2026-05-29"
+ported_at        = "2026-12-24"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (CC application engine + the serial
-# /security/controller transport stack). The CC engine, value codec, addressing
-# and EN/DE/TR UX are implemented and tested in full; the transport, security
-# and controller-management half remains and is entirely ADR-justified Phase 1b
-# (hardware/serial/crypto-bound).
-fill_ratio              = 0.30
-fill_ratio_basis        = "CC framing + 11 Command Classes encode/decode + precision/scale/size fixed-point codec + Value model + node/endpoint addressing + EN/DE/TR UX, fully implemented & tested; serial/security/controller transport deferred"
-test_port_ratio         = 0.0   # tests designed from spec encodings, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
+# Counted, not estimated: 16 [[mapped]] and 12 [[unmapped]] entries in this file.
+# An entry of [[unmapped]] is more work than one of [[mapped]].
+fill_ratio          = 0.57
+fill_ratio_basis    = "16 [[mapped]] of 28 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the frames were written for the comparison; no test is ported
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.57 / (0.57 + (1-0.57)*(1-1.00))
 
-# no-backcompat (Charter §8): cave-home tracks the current Z-Wave CC versions
-# only; no historical CC-version compatibility shims are shipped (see the
-# permanent [[unmapped]] entry below).
-
-# ---- mapped (real implementation present in this crate) --------------------
+# ---- mapped ----------------------------------------------------------------
 
 [[mapped]]
-spec = "CC framing: command-class id + command id + body; raw payload <-> typed command"
-ours = "src/command_class.rs::{CommandClass,Command::decode,Command::encode}"
+upstream = "packages/cc/src/cc/BasicCC.ts"
+ours     = "src/command_class/switch.rs::Basic"
 
 [[mapped]]
-spec = "Basic CC (0x20) Set/Get/Report, value 0..=99 + 0xFF"
-ours = "src/command_class.rs::Command::{BasicSet,BasicGet,BasicReport}"
+upstream = "packages/cc/src/cc/BinarySwitchCC.ts"
+ours     = "src/command_class/switch.rs::BinarySwitch"
 
 [[mapped]]
-spec = "Binary Switch CC (0x25) Set/Get/Report on/off (0x00/0xFF)"
-ours = "src/command_class.rs::Command::BinarySwitch*"
+upstream = "packages/cc/src/cc/MultilevelSwitchCC.ts"
+ours     = "src/command_class/switch.rs::MultilevelSwitch"
 
 [[mapped]]
-spec = "Multilevel Switch CC (0x26) Set/Get/Report 0..=99 + Start/Stop Level Change"
-ours = "src/command_class.rs::Command::MultilevelSwitch*"
+upstream = "packages/cc/src/cc/BinarySensorCC.ts"
+ours     = "src/command_class/sensor.rs::BinarySensor"
 
 [[mapped]]
-spec = "Binary Sensor CC (0x30) Get/Report"
-ours = "src/command_class.rs::Command::BinarySensor*"
+upstream = "packages/cc/src/cc/MultilevelSensorCC.ts"
+ours     = "src/command_class/sensor.rs::MultilevelSensor"
 
 [[mapped]]
-spec = "Multilevel Sensor CC (0x31) sensor type + precision/scale/size fixed-point value"
-ours = "src/command_class.rs::Command::MultilevelSensorReport + src/sensor_decode.rs"
+upstream = "packages/cc/src/cc/MeterCC.ts"
+ours     = "src/command_class/meter.rs"
+note     = "a unit above 8 is written as it is read; the original writes another number in a question, and no meter has such a unit"
 
 [[mapped]]
-spec = "Precision/scale/size metadata byte + 1/2/4-byte signed value with 10^precision divisor"
-ours = "src/sensor_decode.rs::{split_meta,compose_meta,decode,encode}"
+upstream = "packages/cc/src/cc/ColorSwitchCC.ts"
+ours     = "src/command_class/color.rs"
 
 [[mapped]]
-spec = "Meter CC (0x32) meter type + fixed-point reading"
-ours = "src/command_class.rs::Command::MeterReport"
+upstream = "packages/cc/src/cc/ThermostatModeCC.ts"
+ours     = "src/command_class/thermostat.rs::ThermostatModes"
+note     = "the numbers 14 and 16 to 30 have no meaning and are an error here; the original hands them on"
 
 [[mapped]]
-spec = "Color Switch CC (0x33) component id + value Set/Get/Report"
-ours = "src/command_class.rs::Command::ColorSwitch*"
+upstream = "packages/cc/src/cc/ThermostatSetpointCC.ts"
+ours     = "src/command_class/thermostat.rs::ThermostatSetpoint"
 
 [[mapped]]
-spec = "Thermostat Setpoint CC (0x43) setpoint type + float-encoded value"
-ours = "src/command_class.rs::Command::ThermostatSetpoint*"
+upstream = "packages/cc/src/cc/ConfigurationCC.ts: Set, Get, Report"
+ours     = "src/command_class/device.rs::Configuration"
+note     = "one, two or four octets; the original also reads three, which the specification does not have"
 
 [[mapped]]
-spec = "Configuration CC (0x70) parameter/size/signed-value Set/Get/Report"
-ours = "src/command_class.rs::Command::Configuration*"
+upstream = "packages/cc/src/cc/NotificationCC.ts"
+ours     = "src/command_class/device.rs::Notification"
+note     = "the parameters of an event stay octets; what they mean comes with the entities"
 
 [[mapped]]
-spec = "Notification CC (0x71) notification type + event report"
-ours = "src/command_class.rs::Command::NotificationReport"
+upstream = "packages/cc/src/cc/BatteryCC.ts"
+ours     = "src/command_class/device.rs::Battery"
 
 [[mapped]]
-spec = "Battery CC (0x80) level 0..=100 + 0xFF low-battery sentinel"
-ours = "src/command_class.rs::Command::BatteryReport"
+upstream = "packages/core/src/values/Duration.ts"
+ours     = "src/command_class/state.rs::Duration"
 
 [[mapped]]
-spec = "Vendor-neutral typed value model produced by the CC decoders"
-ours = "src/value.rs::Value"
+upstream = "packages/core/src/values/Primitive.ts: parseFloatWithScale, encodeFloatWithScale, getPrecision, parseBitMask, encodeBitMask"
+ours     = "src/sensor_decode.rs, src/command_class/wire.rs"
 
 [[mapped]]
-spec = "Node + multi-channel endpoint addressing + household device-role hint"
-ours = "src/address.rs::{Address,DeviceRole}"
+upstream = "values that mean something to a home, in English, German and Turkish"
+ours     = "src/value.rs, src/label.rs, src/command_class/value.rs"
 
 [[mapped]]
-spec = "Truncated / bad-size / out-of-range payload rejection (never panics)"
-ours = "src/error.rs::ZwaveError + every Command::decode_* path"
+upstream = "a node and an endpoint of it"
+ours     = "src/address.rs"
 
-[[mapped]]
-spec = "Grandma-friendly EN/DE/TR rendering of decoded values (Charter §6.3, ADR-007)"
-ours = "src/label.rs::{describe,Lang}"
-
-# ---- unmapped (NOT in this crate; phase disposition) -----------------------
+# ---- unmapped --------------------------------------------------------------
 
 [[unmapped]]
-area     = "Z-Wave Serial API frame layer (SOF/ACK/NAK/CAN, checksum, message envelope)"
-priority = "phase-1b"
-note     = "Charter §3.2: the Serial API transport carries CCs over a USB UART to a 700/800-series controller. Hardware/serial-bound; it frames and routes the payloads this CC engine already encodes/decodes. No new application logic."
+area     = "The serial link: frames, acknowledgements, a stick that does not answer or is pulled out"
+priority = "next"
+note     = "packages/serial; Serial API of the 700 and 800 series over USB"
 
 [[unmapped]]
-area     = "Z/IP gateway transport"
-priority = "phase-1b"
-note     = "Charter §3.2: the alternative IP-side transport to a Z/IP gateway. Network-bound I/O adapter onto the same CC engine; no new CC logic."
+area     = "Joining and leaving, SmartStart, a device that is gone for good"
+priority = "next"
+note     = "with the number on the label of the device (ADR-007)"
 
 [[unmapped]]
-area     = "Inclusion / exclusion + S2 security (DSK / ECDH / CKDF, S0 nonce framework)"
-priority = "phase-1b"
-note     = "Charter §3.2: S2 bootstrapping is crypto-bound (Curve25519 ECDH, CCM, CKDF) and inclusion is controller/hardware-bound. Encrypted CC payloads decrypt to the same byte strings this engine parses; the security envelope is a separable layer."
+area     = "Security 2 and Security 0"
+priority = "next"
+note     = "S0 only for a device that knows nothing else; the keys belong to the secrets of the home (ADR-041, ADR-044)"
 
 [[unmapped]]
-area     = "Controller / network management (node list, lifecycle, heal, routing)"
-priority = "phase-1b"
-note     = "Charter §3.2: controller-side commands talk to a physical controller and maintain live network state. Hardware-bound; orthogonal to CC encode/decode."
+area     = "Asking a device what it can (the interview), devices that sleep, what a restart keeps"
+priority = "next"
+note     = "needs Version, Manufacturer Specific, Z-Wave Plus Info, Wake Up and Association"
 
 [[unmapped]]
-area     = "Association groups + multi-channel association"
-priority = "phase-1b"
-note     = "Charter §3.2: association configuration is a controller/network-management concern that rides on the transport and controller layers deferred above."
+area     = "Commands inside commands: Supervision, Multi Channel, Transport Service, Multi Command, CRC-16"
+priority = "next"
+note     = "comes with the interview"
 
 [[unmapped]]
-area     = "OTA firmware update (Firmware Update Meta Data CC)"
-priority = "phase-1b"
-note     = "Charter §3.2: OTA is transport- and lifecycle-bound (fragmented transfer over a live link to real hardware); it depends on the serial transport and controller layers deferred above."
+area     = "Door Lock and User Code"
+priority = "next"
+note     = "comes with the locks (ADR-016)"
 
 [[unmapped]]
-area     = "cave-home-core entity/state integration + automation triggers"
-priority = "phase-1b"
-note     = "Charter §3.2: surfacing decoded values as core State entities lands once cave-home-core's entity API stabilises. The Value model here is already core-agnostic."
+area     = "Window Covering, Barrier Operator, Thermostat Fan Mode, Fan State, Operating State and Setback, Humidity Control, Central Scene, Entry Control, Sound Switch, Indicator, Protection, Alarm Sensor"
+priority = "next"
+note     = "as far as Home Assistant 2026.12.3 makes entities of them"
 
 [[unmapped]]
-area     = "Legacy Command-Class-version compatibility shims"
-priority = "permanent"
-note     = "Charter §7 always-latest + §8 no-backcompat: cave-home implements the current CC versions only; it ships no historical-CC-version compatibility mode."
+area     = "The names and units of kinds of sensors, meters and notifications"
+priority = "next"
+note     = "packages/core/src/registries; comes with the entities"
 
-# ---- spec_test (designed from spec encodings / known byte sequences) -------
+[[unmapped]]
+area     = "The entities as Home Assistant 2026.12.3 makes them, and the section `zwave:`"
+priority = "next"
+note     = "homeassistant/components/zwave_js"
+
+[[unmapped]]
+area     = "Configuration: names, limits and bulk commands"
+priority = "later"
+note     = "no entity of a home needs them; the settings of a device are written by number"
+
+[[unmapped]]
+area     = "New firmware for devices and for the stick"
+priority = "later"
+note     = "packages/cc/src/cc/FirmwareUpdateMetaDataCC.ts"
+
+[[unmapped]]
+area     = "The database of devices, packages/config"
+priority = "later"
+note     = "it says which devices need to be treated differently"
+
+# ---- spec_test -------------------------------------------------------------
 
 [[spec_test]]
-designed_for = "CC id <-> byte round-trip + decode/encode round-trip for every modelled Command Class"
-ours         = "src/command_class.rs::tests"
+designed_for = "both read 322 frames the same, write them the same and choose the same form for a number"
+ours         = "tests/like_the_original.rs"
 
 [[spec_test]]
-designed_for = "Multilevel-sensor / meter precision/scale/size fixed-point decode against known byte sequences (24.4 °C, -20 °C, 42% humidity, 100000 lux, 10 kWh)"
-ours         = "src/sensor_decode.rs::tests + src/command_class.rs::tests::{multilevel_sensor_temperature_report,meter_report_roundtrips_and_value}"
+designed_for = "every command is written as it is read; any octets are a command or an error"
+ours         = "src/command_class/tests.rs"
 
 [[spec_test]]
-designed_for = "Basic / Binary Switch / Multilevel Switch known encodings + reserved-level rejection"
-ours         = "src/command_class.rs::tests::{basic_set_known_bytes,binary_switch_roundtrips_and_sentinels,multilevel_switch_rejects_reserved_level}"
+designed_for = "numbers with a scale, durations and bit masks"
+ours         = "src/sensor_decode.rs::tests, src/command_class/{state,wire}.rs::tests"
 
 [[spec_test]]
-designed_for = "Battery 0xFF low-battery sentinel vs percentage + impossible-percentage rejection"
-ours         = "src/command_class.rs::tests::{battery_roundtrips_and_low_sentinel,battery_rejects_impossible_percentage}"
-
-[[spec_test]]
-designed_for = "Truncated / unknown-command / bad-size payloads are rejected, never panicked"
-ours         = "src/command_class.rs::tests::{truncated_payloads_are_rejected_not_panicked,unknown_command_class_and_command} + src/sensor_decode.rs::tests::{rejects_empty_and_truncated,rejects_illegal_size}"
-
-[[spec_test]]
-designed_for = "Vendor-neutral Value model projection from decoded commands"
-ours         = "src/value.rs::tests + src/command_class.rs::tests (to_value assertions)"
-
-[[spec_test]]
-designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"
+designed_for = "what a household reads has no word of Z-Wave in it"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
