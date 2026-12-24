@@ -650,3 +650,104 @@ fn reading_goes_on_while_the_files_change() -> TestResult {
     assert_eq!(days[0].1, []);
     Ok(())
 }
+
+/// Two days of a door, in two files that are to become one with its averages.
+fn two_files(disk: &TestDisk) -> Result<(History, Vec<String>), Box<dyn std::error::Error>> {
+    let history = open(disk)?;
+    for (hour, state) in [(0, "on"), (1, "off")] {
+        let at = START + hour * HOUR;
+        history.record(&[
+            change("binary_sensor.door", at, state),
+            change("light.gone", at, "on"),
+        ]);
+        // The memory goes to a file with it.
+        history.remove("light.gone")?;
+    }
+    let mut names = disk.names();
+    names.retain(|name| name.starts_with("detail-"));
+    assert_eq!(names.len(), 2);
+    Ok((history, names))
+}
+
+fn door(history: &History) -> usize {
+    let states = history.states(&["binary_sensor.door"], 0, START + DAY);
+    states[0].changes.len()
+}
+
+#[test]
+fn what_the_disk_does_not_read_for_a_moment_is_not_lost() -> TestResult {
+    let disk = TestDisk::default();
+    let (history, names) = two_files(&disk)?;
+    let now = START + 2 * DAY;
+    history.know_until(now);
+    disk.set_broken(Some(&names[0]));
+    assert_eq!(door(&history), 1);
+    for _ in 0..3 {
+        assert!(history.tidy(now, true).is_err());
+        assert!(names.iter().all(|name| disk.names().contains(name)));
+    }
+    disk.set_broken(None);
+    assert_eq!(door(&history), 2);
+    history.tidy(now, true)?;
+    assert_eq!(door(&history), 2);
+    let names = disk.names();
+    assert!(
+        names.iter().all(|name| !name.contains("damaged")),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name.starts_with("hours-")),
+        "{names:?}"
+    );
+    drop(history);
+    assert_eq!(door(&open(&disk)?), 2);
+    Ok(())
+}
+
+/// Two days in memory become two files, and the disk does not read the second
+/// one again. After a power cut it says no more that the logs are in it.
+#[test]
+fn a_file_that_was_given_up_replaces_nothing_after_a_power_cut() -> TestResult {
+    for seed in 0..40 {
+        let disk = TestDisk::default();
+        let history = open(&disk)?;
+        history.record(&[
+            change("binary_sensor.door", START, "on"),
+            change("binary_sensor.door", START + DAY, "off"),
+        ]);
+        history.save()?;
+        let second = format!("detail-{}-", START.div_euclid(DAY) + 1);
+        disk.set_broken(Some(&second));
+        assert!(history.tidy(START + DAY + HOUR, true).is_err());
+        let history = open(&disk.after_power_cut(&mut Dice::new(seed)))?;
+        let states = history.states(&["binary_sensor.door"], 0, i64::MAX);
+        assert_eq!(states[0].changes.len(), 2, "{seed}");
+    }
+    Ok(())
+}
+
+#[test]
+fn what_the_disk_never_reads_does_not_hold_up_the_rest() -> TestResult {
+    let disk = TestDisk::default();
+    let (history, names) = two_files(&disk)?;
+    let now = START + 2 * DAY;
+    history.know_until(now);
+    disk.set_broken(Some(&names[0]));
+    let mut tries = 1;
+    while history.tidy(now, true).is_err() {
+        tries += 1;
+        assert!(tries < 100);
+    }
+    assert_eq!(tries, 10);
+    assert_eq!(door(&history), 1);
+    let names = disk.names();
+    assert!(
+        names.iter().any(|name| name.starts_with("hours-")),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name.contains("damaged")),
+        "{names:?}"
+    );
+    Ok(())
+}

@@ -158,7 +158,7 @@ read_for  = [
 [[source]]
 name      = "the frontend of Home Assistant"
 upstream  = "https://github.com/home-assistant/frontend"
-release   = "20261125.7, and 20260429.0 for the history"
+release   = "20261125.7"
 licence   = "Apache-2.0"
 copyright = "the authors of Home Assistant"
 read_for  = ["cave-home-energy", "cave-home-history", "cave-home-portal"]
