@@ -318,6 +318,8 @@ impl Reader {
                 let end = (0..=LONGEST_TEXT).rev();
                 let end = end.into_iter().find(|end| text.is_char_boundary(*end));
                 text.truncate(end.unwrap_or_default());
+                // It would keep the room of the whole one.
+                text.shrink_to_fit();
             }
             text
         };

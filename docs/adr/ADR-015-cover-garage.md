@@ -5,6 +5,21 @@
 **Accepted** — 2026-05-15, founder wholesale approval (Charter v6
 expansion).
 
+**Note** — 2026-12-24, autopilot, pending founder ratification. What is
+built is not in every point what the sentences below say. They stay as they
+are; on main (`0d40697f6`) it is this (#125):
+
+- Somfy comes into the home by way of its box (TaHoma, Connexoon) and the
+  interface that the box has inside the house, not by radio. What it does is
+  what the integration `overkiz` of Home Assistant 2026.5.2 does. RTS by radio
+  without a box is not there.
+- OpenGarage was written from the public documentation of its interface and
+  after the integration `opengarage`. That integration is Apache-2.0, as the
+  sentence below says. The firmware is GPL and was not opened (ADR-048).
+- Covers with ESPHome are in the home through `cave-home-esphome`.
+- What was read was written anew and not line by line (ADR-047). No real box and
+  no real garage door was connected yet.
+
 ## Context
 
 Garage doors, motorised blinds / shutters, awnings, gates. HA's

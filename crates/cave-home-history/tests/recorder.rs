@@ -337,14 +337,46 @@ async fn a_text_that_is_a_password_is_in_no_file() -> TestResult {
     let lamp = add(&home, "light", "Hall")?;
     home.report(&lamp, "on", Attributes::new())?;
     has(&history, &lamp, 2).await?;
-    // Until it says that it is none.
+    // It stays one until the next start, whatever it says.
     let known = || told(&history, &garage);
     assert_eq!(known(), [""; 0]);
-    home.report(&garage, "a poem", mode("text"))?;
-    has(&history, &garage, 1).await?;
+    home.report(&garage, "open please 6", mode("text"))?;
+    let bath = add(&home, "light", "Bath")?;
+    home.report(&bath, "on", Attributes::new())?;
+    has(&history, &bath, 2).await?;
+    assert_eq!(known(), [""; 0]);
     recorder.stop().await?;
+    drop(history);
     assert!(!is_written(&scratch, "open please")?);
+    home.report(&garage, "a poem", mode("text"))?;
+    let recorder = scratch.record(&home)?;
+    has(&recorder.history(), &garage, 1).await?;
+    recorder.stop().await?;
     assert!(is_written(&scratch, "a poem")?);
+    home.stop().await?;
+    Ok(())
+}
+
+/// Other kinds have a `mode` as well, with any word in it, and it is no secret.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_text_can_be_a_password() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    for (kind, first, last) in [
+        ("switch", "off", "on"),
+        ("sensor", "5", "6"),
+        ("number", "5", "6"),
+        ("event", "2026-12-24T08:00:00", "2026-12-24T09:00:00"),
+    ] {
+        let id = add(&home, kind, "Garage")?;
+        home.report(&id, first, mode("box"))?;
+        home.report(&id, last, mode("password"))?;
+        has(&history, &id, 3).await?;
+        assert_eq!(told(&history, &id), ["unknown", first, last]);
+    }
+    recorder.stop().await?;
     home.stop().await?;
     Ok(())
 }
@@ -369,6 +401,85 @@ async fn a_password_from_before_goes_also_when_it_is_left_out_now() -> TestResul
     let recorder = Recorder::start(&home, &scratch.0, settings)?;
     recorder.stop().await?;
     assert!(!is_written(&scratch, "open please")?);
+    home.stop().await?;
+    Ok(())
+}
+
+/// What can happen to an `event`.
+fn can_be(types: &[&str]) -> Attributes {
+    Attributes::from([("event_types".to_owned(), Value::from(types.to_vec()))])
+}
+
+/// A door that knows who opens it says when somebody came home. That is nobody
+/// else's business, also where the settings name it.
+#[tokio::test(flavor = "multi_thread")]
+async fn when_somebody_came_home_is_not_written_down() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let passed = add(&home, "event", "Street door access")?;
+    let bell = add(&home, "event", "Street door doorbell")?;
+    let who_passes = can_be(&["access_denied", "access_granted"]);
+    // One has come in before the recorder starts.
+    home.report(&passed, "2026-12-01T07:00:00.000+00:00", who_passes.clone())?;
+    let settings = RecorderSettings {
+        include: Choice {
+            entity_ids: [passed.clone(), bell.clone()].into(),
+            ..Choice::default()
+        },
+        private_events: ["access_granted".to_owned()].into(),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    home.report(&passed, "2026-12-01T07:30:00.000+00:00", who_passes)?;
+    home.set_available(&passed, false)?;
+    home.remove_entity(&passed)?;
+    home.report(&bell, "2026-12-01T08:00:00.000+00:00", can_be(&["ring"]))?;
+    let history = recorder.history();
+    has(&history, &bell, 2).await?;
+    assert_eq!(told(&history, &passed), [""; 0]);
+    assert_eq!(
+        told(&history, &bell),
+        ["unknown", "2026-12-01T08:00:00.000+00:00"]
+    );
+    recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// A family is at home as long as one of them is, and a family of one says who.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_with_somebody_in_it_is_not_written_down() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let of = |members: &[&str]| {
+        Attributes::from([("entity_id".to_owned(), Value::from(members.to_vec()))])
+    };
+    // One is there at the start, and the others come later.
+    let family = add(&home, "group", "Family")?;
+    home.report(&family, "home", of(&["person.ada"]))?;
+    let settings = RecorderSettings {
+        include: all_of(&[&family, "group.house", "group.evening"]),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    home.report(&family, "not_home", of(&["person.ada"]))?;
+    let house = add(&home, "group", "House")?;
+    let guests = add(&home, "group", "Guests")?;
+    home.report(&guests, "home", of(&["light.hall", "device_tracker.ben"]))?;
+    // Through another one, and round in a circle.
+    home.report(&house, "on", of(&["group.house", "light.hall", &guests]))?;
+    home.remove_entity(&house)?;
+    let evening = add(&home, "group", "Evening")?;
+    let members = of(&["light.hall", "group.evening", "group.none"]);
+    home.report(&evening, "on", members)?;
+    let history = recorder.history();
+    has(&history, &evening, 2).await?;
+    assert_eq!(told(&history, &family), [""; 0]);
+    // Before anybody was in them there was nothing to keep to oneself.
+    for id in [&house, &guests] {
+        assert_eq!(told(&history, id), ["unknown"], "{id}");
+    }
+    recorder.stop().await?;
     home.stop().await?;
     Ok(())
 }

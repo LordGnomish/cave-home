@@ -37,6 +37,13 @@ not read.**
   shows, they name the page.
 - What the documentation does not say, the crate does not claim. It is listed
   under "What the documentation leaves open" in `SOURCES.md`.
+- Added on 2026-12-23: the tests of `cave-home-devices` compare a home here with
+  Home Assistant. HATasmota (MIT) was read for the program that asks it
+  (`crates/cave-home-devices/tests/tools`), and for what its releases have
+  changed. Some of its comments name places in the firmware; those were not
+  opened. Nothing of the library went into this crate, and what it knows and the
+  documentation does not say, such as the messages below `tasmota/discovery`, is
+  still not used (decision 8).
 
 ## Decision
 

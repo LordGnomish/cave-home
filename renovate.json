@@ -1,0 +1,52 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Charter section 7: every library and every action stays at its current stable release.",
+    "Newer ones come as pull requests on Monday morning. Which projects cave-home follows, and which release is the newest, is in the workflow 'upstream versions'."
+  ],
+  "extends": ["config:recommended"],
+  "schedule": ["* 0-5 * * 1"],
+  "minimumReleaseAge": "3 days",
+  "semanticCommits": "enabled",
+  "semanticCommitType": "build",
+  "semanticCommitScope": "deps",
+  "packageRules": [
+    {
+      "description": "config:recommended has a rule that says fix or chore, and a rule counts more than what stands above.",
+      "matchPackageNames": ["*"],
+      "semanticCommitType": "build"
+    },
+    {
+      "description": "The small steps of a week are one pull request. In Rust 0.12 to 0.13 is a big one, and Renovate calls it minor.",
+      "matchManagers": ["cargo", "github-actions", "dockerfile"],
+      "matchUpdateTypes": ["patch", "digest"],
+      "groupName": "small steps"
+    },
+    {
+      "description": "These share the traits of digest, cipher and aead, and fit together only when all of them are raised.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["aead", "aes", "aes-gcm", "cbc", "ccm", "chacha20poly1305", "cipher", "ctr", "digest", "hkdf", "hmac", "md-5", "p256", "pbkdf2", "sha1", "sha2"],
+      "groupName": "ciphers and hashes"
+    },
+    {
+      "description": "The code that prost-build and tonic-build write needs the same prost and tonic.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["prost", "prost-*", "tonic", "tonic-*"],
+      "groupName": "gRPC"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["rustls", "rustls-*", "tokio-rustls"],
+      "groupName": "TLS"
+    },
+    {
+      "description": "No check of this repository builds the app yet, so its libraries come together.",
+      "matchManagers": ["pub"],
+      "groupName": "the Flutter app"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci"
+    }
+  ]
+}

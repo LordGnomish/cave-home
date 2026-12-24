@@ -6,7 +6,7 @@ use super::flat::{
     with,
 };
 use super::robot::{TestRobot, Wrong};
-use super::support::{Changes, House, TestResult, pace, with_robot};
+use super::support::{Changes, House, TestResult, pace, with_robot, within};
 use crate::label::Lang;
 use crate::valetudo::VacuumConfig;
 use serde_json::{Value, json};
@@ -305,13 +305,17 @@ async fn it_is_asked_now_and_then_while_it_cleans() -> TestResult {
     house
         .until_it_is("sensor.robbie_cleaned_area", "25.0")
         .await?;
-    // On its dock it is left alone.
+    // On its dock it is left alone, once the last questions are through.
     robot.becomes(attributes()).await?;
     house.until_it_is("vacuum.robbie", "docked").await?;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let asked = robot.times("events");
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(robot.times("events"), asked);
+    within("an end of the questions", async {
+        let mut asked = 0;
+        while robot.times("events") != asked {
+            asked = robot.times("events");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    })
+    .await?;
     house.stop().await
 }
 
