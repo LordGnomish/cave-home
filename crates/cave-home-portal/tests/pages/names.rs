@@ -260,7 +260,7 @@ fn a_name_does_not_turn_the_text_around_it() -> TestResult {
     let home = page_with(name, Lang::Tr)?;
     let device = device_page_with(name, Lang::Tr)?;
     let room = room_page_with(name, Lang::Tr)?;
-    for (page, at_least) in [(home, 20), (device, 12), (room, 7)] {
+    for (page, at_least) in [(home, 19), (device, 12), (room, 7)] {
         let mut names = 0;
         for element in page.only("body")?.everything() {
             for child in &element.children {

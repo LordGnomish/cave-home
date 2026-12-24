@@ -66,6 +66,9 @@ pub const EVENTS: &str = "/events";
 /// The page for signing in, and where its form goes.
 pub const SIGN_IN: &str = "/sign-in";
 
+/// The file on the hub that has the password of the family.
+pub const SIGN_IN_FILE: &str = "portal-sign-in.txt";
+
 /// The page about the encrypted connection ([`crate::trust`]). Anybody can open it.
 pub const TRUST: &str = "/certificate";
 

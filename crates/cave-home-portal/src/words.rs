@@ -956,6 +956,30 @@ pub const SLOW_ENTRY: Words = Words {
     tr: "Bir sonraki deneme birkaç saniye sürebilir.",
 };
 
+/// Below the form, for whoever does not know the password.
+pub const FORGOTTEN: Words = Words {
+    en: "Forgotten the password?",
+    de: "Passwort vergessen?",
+    tr: "Şifreyi mi unuttun?",
+};
+
+/// Behind it: who else has it.
+pub const FORGOTTEN_OTHERS: Words = Words {
+    en: "Everybody in your home has the same password, so somebody else may know it.",
+    de: "Alle in deinem Zuhause haben dasselbe Passwort, vielleicht weiß es also jemand anders.",
+    tr: "Evdeki herkesin şifresi aynıdır, belki bir başkası biliyordur.",
+};
+
+/// And where it is written down, with the name of the file.
+pub const FORGOTTEN_HUB: Words = Words {
+    en: "It is also in the file {} on the computer that runs your home. Whoever has set that up \
+         can look there.",
+    de: "Es steht auch in der Datei {} auf dem Computer, auf dem dein Zuhause läuft. Wer ihn \
+         eingerichtet hat, kann dort nachsehen.",
+    tr: "Evini çalıştıran bilgisayardaki {} dosyasında da yazıyor. O bilgisayarı kim kurduysa \
+         oraya bakabilir.",
+};
+
 /// Too many others are signing in at the same moment.
 pub const LATER_ENTRY: Words = Words {
     en: "Others are signing in right now. Wait a moment and try again.",
@@ -1328,6 +1352,9 @@ pub const ALL: &[Words] = &[
     SIGN_IN,
     WRONG_ENTRY,
     SLOW_ENTRY,
+    FORGOTTEN,
+    FORGOTTEN_OTHERS,
+    FORGOTTEN_HUB,
     LATER_ENTRY,
     NO_COOKIE_ENTRY,
     SIGN_OUT,

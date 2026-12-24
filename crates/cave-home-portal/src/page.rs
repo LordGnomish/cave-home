@@ -409,6 +409,17 @@ impl Pages<'_> {
                 let button = [("class", "main"), ("type", "submit")];
                 form.text_in("button", &button, says(words::SIGN_IN));
             });
+            main.element("details", &[], |details| {
+                details.text_in("summary", &[], says(words::FORGOTTEN));
+                details.text_in("p", &[], says(words::FORGOTTEN_OTHERS));
+                details.element("p", &[], |p| {
+                    let text = says(words::FORGOTTEN_HUB);
+                    let (before, after) = text.split_once("{}").unwrap_or((text, ""));
+                    p.text(before);
+                    name_in(p, serving::SIGN_IN_FILE);
+                    p.text(after);
+                });
+            });
         })
     }
 
@@ -714,6 +725,17 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             devices: found(&known, view.cards.iter().flat_map(devices_of)),
         })
         .collect();
+    // A scene has its place above. Only a room with nothing else keeps it, for
+    // the way there.
+    for room in &mut rooms {
+        if room
+            .devices
+            .iter()
+            .any(|entity| !is_above(entity, dashboard))
+        {
+            room.devices.retain(|entity| !is_above(entity, dashboard));
+        }
+    }
     rooms.retain(|room| !room.devices.is_empty());
 
     // In a small home the favourites may be all there is. They are not shown
@@ -750,6 +772,11 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
     sections.retain(|section| !section.devices.is_empty());
     sections.extend(rooms);
     sections
+}
+
+/// Whether `entity` is a scene that is above the rooms.
+fn is_above(entity: &Entity, dashboard: &Dashboard) -> bool {
+    entity.domain == Domain::Scene && dashboard.scenes.contains(&entity.id)
 }
 
 /// The devices behind `ids`, each once.

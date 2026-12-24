@@ -9,6 +9,7 @@ use crate::{
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::{Entry, Pages, Problem};
+use cave_home_portal::serving::SIGN_IN_FILE;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
 
@@ -119,6 +120,7 @@ fn without_names(text: &str) -> String {
         DEVICE_SIGN_IN.address,
         DEVICE_SIGN_IN.name,
         DEVICE_SIGN_IN.password_file,
+        SIGN_IN_FILE,
     ] {
         if text == fact {
             return String::new();
