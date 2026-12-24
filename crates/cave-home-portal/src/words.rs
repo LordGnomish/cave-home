@@ -66,6 +66,14 @@ pub const ROOM_WITHOUT_NAME: Words = Words {
     tr: "Adsız oda",
 };
 
+/// A lamp, a lock or a door that has not said how it is since the home was
+/// started.
+pub const UNKNOWN: Words = Words {
+    en: "Unknown",
+    de: "Unbekannt",
+    tr: "Bilinmiyor",
+};
+
 /// A door or a blind on its way.
 pub const OPENING: Words = Words {
     en: "Opening",
@@ -185,6 +193,20 @@ pub const EMPTY_ROOM: Words = Words {
     en: "There is nothing in this room yet. Open a device and choose the room there.",
     de: "In diesem Raum ist noch nichts. Öffne ein Gerät und wähle dort den Raum.",
     tr: "Bu odada henüz bir şey yok. Bir cihazı aç ve orada bu odayı seç.",
+};
+
+/// At the end of the home, above the names of the rooms without a device.
+pub const EMPTY_ROOMS: Words = Words {
+    en: "Empty rooms",
+    de: "Leere Räume",
+    tr: "Boş odalar",
+};
+
+/// The button on the page of such a room.
+pub const REMOVE_ROOM: Words = Words {
+    en: "Remove this room",
+    de: "Diesen Raum entfernen",
+    tr: "Bu odayı kaldır",
 };
 
 /// A button for all lights of a room, or of the home.
@@ -613,6 +635,223 @@ pub const SLATS: Words = Words {
     tr: "Lameller",
 };
 
+/// How warm it is, above the number.
+pub const NOW: Words = Words {
+    en: "Now",
+    de: "Jetzt",
+    tr: "Şimdi",
+};
+
+/// How warm it is to be, above the number.
+pub const WANTED: Words = Words {
+    en: "Wanted",
+    de: "Gewünscht",
+    tr: "İstenen",
+};
+
+/// The lower one of two temperatures.
+pub const NOT_COLDER: Words = Words {
+    en: "Not colder than",
+    de: "Nicht kälter als",
+    tr: "En az",
+};
+
+/// The other one.
+pub const NOT_WARMER: Words = Words {
+    en: "Not warmer than",
+    de: "Nicht wärmer als",
+    tr: "En çok",
+};
+
+/// What a thermostat does at this moment.
+pub const HEATS: Words = Words {
+    en: "Heating now",
+    de: "Heizt gerade",
+    tr: "Şu an ısıtıyor",
+};
+
+/// The same.
+pub const COOLS: Words = Words {
+    en: "Cooling now",
+    de: "Kühlt gerade",
+    tr: "Şu an soğutuyor",
+};
+
+/// The same.
+pub const DRIES: Words = Words {
+    en: "Drying now",
+    de: "Entfeuchtet gerade",
+    tr: "Şu an nem alıyor",
+};
+
+/// The list of what a thermostat can do.
+pub const MODE: Words = Words {
+    en: "Mode",
+    de: "Betriebsart",
+    tr: "Çalışma şekli",
+};
+
+/// It decides itself.
+pub const AUTOMATIC: Words = Words {
+    en: "Automatic",
+    de: "Automatisch",
+    tr: "Otomatik",
+};
+
+/// Whatever is needed.
+pub const HEATING_AND_COOLING: Words = Words {
+    en: "Heating and cooling",
+    de: "Heizen und kühlen",
+    tr: "Isıtma ve soğutma",
+};
+
+/// One of them.
+pub const HEATING: Words = Words {
+    en: "Heating",
+    de: "Heizen",
+    tr: "Isıtma",
+};
+
+/// One of them.
+pub const COOLING: Words = Words {
+    en: "Cooling",
+    de: "Kühlen",
+    tr: "Soğutma",
+};
+
+/// It takes water out of the air.
+pub const DRYING: Words = Words {
+    en: "Drying",
+    de: "Entfeuchten",
+    tr: "Nem alma",
+};
+
+/// It moves the air and does nothing else.
+pub const FAN_ONLY: Words = Words {
+    en: "Fan only",
+    de: "Nur Lüfter",
+    tr: "Yalnızca fan",
+};
+
+/// The list of the settings that a device has for a time or an occasion.
+pub const PROGRAMME: Words = Words {
+    en: "Programme",
+    de: "Programm",
+    tr: "Program",
+};
+
+/// None of them.
+pub const NO_PROGRAMME: Words = Words {
+    en: "None",
+    de: "Keines",
+    tr: "Yok",
+};
+
+/// One of them.
+pub const SAVING_ENERGY: Words = Words {
+    en: "Saving energy",
+    de: "Energie sparen",
+    tr: "Enerji tasarrufu",
+};
+
+/// As fast as it can, for a while.
+pub const FULL_POWER: Words = Words {
+    en: "Full power",
+    de: "Volle Leistung",
+    tr: "Tam güç",
+};
+
+/// One of them.
+pub const COMFORT: Words = Words {
+    en: "Comfort",
+    de: "Komfort",
+    tr: "Konfor",
+};
+
+/// For the night.
+pub const SLEEP: Words = Words {
+    en: "Sleep",
+    de: "Schlafen",
+    tr: "Uyku",
+};
+
+/// It goes by whether somebody moves.
+pub const BY_MOVEMENT: Words = Words {
+    en: "By movement",
+    de: "Nach Bewegung",
+    tr: "Harekete göre",
+};
+
+/// The list of how fast a fan can run.
+pub const FAN_SPEED: Words = Words {
+    en: "Fan speed",
+    de: "Lüfterstufe",
+    tr: "Fan hızı",
+};
+
+/// Slowly.
+pub const LOW: Words = Words {
+    en: "Low",
+    de: "Niedrig",
+    tr: "Düşük",
+};
+
+/// In between.
+pub const MEDIUM: Words = Words {
+    en: "Medium",
+    de: "Mittel",
+    tr: "Orta",
+};
+
+/// Fast.
+pub const HIGH: Words = Words {
+    en: "High",
+    de: "Hoch",
+    tr: "Yüksek",
+};
+
+/// In a list, as long as the device has not said which one it is.
+pub const CHOOSE: Words = Words {
+    en: "Please choose",
+    de: "Bitte wählen",
+    tr: "Lütfen seç",
+};
+
+/// Before a garage, a gate or a door opens. The name and the room are in it.
+pub const ASK_OPEN: Words = Words {
+    en: "Open {}?",
+    de: "{} öffnen?",
+    tr: "{} açılsın mı?",
+};
+
+/// The answer.
+pub const YES_OPEN: Words = Words {
+    en: "Yes, open",
+    de: "Ja, öffnen",
+    tr: "Evet, aç",
+};
+
+/// The same for a lock.
+pub const ASK_UNLOCK: Words = Words {
+    en: "Unlock {}?",
+    de: "{} entriegeln?",
+    tr: "{} kilidi açılsın mı?",
+};
+
+/// The answer.
+pub const YES_UNLOCK: Words = Words {
+    en: "Yes, unlock",
+    de: "Ja, entriegeln",
+    tr: "Evet, kilidi aç",
+};
+
+/// The field for the code that a lock wants.
+pub const CODE: Words = Words {
+    en: "Code",
+    de: "Code",
+    tr: "Kod",
+};
+
 /// The button behind a slider, a colour or a list. Only a page without the
 /// script has it.
 pub const SET: Words = Words {
@@ -844,6 +1083,55 @@ pub const NOT_ALL_NEXT: Words = Words {
     tr: "Nelerin değişmediğine bak ve elektriği var mı, kontrol et.",
 };
 
+/// The device has said so, or the home has no way to ask it.
+pub const NOT_POSSIBLE: Words = Words {
+    en: "The device cannot do that",
+    de: "Das kann das Gerät nicht",
+    tr: "Cihaz bunu yapamıyor",
+};
+
+/// What to do then.
+pub const NOT_POSSIBLE_NEXT: Words = Words {
+    en: "Nothing was changed. Look at the device itself, or try something else.",
+    de: "Es wurde nichts geändert. Sieh am Gerät selbst nach oder versuche etwas anderes.",
+    tr: "Hiçbir şey değişmedi. Cihazın kendisine bak ya da başka bir şey dene.",
+};
+
+/// The lock wants another code.
+pub const WRONG_CODE: Words = Words {
+    en: "The code is not right",
+    de: "Der Code stimmt nicht",
+    tr: "Kod doğru değil",
+};
+
+/// What to do then.
+pub const WRONG_CODE_NEXT: Words = Words {
+    en: "Check it and try again.",
+    de: "Prüfe ihn und versuche es noch einmal.",
+    tr: "Kontrol et ve yeniden dene.",
+};
+
+/// A page of before has sent a form that lets people in, without the question.
+pub const ASK_FIRST: Words = Words {
+    en: "Nothing has opened yet",
+    de: "Es ist noch nichts offen",
+    tr: "Henüz bir şey açılmadı",
+};
+
+/// What to do then.
+pub const ASK_FIRST_NEXT: Words = Words {
+    en: "Press the button once more and answer the question.",
+    de: "Drücke den Knopf noch einmal und beantworte die Frage.",
+    tr: "Düğmeye bir kez daha bas ve soruyu yanıtla.",
+};
+
+/// The same for somebody who sees the question.
+pub const ANSWER_FIRST: Words = Words {
+    en: "Answer the question first.",
+    de: "Beantworte zuerst die Frage.",
+    tr: "Önce soruyu yanıtla.",
+};
+
 /// A room that somebody has removed.
 pub const GONE_ROOM: Words = Words {
     en: "This room is no longer in your home",
@@ -900,6 +1188,7 @@ pub const ALL: &[Words] = &[
     ROOMS,
     DEVICE_WITHOUT_NAME,
     ROOM_WITHOUT_NAME,
+    UNKNOWN,
     OPENING,
     CLOSING,
     LOCKING,
@@ -917,6 +1206,8 @@ pub const ALL: &[Words] = &[
     CHECK_BATTERY,
     DEVICES,
     EMPTY_ROOM,
+    EMPTY_ROOMS,
+    REMOVE_ROOM,
     LIGHTS_OFF,
     BLINDS_DOWN,
     CLOSE_THESE_TOO,
@@ -978,6 +1269,37 @@ pub const ALL: &[Words] = &[
     OPEN_A_LITTLE,
     STOP,
     SLATS,
+    NOW,
+    WANTED,
+    NOT_COLDER,
+    NOT_WARMER,
+    HEATS,
+    COOLS,
+    DRIES,
+    MODE,
+    AUTOMATIC,
+    HEATING_AND_COOLING,
+    HEATING,
+    COOLING,
+    DRYING,
+    FAN_ONLY,
+    PROGRAMME,
+    NO_PROGRAMME,
+    SAVING_ENERGY,
+    FULL_POWER,
+    COMFORT,
+    SLEEP,
+    BY_MOVEMENT,
+    FAN_SPEED,
+    LOW,
+    MEDIUM,
+    HIGH,
+    CHOOSE,
+    ASK_OPEN,
+    YES_OPEN,
+    ASK_UNLOCK,
+    YES_UNLOCK,
+    CODE,
     SET,
     SAME_DEVICE,
     NAME_AND_ROOM,
@@ -1009,6 +1331,13 @@ pub const ALL: &[Words] = &[
     SILENT_DEVICE_NEXT,
     NOT_ALL,
     NOT_ALL_NEXT,
+    NOT_POSSIBLE,
+    NOT_POSSIBLE_NEXT,
+    WRONG_CODE,
+    WRONG_CODE_NEXT,
+    ASK_FIRST,
+    ASK_FIRST_NEXT,
+    ANSWER_FIRST,
     GONE_ROOM,
     OTHER_ROOM_NEXT,
     ROOM_EXISTS,

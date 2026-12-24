@@ -189,6 +189,8 @@ async fn a_home_is_what_its_files_say() -> TestResult {
     let about = [
         "configuration.yaml, line 2: `name` of your home is not used yet",
         "configuration.yaml, line 8: `currency` of your home is not used yet",
+        "configuration.yaml, line 25: there are no `device_trackers` that say where Ay\u{15f}e is, \
+         so your home never knows that nobody is there",
         "configuration.yaml, line 28: your home does not follow Deniz: whoever agrees to that has \
          `followed: true` here",
         "{}/automations.yaml is not read, because `automation` in configuration.yaml says which \
@@ -373,8 +375,8 @@ sun:
         "configuration.yaml, line 12: there is no section `automaton`; did you mean `automation`?",
         "configuration.yaml, line 16: what your home writes to the phones stands in a file of its \
          own, `notifications.yaml`, and not in `notify`",
-        "configuration.yaml, line 17: a Hue bridge needs nothing here: `cave-home hue pair` with \
-         its address makes it a part of your home",
+        "configuration.yaml, line 17: a Hue bridge needs nothing here: `cave-home hue pair` \
+         makes it a part of your home",
     ];
     let mut expected = lines(folder.path(), &mistakes);
     expected.extend(lines(
@@ -866,6 +868,8 @@ async fn a_home_remembers_what_happens_and_not_where_people_are() -> TestResult 
     write(&folder, FILE, &format!("{place}{recorder}"))?;
     let expected = [
         "your home has the settings in {}/configuration.yaml",
+        "configuration.yaml, line 2: there are no `device_trackers` that say where Ada is, so your \
+         home never knows that nobody is there",
         "configuration.yaml, line 3: `db_url` of what your home remembers is not used yet",
         "your home remembers what happens, in {}/history",
         "your home follows no rules yet: it looks for them in {}/automations.yaml",

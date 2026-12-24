@@ -17,11 +17,12 @@ use reqwest::redirect::Policy;
 use reqwest::{Certificate, Client, RequestBuilder, Response, StatusCode};
 use serde_json::json;
 use std::error::Error;
+use std::io;
 use std::time::{Duration, UNIX_EPOCH};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc2822;
 
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 /// Why a message that a server has got has to wait: also whoever takes it twice is
 /// to know.
@@ -185,11 +186,17 @@ impl Sender {
     }
 
     /// Hand `message` over, with which the server has had trouble `tries` times.
-    /// It has been taken when this returns.
-    pub async fn send(&self, message: &Message, tries: u32) -> Result<(), Failure> {
+    /// It has been taken when this returns. The server has its time for it, and
+    /// no more than usual as soon as `others_come` is done.
+    pub async fn send(
+        &self,
+        message: &Message,
+        tries: u32,
+        others_come: impl Future<Output = ()> + Send,
+    ) -> Result<(), Failure> {
         match self {
-            Self::Web(web) => web.send(message, tries).await,
-            Self::Mail(mail) => mail.send(message, tries).await,
+            Self::Web(web) => web.send(message, tries, others_come).await,
+            Self::Mail(mail) => mail.send(message, tries, others_come).await,
         }
     }
 
@@ -272,10 +279,19 @@ impl Web {
         }
     }
 
-    async fn send(&self, message: &Message, tries: u32) -> Result<(), Failure> {
-        let request = self.request(message);
-        let request = request.timeout(patience_with(self.patience, tries));
-        match request.send().await {
+    async fn send(
+        &self,
+        message: &Message,
+        tries: u32,
+        others_come: impl Future<Output = ()> + Send,
+    ) -> Result<(), Failure> {
+        let sent = self.request(message).send();
+        let sent = in_time(sent, self.patience, tries, others_come).await;
+        // It has the message, and this may be about the message.
+        let Some(sent) = sent else {
+            return Err(Failure::others_first(NO_ANSWER));
+        };
+        match sent {
             Ok(answer) => verdict(&answer),
             Err(error) if is_about_certificate(&error) => Err(Failure::later(NO_TRUST)),
 
@@ -283,8 +299,6 @@ impl Web {
                 Err(Failure::never("its password or its address cannot be sent"))
             }
             Err(error) if error.is_connect() => Err(Failure::later("it cannot be reached")),
-            // It has the message, and this may be about the message.
-            Err(error) if error.is_timeout() => Err(Failure::others_first(NO_ANSWER)),
             Err(_) => Err(Failure::others_first(HANGS_UP)),
         }
     }
@@ -297,12 +311,44 @@ fn patience_with(usual: Duration, tries: u32) -> Duration {
     usual * 2_u32.pow(tries.min(2))
 }
 
+/// What comes of `step`, `None` if it takes longer than a message with `tries`
+/// may. With the usual time over, it ends when `others_come`.
+async fn in_time<T>(
+    step: impl Future<Output = T> + Send,
+    usual: Duration,
+    tries: u32,
+    others_come: impl Future<Output = ()> + Send,
+) -> Option<T> {
+    let too_long = async {
+        sleep(usual).await;
+        others_come.await;
+    };
+    tokio::select! {
+        done = timeout(patience_with(usual, tries), step) => done.ok(),
+        () = too_long => None,
+    }
+}
+
 /// Whether the certificate of the server was not accepted. The error that says
 /// so is somewhere below the one that is seen.
 fn is_about_certificate(error: &dyn Error) -> bool {
     let mut below = error.source();
     while let Some(error) = below {
         if error.to_string().contains("certificate") {
+            return true;
+        }
+        below = error.source();
+    }
+    false
+}
+
+/// Whether the server has said something that is no encryption, where there was
+/// to be some.
+fn is_about_encryption(error: &dyn Error) -> bool {
+    let mut below = error.source();
+    while let Some(error) = below {
+        let kind = error.downcast_ref::<io::Error>().map(io::Error::kind);
+        if kind == Some(io::ErrorKind::InvalidData) {
             return true;
         }
         below = error.source();
@@ -420,25 +466,36 @@ impl Mail {
         Ok(connection)
     }
 
-    async fn send(&self, message: &Message, tries: u32) -> Result<(), Failure> {
+    async fn send(
+        &self,
+        message: &Message,
+        tries: u32,
+        others_come: impl Future<Output = ()> + Send,
+    ) -> Result<(), Failure> {
         let letter = self
             .letter(message)
             .map_err(|_| Failure::never("no letter can be made of it"))?;
         // Until here the server has not seen the letter, so nothing is about it.
-        let connection = timeout(self.patience, self.connect()).await;
-        let connection =
-            connection.unwrap_or_else(|_| Err(Failure::later("the mail server does not answer")));
-        let mut connection = connection?;
+        // There are servers that look up who is calling before they greet, and all
+        // letters wait for that anyway.
+        let connection = timeout(4 * self.patience, self.connect()).await;
+        let mut connection = connection.unwrap_or_else(|_| {
+            Err(Failure::later(if self.starttls {
+                "the mail server does not answer — if that stays so, `encryption: tls` may be right"
+            } else {
+                "the mail server does not answer"
+            }))
+        })?;
         let (envelope, text) = (letter.envelope(), letter.formatted());
         let sent = connection.send(envelope, &text);
-        match timeout(patience_with(self.patience, tries), sent).await {
-            Ok(Ok(_)) => {
+        match in_time(sent, self.patience, tries, others_come).await {
+            Some(Ok(_)) => {
                 // It has the letter, whatever it says now.
                 let _ = timeout(GOODBYE, connection.abort()).await;
                 Ok(())
             }
-            Ok(Err(error)) => Err(no_letter(&error)),
-            Err(_) => Err(Failure::others_first(NO_ANSWER)),
+            Some(Err(error)) => Err(no_letter(&error)),
+            None => Err(Failure::others_first(NO_ANSWER)),
         }
     }
 }
@@ -468,6 +525,11 @@ fn no_connection(error: &smtp::Error) -> Failure {
         ))
     } else if is_about_certificate(error) {
         Failure::later(NO_TRUST)
+    } else if is_about_encryption(error) {
+        Failure::later(
+            "the mail server does not begin with this encryption — another `encryption` or \
+             another `port` may be right",
+        )
     } else {
         Failure::later("the mail server cannot be reached")
     }
@@ -492,6 +554,7 @@ fn no_letter(error: &smtp::Error) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::time::Instant;
 
     #[test]
     fn a_time_to_wait_is_seconds_or_a_date() {
@@ -514,5 +577,36 @@ mod tests {
         let seconds = Duration::from_secs;
         let given = [0, 1, 2, 3, 1000].map(|tries| patience_with(seconds(20), tries));
         assert_eq!(given, [20, 40, 80, 80, 80].map(seconds));
+    }
+
+    /// The clock of these tests goes on by itself when there is nothing to do, so
+    /// the times are exact.
+    #[tokio::test(start_paused = true)]
+    async fn a_try_has_its_time_and_no_more() {
+        let seconds = Duration::from_secs;
+        // How long the server needs, how often it was tried, when somebody else
+        // comes, and when the try is over and whether it has worked.
+        for (needs, tries, others, over, works) in [
+            (15, 0, 1000, 15, true),
+            (56, 0, 1000, 20, false),
+            (56, 1, 1000, 40, false),
+            // So three copies are the most, unless something new comes.
+            (56, 2, 1000, 56, true),
+            (90, 2, 1000, 80, false),
+            (90, 9, 1000, 80, false),
+            (90, 2, 5, 20, false),
+            (15, 2, 5, 15, true),
+            (90, 2, 30, 30, false),
+        ] {
+            let began = Instant::now();
+            let others = sleep(seconds(others));
+            let done = in_time(sleep(seconds(needs)), seconds(20), tries, others).await;
+            assert_eq!(done.is_some(), works, "{needs}, {tries}");
+            let took = began.elapsed().as_secs_f64().round();
+            assert!(
+                (took - f64::from(over)).abs() < 0.5,
+                "{needs}, {tries}: {took}"
+            );
+        }
     }
 }

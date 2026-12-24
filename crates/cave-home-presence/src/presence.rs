@@ -7,7 +7,7 @@
 //! the home then calls the listener here.
 
 use crate::config::{Person, Phone, PresenceConfig, Zone};
-use crate::find::{KnownZone, passed};
+use crate::find::{KnownZone, Somebody, passed};
 use crate::people::{Words, view};
 use crate::seen::{Heard, Seen, Sightings, heard};
 use crate::sun::Sun;
@@ -63,6 +63,9 @@ struct Known {
     is_running: bool,
     /// The settings are changing. Nobody moves with them.
     is_changing: bool,
+    /// The people in the home are not those of `people` for the moment, and
+    /// nobody counts them.
+    is_moving: bool,
     /// In the order of their ids.
     zones: Arc<[KnownZone]>,
     /// `None` in a home without a place.
@@ -338,9 +341,14 @@ impl Inner {
                  cannot tell when the sun sets, and not by a position who is at home"
             );
         }
-        self.known.lock().is_changing = true;
+        let is_changing = |is_changing| {
+            let mut known = self.known.lock();
+            known.is_changing = is_changing;
+            known.is_moving = is_changing;
+        };
+        is_changing(true);
         let done = self.take_over(config);
-        self.known.lock().is_changing = false;
+        is_changing(false);
         self.changed.notify_one();
         done
     }
@@ -421,6 +429,7 @@ impl Inner {
             one
         });
         known.people = people.collect();
+        known.is_moving = false;
         drop(known);
         self.follow_phones()?;
         self.rename_phones(&renamed)?;
@@ -585,12 +594,23 @@ impl Inner {
     }
 
     fn show_zones(&self) {
-        let people = self.home.states().all(Some(PERSON));
-        let people: Vec<(&str, &str)> = people
-            .iter()
-            .map(|person| (person.entity_id.as_str(), person.state.as_str()))
-            .collect();
-        let zones = self.known.lock().zones.clone();
+        let states = self.home.states().all(Some(PERSON));
+        let known = self.known.lock();
+        if known.is_moving {
+            return;
+        }
+        let is_followed = |id: &str| {
+            let person = known.people.iter().find(|one| one.entity_id == id);
+            person.is_none_or(|one| one.person.is_followed)
+        };
+        let people = states.iter().map(|person| Somebody {
+            entity_id: &person.entity_id,
+            state: &person.state,
+            is_followed: is_followed(&person.entity_id),
+        });
+        let people: Vec<Somebody<'_>> = people.collect();
+        let zones = known.zones.clone();
+        drop(known);
         for (index, zone) in zones.iter().enumerate() {
             let view = zone.view(&people);
             let mut known = self.known.lock();

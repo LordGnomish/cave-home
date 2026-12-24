@@ -5,36 +5,61 @@
 //! It is a call of a service of the home, as for a button ([`crate::action`]),
 //! and the device is asked only for what its page offers at this moment
 //! ([`Wish::read`]).
+//!
+//! The code of a lock goes from the form into that call and nowhere else.
 
 use crate::action;
+use crate::refusal::Refusal;
 use crate::view;
 use cave_home_hub::Home;
 use cave_home_portal::area::Domain;
-use cave_home_portal::control::{Part, Wish};
+use cave_home_portal::control::{Choice, Part, Wish};
 use cave_home_portal::page::Problem;
+use cave_home_portal::viewmodel::{self, ActionKind};
+use cave_home_portal::warmth::Warm;
 use serde_json::{Value, json};
 
-/// Do what `word` and `value` say with the device `id`. All of them come from a
-/// form.
+/// Do what `word` and `value` say with the device `id`, for a lock with this
+/// `code`. All of them come from a form. `is_sure` is whether somebody has
+/// answered the question. A code is an answer as well: nobody types one by
+/// mistake.
 ///
 /// # Errors
-/// Those of [`action::carry_out`].
-pub async fn carry_out(home: &Home, id: &str, word: &str, value: &str) -> Result<(), Problem> {
+/// Those of [`action::carry_out`], and [`Problem::WrongCode`].
+pub async fn carry_out(
+    home: &Home,
+    id: &str,
+    word: &str,
+    value: &str,
+    code: &str,
+    is_sure: bool,
+) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
     let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
     let Some(wish) = Wish::read(device.domain, &reported, word, value) else {
         if device.domain == Domain::Cover && !action::is_silent(&device, &reported) {
             // A cover says itself which buttons it has.
-            return Err(Problem::OldPage);
+            return Err(Problem::OldPage.into());
         }
         // Everything else has the button of its tile on the page as well.
-        return action::carry_out(home, id, word).await;
+        return action::carry_out(home, id, word, is_sure).await;
     };
     if wish.is_done(&reported) {
         return Ok(());
     }
+    let opens = wish == Wish::Open(Part::Cover);
+    if opens && viewmodel::asks_first(device.domain, &reported, ActionKind::Open) && !is_sure {
+        return Err(Problem::AskFirst.into());
+    }
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
+    if let Wish::WithCode(_) = wish {
+        data["code"] = json!(code);
+        let asked = action::call(home, &state.domain, service, data, &device.id);
+        return asked
+            .await
+            .map_err(|refusal| refusal.of_a_code(&device.id, code));
+    }
     action::call(home, &state.domain, service, data, &device.id).await
 }
 
@@ -62,6 +87,15 @@ fn call(wish: &Wish) -> (&'static str, Value) {
             "set_cover_tilt_position",
             json!({ "tilt_position": percent }),
         ),
+        Wish::Warmth(Warm::To(to)) => ("set_temperature", json!({ "temperature": to.celsius() })),
+        Wish::Warmth(Warm::Between(low, high)) => (
+            "set_temperature",
+            json!({ "target_temp_low": low.celsius(), "target_temp_high": high.celsius() }),
+        ),
+        Wish::Choice(Choice::Mode, mode) => ("set_hvac_mode", json!({ "hvac_mode": mode })),
+        Wish::Choice(Choice::Programme, one) => ("set_preset_mode", json!({ "preset_mode": one })),
+        Wish::Choice(Choice::FanSpeed, one) => ("set_fan_mode", json!({ "fan_mode": one })),
+        Wish::WithCode(kind) => (action::service(*kind), json!({})),
     }
 }
 
@@ -88,8 +122,11 @@ mod tests {
         }
     }
 
+    /// The code of every lock here.
+    const CODE: &str = "2580";
+
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 12] = [
+    const WISHES: [(&str, &str); 22] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
@@ -102,25 +139,22 @@ mod tests {
         ("stop_slats", ""),
         ("close_slats", ""),
         ("slats", "40"),
+        ("lock", ""),
+        ("unlock", ""),
+        ("temperature", "21.5"),
+        ("low", "18"),
+        ("high", "25"),
+        ("mode", "heat"),
+        ("mode", "off"),
+        ("programme", "eco"),
+        ("fan_speed", "auto"),
+        ("fan_speed", "Fast"),
     ];
 
-    /// The page and the home read by themselves what a device can do. They have
-    /// to come to the same: a button that the home refuses would be there for
-    /// nothing.
-    #[tokio::test]
-    async fn the_home_takes_whatever_the_page_offers() -> TestResult {
-        let hub = Hub::new()?;
-        let device = Arc::new(Patient::default());
-        let add = |domain: &str| {
-            let entity = NewEntity {
-                platform: "test".to_owned(),
-                unique_id: "one".to_owned(),
-                domain: domain.to_owned(),
-                name: "Ding".to_owned(),
-                device: None,
-            };
-            hub.home.add_entity(entity, Some(device.clone()))
-        };
+    /// What a device may say: its kind, its state and its attributes.
+    type Said = (&'static str, &'static str, Value);
+
+    fn lights() -> Vec<Said> {
         let modes = [
             json!([]),
             json!(["onoff"]),
@@ -144,20 +178,78 @@ mod tests {
                     "brightness": 102,
                 })
             });
-            attributes.into_iter().map(|one| ("light", "on", one))
+            attributes.map(|one| ("light", "on", one))
         });
+        lights.collect()
+    }
+
+    /// Every one that says what it can do, and two that do not.
+    fn covers() -> Vec<Said> {
         let covers = (0..=255).flat_map(|features| {
             let half = json!({ "supported_features": features, "current_position": 40 });
             let bare = json!({ "supported_features": features });
-            [half, bare].map(|one| ("cover", "open", one))
+            [half, bare]
         });
         let silent = [
             json!({}),
             json!({ "current_position": 40, "current_tilt_position": 40 }),
         ];
-        let silent = silent.map(|one| ("cover", "open", one));
+        let covers = covers.chain(silent);
+        covers.map(|one| ("cover", "open", one)).collect()
+    }
+
+    /// Those that want a code.
+    fn locks() -> Vec<Said> {
+        let formats = [r"^\d{4}$", "^[0-9]+$", ".*"].into_iter();
+        let locks = formats.flat_map(|format| {
+            let states = ["locked", "unlocked", "jammed", "open", "unlocking"];
+            states.map(|state| ("lock", state, json!({ "code_format": format })))
+        });
+        locks.collect()
+    }
+
+    fn thermostats() -> Vec<Said> {
+        let thermostats = (0..=63).flat_map(|features| {
+            let bare = json!({ "supported_features": features });
+            let all = json!({
+                "supported_features": features,
+                "hvac_modes": ["heat", "off", "sing"],
+                "preset_modes": ["eco", "Mine"],
+                "fan_modes": ["auto", "Fast"],
+                "min_temp": 16,
+                "max_temp": 28,
+                "target_temp_step": 0.5,
+                "target_temp_low": 17,
+                "target_temp_high": 26,
+            });
+            let mut one = all.clone();
+            one["temperature"] = json!(20);
+            [bare, all, one].map(|one| ("climate", "heat", one))
+        });
+        thermostats.collect()
+    }
+
+    /// The page and the home read by themselves what a device can do. They have
+    /// to come to the same: a button that the home refuses would be there for
+    /// nothing.
+    #[tokio::test]
+    async fn the_home_takes_whatever_the_page_offers() -> TestResult {
+        let hub = Hub::new()?;
+        let device = Arc::new(Patient::default());
+        let add = |domain: &str| {
+            let entity = NewEntity {
+                platform: "test".to_owned(),
+                unique_id: "one".to_owned(),
+                domain: domain.to_owned(),
+                name: "Ding".to_owned(),
+                device: None,
+            };
+            hub.home.add_entity(entity, Some(device.clone()))
+        };
+        let covers = covers().into_iter().chain(locks());
+        let everything = lights().into_iter().chain(covers).chain(thermostats());
         let mut asked = 0;
-        for (domain, state, attributes) in lights.chain(covers).chain(silent) {
+        for (domain, state, attributes) in everything {
             let id = add(domain)?;
             let said: Value = attributes.clone();
             hub.home
@@ -167,7 +259,7 @@ mod tests {
                 let (entity, reported) = view::tile(&state).ok_or("no tile")?;
                 let wish = Wish::read(entity.domain, &reported, word, value);
                 let before = *device.0.lock();
-                let done = carry_out(&hub.home, &id, word, value).await;
+                let done = carry_out(&hub.home, &id, word, value, CODE, true).await;
                 let times = *device.0.lock() - before;
                 let what = format!("{word} of a {domain} with {said}");
                 match wish {
@@ -178,7 +270,12 @@ mod tests {
                         assert_eq!((done, times), (Ok(()), 1), "{what}");
                         asked += 1;
                     }
-                    None => assert_eq!((done, times), (Err(Problem::OldPage), 0), "{what}"),
+                    // It is locked already.
+                    None if done.is_ok() && domain == "lock" => assert_eq!(times, 0, "{what}"),
+                    None => {
+                        let old_page = Err(Problem::OldPage.into());
+                        assert_eq!((done, times), (old_page, 0), "{what}");
+                    }
                 }
             }
         }

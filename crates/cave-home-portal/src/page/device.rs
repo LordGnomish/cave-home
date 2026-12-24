@@ -9,14 +9,14 @@
 
 use super::{ANY_DIRECTION, Pages, Section, hidden, looks, shown};
 use crate::area::{Area, Domain, Entity};
-use crate::control::{self, Control, Moves, Part};
+use crate::control::{self, Choice, Control, Moves, Part};
 use crate::html::{Attribute, Markup};
 use crate::icon;
 use crate::label::{Lang, Phrase};
 use crate::moment::Moment;
 use crate::palette::Colour;
 use crate::serving::{Address, field};
-use crate::viewmodel::{self, EntityState};
+use crate::viewmodel::{self, ActionKind, EntityState};
 use crate::words::{self, Words};
 use std::collections::HashMap;
 
@@ -51,7 +51,7 @@ const FOLLOWS: Attribute<'static> = ("data-follows", "yes");
 const NO_COLOUR: Colour = control::PLAIN_WHITE;
 
 /// Where the forms of a device go, and what each of them sends.
-struct Forms<'a> {
+pub(super) struct Forms<'a> {
     address: String,
     device: &'a str,
     token: &'a str,
@@ -59,7 +59,7 @@ struct Forms<'a> {
 
 impl Forms<'_> {
     /// A form that asks for `word`. What it sends besides is in `content`.
-    fn form(
+    pub(super) fn form(
         &self,
         markup: &mut Markup,
         attributes: &[Attribute<'_>],
@@ -189,14 +189,23 @@ impl Pages<'_> {
                         about.text_in("p", &[("class", "hint")], &said);
                     }
                 });
+                let asks = |kind| viewmodel::asks_first(device.domain, state, kind);
                 if let Some(Control::Move(part @ Part::Cover, moves)) = controls.first() {
-                    self.moves(div, &forms, *part, *moves);
+                    if asks(ActionKind::Open) {
+                        self.moves_of_a_door(div, &forms, device, *moves);
+                    } else {
+                        self.moves(div, &forms, *part, *moves);
+                    }
                 }
                 if device.domain == Domain::Cover {
                     // The button of its tile does not know what it can do.
                     return;
                 }
                 for one in tile.actions.iter().map(|action| action.kind) {
+                    if asks(one) {
+                        self.question(div, device, one, &forms.address, true);
+                        continue;
+                    }
                     forms.form(div, &[], one.word(), |form| {
                         let button = [("type", "submit")];
                         form.text_in("button", &button, one.caption(self.lang));
@@ -216,7 +225,7 @@ impl Pages<'_> {
         let mut facts = Vec::new();
         for control in controls {
             match control {
-                Control::Brightness(Some(now))
+                Control::Brightness(Some(now @ 1..))
                 | Control::Position(Part::Cover, Some(now @ 1..=99)) => facts.push(percent(*now)),
                 Control::White(Some(_)) => {
                     let kelvin = state.number("color_temp_kelvin").map(control::white);
@@ -225,6 +234,13 @@ impl Pages<'_> {
                 Control::Colour(Some(now)) => {
                     spot = Some(*now);
                     facts.push(control::name(*now).text(self.lang).to_owned());
+                }
+                Control::Move(Part::Cover, _)
+                    if viewmodel::is_an_entrance(Domain::Cover, state) =>
+                {
+                    // It has no slider that says it.
+                    let now = state.number("position").map(control::nearest);
+                    facts.extend(now.filter(|now| (1..=99).contains(now)).map(percent));
                 }
                 _ => {}
             }
@@ -260,10 +276,16 @@ impl Pages<'_> {
                     label: words::BRIGHTNESS,
                     least: 1,
                     now: *now,
-                    says: Some(now.map_or_else(|| off.to_owned(), percent)),
+                    says: now.map(|now| match now {
+                        0 => off.to_owned(),
+                        now => percent(now),
+                    }),
                     buttons: [words::DARKER, words::BRIGHTER],
                     // A light that is off can still become brighter.
-                    steps: now.map_or([None, Some(10)], |_| near(*now, 1)),
+                    steps: match now {
+                        Some(0) => [None, Some(10)],
+                        now => near(*now, 1),
+                    },
                     ends: None,
                     follows: true,
                 };
@@ -319,7 +341,23 @@ impl Pages<'_> {
                 let has_whites = all.iter().any(|one| matches!(one, Control::White(_)));
                 self.colours(panel, forms, *now, !has_whites);
             }
-            Control::Effect { now, all } => self.effects(panel, forms, now.as_deref(), all),
+            Control::Effect { now, all } => {
+                let texts = [words::EFFECT, words::CHOOSE_EFFECT];
+                let all = all.iter().map(|effect| (&**effect, &**effect)).collect();
+                self.list(panel, forms, control::EFFECT, texts, now.as_deref(), all);
+            }
+            Control::Choice { of, now, all } => {
+                self.choice(panel, forms, *of, now.as_deref(), all);
+            }
+            Control::Warmth(warmth) => self.warmth(panel, forms, warmth),
+            Control::Code {
+                is_of_digits,
+                actions,
+            } => {
+                for action in actions {
+                    self.code(panel, forms, *is_of_digits, *action);
+                }
+            }
         }
     }
 
@@ -355,8 +393,8 @@ impl Pages<'_> {
             control.element("div", &[("class", "slider")], |row| {
                 self.step(row, forms, slider, 0);
                 forms.form(row, &[("class", "slide")], slider.word, |form| {
-                    let (least, now) = (slider.least, slider.now.unwrap_or(slider.least));
-                    let (least, now) = (least.to_string(), now.to_string());
+                    let now = slider.now.unwrap_or_default().max(slider.least);
+                    let (least, now) = (slider.least.to_string(), now.to_string());
                     let mut input = vec![
                         ("type", "range"),
                         ("id", slider.word),
@@ -398,7 +436,8 @@ impl Pages<'_> {
     /// The button at one end of a slider: 0 is the left one.
     fn step(&self, row: &mut Markup, forms: &Forms<'_>, slider: &Slider, end: usize) {
         let to = slider.steps[end];
-        let value = to.or(slider.now).unwrap_or(slider.least).to_string();
+        let value = to.or(slider.now).unwrap_or_default().max(slider.least);
+        let value = value.to_string();
         let by = ["-10", "10"][end];
         let attributes = [("class", "step"), ("data-step", by)];
         forms.form(row, &attributes, slider.word, |form| {
@@ -419,7 +458,7 @@ impl Pages<'_> {
     }
 
     /// The button that sends what a slider, a field or a list is at.
-    fn set(&self, form: &mut Markup, what: Words) {
+    pub(super) fn set(&self, form: &mut Markup, what: Words) {
         let button = [("type", "submit"), ("class", "set")];
         form.element("button", &button, |button| {
             button.text(self.says(words::SET));
@@ -436,6 +475,9 @@ impl Pages<'_> {
             Phrase::ActionClose.text(self.lang),
         ];
         let can = [moves.open, moves.stop, moves.close];
+        if can == [None; 3] {
+            return;
+        }
         markup.element("div", &[("class", "moves")], |div| {
             for ((word, caption), can) in part.moves().into_iter().zip(captions).zip(can) {
                 let Some(can) = can else {
@@ -456,6 +498,26 @@ impl Pages<'_> {
                 });
             }
         });
+    }
+
+    /// The same for what people come in by. The question is below the others:
+    /// whoever wants to stop it finds that button where it was.
+    fn moves_of_a_door(&self, markup: &mut Markup, forms: &Forms<'_>, door: &Entity, moves: Moves) {
+        let others = Moves {
+            open: None,
+            ..moves
+        };
+        self.moves(markup, forms, Part::Cover, others);
+        if moves.open == Some(true) {
+            self.question(markup, door, ActionKind::Open, &forms.address, true);
+        } else {
+            let open = Moves {
+                stop: None,
+                close: None,
+                ..moves
+            };
+            self.moves(markup, forms, Part::Cover, open);
+        }
     }
 
     /// The colours, and a field for all others.
@@ -498,30 +560,85 @@ impl Pages<'_> {
         });
     }
 
-    /// The effects of a light, by the names it has for them.
-    fn effects(&self, panel: &mut Markup, forms: &Forms<'_>, now: Option<&str>, all: &[String]) {
-        forms.form(panel, &[("class", "control")], control::EFFECT, |form| {
-            let label = [("class", "label"), ("for", control::EFFECT)];
-            form.text_in("label", &label, self.says(words::EFFECT));
-            let select = [
-                ("id", control::EFFECT),
-                ("name", field::VALUE),
-                ("required", ""),
-            ];
+    /// A list with the words of the home for what a device can do.
+    fn choice(
+        &self,
+        panel: &mut Markup,
+        forms: &Forms<'_>,
+        of: Choice,
+        now: Option<&str>,
+        all: &[String],
+    ) {
+        let label = match of {
+            Choice::Mode => words::MODE,
+            Choice::Programme => words::PROGRAMME,
+            Choice::FanSpeed => words::FAN_SPEED,
+        };
+        let says = |name| of.says(name, self.lang).unwrap_or(name);
+        let all = all.iter().map(|name| (&**name, says(name))).collect();
+        self.list(panel, forms, of.word(), [label, words::CHOOSE], now, all);
+    }
+
+    /// A list to choose from, with its label and what it says as long as nothing
+    /// is chosen. Of each choice there is the name for the device and that for a
+    /// person.
+    fn list(
+        &self,
+        panel: &mut Markup,
+        forms: &Forms<'_>,
+        word: &str,
+        [label, choose]: [Words; 2],
+        now: Option<&str>,
+        all: Vec<(&str, &str)>,
+    ) {
+        forms.form(panel, &[("class", "control")], word, |form| {
+            let attributes = [("class", "label"), ("for", word)];
+            form.text_in("label", &attributes, self.says(label));
+            let select = [("id", word), ("name", field::VALUE), ("required", "")];
             form.element("select", &select, |select| {
                 if now.is_none() {
                     let none = [("value", ""), ("selected", ""), ("disabled", "")];
-                    select.text_in("option", &none, self.says(words::CHOOSE_EFFECT));
+                    select.text_in("option", &none, self.says(choose));
                 }
-                for effect in all {
-                    let mut option = vec![("value", &**effect), ANY_DIRECTION];
-                    if now == Some(effect) {
+                for (name, says) in all {
+                    let mut option = vec![("value", name), ANY_DIRECTION];
+                    if now == Some(name) {
                         option.push(("selected", ""));
                     }
-                    select.text_in("option", &option, effect);
+                    select.text_in("option", &option, says);
                 }
             });
-            self.set(form, words::EFFECT);
+            self.set(form, label);
+        });
+    }
+
+    /// The field for the code of a lock, and the button that asks for `action`
+    /// with it.
+    fn code(&self, panel: &mut Markup, forms: &Forms<'_>, is_of_digits: bool, action: ActionKind) {
+        let class = [("class", "control code")];
+        forms.form(panel, &class, action.word(), |form| {
+            let id = format!("{}-{}", field::CODE, action.word());
+            let label = [("class", "label"), ("for", &*id)];
+            form.text_in("label", &label, self.says(words::CODE));
+            let mut input = vec![
+                // Not "password": Firefox would offer to keep it, as the one for
+                // all of the home (tried with 162). The style sheet hides it.
+                ("type", "text"),
+                ("id", &*id),
+                ("name", field::CODE),
+                ("autocomplete", "off"),
+                // Nobody sees what a phone would make of it.
+                ("autocapitalize", "none"),
+                ("autocorrect", "off"),
+                ("spellcheck", "false"),
+                ("required", ""),
+            ];
+            if is_of_digits {
+                input.push(("inputmode", "numeric"));
+            }
+            form.void("input", &input);
+            let button = [("type", "submit")];
+            form.text_in("button", &button, action.caption(self.lang));
         });
     }
 }

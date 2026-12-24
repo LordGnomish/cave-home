@@ -20,6 +20,9 @@ const VERSION: u32 = 1;
 /// The most a file has. That of a house full of sensors is a hundredth of it.
 const MOST: u64 = 8 * 1024 * 1024;
 
+/// The most one device has in it. A sensor has a tenth of it.
+const LONGEST: usize = 32 * 1024;
+
 /// How long a change waits for the next one before it is written.
 const SOON: Duration = Duration::from_secs(1);
 
@@ -91,6 +94,12 @@ impl Memory {
     }
 
     pub fn keep(&self, mac: &str, kept: Kept) {
+        // One that says much more than any sensor is not kept, or the file could
+        // not be read any more.
+        let length = serde_json::to_string(&kept).map_or(usize::MAX, |text| text.len());
+        if length > LONGEST {
+            return self.forget(mac);
+        }
         self.devices.lock().insert(mac.to_owned(), kept);
         self.changed.notify_one();
     }
@@ -152,6 +161,9 @@ fn read(path: &Path) -> io::Result<BTreeMap<String, Kept>> {
 fn save(path: &Path, devices: BTreeMap<String, Kept>) -> io::Result<()> {
     let version = VERSION;
     let text = serde_json::to_string(&File { version, devices })?;
+    if u64::try_from(text.len()).map_or(true, |length| length > MOST) {
+        return Err(io::Error::other("there are too many of them"));
+    }
     let new = path.with_extension("new");
     // One may be left from a hub that has lost its power.
     match std::fs::remove_file(&new) {
@@ -163,4 +175,34 @@ fn save(path: &Path, devices: BTreeMap<String, Kept>) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     std::fs::rename(new, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gen2::known::{Info, Known as Later};
+    use crate::value::Fields;
+    use serde_json::json;
+
+    #[test]
+    fn a_device_that_says_too_much_is_not_in_the_file() -> Result<(), &'static str> {
+        let said = json!({
+            "id": "shellyhtg3-00005e005371", "mac": "00005E005371", "model": "S3SN-0U12A",
+            "gen": 3, "ver": "1.4.4", "auth_en": false,
+        });
+        let info = Info::read(&said).ok_or("no device")?;
+        let memory = Memory::open(PathBuf::from("/nowhere/shelly.json"));
+        let keep = |length: usize| {
+            let part = json!({"rh": 50.0, "note": "x".repeat(length)});
+            let status = Fields::from_iter([("humidity:0".to_owned(), part)]);
+            let known = Later::new(info.clone(), Fields::new(), status);
+            memory.keep(&info.mac, Kept::now(None, Known::Later(known)));
+            memory.all().len()
+        };
+        assert_eq!(keep(100), 1);
+        // What it has said before is not how it is now.
+        assert_eq!(keep(LONGEST), 0);
+        assert_eq!(keep(100), 1);
+        Ok(())
+    }
 }

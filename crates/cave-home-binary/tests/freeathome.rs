@@ -63,6 +63,8 @@ struct Inner {
     written: Mutex<Vec<(String, String)>>,
     /// How many requests had the right name and password.
     signed: Mutex<usize>,
+    /// How many of the next connections it ends at once.
+    hangs_up: Mutex<usize>,
     says: broadcast::Sender<String>,
 }
 
@@ -99,6 +101,11 @@ fn certificate() -> Result<TlsAcceptor, TestError> {
 async fn serve(listener: TcpListener, acceptor: TlsAcceptor, inner: Arc<Inner>) {
     let mut open = JoinSet::new();
     while let Ok((socket, _)) = listener.accept().await {
+        let still = locked(&inner.hangs_up).checked_sub(1);
+        if let Some(still) = still {
+            *locked(&inner.hangs_up) = still;
+            continue;
+        }
         let (acceptor, inner) = (acceptor.clone(), inner.clone());
         open.spawn(async move { inner.connection(acceptor.accept(socket).await.ok()?).await });
     }
@@ -112,6 +119,7 @@ impl System {
             outputs: Mutex::new(HashMap::from(outputs)),
             written: Mutex::default(),
             signed: Mutex::default(),
+            hangs_up: Mutex::default(),
             says: broadcast::channel(64).0,
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -248,15 +256,16 @@ impl Inner {
         let _ = self.says.send(message.to_string());
     }
 
-    /// A lamp and a pump that can be switched, in two rooms.
+    /// A lamp and a pump that can be switched, in two rooms, and a bell in none.
     fn house(&self) -> Value {
         let outputs = locked(&self.outputs);
-        let device = |serial: &str, name: &str, function: &str, room: &str| {
+        let device = |serial: &str, name: &str, function: &str, room: Option<&str>| {
+            let floor = room.map(|_| "01");
             let value = outputs.get(&format!("{serial}.ch0000.odp0000"));
             json!({
-                "displayName": name, "floor": "01", "room": room, "unresponsive": false,
+                "displayName": name, "floor": floor, "room": room, "unresponsive": false,
                 "channels": { "ch0000": {
-                    "displayName": name, "functionID": function, "floor": "01", "room": room,
+                    "displayName": name, "functionID": function, "floor": floor, "room": room,
                     "inputs": {
                         "idp0000": { "pairingID": 1, "value": "0" },
                         "idp0001": { "pairingID": 17, "value": "0" },
@@ -272,8 +281,9 @@ impl Inner {
                 "01": { "name": "Kitchen" }, "02": { "name": "Garden" },
             } } } },
             "devices": {
-                "LAMP00000001": device("LAMP00000001", "Ceiling", "0012", "01"),
-                "PUMP00000002": device("PUMP00000002", "Pump", "0007", "02"),
+                "LAMP00000001": device("LAMP00000001", "Ceiling", "0012", Some("01")),
+                "PUMP00000002": device("PUMP00000002", "Pump", "0007", Some("02")),
+                "BELL00000003": device("BELL00000003", "Bell", "0007", None),
             },
         } })
     }
@@ -335,7 +345,8 @@ impl Program {
     }
 
     /// Have it stop as the system does. Nobody has read the sign-in until then.
-    async fn stop(mut self) -> TestResult {
+    /// Returns everything that it has printed.
+    async fn stop(mut self) -> Result<Vec<String>, TestError> {
         let id = self.process.id().ok_or("it has ended")?;
         let sent = Command::new("kill").arg(id.to_string()).status().await?;
         assert!(sent.success());
@@ -346,7 +357,7 @@ impl Program {
                 assert!(!line.contains(word), "{line}");
             }
         }
-        Ok(())
+        Ok(self.printed)
     }
 }
 
@@ -425,6 +436,12 @@ async fn everything_in_the_house_is_in_the_home_and_a_rule_switches_a_lamp() -> 
     // Somebody switches the pump at the wall.
     system.inner.says("PUMP00000002.ch0000.odp0000", "1");
     system.is_told("LAMP00000001.ch0000.idp0001", "40").await?;
+    // Whoever misses the bell reads why it is not in the home.
+    home.says(
+        "one thing of free@home is in no room and not shown — what you want in your home needs",
+    )
+    .await?;
+    assert!(!devices.contains("bell"), "{devices}");
     home.stop().await?;
     system.is_left().await
 }
@@ -490,5 +507,78 @@ async fn a_mistake_costs_only_this_part() -> TestResult {
     assert!(!checked.contains("a:b"), "{checked}");
     let mut home = Program::run(folder.path()).await?;
     home.says(expected).await?;
-    home.stop().await
+    home.stop().await?;
+    Ok(())
+}
+
+/// How many of the lines have `text` in them.
+fn count(printed: &[String], text: &str) -> usize {
+    printed.iter().filter(|line| line.contains(text)).count()
+}
+
+/// A home that tries it again and again does not say each time that it connects.
+#[tokio::test]
+async fn it_connects_once_and_says_so_once() -> TestResult {
+    let system = System::start().await?;
+    let folder = home_with(&system)?;
+    let remembered = folder.path().join(cave_home_freeathome::home::FILE_NAME);
+    fs::write(&remembered, "nothing of use")?;
+    let mut home = Program::run(folder.path()).await?;
+    home.says("your home starts without your free@home system, and tries it again")
+        .await?;
+    // It is tried after one second, and after two more.
+    sleep(Duration::from_millis(3500)).await;
+    fs::remove_file(&remembered)?;
+    home.says("your free@home system works now").await?;
+    let printed = home.stop().await?;
+    let connects = "your home connects to your free@home system";
+    assert_eq!(count(&printed, connects), 1, "{printed:#?}");
+    let place = |text| printed.iter().position(|line| line.contains(text));
+    assert!(
+        place("starts without your free@home") < place(connects),
+        "{printed:#?}"
+    );
+    Ok(())
+}
+
+/// The names in the home are in its language, and the log is in English.
+#[tokio::test]
+async fn the_log_is_in_one_language() -> TestResult {
+    let system = System::start().await?;
+    let folder = home_with(&system)?;
+    let path = folder.path().join("configuration.yaml");
+    let text = fs::read_to_string(&path)?;
+    fs::write(path, format!("homeassistant:\n  language: de\n{text}"))?;
+    write_the_password(&folder, "another-word")?;
+    let mut home = Program::run(folder.path()).await?;
+    home.says("does not accept the name or the password")
+        .await?;
+    let printed = home.stop().await?;
+    assert_eq!(count(&printed, "does not accept"), 1, "{printed:#?}");
+    assert_eq!(count(&printed, "Dein"), 0, "{printed:#?}");
+    Ok(())
+}
+
+/// The first try comes too early, and the second one a second later is right.
+#[tokio::test]
+async fn a_system_that_is_there_a_moment_later_is_no_trouble() -> TestResult {
+    let system = System::start().await?;
+    let folder = home_with(&system)?;
+    *locked(&system.inner.hangs_up) = 1;
+    let mut home = Program::run(folder.path()).await?;
+    home.says("your home connects to your free@home system")
+        .await?;
+    within("the connection", async {
+        while system.inner.says.receiver_count() == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    assert_eq!(*locked(&system.inner.hangs_up), 0);
+    // Somebody looks every two seconds how it is.
+    sleep(Duration::from_millis(2500)).await;
+    let printed = home.stop().await?;
+    assert_eq!(count(&printed, "is not responding"), 0, "{printed:#?}");
+    assert_eq!(count(&printed, "there again"), 0, "{printed:#?}");
+    Ok(())
 }

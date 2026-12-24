@@ -2,7 +2,9 @@
 //! The services of the home that write to phones, and the answers.
 
 use crate::others::log;
-use crate::support::{HOUSEHOLD, Hub, TestError, TestResult, refused, send, texts, wide, within};
+use crate::support::{
+    HOUSEHOLD, Hub, TestError, TestResult, at_most, refused, send, texts, wide, within,
+};
 use cave_home_automation::rules;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Context, Control, ControlError, Event, EventOrigin, HassError,
@@ -575,19 +577,32 @@ async fn what_is_held_back_costs_nothing() -> TestResult {
         hub.call("anna", json!({ "message": "The door is open" }))
             .await?;
     }
-    for number in 0..59 {
-        hub.call("anna", json!({ "message": number.to_string() }))
-            .await?;
-    }
-    let smoke = json!({ "message": "Smoke", "data": { "priority": 5 } });
-    let refused = hub.wrong("anna", smoke.clone()).await;
-    assert!(refused.contains("too many messages"), "{refused}");
-    // There is a new one every five seconds.
-    tokio::time::sleep(std::time::Duration::from_millis(5100)).await;
-    hub.call("anna", smoke).await?;
+    // The first one that is too many. There is a new one every five seconds, so on
+    // a busy computer it is a later one.
+    let mut told = 0;
+    let smoke = loop {
+        let smoke = json!({ "message": format!("Smoke {told}"), "data": { "priority": 5 } });
+        match hub.call("anna", smoke.clone()).await {
+            Ok(()) => told += 1,
+            Err(refused) => {
+                let refused = refused.to_string();
+                assert!(refused.contains("too many messages"), "{refused}");
+                break smoke;
+            }
+        }
+        assert!(told < 100);
+    };
+    assert!(told >= 59, "{told}");
+    let limit = std::time::Duration::from_secs(6);
+    at_most(limit, async {
+        while hub.call("anna", smoke.clone()).await.is_err() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await?;
     let all = hub.all("anna").await?;
-    assert_eq!(all.len(), 61);
-    assert_eq!(all[60]["message"], "Smoke");
+    assert_eq!(all.len(), told + 2);
+    assert_eq!(all[told + 1]["message"], smoke["message"]);
     Ok(())
 }
 
@@ -756,6 +771,7 @@ async fn a_rule_writes_to_a_room() -> TestResult {
 #[tokio::test]
 async fn the_home_has_a_pace_for_each_person() -> TestResult {
     let hub = Hub::new().await?;
+    let began = std::time::Instant::now();
     let mut sent = 0;
     let error = loop {
         match hub.call("anna", json!({ "message": "a" })).await {
@@ -764,7 +780,9 @@ async fn the_home_has_a_pace_for_each_person() -> TestResult {
         }
         assert!(sent <= 100);
     };
-    assert_eq!(sent, 60);
+    // And one more for every five seconds that this has taken.
+    let more = (began.elapsed().as_secs() + 1) / 5;
+    assert!((60..=60 + more).contains(&sent), "{sent}");
     assert!(error.to_string().contains("too many messages"), "{error}");
     hub.call("ben", json!({ "message": "b" })).await?;
     // One of the two is reached, and that is said of the other.

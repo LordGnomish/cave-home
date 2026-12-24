@@ -55,8 +55,7 @@ pub struct FreeAtHomeConfig {
     pub certificate: Option<Fingerprint>,
     /// The data folder. The certificate is remembered there in [`FILE_NAME`].
     pub data_dir: PathBuf,
-    /// The language of the names that a sensor or a wall switch gets, and of
-    /// the sentences about the connection.
+    /// The language of the names that a sensor or a wall switch gets.
     pub language: Lang,
     /// How often and how soon something is done.
     pub pace: Pace,
@@ -125,8 +124,8 @@ impl Default for Pace {
             look_soon: Duration::from_millis(500),
             look_gap: Duration::from_secs(10),
             look_again: Duration::from_secs(15 * 60),
-            // Its name and its room are lost with it, and until then it is
-            // unavailable.
+            // Until then it is unavailable. The home remembers its name and its
+            // room if it comes back later.
             patience: Duration::from_secs(60 * 60),
             // As long as `local-abbfreeathome` waits (`WS_PRIMING_SECONDS`,
             // `api.py`).
@@ -154,7 +153,7 @@ pub enum FreeAtHomeStatus {
 
 impl FreeAtHomeStatus {
     /// What is the matter and what to do about it, `None` if there is nothing
-    /// to do.
+    /// to do. The connection itself says none of this in the log.
     #[must_use]
     pub const fn message(self, language: Lang) -> Option<&'static str> {
         let texts = match self {

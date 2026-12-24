@@ -445,11 +445,14 @@ impl Connection {
         if view.unplaced != std::mem::replace(&mut self.unplaced, view.unplaced)
             && view.unplaced > 0
         {
-            tracing::info!(
+            let things = match view.unplaced {
+                1 => "one thing of free@home is".to_owned(),
+                many => format!("{many} things of free@home are"),
+            };
+            tracing::warn!(
                 target: LOG,
-                "{} things of free@home are in no room and not shown — give them one in the \
-                 free@home app",
-                view.unplaced
+                "{things} in no room and not shown — what you want in your home needs a room in the \
+                 free@home app"
             );
         }
         self.shown.show(&view)
@@ -545,9 +548,8 @@ impl Connection {
         self.shared.link.is_up(false);
         let before = std::mem::replace(&mut *self.shared.status.lock(), status);
         if before != status {
-            let message = status.message(self.config.language).unwrap_or_default();
-            tracing::warn!(target: LOG, "{message}");
-            tracing::debug!(target: LOG, "free@home is not there: {error}");
+            // Whoever has started this tells it to the person, with the status.
+            tracing::debug!(target: LOG, "free@home is not there ({status:?}): {error}");
         }
         self.shown.nothing_is_known()
     }

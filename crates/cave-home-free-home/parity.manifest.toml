@@ -20,7 +20,8 @@
 [crate]
 name             = "cave-home-free-home"
 upstream_repo    = "first-party (free@home public local System Access Point API + HA free@home integration semantics)"
-port_method      = "spec-based (public documentation of the local API; numbers the documentation does not name from local-abbfreeathome 3.14.1, MIT)"
+port_method      = "spec-based (public documentation of the local API; numbers the documentation does not name from local-abbfreeathome, MIT)"
+upstream_release = "local-abbfreeathome 3.14.1"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "Busch-Jaeger free@home System Access Point local API — public device-tree / get-all configuration shape (sysAP -> devices -> channels -> inputs/outputs)",
@@ -34,7 +35,7 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is an estimate against the documented model: 29 functions with 120
+# fill_ratio is an estimate against the documented model: 29 functions with 121
 # numbers and 46 datapoint roles are known of the several hundred there are.
 fill_ratio              = 0.35
 fill_ratio_basis        = "id scheme + function/pairing tables + value codec + command validation + topology parser + device-kind mapping + EN/DE/TR UX, implemented & tested; colours, media, energy, fans and access control are not known"

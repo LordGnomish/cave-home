@@ -1,0 +1,42 @@
+[package]
+name              = "cave-home-groups"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-groups — several things of a home as one: all lamps of a floor, the warmest of three rooms, whether any window is open, written as in the YAML of Home Assistant"
+
+[package.metadata.cave-home]
+upstream    = "home-assistant/core"
+port-method = "behavioural-reimplementation"
+adr         = "ADR-035"
+
+# The release whose source (Apache-2.0) the behaviour was read from, and which
+# `tools/compare.py` asks.
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.5.2"
+subpath = "homeassistant/components/group"
+
+[dependencies]
+# Services that are for no entity, `group.set` say.
+cave-home-automation    = { path = "../cave-home-automation" }
+# The sections of a file, with the place of everything in them.
+cave-home-configuration = { path = "../cave-home-configuration" }
+# The way ids are made.
+cave-home-core          = { path = "../cave-home-core" }
+# The home all of this is in.
+cave-home-hub           = { path = "../cave-home-hub" }
+futures     = "0.3"
+parking_lot = "0.12"
+serde_json  = "1"
+time        = "0.3"
+tracing     = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
