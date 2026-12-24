@@ -9,6 +9,7 @@ use crate::kinds::trigger;
 use crate::kinds::{Around, Look, Thing, Told};
 use crate::template::{Said, Template};
 use crate::text;
+use crate::weight::{Room, is_of_a_password};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::{Attributes, DeviceInfo};
 use cave_home_mqtt::broker::topic::topic_matches;
@@ -318,13 +319,14 @@ impl Entity {
         let own = self.thing.own_attributes();
         let is_free = |name: &str| !HOME_ATTRIBUTES.contains(&name) && !own.contains(&name);
         let mut bytes = 0_usize;
+        let mut room = Room::new();
         self.attributes = object
             .iter()
-            .filter(|(name, _)| is_free(name))
+            .filter(|(name, value)| is_free(name) && !is_of_a_password(name, value))
             .take(MAX_ATTRIBUTES)
             .take_while(|(name, value)| {
                 bytes = bytes.saturating_add(name.len() + size(value));
-                bytes <= MAX_ATTRIBUTE_BYTES
+                bytes <= MAX_ATTRIBUTE_BYTES && room.takes(name, value)
             })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
