@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/controllers/sensors.py (MotionController)
+// Source: home-assistant-libs/aiohue aiohue/v2/controllers/sensors.py (MotionController)
 //! v2 motion-sensor controller.
 //!
 //! Mirrors `aiohue.v2.controllers.sensors`'s

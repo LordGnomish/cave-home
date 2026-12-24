@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v1/lights.py
+// Source: home-assistant-libs/aiohue aiohue/v1/lights.py
 //! v1 lights controller. Ports `aiohue.v1.lights` line-by-line.
 //!
 //! Reference: <https://developers.meethue.com/documentation/lights-api>.
