@@ -1685,7 +1685,14 @@ async fn what_a_device_can_do_is_asked_again() -> TestResult {
     house
         .until_it_has(lock, "code_format", &json!(r"^\d+$"))
         .await?;
-    // One that does not answer can do what it could before.
+    // One that leaves something out, or does not answer, can do what it could
+    // before.
+    house
+        .stick
+        .with(|world| world.device(BLIND).attributes.remove(&(1, 0x102, 7)));
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let state = house.state(blind).ok_or("no blind")?;
+    assert_eq!(state.attributes["supported_features"], json!(15));
     house.act(BLIND, |blind| {
         blind.ignores = vec![0];
         Vec::new()
