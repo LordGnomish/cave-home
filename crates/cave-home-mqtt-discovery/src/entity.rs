@@ -61,9 +61,28 @@ const HOME_ATTRIBUTES: [&str; 18] = [
 /// it.
 const ENCODINGS: [&str; 4] = ["utf-8", "utf8", "utf_8", "u8"];
 
-/// The words at the beginning of the topics of devices that a part of the home
-/// speaks to itself, each with the name of that part: locks of Nuki.
-const WITH_A_PART: [&str; 1] = ["nuki"];
+/// The part of the home that speaks to locks of Nuki itself, and what it hears
+/// and says below `nuki/` and the number of a lock (`home/broker.rs` of
+/// cave-home-lock).
+const LOCKS: &str = "nuki";
+const OF_LOCKS: [&str; 16] = [
+    "batteryChargeState",
+    "batteryCharging",
+    "batteryCritical",
+    "commandResponse",
+    "connected",
+    "deviceType",
+    "doorsensorBatteryCritical",
+    "doorsensorState",
+    "firmware",
+    "keypadBatteryCritical",
+    "lockAction",
+    "lockActionEvent",
+    "mode",
+    "name",
+    "ringactionTimestamp",
+    "state",
+];
 
 /// Which of several topics counts for whether a thing is there.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -455,20 +474,25 @@ pub fn device_key(device: &DeviceInfo) -> Option<String> {
     names.next().map(|(kind, name)| format!("{kind} {name}"))
 }
 
-/// The part of the home for a device with one of its topics, for its state or
-/// for commands, below a word of [`WITH_A_PART`] and the number of a device. That
-/// part knows nothing else below this word, so the rest is shown from here.
+/// The part of the home for a device that says or hears on one of its topics
+/// what that part does itself. It knows nothing else below that word, so the
+/// rest is shown from here.
 fn left_to(fields: Fields<'_>) -> Option<&'static str> {
     let is_topic = |name: &str| name.ends_with("topic") && !name.starts_with("availability");
-    let is_number = |word: &str| word.bytes().all(|sign| sign.is_ascii_hexdigit());
+    let is_number = |word: &str| {
+        word.bytes().all(|sign| sign.is_ascii_hexdigit())
+            && u32::from_str_radix(word, 16).is_ok_and(|number| number > 0)
+    };
+    let is_of_a_lock = |topic: &str| {
+        let below = topic
+            .strip_prefix(LOCKS)
+            .and_then(|rest| rest.strip_prefix('/'));
+        let words = below.and_then(|below| below.split_once('/'));
+        words.is_some_and(|(number, what)| is_number(number) && OF_LOCKS.contains(&what))
+    };
     let topics = fields.0.iter().filter(|(name, _)| is_topic(name));
     let mut topics = topics.filter_map(|(_, topic)| topic.as_str());
-    topics.find_map(|topic| {
-        let mut words = topic.split('/');
-        let part = words.next()?;
-        words.next().filter(|word| is_number(word))?;
-        WITH_A_PART.into_iter().find(|known| *known == part)
-    })
+    topics.any(is_of_a_lock).then_some(LOCKS)
 }
 
 fn unique_id(fields: Fields<'_>) -> Result<Option<String>, Problem> {

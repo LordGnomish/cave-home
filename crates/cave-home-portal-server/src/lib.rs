@@ -116,6 +116,7 @@ mod cookies;
 mod deliveries;
 mod device;
 mod door;
+mod energy;
 mod entrance;
 mod error;
 mod events;
@@ -149,6 +150,7 @@ mod wish;
 mod words;
 
 pub use deliveries::{Deliveries, Delivery};
+pub use energy::EnergySource;
 pub use entrance::{Entrance, Known, KnownNames, Plain, Trust};
 pub use error::PortalError;
 pub use portal::{Portal, PreparedPortal};

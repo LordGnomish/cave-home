@@ -106,6 +106,15 @@ files     = [
     "crates/cave-home-shelly/src/gen1/things.rs",
     "crates/cave-home-shelly/src/gen2/things.rs",
 ]
+data      = [
+    "crates/cave-home-cover/tests/home/recorded/*.json",
+    "crates/cave-home-hue/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-hvac/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-knx/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-lighting-wled/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-matter/tests/recordings/home-assistant/*.json",
+    "crates/cave-home-shelly/tests/recordings/home-assistant/*.json",
+]
 read_for  = [
     "cave-home-automation",
     "cave-home-binary",
@@ -153,7 +162,7 @@ upstream  = "https://github.com/home-assistant/frontend"
 release   = "20261125.7, and 20260429.0 for the history"
 licence   = "Apache-2.0"
 copyright = "the authors of Home Assistant"
-read_for  = ["cave-home-history", "cave-home-portal"]
+read_for  = ["cave-home-energy", "cave-home-history", "cave-home-portal"]
 
 [[source]]
 name      = "annotatedyaml"
@@ -350,12 +359,12 @@ upstream  = "https://github.com/Hypfer/Valetudo"
 release   = "2026.12.0"
 licence   = "Apache-2.0"
 copyright = "2018 Sören Beye"
-read_for  = ["cave-home-vacuum"]
+read_for  = ["cave-home-finder", "cave-home-vacuum"]
 
 [[source]]
 name      = "ezsp"
 upstream  = "https://crates.io/crates/ezsp"
-release   = "1.2.3"
+release   = "24.0.0"
 licence   = "MIT"
 copyright = "2024 Paulmann Licht GmbH"
 text      = "ezsp.txt"
