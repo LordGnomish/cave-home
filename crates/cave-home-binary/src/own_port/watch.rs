@@ -327,6 +327,33 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_watch_tells_of_the_objects_it_selects() -> TestResult {
+        let registry = registry();
+        let (_close, closing) = flag::channel(false);
+        for (query, expected) in [
+            (
+                "fieldSelector=metadata.name%3Dkube-public",
+                &["kube-public"][..],
+            ),
+            ("labelSelector=color%3Dred", &[]),
+        ] {
+            let target = format!("/api/v1/namespaces?watch=true&{query}");
+            let watch = watch("GET", &target, &registry, &closing)?;
+            let mut watch = watch.ok_or("no watch")?;
+            let mut told = Vec::new();
+            while let Ok(event) = next(&mut watch).await {
+                let event = Value::parse(&event)?;
+                let name = event
+                    .pointer("object.metadata.name")
+                    .and_then(Value::as_str);
+                told.push(name.ok_or("no name")?.to_owned());
+            }
+            assert_eq!(told, expected, "{query}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_watch_that_was_left_behind_says_so_and_ends() -> TestResult {
         let registry = registry();
         let (_close, closing) = flag::channel(false);

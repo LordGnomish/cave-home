@@ -448,6 +448,31 @@ async fn what_belongs_to_a_pod_is_not_the_pod() -> TestResult {
     home.stop().await
 }
 
+/// `kubectl delete pods -l …` lists them first and deletes what it hears.
+#[tokio::test]
+async fn a_list_has_only_what_was_selected() -> TestResult {
+    let home = Home::start().await?;
+    for name in ["one", "two"] {
+        let labels = format!(r#""name":"{name}","labels":{{"app":"{name}"}}"#);
+        let pod = pod(name).replacen(&format!(r#""name":"{name}""#), &labels, 1);
+        let request = home.with_body(&format!("POST {PODS}"), "", &pod);
+        assert_eq!(home.ask(request).await?.status, 201);
+    }
+    let query = "labelSelector=app%3Done";
+    let list = home
+        .ask(home.head(&format!("GET {PODS}?{query}"), ""))
+        .await?;
+    assert!(list.body.contains(r#""name":"one""#), "{list:?}");
+    assert!(!list.body.contains(r#""name":"two""#), "{list:?}");
+    for query in ["labelSelector=%zz", "labelSelector=a+in+b&watch=true"] {
+        let answer = home
+            .ask(home.head(&format!("GET {PODS}?{query}"), ""))
+            .await?;
+        assert_eq!(answer.status, 400, "{answer:?}");
+    }
+    home.stop().await
+}
+
 /// A letter is the same letter when it is written with a percent sign
 /// (RFC 3986, section 6.2.2.2). What is no name here, because it would be read
 /// in two ways, is refused.

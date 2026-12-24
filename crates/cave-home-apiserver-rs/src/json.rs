@@ -1290,7 +1290,7 @@ mod tests {
     #[test]
     fn the_second_reader_goes_as_deep_as_the_first() {
         let nested = |depth: usize| "[".repeat(depth) + &"]".repeat(depth);
-        for (depth, is_read) in [(128, true), (129, false), (100_000, false)] {
+        for (depth, is_read) in [(100, true), (101, false), (100_000, false)] {
             assert_eq!(Value::parse(&nested(depth)).is_ok(), is_read, "{depth}");
             assert_eq!(parse(&nested(depth)).is_ok(), is_read, "{depth}");
         }

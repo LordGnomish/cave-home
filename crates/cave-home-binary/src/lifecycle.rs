@@ -507,4 +507,56 @@ mod tests {
         assert!(runtime.started().is_empty());
         Ok(())
     }
+
+    /// Whatever it says about itself.
+    #[tokio::test]
+    async fn a_pod_that_says_that_it_runs_is_started() -> TestResult {
+        let mut reg = Registry::new();
+        let mut copy = pod("nginx", "hub-01");
+        copy.insert("status", obj([("phase", Value::from("Running"))]));
+        seed(&mut reg, copy)?;
+        let shared: SharedRegistry = Arc::new(Mutex::new(reg));
+        let runtime = PodRuntime::new();
+        for started in [1, 0] {
+            assert_eq!(runtime.reconcile(&shared, "hub-01").await, started);
+            assert_eq!(sandboxes(&runtime).await?, 1);
+        }
+        let got = shared.lock().await.get(&pods_gvr(), "default", "nginx")?;
+        assert!(got.pointer("status.containerStatuses").is_some());
+        Ok(())
+    }
+
+    /// Another pod can have its name by the time it runs.
+    #[test]
+    fn a_status_is_for_the_pod_that_was_started() -> TestResult {
+        let mut reg = Registry::new();
+        seed(&mut reg, pod("nginx", "hub-01"))?;
+        let plans = work_list(&reg, "hub-01", &HashSet::new());
+        let plan = plans.first().ok_or("nothing to do")?;
+        reg.delete(&pods_gvr(), "default", "nginx")?;
+        seed(&mut reg, pod("nginx", "hub-01"))?;
+        mark_running(&mut reg, plan);
+        assert_eq!(phase_of(&reg.get(&pods_gvr(), "default", "nginx")?), "");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_runtime_forgets_an_image_that_no_pod_names() -> TestResult {
+        let with_image = |name: &str, image: &str| {
+            let text = pod(name, "hub-01").to_json_string();
+            Value::parse(&text.replacen("nginx:1.27", image, 1))
+        };
+        let shared: SharedRegistry = Arc::new(Mutex::new(Registry::new()));
+        let runtime = PodRuntime::new();
+        for (name, image) in [("a", "one"), ("b", "one"), ("c", "two")] {
+            seed(&mut *shared.lock().await, with_image(name, image)?)?;
+        }
+        runtime.reconcile(&shared, "hub-01").await;
+        for (gone, images) in [("c", 1), ("a", 1), ("b", 0)] {
+            shared.lock().await.delete(&pods_gvr(), "default", gone)?;
+            runtime.reconcile(&shared, "hub-01").await;
+            assert_eq!(runtime.cri.list_images(None).await?.len(), images, "{gone}");
+        }
+        Ok(())
+    }
 }

@@ -257,4 +257,20 @@ mod tests {
         assert_eq!(response.headers, expected);
         assert_eq!(response.body, b"{}");
     }
+
+    #[test]
+    fn a_value_of_the_query_is_read_as_a_form_writes_it() -> TestResult {
+        let r = req(
+            "GET",
+            "/x?a=b%3Dc+d%2C%C3%BC&bad=%zz&half=%c3&empty=",
+            HOST,
+            b"",
+        )?;
+        assert_eq!(r.query_text("a"), Ok(Some("b=c d,\u{fc}".to_owned())));
+        assert_eq!(r.query_text("empty"), Ok(Some(String::new())));
+        assert_eq!(r.query_text("none"), Ok(None));
+        assert!(r.query_text("bad").is_err());
+        assert!(r.query_text("half").is_err());
+        Ok(())
+    }
 }

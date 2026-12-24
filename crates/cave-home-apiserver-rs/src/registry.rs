@@ -1695,4 +1695,97 @@ mod tests {
         assert_eq!(looked_at.get(), 5000);
         Ok(())
     }
+
+    /// The newest event is always there.
+    #[test]
+    fn the_newest_event_finds_room_whatever_it_takes() -> TestResult {
+        let mut r = Registry::with_limits(Limits {
+            history: 1,
+            ..Limits::default()
+        });
+        for version in 1..4 {
+            r.create(&pods(), noted(&format!("pod-{version}"), 1000))?;
+            assert_eq!(r.watch_since(&pods(), version - 1)?.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn versions_begin_where_the_home_says() -> TestResult {
+        let mut r = Registry::starting_at(100);
+        assert_eq!(r.resource_version(), 100);
+        assert_eq!(
+            meta::read_meta(&r.create(&pods(), pod("default", "a"))?).resource_version,
+            "101"
+        );
+        for (version, is_known) in [(99, false), (100, true), (101, true), (102, false)] {
+            assert_eq!(
+                r.watch_from(&pods(), version).is_ok(),
+                is_known,
+                "{version}"
+            );
+        }
+        assert_eq!(told(&r, 0)?, [(WatchEventKind::Added, "a".to_owned())]);
+        assert_eq!(told(&r, 100)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn what_the_home_says_it_is_always_finds_room() -> TestResult {
+        let mut r = Registry::with_limits(Limits {
+            objects: 0,
+            ..Limits::default()
+        });
+        let node = pod("default", "hub");
+        assert!(r.create(&pods(), node.clone()).is_err());
+        r.create_by_home(&pods(), node.clone())?;
+        assert_eq!(
+            r.create_by_home(&pods(), node).map_err(|s| s.code),
+            Err(409)
+        );
+        Ok(())
+    }
+
+    /// Whoever watches some of the objects hears when one becomes one of them,
+    /// and when it is none any more (Kubernetes API Concepts, "Efficient
+    /// detection of changes", with a selector).
+    #[test]
+    fn a_watch_of_some_objects_hears_who_comes_and_goes() -> TestResult {
+        use WatchEventKind::{Added, Deleted, Modified};
+        let mut r = Registry::new();
+        r.create(&pods(), pod("default", "a"))?;
+        r.create(&pods(), pod("default", "b"))?;
+        let color = |color: &str| {
+            obj([(
+                "metadata",
+                obj([("labels", obj([("color", color.into())]))]),
+            )])
+        };
+        for (name, is) in [
+            ("a", "red"),
+            ("b", "blue"),
+            ("a", "red"),
+            ("a", "blue"),
+            ("a", "blue"),
+        ] {
+            r.patch_merge(&pods(), "default", name, &color(is))?;
+        }
+        r.delete(&pods(), "default", "b")?;
+        let is_red = |object: &Value| {
+            object
+                .pointer("metadata.labels.color")
+                .and_then(Value::as_str)
+                == Some("red")
+        };
+        let mut position = r.watch_from(&pods(), 1)?;
+        let mut told = Vec::new();
+        while let Some((kind, object)) =
+            r.watch_next_matching(&pods(), &mut position, |_| true, is_red)?
+        {
+            told.push((kind, meta::read_meta(object).name));
+        }
+        let expected = [Added, Modified, Deleted].map(|kind| (kind, "a".to_owned()));
+        assert_eq!(told, expected);
+        Ok(())
+    }
 }

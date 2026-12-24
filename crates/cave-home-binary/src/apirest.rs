@@ -1275,4 +1275,264 @@ mod tests {
         }
         Ok(())
     }
+
+    // ---- a request means what it says -------------------------------------------------
+
+    /// The names in the list that is the answer to `target`, and what follows it.
+    fn listed(reg: &mut Registry, target: &str) -> Result<(Vec<String>, String), TestError> {
+        let response = handle(reg, &get(target)?);
+        let body = Value::parse(std::str::from_utf8(&response.body)?)?;
+        assert_eq!(response.status, 200, "{target}: {body:?}");
+        let text = |value: &Value, path: &str| {
+            let text = value.pointer(path).and_then(Value::as_str);
+            text.unwrap_or_default().to_owned()
+        };
+        let items = body.get("items").and_then(Value::as_array);
+        let items = items.ok_or("no items")?.iter();
+        let names = items.map(|item| text(item, "metadata.name")).collect();
+        Ok((names, text(&body, "metadata.continue")))
+    }
+
+    /// Pods with the names `a` to `e`, of which `a` and `c` are red.
+    fn five_pods() -> Result<Registry, TestError> {
+        let mut reg = Registry::new();
+        for name in ["c", "a", "e", "b", "d"] {
+            let color = if ["a", "c"].contains(&name) {
+                "red"
+            } else {
+                "blue"
+            };
+            let pod = format!(
+                r#"{{"metadata":{{"name":"{name}","labels":{{"color":"{color}"}}}},"spec":{{}}}}"#
+            );
+            let made = req_body("POST", PODS, "application/json", &pod)?;
+            assert_eq!(handle(&mut reg, &made).status, 201);
+        }
+        Ok(reg)
+    }
+
+    #[test]
+    fn a_list_has_what_was_asked_for() -> TestResult {
+        let mut reg = five_pods()?;
+        for (query, names) in [
+            ("", &["a", "b", "c", "d", "e"][..]),
+            ("?labelSelector=color%3Dred", &["a", "c"]),
+            ("?labelSelector=color=red", &["a", "c"]),
+            ("?labelSelector=color+in+(red,green)", &["a", "c"]),
+            ("?labelSelector=color%21%3Dred", &["b", "d", "e"]),
+            ("?fieldSelector=metadata.name%3Db", &["b"]),
+            (
+                "?labelSelector=color%3Dred&fieldSelector=metadata.name%3Db",
+                &[],
+            ),
+        ] {
+            assert_eq!(
+                listed(&mut reg, &format!("{PODS}{query}"))?.0,
+                names,
+                "{query}"
+            );
+        }
+        for query in [
+            "?labelSelector=color+in+red",
+            "?labelSelector=%zz",
+            "?fieldSelector=name",
+            "?limit=many",
+            "?continue=nothing",
+        ] {
+            let response = handle(&mut reg, &get(&format!("{PODS}{query}"))?);
+            assert_eq!(response.status, 400, "{query}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_list_can_be_had_in_pieces() -> TestResult {
+        let mut reg = five_pods()?;
+        let (first, rest) = listed(&mut reg, &format!("{PODS}?limit=2"))?;
+        assert_eq!(first, ["a", "b"]);
+        // What comes and goes in between changes nothing about the rest.
+        for name in ["b", "d"] {
+            reg.delete(
+                &GroupVersionResource::new("", "v1", "pods"),
+                "default",
+                name,
+            )?;
+        }
+        let (second, rest) = listed(&mut reg, &format!("{PODS}?limit=2&continue={rest}"))?;
+        assert_eq!((second, &*rest), (vec!["c".to_owned(), "e".to_owned()], ""));
+        let query = "?limit=1&labelSelector=color%3Dred";
+        let (first, rest) = listed(&mut reg, &format!("{PODS}{query}"))?;
+        assert_eq!(first, ["a"]);
+        let (last, _) = listed(&mut reg, &format!("{PODS}{query}&continue={rest}"))?;
+        assert_eq!(last, ["c"]);
+        Ok(())
+    }
+
+    /// Whoever watches after the pieces begins where the first one was made.
+    #[test]
+    fn all_pieces_of_a_list_have_the_version_of_the_first_one() -> TestResult {
+        let mut reg = five_pods()?;
+        let version = |response: &HttpResponse| -> Result<Option<Value>, TestError> {
+            let body = Value::parse(std::str::from_utf8(&response.body)?)?;
+            Ok(body.pointer("metadata.resourceVersion").cloned())
+        };
+        let first = version(&handle(&mut reg, &get(&format!("{PODS}?limit=2"))?))?;
+        let (_, rest) = listed(&mut reg, &format!("{PODS}?limit=2"))?;
+        reg.delete(&GroupVersionResource::new("", "v1", "pods"), "default", "a")?;
+        let last = format!("{PODS}?continue={rest}");
+        assert_eq!(version(&handle(&mut reg, &get(&last)?))?, first);
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_is_a_list_as_well() -> TestResult {
+        let mut reg = five_pods()?;
+        let head = hyper::Request::get(format!("{PODS}?limit=1&labelSelector=color%3Dblue"));
+        let head = head.header("Accept", "application/json;as=Table;v=v1;g=meta.k8s.io");
+        let request = HttpRequest::new(&head.body(())?.into_parts().0, vec![]).ok_or("no path")?;
+        let table = handle(&mut reg, &request).body;
+        let table = Value::parse(std::str::from_utf8(&table)?)?;
+        assert_eq!(table.get("kind"), Some(&"Table".into()));
+        let columns = table.get("columnDefinitions").and_then(Value::as_array);
+        assert_eq!(columns.map(<[_]>::len), Some(5));
+        let rows = table
+            .get("rows")
+            .and_then(Value::as_array)
+            .ok_or("no rows")?;
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| row.pointer("object.metadata.name"))
+            .collect();
+        assert_eq!(names, [Some(&"b".into())]);
+        assert!(table.pointer("metadata.resourceVersion").is_some());
+        assert!(table.pointer("metadata.continue").is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn an_answer_is_no_larger_than_it_may_be() -> TestResult {
+        let mut reg = five_pods()?;
+        let whole = handle(&mut reg, &get(PODS)?).body.len();
+        let within = |reg: &mut Registry, query: &str, most: usize| {
+            let request = get(&format!("{PODS}{query}"))?;
+            Ok::<_, TestError>(handle_within(reg, &request, most))
+        };
+        assert_eq!(within(&mut reg, "", whole)?.status, 200);
+        let refused = within(&mut reg, "", whole - 1)?;
+        assert_eq!(refused.status, 507);
+        let why = String::from_utf8(refused.body)?;
+        assert!(why.contains("limit"), "{why}");
+        // In pieces there is less in each, and nothing is missing.
+        let (mut names, mut rest) = (0, String::new());
+        loop {
+            let piece = within(&mut reg, &format!("?limit=500{rest}"), whole / 2)?;
+            assert!(piece.status == 200 && piece.body.len() <= whole / 2);
+            let piece = Value::parse(std::str::from_utf8(&piece.body)?)?;
+            names += piece
+                .get("items")
+                .and_then(Value::as_array)
+                .map_or(0, <[_]>::len);
+            match piece.pointer("metadata.continue").and_then(Value::as_str) {
+                Some(next) => rest = format!("&continue={next}"),
+                None => break,
+            }
+        }
+        assert_eq!(names, 5);
+        Ok(())
+    }
+
+    /// Nothing is tried out here: it would be done.
+    #[test]
+    fn what_shall_only_be_tried_is_not_done() -> TestResult {
+        let one = format!("{PODS}/one");
+        let merge = "application/merge-patch+json";
+        for (method, path, kind, body) in [
+            ("POST", PODS, "application/json", POD_JSON),
+            (
+                "PATCH",
+                &*one,
+                merge,
+                r#"{"metadata":{"labels":{"a":"b"}}}"#,
+            ),
+            ("DELETE", &*one, "application/json", ""),
+        ] {
+            let request = req_body(method, &format!("{path}?dryRun=All"), kind, body)?;
+            assert_eq!(asked_about_two_pods(&request)?.status, 400, "{method}");
+        }
+        for (options, status) in [
+            (r#"{"kind":"DeleteOptions","apiVersion":"v1"}"#, 200),
+            (
+                r#"{"propagationPolicy":"Background","gracePeriodSeconds":0}"#,
+                200,
+            ),
+            (r#"{"dryRun":[]}"#, 200),
+            (r#"{"dryRun":["All"]}"#, 400),
+            // It is about this one and no other one.
+            (r#"{"preconditions":{"uid":"uid-00000001"}}"#, 200),
+            (r#"{"preconditions":{"uid":"uid-00000002"}}"#, 409),
+            (r#"{"preconditions":{"resourceVersion":"1"}}"#, 200),
+            (r#"{"preconditions":{"resourceVersion":"7"}}"#, 409),
+            ("[]", 400),
+        ] {
+            let request = req_body("DELETE", &one, "application/json", options)?;
+            let response = asked_about_two_pods(&request)?;
+            assert_eq!(response.status, status, "{options}");
+        }
+        Ok(())
+    }
+
+    /// The home says how a pod is, and nobody else.
+    #[test]
+    fn a_new_object_has_no_status() -> TestResult {
+        let mut reg = Registry::new();
+        let copy = r#"{"metadata":{"name":"web"},"status":{"phase":"Running"}}"#;
+        let request = req_body("POST", PODS, "application/json", copy)?;
+        let made = String::from_utf8(handle(&mut reg, &request).body)?;
+        assert!(!made.contains("Running"), "{made}");
+        // A node says it when it joins, as in Kubernetes.
+        let request = req_body("POST", "/api/v1/nodes", "application/json", copy)?;
+        let made = String::from_utf8(handle(&mut reg, &request).body)?;
+        assert!(made.contains("Running"), "{made}");
+        Ok(())
+    }
+
+    #[test]
+    fn an_object_of_a_kind_without_namespaces_has_none() -> TestResult {
+        let mut reg = Registry::new();
+        let garden = r#"{"metadata":{"name":"garden","namespace":"default"}}"#;
+        let request = req_body("POST", "/api/v1/namespaces", "application/json", garden)?;
+        assert_eq!(handle(&mut reg, &request).status, 201);
+        let path = "/api/v1/namespaces/garden";
+        let there = handle(&mut reg, &get(path)?);
+        assert_eq!(there.status, 200);
+        let there = String::from_utf8(there.body)?;
+        assert!(!there.contains("default"), "{there}");
+        let again = there.replacen(r#""name""#, r#""namespace":"default","name""#, 1);
+        let request = req_body("PUT", path, "application/json", &again)?;
+        assert_eq!(handle(&mut reg, &request).status, 200);
+        assert_eq!(handle(&mut reg, &request("DELETE", path)?).status, 200);
+        Ok(())
+    }
+
+    /// Also in a list, and in what `cavehomectl` reads it with.
+    #[test]
+    fn what_can_be_stored_can_be_read_again() -> TestResult {
+        let mut reg = Registry::new();
+        let nested = |depth: usize| "[".repeat(depth) + &"]".repeat(depth);
+        let mut deepest = 0;
+        for depth in 80..130 {
+            let pod = format!(
+                r#"{{"metadata":{{"name":"p{depth}"}},"x":{}}}"#,
+                nested(depth)
+            );
+            let request = req_body("POST", PODS, "application/json", &pod)?;
+            if handle(&mut reg, &request).status == 201 {
+                deepest = depth;
+            }
+        }
+        assert!((80..129).contains(&deepest));
+        let list = handle(&mut reg, &get(PODS)?).body;
+        assert!(serde_json::from_slice::<serde_json::Value>(&list).is_ok());
+        Ok(())
+    }
 }
