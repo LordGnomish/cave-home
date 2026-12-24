@@ -155,6 +155,26 @@ fn a_meter_that_begins_again_in_the_moment_of_its_last_number_counts_from_0()
     Ok(())
 }
 
+#[test]
+fn what_has_a_unit_measures_however_it_writes_its_numbers() {
+    let said = |id: &str, unit: Option<&str>, state: &str| {
+        let description = Description {
+            unit: unit.map(Into::into),
+            ..Description::default()
+        };
+        super::writer::value(id, state.into(), &description)
+    };
+    let number = |value: &Value| value.number().map(|number| number.to_string());
+    let found = said("sensor.outside", Some("°C"), "+5.0");
+    assert_eq!(number(&found).as_deref(), Some("5.0"));
+    let found = said("sensor.outside", Some("°C"), "unavailable");
+    assert_eq!(number(&found), None);
+    // Without one it may be a telephone number.
+    for word in ["+490000", "007"] {
+        assert_eq!(said("sensor.caller", None, word), Value::Word(word.into()));
+    }
+}
+
 fn report(id: &str, state: &str) -> Report {
     Report {
         entity_id: id.into(),
@@ -206,7 +226,7 @@ fn choice(entity_ids: &[&str], kinds: &[&str], globs: &[&str]) -> Choice {
     }
 }
 
-/// The cases of `helpers/entityfilter.py` of Home Assistant, release 2026.5.2.
+/// The cases of `helpers/entityfilter.py` of Home Assistant.
 #[test]
 fn who_is_recorded_is_decided_as_home_assistant_does() {
     let none = Choice::default();
@@ -263,6 +283,35 @@ fn who_is_recorded_is_decided_as_home_assistant_does() {
     let include = choice(&["light.a"], &[], &[]);
     let exclude = choice(&["light.a", "lock.c"], &[], &[]);
     assert_eq!(chosen(&include, &exclude), ["light.a"]);
+}
+
+/// Six hundred random settings, each asked of the code of Home Assistant itself
+/// (`tests/data/ask_home_assistant.py`).
+#[test]
+fn whoever_home_assistant_records_is_recorded() -> Result<(), Box<dyn std::error::Error>> {
+    let asked = include_str!("../../tests/data/home_assistant.json");
+    let asked: serde_json::Value = serde_json::from_str(asked)?;
+    let words = |json: &serde_json::Value| -> Vec<String> {
+        let list = json.as_array().into_iter().flatten();
+        list.filter_map(|word| Some(word.as_str()?.to_owned()))
+            .collect()
+    };
+    let chosen = |json: &serde_json::Value| Choice {
+        kinds: words(&json[0]).into_iter().collect(),
+        entity_ids: words(&json[1]).into_iter().collect(),
+        globs: words(&json[2]),
+    };
+    let ids = words(&asked["ids"]);
+    let filters = asked["filters"].as_array().ok_or("no filters")?;
+    assert_eq!((ids.len(), filters.len()), (6, 600));
+    for filter in filters {
+        let (include, exclude) = (chosen(&filter[0]), chosen(&filter[1]));
+        for (id, expected) in ids.iter().zip(filter[2].as_array().ok_or("no answer")?) {
+            let found = wants(&include, &exclude, id);
+            assert_eq!(Some(found), expected.as_bool(), "{id}: {filter}");
+        }
+    }
+    Ok(())
 }
 
 #[test]

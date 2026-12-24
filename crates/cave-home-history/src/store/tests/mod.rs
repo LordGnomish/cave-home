@@ -4,6 +4,7 @@
 mod coding;
 mod disk;
 mod files;
+mod home_assistant;
 mod model;
 mod more;
 mod moved;
