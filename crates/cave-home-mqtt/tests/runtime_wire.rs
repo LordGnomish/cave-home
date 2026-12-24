@@ -595,7 +595,8 @@ async fn websocket_takes_its_time_after_five_wrong_passwords() -> TestResult {
             begun = Instant::now();
         }
         let mut ws = ws_client(addr).await?;
-        ws.send(Message::Binary(frame(&connect("ws"))?)).await?;
+        ws.send(Message::Binary(frame(&connect("ws"))?.into()))
+            .await?;
         assert_eq!(
             ws_next(&mut ws).await?,
             WsEvent::Packet(connack(ReasonCode::BadUserNameOrPassword))
