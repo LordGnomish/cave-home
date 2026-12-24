@@ -450,10 +450,11 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 27] = [
+    const FINDS: [(&str, &[Kind]); 28] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
+        ("the weather", &[]),
         ("your devices with Tasmota", &[Kind::Tasmota]),
         ("your Nuki locks", &[]),
         ("your devices that introduce themselves", &[]),
