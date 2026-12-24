@@ -4,7 +4,23 @@ use std::io::{self, BufReader, ErrorKind};
 use std::sync::Arc;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::CertificateDer;
+
+/// The crypto provider the TLS configuration of the listeners is built with:
+/// the ring provider of rustls.
+///
+/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
+/// post-quantum algorithms") and has no other constructor for the ring
+/// provider before 0.24, where the provider moves to a crate of its own.
+#[must_use]
+#[expect(
+    deprecated,
+    reason = "the only constructor of the ring provider in rustls 0.23"
+)]
+pub fn ring_provider() -> Arc<CryptoProvider> {
+    Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
+}
 
 /// Build a [`TlsAcceptor`] from a PEM certificate chain and private key.
 ///
@@ -24,11 +40,7 @@ pub fn acceptor_from_pem(cert_pem: &str, key_pem: &str) -> io::Result<TlsAccepto
     let key = rustls_pemfile::private_key(&mut BufReader::new(key_pem.as_bytes()))?
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "no private key in PEM"))?;
 
-    // The provider rustls selects from its crate features: ring, the only one
-    // this workspace enables. `ring::default_provider()` is deprecated since
-    // rustls 0.23.48; the default builder is the remaining public route to it.
-    let provider = Arc::clone(ServerConfig::builder().crypto_provider());
-    let config = ServerConfig::builder_with_provider(provider)
+    let config = ServerConfig::builder_with_provider(ring_provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| io::Error::new(ErrorKind::InvalidInput, e.to_string()))?
         .with_no_client_auth()

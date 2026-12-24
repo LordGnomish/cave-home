@@ -32,7 +32,7 @@ mod writer;
 #[cfg(test)]
 mod tests;
 
-pub use choice::Choice;
+pub use choice::{Choice, is_private};
 
 use crate::store::{Description, FOLDER_NAME, History, HistoryError, Settings, Value};
 use cave_home_hub::{Event, Home, ListenerHandle};
@@ -63,6 +63,10 @@ pub struct RecorderSettings {
     /// none. With neither it is all of them. The two decide together as in Home
     /// Assistant: an id that is named here decides before a pattern, and a
     /// pattern before a kind.
+    ///
+    /// Nothing here has an entity recorded that [is private](is_private), a group
+    /// with one in it, or one with the `mode` `password`, the state of which is the
+    /// password.
     pub include: Choice,
     pub exclude: Choice,
     /// What an `event` can be of which there is never a history, whatever the two
@@ -159,6 +163,7 @@ impl Recorder {
         writer.begin();
 
         let wanted = Arc::new(Wanted {
+            home: home.clone(),
             include: settings.include,
             exclude: settings.exclude,
             private_events: settings.private_events,
@@ -174,17 +179,12 @@ impl Recorder {
             }),
         );
         for state in home.states().all(None) {
-            let is_restored = state.attributes.contains_key(ATTR_RESTORED);
-            let is_wanted = wanted.has(&state.entity_id)
-                && !wanted.is_private(|name| state.attributes.get(name));
-            if !is_restored && is_wanted {
-                inbox.put(Report {
-                    steady: steady(),
-                    description: described(|name| state.attributes.get(name)),
-                    parts: parts(&state.entity_id, |name| state.attributes.get(name)),
-                    state: Some(state.state.into()),
-                    entity_id: state.entity_id.into(),
-                });
+            let attribute = |name: &str| state.attributes.get(name);
+            let is_restored = attribute(ATTR_RESTORED).is_some();
+            let is_wanted = !is_restored && wanted.has(&state.entity_id, attribute);
+            let said = Some(state.state.as_str().into());
+            if let Some(report) = report(&state.entity_id, said, attribute, is_wanted) {
+                inbox.put(report);
             }
         }
 
@@ -284,47 +284,87 @@ const ATTR_RESTORED: &str = "restored";
 
 /// Of what there is a history.
 struct Wanted {
+    home: Home,
     include: Choice,
     exclude: Choice,
     private_events: BTreeSet<String>,
 }
 
 impl Wanted {
-    fn has(&self, id: &str) -> bool {
+    /// Whether the entity `id` with these attributes is to be recorded.
+    fn has<'a>(&self, id: &str, attribute: impl Fn(&'static str) -> Option<&'a Json>) -> bool {
         wants(&self.include, &self.exclude, id)
+            && !self.is_private_event(attribute("event_types"))
+            && !self.has_somebody(attribute("entity_id"))
     }
 
-    /// Whether something with these attributes can be one of the private events.
-    /// The home knows that of an `event` also while nobody can reach it.
-    fn is_private<'a>(&self, attribute: impl Fn(&'static str) -> Option<&'a Json>) -> bool {
-        let types = attribute("event_types").and_then(Json::as_array);
-        let mut types = types.into_iter().flatten().filter_map(Json::as_str);
-        types.any(|one| self.private_events.contains(one))
+    /// Whether something that can be of these `types` can be one of the private
+    /// events. The home knows that of an `event` also while nobody can reach it.
+    fn is_private_event(&self, types: Option<&Json>) -> bool {
+        let mut types = words(types).into_iter();
+        types.any(|one| self.private_events.contains(&one))
     }
+
+    /// Whether one of the `members` of a group is private, also in a group among
+    /// them. A family says where somebody is, and with one person in it who.
+    fn has_somebody(&self, members: Option<&Json>) -> bool {
+        let (mut left, mut seen) = (words(members), BTreeSet::new());
+        while let Some(id) = left.pop() {
+            if is_private(&id) {
+                return true;
+            }
+            if id.starts_with("group.") && seen.insert(id.clone()) {
+                if let Some(group) = self.home.states().get(&id) {
+                    left.extend(words(group.attributes.get("entity_id")));
+                }
+            }
+        }
+        false
+    }
+}
+
+/// The words in `list`.
+fn words(list: Option<&Json>) -> Vec<String> {
+    let words = list.and_then(Json::as_array).into_iter().flatten();
+    let words = words.filter_map(Json::as_str);
+    words.map(str::to_owned).collect()
 }
 
 /// What a `state_changed` says, `None` if it is of no interest.
 fn read(event: &Event, wanted: &Wanted) -> Option<Report> {
     let entity_id = event.data.get("entity_id")?.as_str()?;
-    if !wanted.has(entity_id) {
-        return None;
-    }
     let state = |name| event.data.get(name).filter(|state| !state.is_null());
     let new = state("new_state");
     // One that is taken out says with its last state what it was.
     let last = new.or_else(|| state("old_state"));
-    if wanted.is_private(|name| last?.get("attributes")?.get(name)) {
-        return None;
-    }
+    let is_wanted = wanted.has(entity_id, |name| last?.get("attributes")?.get(name));
     let attribute = |name: &str| new?.get("attributes")?.get(name);
     let state = match new {
         Some(new) => Some(new.get("state")?.as_str()?.into()),
         None => None,
     };
+    report(entity_id, state, attribute, is_wanted)
+}
+
+/// What there is to write down about an entity that has the state `state`. Of a
+/// password it is only that it is one, also if it is not wanted: it may have
+/// been written down before.
+fn report<'a>(
+    entity_id: &str,
+    state: Option<Arc<str>>,
+    attribute: impl Fn(&str) -> Option<&'a Json> + Copy,
+    is_wanted: bool,
+) -> Option<Report> {
+    let is_password = attribute("mode").map(|mode| mode.as_str() == Some("password"));
+    let is_shown = is_password != Some(true);
+    if is_shown && !is_wanted {
+        return None;
+    }
     Some(Report {
         entity_id: entity_id.into(),
         steady: steady(),
-        state,
+        state: state.filter(|_| is_shown),
+        is_password,
         description: described(attribute),
         parts: parts(entity_id, attribute),
     })

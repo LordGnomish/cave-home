@@ -4,7 +4,10 @@
 use crate::accept::Arrivals;
 use crate::changes::Changes;
 use crate::connection;
+use crate::door::{Door, Peer};
+use crate::entrance::Entrance;
 use crate::error::PortalError;
+use crate::greeting::{self, Greeted};
 use crate::guests::{Guests, Room};
 use crate::kept::{Kept, KeptFile};
 use crate::limits::{LONGEST_ABSENCE, TIME_TO_FINISH};
@@ -47,6 +50,7 @@ pub struct PreparedPortal {
     log: Log,
     file: KeptFile,
     kept: Kept,
+    entrance: Entrance,
 }
 
 /// The running Portal.
@@ -88,7 +92,14 @@ impl PreparedPortal {
             log,
             file,
             kept,
+            entrance: Entrance::default(),
         })
+    }
+
+    /// Have it be reached in this way. Without this it answers plain requests, under
+    /// any name.
+    pub fn with_entrance(self, entrance: Entrance) -> Self {
+        Self { entrance, ..self }
     }
 
     /// The sign-in for the people of the home: where its file is, and whether
@@ -124,6 +135,7 @@ impl PreparedPortal {
             log,
             file,
             kept,
+            entrance,
         } = self;
         let streams = Arc::new(Streams::default());
         let changes = Arc::new(Changes::default());
@@ -154,6 +166,7 @@ impl PreparedPortal {
                 streams,
                 register: Arc::new(register),
             }),
+            entrance,
             log,
             today: Box::new(SystemTime::now),
         }
@@ -242,6 +255,7 @@ pub struct Show {
     pub site: Arc<Site>,
     /// Tells the open pages what happens in the home, until this is dropped.
     _listening: ListenerHandle,
+    entrance: Entrance,
     log: Log,
     today: Calendar,
 }
@@ -250,9 +264,16 @@ pub struct Show {
 type Calendar = Box<dyn Fn() -> SystemTime + Send + Sync>;
 
 impl Show {
+    /// Whoever comes, comes through this.
+    pub fn door(&self) -> Arc<Door> {
+        let (site, entrance) = (self.site.clone(), self.entrance.clone());
+        Arc::new(Door::new(site, entrance, self.log.clone()))
+    }
+
     /// Take what arrives at `listener` until the Portal is `stopping` or the
     /// socket cannot be used, and then end everything that has come from it.
     async fn serve(self, listener: TcpListener, mut stopping: Ending) -> io::Result<()> {
+        let door = self.door();
         let (finish, finishing) = Ending::new();
         let keeper = Keeper {
             site: self.site.clone(),
@@ -286,11 +307,24 @@ impl Show {
                 continue;
             };
             socket::set_up(&stream);
-            let (site, closing) = (self.site.clone(), closing.clone());
+            let (door, mut closing) = (door.clone(), closing.clone());
             let room = room.clone();
             connections.spawn(async move {
                 if !connection::is_given_up(&stream).await {
-                    connection::serve(stream, address, site, room, closing).await;
+                    let greeted = greeting::greet(stream, door.acceptor(), &mut closing).await;
+                    let peer = |is_encrypted| Peer {
+                        address,
+                        is_encrypted,
+                    };
+                    match greeted {
+                        Some(Greeted::Plain(stream)) => {
+                            connection::serve(stream, peer(false), door, room, closing).await;
+                        }
+                        Some(Greeted::Encrypted(stream)) => {
+                            connection::serve(stream, peer(true), door, room, closing).await;
+                        }
+                        None => {}
+                    }
                 }
                 drop((guest, place));
             });

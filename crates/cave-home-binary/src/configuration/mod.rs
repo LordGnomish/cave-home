@@ -33,9 +33,13 @@
 //! Home Assistant sees what is still to come. A name that looks like one it knows
 //! is a mistake.
 
+mod devices;
 mod home;
+mod page;
 
+pub use devices::{DeviceSettings, Unencrypted};
 pub use home::HomeSettings;
+pub use page::PageSettings;
 
 use crate::automations::{self, Before, Rules, Source, by_hand, typed};
 use crate::config::ConfigLayer;
@@ -45,11 +49,13 @@ use cave_home_configuration::{
     text_of,
 };
 use cave_home_hub::Clock;
+use cave_home_tls::Pair;
 use std::cell::OnceCell;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 /// The name of the copy of the sections that were all right, in the data folder.
 pub const COPY_NAME: &str = "configuration.last-good.yaml";
@@ -100,8 +106,7 @@ const HOLDERS: [&str; 19] = [
 const ELSEWHERE: [(&str, &str); 5] = [
     (
         "hue",
-        "a Hue bridge needs nothing here: `cave-home hue pair` with its address makes it a part \
-         of your home",
+        "a Hue bridge needs nothing here: `cave-home hue pair` makes it a part of your home",
     ),
     (
         "notify",
@@ -122,6 +127,13 @@ const ELSEWHERE: [(&str, &str); 5] = [
         "your home looks for devices by itself: what there is to say about that stands in `finder`",
     ),
 ];
+
+/// Where that stands which people look for in the section `name`.
+#[must_use]
+pub fn elsewhere(name: &str) -> Option<&'static str> {
+    let found = ELSEWHERE.iter().find(|(known, _)| *known == name);
+    found.map(|(_, instead)| *instead)
+}
 
 /// The file of a home while its parts read their sections.
 pub struct Reading {
@@ -147,6 +159,8 @@ pub struct Reading {
     other_files: Vec<String>,
     /// The sections that are all right, for the copy.
     good: Vec<(String, Node)>,
+    /// What stands in the section about the devices, once somebody has read it.
+    devices: Option<DeviceSettings>,
 }
 
 /// How it is with the file as a whole.
@@ -198,6 +212,7 @@ impl Reading {
             partly: Vec::new(),
             other_files: Vec::new(),
             good: Vec::new(),
+            devices: None,
         };
         match Configuration::read(folder) {
             Ok(None) => {}
@@ -285,6 +300,56 @@ impl Reading {
         let sections = sections.filter(|section| section.name == name);
         let nodes = sections.filter_map(|section| section.content.clone().ok());
         nodes.collect()
+    }
+
+    /// Whether the section `name` counts as it was before, because of a mistake in
+    /// what stands there now.
+    #[must_use]
+    pub fn is_as_before(&self, name: &str) -> bool {
+        self.as_before.iter().any(|(_, known)| known == name)
+    }
+
+    /// Whether there is a section whose name looks like a slip in `name`. Nobody
+    /// reads what stands there, so it counts as one that cannot be read.
+    #[must_use]
+    pub fn is_misspelt(&self, name: &str) -> bool {
+        let is_near = |other: &str| cave_home_configuration::nearest(other, [name]).is_some();
+        let mut others = self.now.sections.iter().filter(|other| other.name != name);
+        // A space in the middle makes two words of it.
+        others.any(|other| is_near(&other.name) || is_near(&other.key()))
+    }
+
+    /// Whether something stands in the wrong place that looks like a part of the
+    /// section `name`, which has these `fields`: one of them stands at the left
+    /// margin, or all of the section stands in another one. Nobody reads what stands
+    /// there, and that is told.
+    pub fn is_misplaced(&mut self, name: &'static str, fields: &[&'static str]) -> bool {
+        let now = self.now.clone();
+        let mut is_so = false;
+        for section in &now.sections {
+            let field = fields.iter().find(|field| **field == section.name);
+            let inside = section.content.as_ref().ok();
+            let (place, what) = if let Some(field) = field {
+                self.known.push(field);
+                let what = format!(
+                    "`{field}` belongs into the section `{name}`; put two spaces in front of it, and \
+                     in front of every line below it that belongs to it"
+                );
+                (&section.place, what)
+            } else if let Some(node) = inside.and_then(|node| node.field(name)) {
+                let what = format!(
+                    "`{name}` is a section of its own; it begins at the left margin, without a space \
+                     in front of it"
+                );
+                (&node.place, what)
+            } else {
+                continue;
+            };
+            self.said.push(Problem::new(place, what));
+            self.partly.push((place.clone(), name.to_owned()));
+            is_so = true;
+        }
+        is_so
     }
 
     /// What `read` makes of the section `name` as it stands in the file now, for a
@@ -415,8 +480,8 @@ impl Reading {
 
     /// The sections that nobody has read.
     fn tell_the_others(&mut self) {
-        let elsewhere = ELSEWHERE.iter().map(|(name, _)| *name);
-        let known: Vec<&str> = self.known.iter().copied().chain(elsewhere).collect();
+        let others = ELSEWHERE.iter().map(|(name, _)| *name);
+        let known: Vec<&str> = self.known.iter().copied().chain(others).collect();
         for section in &self.now.sections {
             let name = section.name.as_str();
             if self.known.contains(&name) || name == SAYS_NOTHING {
@@ -432,8 +497,8 @@ impl Reading {
                 continue;
             }
             let mut tell = |what: String| self.said.push(Problem::new(&section.place, what));
-            if let Some((_, instead)) = ELSEWHERE.iter().find(|(known, _)| *known == name) {
-                tell((*instead).to_owned());
+            if let Some(instead) = elsewhere(name) {
+                tell(instead.to_owned());
                 continue;
             }
             if let Some(near) = cave_home_configuration::nearest(name, known.iter().copied()) {
@@ -833,11 +898,44 @@ pub(crate) fn is_there(folder: &Path) -> Result<(), String> {
 /// # Errors
 /// What it says about files with a mistake in them, or without a home.
 pub fn check(folder: &Path) -> Result<String, String> {
+    let settings = check_settings(folder);
+    if fs::read_dir(folder).is_err() {
+        return settings;
+    }
+    // With a mistake in one of these a home does not start at all.
+    let sign_ins = [
+        crate::sign_in::SignIn::look(folder).err(),
+        cave_home_portal_server::SignIn::look(folder).err(),
+    ];
+    let wrong = sign_ins.iter().flatten().map(ToString::to_string);
+    let wrong: Vec<String> = wrong.collect();
+    if wrong.is_empty() {
+        return settings;
+    }
+    let settings = settings.unwrap_or_else(|said| said);
+    Err([vec![settings], wrong].concat().join("\n"))
+}
+
+/// The part of [`check`] about the settings and the rules.
+fn check_settings(folder: &Path) -> Result<String, String> {
     is_there(folder)?;
     let mut reading = Reading::of(folder);
     let home = HomeSettings::read(&mut reading);
+    let page = PageSettings::read(&mut reading);
+    let _ = DeviceSettings::read(&mut reading);
     let _ = crate::adapters::read(&mut reading, &home, |_| true);
     let checked = reading.finish().checked(&home.clock());
+    let certificate = page.certificate;
+    let certificate = certificate.map(|files| Pair::read_in_time(&files, SystemTime::now()));
+    let checked = match (checked, certificate) {
+        (Ok(mut lines) | Err(mut lines), Some(Err(trouble))) => {
+            lines.push(format!(
+                "{trouble} — with that, your home would show a certificate of its own"
+            ));
+            Err(lines)
+        }
+        (checked, _) => checked,
+    };
     checked
         .map(|lines| lines.join("\n"))
         .map_err(|lines| lines.join("\n"))

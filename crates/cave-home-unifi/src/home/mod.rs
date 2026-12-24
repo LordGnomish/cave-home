@@ -50,8 +50,9 @@
 //! on the Wi-Fi is not to agree to that. [`on_the_wifi`] shows a person whom there
 //! is to choose from. Of every other device the home keeps
 //! nothing: it is not in its states, nor in [`FILE_NAME`], nor in the log.
-//! Whoever is taken out of the settings is gone with the next start. A home that
-//! wants no more than the switch for the guests does not even ask who is there.
+//! Whoever is taken out of the settings is gone with the next start, and
+//! [`forget`] is for a home without a console. A home that wants no more than the
+//! switch for the guests does not even ask who is there.
 //!
 //! # When the console is away
 //!
@@ -114,7 +115,7 @@ use protect::{ProtectSide, ProtectWire};
 use report::{Application, Report};
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -258,6 +259,22 @@ pub enum StartError {
     Memory { path: PathBuf, reason: io::Error },
     #[error("this computer cannot make a safe connection to your UniFi console ({0})")]
     Connection(String),
+}
+
+/// Have `home` forget everybody whom it has followed.
+///
+/// There is no console in its settings any more. What it keeps in `folder` about
+/// them goes as well. The cameras and doors stay in the home with their names, as
+/// every other device does.
+///
+/// # Errors
+/// [`StartError::Memory`]
+pub fn forget(home: &Home, folder: &Path) -> Result<(), StartError> {
+    let memory = Memory::open(folder)?;
+    if network::remove_others(home, &memory, None).is_ok() {
+        memory.save();
+    }
+    Ok(())
 }
 
 /// How the connections are, `None` for what the home is not to know.

@@ -22,8 +22,8 @@ use cave_home_configuration::{Block, Expected, Findings, Node, Value};
 use cave_home_energy::Lang;
 use cave_home_finder::{Kind, Known};
 use cave_home_unifi::home::{
-    AccessSettings, Device, LONGEST_AWAY_AFTER, Language, MacAddress, NetworkSettings, StartError,
-    Unifi, UnifiConfig,
+    AccessSettings, Device, FILE_NAME, LONGEST_AWAY_AFTER, Language, MacAddress, NetworkSettings,
+    StartError, Unifi, UnifiConfig, forget,
 };
 use cave_home_unifi::{Credentials, Fingerprint};
 use std::future::{Future, ready};
@@ -62,7 +62,8 @@ struct Told;
 impl Adapter for Console {
     const NAME: &'static str = CONSOLE;
     type Settings = UnifiConfig;
-    type Running = Unifi;
+    /// `None` in a home that has none any more.
+    type Running = Option<Unifi>;
 
     fn read(reading: &mut Reading, home: &HomeSettings) -> Option<UnifiConfig> {
         let language = match house::language(home) {
@@ -70,42 +71,65 @@ impl Adapter for Console {
             Lang::Tr => Language::Turkish,
             Lang::En => Language::English,
         };
-        reading.section("unifi", |section| settings(section, language).ok())
+        let console = reading.section("unifi", |section| settings(section, language).ok());
+        let is_gone = console.is_none() && !reading.is_in_doubt("unifi");
+        if is_gone && reading.folder().join(FILE_NAME).is_file() {
+            // A home that has had one forgets whom it has followed.
+            return Some(no_console());
+        }
+        console
     }
 
     fn start(
         settings: &UnifiConfig,
         with: &With,
-    ) -> impl Future<Output = Result<Unifi, NotNow>> + Send {
-        ready(connect(settings, with))
+    ) -> impl Future<Output = Result<Option<Unifi>, NotNow>> + Send {
+        ready(connect(settings, with).map_err(|error| match error {
+            // Somebody may put the file right while the home runs.
+            StartError::Memory { .. } => NotNow::Later(Some(error.to_string())),
+            error => NotNow::Never(error.to_string()),
+        }))
     }
 
     /// A home can have one, so nobody has to add another.
-    fn known(_: &UnifiConfig, _: &Path) -> Vec<Known> {
-        vec![Known {
+    fn known(settings: &UnifiConfig, _: &Path) -> Vec<Known> {
+        let console = Known {
             kind: Some(Kind::UnifiConsole),
             ..Known::default()
-        }]
+        };
+        let is_there = !settings.address.is_empty();
+        is_there.then_some(console).into_iter().collect()
     }
 
-    async fn stop(running: Unifi) {
-        running.stop().await;
+    async fn stop(running: Option<Unifi>) {
+        if let Some(running) = running {
+            running.stop().await;
+        }
     }
 }
 
-fn connect(settings: &UnifiConfig, with: &With) -> Result<Unifi, NotNow> {
+/// What a home has in its settings that has no console any more: one without an
+/// address, which nobody can write.
+fn no_console() -> UnifiConfig {
+    UnifiConfig {
+        network: None,
+        protect: false,
+        ..UnifiConfig::new("", "", Credentials::api_key(""))
+    }
+}
+
+fn connect(settings: &UnifiConfig, with: &With) -> Result<Option<Unifi>, StartError> {
+    if settings.address.is_empty() {
+        return forget(&with.home, &with.folder).map(|()| None);
+    }
     let config = UnifiConfig {
         data_dir: with.folder.clone(),
         ..settings.clone()
     };
-    let unifi = Unifi::start(config, &with.home).map_err(|error| match error {
-        // Somebody may put the file right while the home runs.
-        StartError::Memory { .. } => NotNow::Later(Some(error.to_string())),
-        error => NotNow::Never(error.to_string()),
-    })?;
+    let unifi = Unifi::start(config, &with.home)?;
     let line = format!("your home connects to {CONSOLE} at {}", settings.address);
     log_line(&with.hiding.without_secrets(&line));
-    Ok(unifi)
+    Ok(Some(unifi))
 }
 
 fn settings(section: &Section<'_>, language: Language) -> Result<UnifiConfig, Told> {

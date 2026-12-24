@@ -82,6 +82,7 @@ fn a_page_says_why_a_form_has_led_to_nothing() -> TestResult {
                 Problem::OldPage => words::OLD_PAGE_AGAIN.text(lang),
                 Problem::NoDevice => words::NO_DEVICE_AGAIN.text(lang),
                 Problem::NoRoom => words::OTHER_ROOM_NEXT.text(lang),
+                Problem::AskFirst => words::ANSWER_FIRST.text(lang),
                 _ => &usual,
             };
             for words in leads_away {
@@ -108,7 +109,7 @@ fn the_form_for_a_name_is_open_when_the_name_cannot_be_used() -> TestResult {
             Some(Problem::NoRoom | Problem::RoomExists | Problem::RoomWithoutName)
         );
         assert_eq!(
-            problem.and_then(Problem::place).is_some(),
+            problem.and_then(Problem::place) == Some(serving::NAMES),
             is_about_a_name,
             "{problem:?}"
         );

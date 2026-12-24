@@ -206,10 +206,14 @@ open. Who has come in is an `event`, and whoever rings there as well.
 
 - If your home remembers what has happened (`recorder:`), it leaves out where people
   and their phones were and who came in. When a door was unlocked or open is in it.
-- Whoever you take out of `phones` is gone with the next start of your home.
+- Whoever you take out of `phones` is gone with the next start of your home, and so is
+  everybody when you take out `unifi:` as a whole.
 - Your home remembers the certificate of your console, and gives the password to no
   other one. After you have replaced the console or set it up anew, the log says so,
-  and which file to delete.
+  and which file to delete. The very first time it takes the console that it finds at
+  the address. To be sure from the beginning, look at the certificate on the page of
+  your console, in the browser, and write its SHA-256 fingerprint behind
+  `certificate:`.
 - Neither the password nor a key nor an address of a phone is in a line of the log.
 
 `sudo cave-home devices` shows what everything is called in a rule. If something is not

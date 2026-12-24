@@ -24,8 +24,8 @@ upstream_license = "Apache-2.0"
 adr              = "ADR-009, ADR-035"
 spec_sources     = [
     "home-assistant/core 2026.12.3, homeassistant/components/{unifi,unifiprotect,unifi_access} (Apache-2.0)",
-    "aiounifi 102 (MIT), which that release asks for — signing in, the messages of Network. 105 is out and changes none of it",
-    "uiprotect 25.8.1 (MIT), which that release asks for — signing in, the messages of Protect. 25.9.12 is out and changes none of it",
+    "aiounifi 105 (MIT) — signing in, the messages of Network. That release of Home Assistant asks for 102: the changes between the two were read, and none is about this",
+    "uiprotect 25.9.12 (MIT) — signing in, the messages of Protect. That release of Home Assistant asks for 25.8.1: the changes between the two were read, and none is about this",
     "py-unifi-access 1.6.2 (MIT) — the messages of Access",
     "https://developer.ui.com — Network 11.1.65 and Protect 7.4.119",
     "https://assets.identity.ui.com/unifi-access/api_reference.pdf — Access, with changes up to 4.2.16",
@@ -48,7 +48,7 @@ honest_ratio        = 1.00  # 0.60 / (0.60 + (1-0.60)*(1-1.00))
 
 [[mapped]]
 upstream = "aiounifi interfaces/connectivity.py, uiprotect api.py — signing in with a name and a password (console and stand-alone controller), the cookie and the token of every answer, signing in again when the session has ended"
-ours     = "src/auth.rs, src/client.rs. One sign-in for everybody who waits; after a refusal no other try for five minutes, and a longer pause each time that there were too many. An account with a second factor, a console that cannot look at the password and a site that is not there are told from a wrong password"
+ours     = "src/auth.rs, src/client.rs. One sign-in for everybody who waits; after a refusal no other try for five minutes, and a longer pause each time that there were too many, or that a part of the console has refused a new session. An account with a second factor, a console that cannot look at the password and a site that is not there are told from a wrong password"
 
 [[mapped]]
 upstream = "developer.ui.com — a key instead of a name and a password, in the header X-API-KEY"

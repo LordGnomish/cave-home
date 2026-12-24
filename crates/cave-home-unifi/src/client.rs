@@ -60,8 +60,16 @@ pub struct ConsoleClient<T: HttpTransport> {
     /// this whether another one has signed in meanwhile.
     sign_ins: AtomicU64,
     /// Held while somebody signs in.
-    signing_in: tokio::sync::Mutex<Option<Refusal>>,
+    signing_in: tokio::sync::Mutex<SigningIn>,
     metrics: Arc<Metrics>,
+}
+
+/// How it went when somebody signed in.
+#[derive(Default)]
+struct SigningIn {
+    refusal: Option<Refusal>,
+    /// When the session there is has begun, and how long there is no other one.
+    session: Option<(tokio::time::Instant, Duration)>,
 }
 
 /// The console has refused to sign in.
@@ -264,19 +272,34 @@ impl<T: HttpTransport> ConsoleClient<T> {
         if self.credentials.is_api_key() {
             return Err(UnifiError::Unauthorized("the key was refused".into()));
         }
-        let mut refusal = self.signing_in.lock().await;
+        let mut state = self.signing_in.lock().await;
         if self.sign_ins.load(Ordering::SeqCst) != before {
             return Ok(());
         }
         let now = tokio::time::Instant::now();
-        if let Some(error) = refusal.and_then(|before| before.error(now)) {
+        if let Some(error) = state.refusal.and_then(|before| before.error(now)) {
             return Err(error);
         }
-        let last = refusal.take();
+        // A part of a console that is starting does not know a new session either.
+        // The console counts them, and lets nobody sign in after too many.
+        let mut next = Duration::ZERO;
+        if let Some((begun, pause)) = state.session {
+            if now < begun + pause {
+                let why = "it has refused a session that had just begun";
+                return Err(UnifiError::Unauthorized(why.to_owned()));
+            }
+            if now < begun + AFTER_A_REFUSAL.max(2 * pause) {
+                next = (2 * pause).clamp(AFTER_NO_ANSWER, AFTER_A_REFUSAL);
+            }
+        }
+        let last = state.refusal.take();
         self.metrics.record_reauth();
         let answer = self.login().await;
+        if answer.is_ok() {
+            state.session = Some((now, next));
+        }
         let why = answer.as_ref().err().and_then(Why::of);
-        *refusal = why.map(|why| {
+        state.refusal = why.map(|why| {
             let pause = match (why, &answer) {
                 (Why::TooMany, Err(UnifiError::RateLimited { retry_after_secs })) => {
                     // It counts every attempt, so each one waits longer.
@@ -732,6 +755,41 @@ mod tests {
                 );
             }
             assert_eq!(client.transport().request_count(), 1);
+        }
+        Ok(())
+    }
+
+    /// It lets everybody sign in, and one of its parts knows nobody yet.
+    #[derive(Default)]
+    struct Starting(AtomicU64);
+
+    #[async_trait::async_trait]
+    impl HttpTransport for Starting {
+        async fn execute(&self, request: HttpRequest) -> Result<HttpResponse> {
+            if !request.url.ends_with("/api/auth/login") {
+                return Ok(HttpResponse::json(401, b"{}".to_vec()));
+            }
+            let number = self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(signed_in(&number.to_string()))
+        }
+    }
+
+    /// Another session would not help, and the console counts them.
+    #[tokio::test(start_paused = true)]
+    async fn nobody_signs_in_again_and_again_while_a_part_is_starting() -> TestResult {
+        let sign_in = Credentials::password("a", "b");
+        let client = ConsoleClient::new(unifi_os(), Starting::default(), sign_in);
+        client.ensure_session().await?;
+        let mut sign_ins = Vec::new();
+        for _ in 0..80 {
+            let refused = client.send(get(), "x").await;
+            assert!(matches!(refused, Err(UnifiError::Unauthorized(_))));
+            sign_ins.push(client.transport().0.load(Ordering::SeqCst));
+            tokio::time::advance(Duration::from_secs(15)).await;
+        }
+        // At once, and then after one minute, two, four, and five each time.
+        for (minutes, expected) in [(0, 2), (1, 3), (3, 4), (7, 5), (12, 6), (17, 7)] {
+            assert_eq!(sign_ins[4 * minutes], expected, "{minutes} minutes");
         }
         Ok(())
     }

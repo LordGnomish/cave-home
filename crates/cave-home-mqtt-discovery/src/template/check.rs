@@ -4,7 +4,7 @@
 
 use super::tokens::{Block, Kind, Token, blocks};
 use super::{FILTERS, FUNCTIONS, METHODS, TESTS};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// The most pieces a template can have, and the most brackets inside one
 /// another. The engine reads a template level by level, and every `+ 1` or
@@ -17,6 +17,46 @@ const MAX_PRODUCTS: usize = 64;
 
 /// The most copies of what it is given that a template can make.
 const MAX_COPIES: u64 = 10_000;
+
+/// How much longer a list can be as a text than what is in it. The engine writes
+/// it with quotes, and a sign that cannot be seen as `\u{1}`.
+const AS_TEXT: u64 = 10;
+
+/// What makes a list or a map out of something.
+const LISTERS: [&str; 12] = [
+    "dictsort",
+    "from_json",
+    "items",
+    "keys",
+    "list",
+    "map",
+    "reject",
+    "reverse",
+    "select",
+    "sort",
+    "split",
+    "values",
+];
+
+/// What can make a text longer.
+const GROWERS: [&str; 7] = [
+    "format",
+    "from_json",
+    "join",
+    "replace",
+    "string",
+    "to_json",
+    "tojson",
+];
+
+/// What looks at every item several times, and how often that counts.
+const SORTERS: [&str; 2] = ["dictsort", "sort"];
+const SORTING: u64 = 8;
+
+/// The most bytes of a text that a filter puts in many places at once, with its
+/// quotes, and the most pieces of what it looks for in all of them.
+const SHORT: usize = 18;
+const FEW: usize = 32;
 
 /// Tags the hub knows. A template that defines a piece of itself, or takes in
 /// another file, is not among them.
@@ -47,8 +87,9 @@ pub enum Fault {
 pub struct Checked {
     /// What the engine is given: each `a < b` has become a call.
     pub source: String,
-    /// How many copies of what it is given it can make.
-    pub copies: u64,
+    /// How large what it makes can become, all of it and the largest piece.
+    pub total: Size,
+    pub largest: Size,
     /// Whether it makes the same of a message for every thing.
     pub is_only_of_message: bool,
 }
@@ -82,7 +123,7 @@ pub fn check(template: &str, own: &[&str]) -> Result<Checked, Fault> {
         opposites(&block.tokens, &mut edits);
         sizes.take(block);
     }
-    if sizes.total > MAX_COPIES {
+    if sizes.total.copies > MAX_COPIES {
         return Err(Fault::Large);
     }
     for (name, place) in &sizes.free {
@@ -98,7 +139,8 @@ pub fn check(template: &str, own: &[&str]) -> Result<Checked, Fault> {
     Ok(Checked {
         is_only_of_message: sizes.free.iter().all(is_only_of_message),
         source: edited(template, edits),
-        copies: sizes.total,
+        total: sizes.total,
+        largest: sizes.largest,
     })
 }
 
@@ -161,13 +203,37 @@ fn names_what_is_there(tokens: &[Token<'_>]) -> bool {
     let [filter, bracket, name, ..] = tokens else {
         return true;
     };
-    if !bracket.is('(') || name.kind != Kind::Text {
+    if !bracket.is('(') {
         return true;
     }
-    let name = name.text.trim_matches(['\'', '"']);
+    let given: Vec<&Token<'_>> = tokens[2..]
+        .iter()
+        .take_while(|token| token.depth > bracket.depth)
+        .collect();
+    // It goes to every item of a list in one step.
+    let is_short = |token: &&Token<'_>| match token.kind {
+        Kind::Text => token.text.len() <= SHORT,
+        Kind::Name => ["true", "false", "none", "True", "False", "None"].contains(&token.text),
+        Kind::Number | Kind::Sign(_) => true,
+    };
+    let is_text = name.kind == Kind::Text;
+    let named = name.text.trim_matches(['\'', '"']);
     match filter.text {
-        "map" => FILTERS.contains(&name),
-        "select" | "reject" => TESTS.contains(&name),
+        "map" if is_text => {
+            let puts = ["d", "default", "iif"].contains(&named);
+            FILTERS.contains(&named) && (!puts || given.iter().skip(1).all(is_short))
+        }
+        "map" => {
+            let default = given.iter().position(|token| token.is_name("default"));
+            name.is_name("attribute")
+                && default.is_none_or(|place| given[place + 1..].iter().all(is_short))
+        }
+        "select" | "reject" if is_text => {
+            let is_search = named == "in";
+            let is_little = given.len() <= FEW && given.iter().skip(1).all(is_short);
+            TESTS.contains(&named) && (!is_search || is_little)
+        }
+        "select" | "reject" => given.is_empty(),
         _ => true,
     }
 }
@@ -404,11 +470,55 @@ fn edited(template: &str, mut edits: Vec<Edit>) -> String {
     source
 }
 
+/// How large something can become.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Size {
+    /// How many copies of what the template is given are in it.
+    copies: u64,
+    /// The bytes of the texts that stand in the template.
+    own: u64,
+    /// How often there can be in it what filters add ([`growth`]).
+    grown: u64,
+}
+
+/// The bytes that the filters of a template can add to `length` bytes, all of
+/// them together.
+pub fn growth(length: u64) -> u64 {
+    length.saturating_mul(4).max(4096)
+}
+
+impl Size {
+    /// The bytes it has if the template is given `length`.
+    pub fn bytes(self, length: u64) -> u64 {
+        let copies = self.copies.saturating_mul(length);
+        let grown = self.grown.saturating_mul(growth(length));
+        copies.saturating_add(self.own).saturating_add(grown)
+    }
+
+    const fn plus(self, other: Self) -> Self {
+        Self {
+            copies: self.copies.saturating_add(other.copies),
+            own: self.own.saturating_add(other.own),
+            grown: self.grown.saturating_add(other.grown),
+        }
+    }
+
+    const fn times(self, times: u64) -> Self {
+        Self {
+            copies: self.copies.saturating_mul(times),
+            own: self.own.saturating_mul(times),
+            grown: self.grown.saturating_mul(times),
+        }
+    }
+}
+
 /// How large the names of a template are.
 #[derive(Default)]
 struct Sizes<'t> {
-    names: HashMap<&'t str, u64>,
-    total: u64,
+    /// Each with whether there can be a list in it.
+    names: HashMap<&'t str, (Size, bool)>,
+    total: Size,
+    largest: Size,
     /// The names it uses without having set them, and whether each is called.
     free: Vec<(&'t str, bool)>,
 }
@@ -427,18 +537,42 @@ impl<'t> Sizes<'t> {
             _ => None,
         };
         let from = sets.map_or_else(|| usize::from(tag.is_some()), |place| place + 1);
-        let size = self.size(&tokens[from..]);
-        self.total = self.total.saturating_add(size);
+        let (value, condition) = match tag.map(|token| token.text) {
+            Some("for") => {
+                let is_if = |token: &Token<'_>| token.depth == 0 && token.is_name("if");
+                let end = tokens[from..].iter().position(is_if);
+                tokens[from..].split_at(end.unwrap_or(tokens.len() - from))
+            }
+            _ => (&tokens[from..], &tokens[..0]),
+        };
+        let mut size = self.size(value);
         if let Some(place) = sets {
             for name in tokens[1..place].iter().filter(|t| t.kind == Kind::Name) {
                 self.names.insert(name.text, size);
             }
         }
+        // It knows the names the loop gives.
+        size.0 = size.0.plus(self.size(condition).0);
+        self.total = self.total.plus(size.0);
+        let is_sorted = tokens.iter().any(|token| SORTERS.contains(&token.text));
+        let known = self.largest;
+        let new = size.0.times(if is_sorted { SORTING } else { 1 });
+        self.largest = Size {
+            copies: known.copies.max(new.copies),
+            own: known.own.max(new.own),
+            grown: known.grown.max(new.grown),
+        };
     }
 
-    /// How many copies what `tokens` say can have.
-    fn size(&mut self, tokens: &[Token<'t>]) -> u64 {
-        let mut size = 0_u64;
+    /// How large what `tokens` say can become, and whether there can be a list
+    /// in it.
+    fn size(&mut self, tokens: &[Token<'t>]) -> (Size, bool) {
+        let mut size = Size::default();
+        let (mut has_list, mut can_grow) = (false, false);
+        // The places at which something is joined to a text, by their depth: one
+        // that is inside another one is written out again there.
+        let mut joined = BTreeSet::new();
+        let mut brackets = Vec::new();
         for (index, token) in tokens.iter().enumerate() {
             let before = index.checked_sub(1).and_then(|place| tokens.get(place));
             let next = tokens.get(index + 1);
@@ -453,6 +587,10 @@ impl<'t> Sizes<'t> {
                         && !tokens.get(index + 2).is_some_and(|sign| sign.is('='));
                     let is_word = WORDS.contains(&token.text)
                         || matches!(token.text, "none" | "None" | "True" | "False");
+                    if is_part {
+                        has_list |= LISTERS.contains(&token.text);
+                        can_grow |= GROWERS.contains(&token.text);
+                    }
                     if is_part || is_option || is_word {
                         continue;
                     }
@@ -464,12 +602,43 @@ impl<'t> Sizes<'t> {
                             self.free.push((token.text, is_called));
                         }
                     }
-                    size = size.saturating_add(known.unwrap_or(1));
+                    let copy = Size {
+                        copies: 1,
+                        ..Size::default()
+                    };
+                    let (known, is_list) = known.unwrap_or((copy, false));
+                    has_list |= is_list;
+                    size = size.plus(known);
                 }
-                Kind::Text | Kind::Number => size = size.saturating_add(1),
+                Kind::Text | Kind::Number => {
+                    // `map('replace', …)`
+                    can_grow |= GROWERS.contains(&token.text.trim_matches(['\'', '"']));
+                    size.own = size.own.saturating_add(token.text.len() as u64);
+                }
+                Kind::Sign('~') => {
+                    joined.insert(token.depth);
+                }
+                Kind::Sign(':') if brackets.last() == Some(&'[') => {
+                    // `value[1:]` is a part of it, and one more of them.
+                    size.copies = size.copies.saturating_add(1);
+                }
+                Kind::Sign(sign @ ('[' | '{' | '(')) => {
+                    brackets.push(sign);
+                    // And not a part of something: `value[0]`.
+                    has_list |= sign != '(' && before.is_none_or(|token| !ends(token));
+                }
+                Kind::Sign(']' | '}' | ')') => {
+                    brackets.pop();
+                }
                 Kind::Sign(_) => {}
             }
         }
-        size
+        size.grown = size.grown.saturating_add(u64::from(can_grow));
+        if has_list {
+            for _ in joined {
+                size = size.times(AS_TEXT);
+            }
+        }
+        (size, has_list)
     }
 }

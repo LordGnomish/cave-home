@@ -5,6 +5,7 @@
 //! simulated one this is. No real one has been connected yet.
 
 use crate::browser::Phone;
+use crate::helpers;
 use crate::program::{Program, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult, within};
@@ -12,7 +13,7 @@ use cave_home_history::store::{self, History};
 use cave_home_unifi::home::FILE_NAME;
 use cave_home_unifi::testing::console::seconds_ago;
 use cave_home_unifi::testing::console::{ACCESS, Console, Identity, Mind, NAME, PASSWORD, TOKEN};
-use cave_home_unifi::testing::console::{NETWORK, PROTECT};
+use cave_home_unifi::testing::console::{Fault, NETWORK, PROTECT};
 use cave_home_unifi::testing::house::{EDDA, JONAS, MIRA, TELEVISION, VISITOR, phone, things};
 use serde_json::{Value, json};
 use std::fs;
@@ -230,6 +231,66 @@ fn nobody_else_is_known(folder: &Path) -> TestResult {
     Ok(())
 }
 
+/// The home hears of the family one after the other. Mira is out and Jonas is in
+/// bed: the house is not empty in between. And nobody finds out later when it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_family_has_not_left_before_everybody_was_looked_for() -> TestResult {
+    let mut things = things();
+    things.active.retain(|phone| phone["mac"] != MIRA);
+    for phone in things.known.iter_mut().filter(|phone| phone["mac"] == MIRA) {
+        phone["last_seen"] = json!(seconds_ago(20_000));
+    }
+    let console = Console::start(things).await?;
+    let settings = format!(
+        "\
+recorder:
+unifi:
+  host: {}
+  username: hub
+  password: !secret console
+  phones:
+    - {{name: Mira phone, mac: {MIRA}}}
+    - {{name: Jonas phone, mac: {JONAS}}}
+person:
+  - {{name: Mira, followed: true, device_trackers: device_tracker.mira_phone}}
+  - {{name: Jonas, followed: true, device_trackers: device_tracker.jonas_phone}}
+group:
+  family: {{entities: [person.mira, person.jonas]}}
+input_boolean:
+  was_empty:
+  was_lived_in:
+automation:
+  - alias: Everybody has left
+    triggers: [{{trigger: state, entity_id: group.family, to: not_home}}]
+    actions: [{{action: input_boolean.turn_on, target: {{entity_id: input_boolean.was_empty}}}}]
+  - alias: Somebody is there
+    triggers: [{{trigger: state, entity_id: group.family, to: home}}]
+    actions: [{{action: input_boolean.turn_on, target: {{entity_id: input_boolean.was_lived_in}}}}]
+",
+        console.address
+    );
+    let folder = home_with(&settings)?;
+    let folder = folder.path();
+    // It says who is there when the home follows its rules already.
+    let list = "/proxy/network/api/s/default/stat/sta";
+    console.mind.fails(list, Some(Fault::Late));
+    let home = Program::run(folder, &[]).await?;
+    console.mind.is_asked(list, 1).await?;
+    console.mind.fails(list, None);
+    helpers::becomes(folder, "input_boolean.was_lived_in", "on").await?;
+    home.stop().await?;
+    let was_empty = helpers::kept(folder, "input_boolean.was_empty");
+    assert_ne!(was_empty.as_deref(), Some("on"));
+    let history = History::open(folder, &store::Settings::default())?;
+    let family = history.states(&["group.family"], 0, i64::MAX);
+    let family = family.iter().flat_map(|family| &family.changes);
+    let family: Vec<String> = family.map(|change| change.value.to_string()).collect();
+    let is_told = family.iter().any(|state| state.contains("home"));
+    assert!(!is_told, "{family:?}");
+    console.stop().await?;
+    Ok(())
+}
+
 /// One mistake costs what comes from the console and nothing else, and neither it
 /// nor a console that does not take the password has it told.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -351,6 +412,42 @@ async fn a_family_chooses_whom_its_home_follows() -> TestResult {
         assert!(!said.contains("another"), "{said}");
     }
     console.stop().await?;
+    Ok(())
+}
+
+/// The console stands in the settings no more. Whom the home has followed because of
+/// it is in no file then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_console_nobody_is_left_whom_the_home_has_followed() -> TestResult {
+    let console = Console::start(things()).await?;
+    let folder = home_with(&settings(&console))?;
+    let home = Program::run(folder.path(), &[]).await?;
+    let place = folder.path().to_string_lossy();
+    within("Mira's phone in the home", async {
+        while !says(&["devices", "--data-dir", &place])?.contains("device_tracker.mira_phone") {
+            sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, TestError>(())
+    })
+    .await??;
+    home.stop().await?;
+    console.stop().await?;
+    let hers = [MIRA, "mira_phone", "Mira phone"];
+    let is_known = || -> Result<bool, TestError> {
+        let files = with_one_of(&hers, folder.path())?;
+        let has = |name: &str| files.iter().any(|file| file.ends_with(name));
+        Ok(has("names-and-rooms.json") && has(FILE_NAME))
+    };
+    assert!(is_known()?);
+    // With a mistake somewhere nobody knows whether it is meant.
+    write(folder.path(), "configuration.yaml", "sun:\n  - {\n")?;
+    Program::run(folder.path(), &[]).await?.stop().await?;
+    assert!(is_known()?);
+    write(folder.path(), "configuration.yaml", "sun:\n")?;
+    let home = Program::run(folder.path(), &[]).await?;
+    assert!(home.said("UniFi").is_err(), "{:?}", home.printed);
+    home.stop().await?;
+    assert_eq!(with_one_of(&hers, folder.path())?, [""; 0]);
     Ok(())
 }
 

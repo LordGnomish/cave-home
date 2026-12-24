@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! RED — failing tests for the local-path-provisioner **report view-model**: the
-//! PV/PVC rows that `cavectl orchestration storage list-pvs|describe` and the
-//! Portal Storage page render. References API not yet implemented.
+//! PV/PVC rows for the Portal Storage page. References API not yet implemented.
 
 use cave_home_orchestration::local_path_provisioner::metrics::PvPhase;
 use cave_home_orchestration::local_path_provisioner::provision::{

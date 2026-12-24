@@ -304,6 +304,9 @@ impl History {
 
     fn stretches_since(&self, id: &str, from: i64, to: i64) -> Vec<Stretch> {
         let to = to.min(self.known_until());
+        if from >= to {
+            return Vec::new();
+        }
         let Some(states) = self.states(&[id], from, to).pop() else {
             return Vec::new();
         };
