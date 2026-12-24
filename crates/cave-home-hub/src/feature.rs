@@ -17,6 +17,16 @@
 //!   `min_color_temp_kelvin` and `max_color_temp_kelvin` (2000 and 6535 if it
 //!   does not say).
 
+use crate::Attributes;
+
+/// What an entity of `domain` can do that has said `said`, and has no
+/// `supported_features` in it: whoever goes by the features of others takes
+/// this for one that does not say.
+#[must_use]
+pub fn usual(domain: &str, said: &Attributes) -> u32 {
+    crate::services::features(domain, said)
+}
+
 /// A light (`LightEntityFeature`, `components/light/const.py`). It has none of
 /// them if it does not say.
 pub mod light {

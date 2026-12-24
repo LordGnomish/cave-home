@@ -88,7 +88,9 @@ impl Shelf {
         })
     }
 
-    /// Keep `bytes`, or what is there already if nothing has changed.
+    /// Keep `bytes`, or what is there already if nothing has changed. That has to
+    /// be `content`, the mark of what the home goes by. If the disk has not taken
+    /// that, it has an older one, and the marks are not about it.
     ///
     /// # Errors
     /// The disk does not take it.
@@ -97,6 +99,7 @@ impl Shelf {
         id: &str,
         address: &Address,
         bytes: Option<&[u8]>,
+        content: &str,
         marks: &Marks,
         asked: i64,
     ) -> io::Result<()> {
@@ -105,17 +108,22 @@ impl Shelf {
             return Ok(());
         }
         cave_home_files::create_folder(&self.folder)?;
-        let content = if let Some(bytes) = bytes {
+        let there = if let Some(bytes) = bytes {
             write(&self.calendar(id), bytes)?;
             mark(bytes)
         } else {
             mark(&fs::read(self.calendar(id))?)
         };
+        let is_newest = there == content;
         let note = Note {
             address: address.mark(),
-            content,
-            marks: marks.clone(),
-            asked,
+            content: there,
+            marks: if is_newest {
+                marks.clone()
+            } else {
+                Marks::default()
+            },
+            asked: if is_newest { asked } else { 0 },
         };
         write(&self.note(id), &serde_json::to_vec(&note)?)?;
         drop(is_open);
@@ -132,7 +140,7 @@ impl Shelf {
             let path = file.path();
             let is_ours = path
                 .extension()
-                .is_some_and(|end| end == "ics" || end == "json");
+                .is_some_and(|end| end == "ics" || end == "json" || end == "new");
             let id = path.file_stem().and_then(|name| name.to_str());
             if is_ours && id.is_some_and(|id| !ids.contains(&id)) {
                 let _ = fs::remove_file(&path);
@@ -169,9 +177,23 @@ mod tests {
         let address = Address::new("https://example.org/bins.ics")?;
         let shelf = Shelf::below(&folder);
         let kept = |shelf: &Shelf| shelf.take("bins", &address).map(|kept| kept.bytes);
-        shelf.put("bins", &address, Some(b"one"), &Marks::default(), 0)?;
+        shelf.put(
+            "bins",
+            &address,
+            Some(b"one"),
+            &mark(b"one"),
+            &Marks::default(),
+            0,
+        )?;
         shelf.close();
-        shelf.put("bins", &address, Some(b"two"), &Marks::default(), 0)?;
+        shelf.put(
+            "bins",
+            &address,
+            Some(b"two"),
+            &mark(b"two"),
+            &Marks::default(),
+            0,
+        )?;
         assert_eq!(kept(&shelf).as_deref(), Some(&b"one"[..]));
         fs::remove_dir_all(&folder)?;
         Ok(())
