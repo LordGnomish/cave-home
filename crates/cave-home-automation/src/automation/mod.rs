@@ -8,6 +8,7 @@
 
 pub(crate) mod cause;
 pub(crate) mod checks;
+pub(crate) mod circles;
 pub mod conditions;
 pub mod engine;
 mod lists;

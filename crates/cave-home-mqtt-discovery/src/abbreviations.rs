@@ -2,23 +2,41 @@
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! The short names of the fields of an announcement.
 //!
-//! The tables are those of Home Assistant, release 2026.5.2
-//! (`homeassistant/components/mqtt/abbreviations.py`, Apache-2.0), in the
-//! order of the alphabet and without the names that are short already.
+//! The tables are those of Home Assistant
+//! (`homeassistant/components/mqtt/abbreviations.py`, Apache-2.0), in the order
+//! of the alphabet and without the names that are short already.
 
 use serde_json::{Map, Value};
 
 /// Write the fields of `announcement` out: its own, those of its device, of
-/// the program it comes from, of each topic that says whether it is there, and
-/// of each of its parts (`_replace_all_abbreviations`, `discovery.py`).
+/// the program it comes from, of each topic that says whether it is there, of
+/// each of its parts, and of the devices in its device
+/// (`_replace_all_abbreviations`, `discovery.py`).
 pub fn write_out(announcement: &mut Map<String, Value>) {
     replace(announcement, &FIELDS);
     write_out_availability(announcement);
-    for (name, table) in [("origin", &ORIGIN[..]), ("device", &DEVICE[..])] {
-        if let Some(Value::Object(fields)) = announcement.get_mut(name) {
-            replace(fields, table);
+    if let Some(Value::Object(origin)) = announcement.get_mut("origin") {
+        replace(origin, &ORIGIN);
+    }
+    if let Some(Value::Object(device)) = announcement.get_mut("device") {
+        replace(device, &DEVICE);
+        if let Some(Value::Object(within)) = device.get_mut("child_device") {
+            replace(within, &DEVICE);
         }
     }
+    if let Some(Value::Array(devices)) = announcement.get_mut("child_devices") {
+        for device in devices {
+            if let Value::Object(device) = device {
+                replace(device, &DEVICE);
+                replace(device, &FIELDS);
+                write_out_parts(device);
+            }
+        }
+    }
+    write_out_parts(announcement);
+}
+
+fn write_out_parts(announcement: &mut Map<String, Value>) {
     if let Some(Value::Object(parts)) = announcement.get_mut("components") {
         for part in parts.values_mut() {
             if let Value::Object(part) = part {
@@ -52,7 +70,7 @@ fn replace(fields: &mut Map<String, Value>, table: &[(&str, &str)]) {
 }
 
 /// The fields of an announcement.
-const FIELDS: [(&str, &str); 259] = [
+const FIELDS: [(&str, &str); 268] = [
     ("act_stat_t", "activity_state_topic"),
     ("act_t", "action_topic"),
     ("act_tpl", "action_template"),
@@ -70,6 +88,7 @@ const FIELDS: [(&str, &str); 259] = [
     ("bri_stat_t", "brightness_state_topic"),
     ("bri_tpl", "brightness_template"),
     ("bri_val_tpl", "brightness_value_template"),
+    ("cdevs", "child_devices"),
     ("cln_segmnts_cmd_t", "clean_segments_command_topic"),
     ("cln_segmnts_cmd_tpl", "clean_segments_command_template"),
     ("clr_temp_cmd_t", "color_temp_command_topic"),
@@ -80,6 +99,7 @@ const FIELDS: [(&str, &str); 259] = [
     ("clr_temp_val_tpl", "color_temp_value_template"),
     ("clrm_stat_t", "color_mode_state_topic"),
     ("clrm_val_tpl", "color_mode_value_template"),
+    ("clsd_tilt_pos", "closed_tilt_positions"),
     ("cmd_off_tpl", "command_off_template"),
     ("cmd_on_tpl", "command_on_template"),
     ("cmd_t", "command_topic"),
@@ -156,9 +176,11 @@ const FIELDS: [(&str, &str); 259] = [
     ("mode_cmd_tpl", "mode_command_template"),
     ("mode_stat_t", "mode_state_topic"),
     ("mode_stat_tpl", "mode_state_template"),
+    ("msg_exp_int", "message_expiry_interval"),
     ("o", "origin"),
     ("off_dly", "off_delay"),
     ("on_cmd_type", "on_command_type"),
+    ("open_tilt_pos", "open_tilt_position"),
     ("ops", "options"),
     ("opt", "optimistic"),
     ("osc_cmd_t", "oscillation_command_topic"),
@@ -260,6 +282,8 @@ const FIELDS: [(&str, &str); 259] = [
     ("stat_unlocked", "state_unlocked"),
     ("stat_unlocking", "state_unlocking"),
     ("stat_val_tpl", "state_value_template"),
+    ("stop_cmd_t", "stop_command_topic"),
+    ("stop_cmd_tpl", "stop_command_template"),
     ("strt_mw_cmd_t", "start_mowing_command_topic"),
     ("strt_mw_cmd_tpl", "start_mowing_command_template"),
     ("stype", "subtype"),
@@ -300,10 +324,12 @@ const FIELDS: [(&str, &str); 259] = [
     ("tilt_clsd_val", "tilt_closed_value"),
     ("tilt_cmd_t", "tilt_command_topic"),
     ("tilt_cmd_tpl", "tilt_command_template"),
+    ("tilt_end_ang", "tilt_end_angle"),
     ("tilt_opnd_val", "tilt_opened_value"),
     ("tilt_opt", "tilt_optimistic"),
     ("tilt_status_t", "tilt_status_topic"),
     ("tilt_status_tpl", "tilt_status_template"),
+    ("tilt_strt_ang", "tilt_start_angle"),
     ("tit", "title"),
     ("trns", "transition"),
     ("tz", "timezone"),
@@ -312,6 +338,7 @@ const FIELDS: [(&str, &str); 259] = [
     ("url_t", "url_topic"),
     ("url_tpl", "url_template"),
     ("val_tpl", "value_template"),
+    ("vis", "visible_by_default"),
     ("whit_cmd_t", "white_command_topic"),
     ("whit_scl", "white_scale"),
     ("xy_cmd_t", "xy_command_topic"),
@@ -321,7 +348,8 @@ const FIELDS: [(&str, &str); 259] = [
 ];
 
 /// The fields of its device.
-const DEVICE: [(&str, &str); 10] = [
+const DEVICE: [(&str, &str); 11] = [
+    ("cdev", "child_device"),
     ("cns", "connections"),
     ("cu", "configuration_url"),
     ("hw", "hw_version"),

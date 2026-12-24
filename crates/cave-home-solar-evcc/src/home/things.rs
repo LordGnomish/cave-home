@@ -11,6 +11,9 @@ pub const PLATFORM: &str = "evcc";
 /// What a charge point can be doing.
 const STATES: &[&str] = &["disconnected", "connected", "charging"];
 
+/// Whether a car gets a little also without sun: always, or until it leaves.
+const ALWAYS_CHARGE: &[&str] = &["off", "on", "once"];
+
 /// The highest current that the page of evcc offers.
 const MOST_AMPERES: f64 = 64.0;
 /// The lowest one.
@@ -20,6 +23,7 @@ const LEAST_AMPERES: f64 = 0.125;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Knob {
     Mode,
+    AlwaysCharge,
     LimitSoc,
     MinCurrent,
     MaxCurrent,
@@ -30,6 +34,7 @@ impl Knob {
     pub const fn path(self) -> &'static str {
         match self {
             Self::Mode => "mode",
+            Self::AlwaysCharge => "alwayscharge",
             Self::LimitSoc => "limitsoc",
             Self::MinCurrent => "mincurrent",
             Self::MaxCurrent => "maxcurrent",
@@ -209,6 +214,15 @@ fn loadpoint(says: Said<'_>, place: usize, id: &str, language: Lang) -> Shelf {
     let choice = shelf.put("mode", Kind::Choice, MODE, mode.map(str::to_owned));
     choice.more = Attributes::from([("options".to_owned(), json!(modes))]);
     choice.knob = Some(Knob::Mode);
+    // A socket that is only switched has no least current to charge with.
+    if says.has("alwaysCharge") && !says.is("chargerFeatureSwitchDevice") {
+        let state = says.text("alwaysCharge");
+        let state = state.filter(|state| ALWAYS_CHARGE.contains(state));
+        let path = Knob::AlwaysCharge.path();
+        let choice = shelf.put(path, Kind::Choice, ALWAYS, state.map(str::to_owned));
+        choice.more = Attributes::from([("options".to_owned(), json!(ALWAYS_CHARGE))]);
+        choice.knob = Some(Knob::AlwaysCharge);
+    }
 
     // A heat pump at a charge point has degrees where a car has percent, and
     // a socket that is only switched has no current.
@@ -293,6 +307,7 @@ const SESSION_ENERGY: Name = Name::new(
 );
 const TOTAL_ENERGY: Name = Name::new("Total energy", "Energie gesamt", "Toplam enerji");
 const MODE: Name = Name::new("Mode", "Modus", "Mod");
+const ALWAYS: Name = Name::new("Always charge", "Immer laden", "Her zaman şarj et");
 const CAR_CHARGE: Name = Name::new("Car state of charge", "Ladestand Auto", "Araç doluluğu");
 const LIMIT: Name = Name::new("Charge limit", "Ladegrenze", "Şarj sınırı");
 const LEAST_CURRENT: Name = Name::new("Minimum current", "Mindeststrom", "En az akım");

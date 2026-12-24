@@ -10,7 +10,7 @@ async fn a_lamp_is_switched_by_the_services_of_the_home() -> TestResult {
     let scratch = Scratch::new()?;
     let hub = Hub::start(&scratch).await?;
     let mut lamp = plug_in(&hub, "reading").await?;
-    let data = json!({ "entity_id": "light.reading", "brightness": 128 });
+    let data = json!({ "entity_id": "light.hall_reading", "brightness": 128 });
     hub.call("light.turn_on", data).await?;
     let told = (
         "reading/set".to_owned(),
@@ -18,11 +18,11 @@ async fn a_lamp_is_switched_by_the_services_of_the_home() -> TestResult {
     );
     assert_eq!(lamp.hear().await?, told);
     // It is on when it says so.
-    assert_eq!(hub.state("light.reading").as_deref(), Some("off"));
+    assert_eq!(hub.state("light.hall_reading").as_deref(), Some("off"));
     lamp.say("reading/state", json!({ "state": "ON", "brightness": 128 }))
         .await?;
-    hub.until_it_is("light.reading", "on").await?;
-    let data = json!({ "entity_id": "light.reading" });
+    hub.until_it_is("light.hall_reading", "on").await?;
+    let data = json!({ "entity_id": "light.hall_reading" });
     hub.call("homeassistant.toggle", data).await?;
     assert_eq!(lamp.hear().await?.1, r#"{"state":"OFF"}"#);
     hub.stop().await
@@ -41,7 +41,7 @@ async fn the_services_of_the_home_have_colors_and_effects() -> TestResult {
     let place = crate::support::place("reading");
     device.say(&place, &colored).await?;
     hub.until("it has colors", |hub| {
-        hub.attribute("light.reading", "effect_list") == json!(["rainbow"])
+        hub.attribute("light.hall_reading", "effect_list") == json!(["rainbow"])
     })
     .await?;
     let calls = [
@@ -77,7 +77,7 @@ async fn the_services_of_the_home_have_colors_and_effects() -> TestResult {
         ),
     ];
     for (service, mut data, told) in calls {
-        data["entity_id"] = json!("light.reading");
+        data["entity_id"] = json!("light.hall_reading");
         hub.call(&format!("light.{service}"), data).await?;
         assert_eq!(device.hear().await?.1, told);
     }
@@ -106,11 +106,11 @@ async fn the_services_of_the_home_have_colors_and_effects() -> TestResult {
         colored["supported_color_modes"] = json!([mode]);
         device.say(&place, &colored).await?;
         hub.until("it has other colors", |hub| {
-            hub.attribute("light.reading", "supported_color_modes") == json!([mode])
+            hub.attribute("light.hall_reading", "supported_color_modes") == json!([mode])
         })
         .await?;
         let mut data = data;
-        data["entity_id"] = json!("light.reading");
+        data["entity_id"] = json!("light.hall_reading");
         hub.call("light.turn_on", data).await?;
         let told = format!(r#"{{"state":"ON","color":{told}}}"#);
         assert_eq!(device.hear().await?.1, told);
@@ -306,11 +306,11 @@ async fn a_device_nobody_reaches_is_an_error() -> TestResult {
     let lamp = plug_in(&hub, "reading").await?;
     // It has said that it is there, and does not listen.
     drop(lamp);
-    let data = json!({ "entity_id": "light.reading" });
+    let data = json!({ "entity_id": "light.hall_reading" });
     let error = hub.refused("light.turn_on", data).await?;
     assert_eq!(
         error,
-        "light.reading: the device cannot be reached: it is not connected to your home"
+        "light.hall_reading: the device cannot be reached: it is not connected to your home"
     );
     // Where the home assumes how a thing is, it assumes nothing then.
     let device = hub.device("plug").await?;
@@ -409,7 +409,7 @@ async fn an_order_goes_between_two_who_listen() -> TestResult {
     );
     loud.say("loud", format!("[{}1]", "1,".repeat(100))).await?;
     news.notified().await;
-    let data = json!({ "entity_id": "light.reading" });
+    let data = json!({ "entity_id": "light.hall_reading" });
     hub.call("light.turn_on", data).await?;
     let has_heard = |id: &String| hub.state(id).is_some_and(|state| state.starts_with('n'));
     let heard = hub.ids().iter().filter(|id| has_heard(id)).count();
@@ -425,7 +425,7 @@ async fn what_nobody_waits_for_any_more_is_not_done() -> TestResult {
     let scratch = Scratch::new()?;
     let hub = Hub::start(&scratch).await?;
     let mut lamp = plug_in(&hub, "reading").await?;
-    let data = json!({ "entity_id": "light.reading" });
+    let data = json!({ "entity_id": "light.hall_reading" });
     let services = hub.home.services();
     let on = services.call("light", "turn_on", Some(data.clone()), None, false);
     let mut on = Box::pin(on);

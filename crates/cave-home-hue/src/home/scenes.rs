@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
-// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/scene.py
-// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/services.yaml (activate_scene)
+// Source: home-assistant/core homeassistant/components/hue/scene.py
+// Source: home-assistant/core homeassistant/components/hue/services.yaml (activate_scene)
 //! Choosing a scene of the Hue app: `scene.turn_on` of the home, and
 //! `hue.activate_scene` with everything Hue has for it.
 
@@ -147,6 +147,28 @@ impl Control for SceneWay {
                 ..Wanted::default()
             };
             self.choose(wanted).await
+        })
+    }
+}
+
+/// The scenes of a room to choose from by their names.
+pub struct ToChoose {
+    pub scenes: Scenes,
+    /// Each name with the id of its scene.
+    pub choices: Vec<(String, String)>,
+}
+
+impl Control for ToChoose {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async move {
+            let Command::Select(option) = command else {
+                return Err(ControlError::NotSupported);
+            };
+            let mut choices = self.choices.iter();
+            let chosen = choices.find(|(name, _)| *name == option);
+            let way = chosen.and_then(|(_, id)| self.scenes.lock().get(id).cloned());
+            let way = way.ok_or(ControlError::NotSupported)?;
+            way.choose(Wanted::default()).await
         })
     }
 }

@@ -3,9 +3,9 @@
 //! What a device is: the one place that leads from a service, a description
 //! or a USB id to a kind of device, its name, its model and its ids.
 //!
-//! By what each one is known is taken from Home Assistant 2026.5.2
-//! (Apache-2.0): `homeassistant/generated/{zeroconf,ssdp,usb}.py` and the
-//! `config_flow.py` of `hue`, `wled`, `esphome`, `shelly`, `sonos`, `cast`,
+//! By what each one is known is taken from Home Assistant (Apache-2.0), in the
+//! version that `parity.manifest.toml` names:
+//! `homeassistant/generated/{zeroconf,ssdp,usb}.py` and the `config_flow.py` of `hue`, `wled`, `esphome`, `shelly`, `sonos`, `cast`,
 //! `apple_tv`, `homekit_controller`, `unifi` and `zha`. For free@home it is
 //! the integration of Adam Kingsley (MIT). The keys of Matter are in its core
 //! specification, 4.3.
@@ -358,6 +358,11 @@ pub fn by_knx(gateway: &knx::Gateway, heard: Instant) -> Sighting {
 /// A `UniFi` device that has answered; none if it does not say who it is.
 pub fn by_unifi(reply: &unifi::Reply, from: IpAddr, heard: Instant) -> Option<Sighting> {
     let mac = reply.mac.as_deref()?;
+    // It may answer from another network the next time, and has not moved then.
+    let others = reply.addresses.iter().map(|ip| IpAddr::V4(*ip));
+    let others = others.filter(|ip| *ip != from);
+    let addresses = std::iter::once(from).chain(others);
+    let addresses = addresses.map(|ip| SocketAddr::new(ip, HTTPS)).collect();
     let platform = reply.platform.as_deref().unwrap_or_default();
     let kind = if reply.is_console {
         Kind::UnifiConsole
@@ -373,7 +378,7 @@ pub fn by_unifi(reply: &unifi::Reply, from: IpAddr, heard: Instant) -> Option<Si
             .mac(Some(mac))
             .name(reply.name.clone())
             .model(reply.model.clone().or_else(|| reply.platform.clone()))
-            .at(vec![SocketAddr::new(from, HTTPS)]),
+            .at(addresses),
     )
 }
 

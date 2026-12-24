@@ -489,6 +489,7 @@ impl<'a> View<'a> {
             // -1 is one it does not know.
             position: position.filter(|position| has_position && *position >= 0),
             tilt: None,
+            is_assumed: false,
         };
         let shown = (Reading::Is(state.to_owned()), blind.attributes());
         self.whole_block(
@@ -788,7 +789,7 @@ mod tests {
 
     #[test]
     fn every_value_has_its_name_its_class_and_its_unit() -> Result<(), String> {
-        let energy = ("energy", "kWh", "0.0020");
+        let energy = ("energy", "kWh", "0.002");
         let (power, voltage) = (("power", "W", "120"), ("voltage", "V", "120"));
         let current = ("current", "A", "120");
         let warm = ("temperature", "°C", "120");
@@ -825,14 +826,14 @@ mod tests {
                 "emeter_0",
                 "energy",
                 "Energy",
-                ("energy", "kWh", "0.1200"),
+                ("energy", "kWh", "0.12"),
                 Some(-1),
             ),
             (
                 "emeter_0",
                 "energyReturned",
                 "Energy returned",
-                ("energy", "kWh", "0.1200"),
+                ("energy", "kWh", "0.12"),
                 Some(-1),
             ),
             ("sensor_0", "temp", "Temperature", warm, Some(999)),

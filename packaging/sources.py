@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TEXTS = "packaging/third-party"
 NEEDED = ("name", "upstream", "release", "licence", "copyright")
-OTHER = ("text", "notice", "note", "files", "data", "read_for")
+OTHER = ("text", "notice", "note", "files", "data", "read_for", "cited_as")
 # How a file says that it is a port. A line with a `not` in it says the opposite.
 PORT = re.compile(
     r"^\s*//[/!]? (?!.*\bnot\b)(?:.*(?:[Hh]and-port|[Ll]ine-by-line port) of "
@@ -144,10 +144,22 @@ def mistakes(about, root, files):
             if pattern in source.get("files", []):
                 for file in found:
                     lines.setdefault(file, []).append(line_of(source))
+    cited = [
+        (re.compile(source["cited_as"]), source)
+        for source in about["source"]
+        if "cited_as" in source
+    ]
     for file in files:
         if not file.endswith((".rs", ".proto")):
             continue
         text = (root / file).read_text(encoding="utf-8")
+        crate, _, path = file.removeprefix("crates/").partition("/")
+        wrong += [
+            f"{file}: names a file of {source['name']}, which is not listed for {crate}"
+            for pattern, source in cited
+            if path.startswith("src/") and pattern.search(text)
+            if not within({"source": [source]}, [crate])
+        ]
         there = LINE.findall(text)
         wanted = lines.get(file, [])
         wrong += [f"{file}: without the line `{line}`" for line in wanted if line not in there]

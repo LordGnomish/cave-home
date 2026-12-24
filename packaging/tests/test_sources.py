@@ -164,6 +164,13 @@ class TheList(unittest.TestCase):
         self.entry["read_for"] = ["dark"]
         self.assert_wrong("lamps", "dark")
 
+    def test_a_crate_that_names_a_file_of_a_source_and_is_not_listed(self):
+        self.entry["cited_as"] = r"lamps/\w+\.py"
+        self.write("crates/dark/src/lib.rs", "//! What is off (`lamps/off.py`).\n")
+        self.assert_wrong("crates/dark/src/lib.rs", "lamps", "not listed for dark")
+        self.entry["read_for"] = ["dark"]
+        self.assertEqual(self.wrong(), [])
+
     def test_two_of_the_same_name(self):
         about = {"allowed": ALLOWED, "source": [self.entry, self.entry]}
         wrong = sources.mistakes(about, self.root, ["crates/light/src/table.rs"])

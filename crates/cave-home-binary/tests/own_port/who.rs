@@ -219,15 +219,16 @@ async fn an_object_says_that_it_is_one() -> TestResult {
         let request = typed(&home, &format!("POST {PODS}"), &kind, &pod(&name));
         assert_eq!(home.ask(request).await?.status, 201, "{kind}");
     }
-    for kind in [
-        "application/merge-patch+json",
-        "application/strategic-merge-patch+json",
-        "application/apply-patch+yaml",
+    for (kind, status) in [
+        ("application/merge-patch+json", 200),
+        ("application/strategic-merge-patch+json", 200),
+        // It is an object, and is not done as one of the others would be.
+        ("application/apply-patch+yaml", 415),
     ] {
         let kind = format!("Content-Type: {kind}\r\n");
         let patch = r#"{"metadata":{"labels":{"colour":"red"}}}"#;
         let request = typed(&home, &format!("PATCH {PODS}/pod-0"), &kind, patch);
-        assert_eq!(home.ask(request).await?.status, 200, "{kind}");
+        assert_eq!(home.ask(request).await?.status, status, "{kind}");
     }
     home.stop().await
 }

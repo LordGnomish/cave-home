@@ -1,10 +1,10 @@
-//! The encryption status view-model — the cavectl / Portal data contract.
+//! The encryption status view-model — the data contract for the Portal.
+//! Nothing shows it yet.
 //!
 //! See the module-level docs in [`crate::secrets_encryption`] for the scheme.
 //!
-//! [`EncryptionStatus`] is the structured snapshot that `cavectl orchestration
-//! secrets encryption status` renders as text and the Portal "Security >
-//! Encryption" page binds to (key versions, algorithm, rotation phase). It is
+//! [`EncryptionStatus`] is the structured snapshot for the Portal "Security >
+//! Encryption" page (key versions, algorithm, rotation phase). It is
 //! pure data derived from a provider's keyring; it carries no clock, so key
 //! *ages* are an observability concern (see [`super::metrics`]) computed from
 //! caller-supplied timestamps.

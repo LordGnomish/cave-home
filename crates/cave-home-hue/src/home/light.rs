@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
-// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/v2/light.py
-// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/v2/group.py (_update_values)
-// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/v2/helpers.py
-// Source: home-assistant/core@2026.5.2 homeassistant/components/light/__init__.py (attributes)
+// Source: home-assistant/core homeassistant/components/hue/v2/light.py
+// Source: home-assistant/core homeassistant/components/hue/v2/group.py (_update_values)
+// Source: home-assistant/core homeassistant/components/hue/v2/helpers.py
+// Source: home-assistant/core homeassistant/components/light/__init__.py (attributes)
 //! What a lamp shows and what it can be asked for: brightness from 1 to 255
 //! and white in Kelvin in the home, percent and mirek at the bridge.
 
@@ -115,8 +115,9 @@ impl Abilities {
         let transition = wanted.transition.map(milliseconds);
         let is_timed = match self.effect(wanted, now)? {
             Effect::Begin(effect) => {
-                // It has its own colours, and begins at once.
-                body["effects"] = json!({ "effect": effect });
+                // It begins at once, in the colour that is asked for.
+                self.put_color(&mut body, wanted.color)?;
+                put_effect(&mut body, effect);
                 return Ok(body);
             }
             Effect::BeginTimed(effect) => {
@@ -134,20 +135,7 @@ impl Abilities {
         match is_timed {
             None => {}
             Some(true) => body["timed_effects"] = json!({ "effect": NO_EFFECT }),
-            Some(false) => {
-                let color = ["color", "color_temperature"]
-                    .into_iter()
-                    .find_map(|name| Some((name, body.get(name)?.clone())));
-                if let Some((name, color)) = color {
-                    // It would not count besides the effect, if the end of the
-                    // effect does not say it as well.
-                    let mut end = json!({"effect": NO_EFFECT, "parameters": {}});
-                    end["parameters"][name] = color;
-                    body["effects_v2"] = json!({ "action": end });
-                } else {
-                    body["effects"] = json!({ "effect": NO_EFFECT });
-                }
-            }
+            Some(false) => put_effect(&mut body, NO_EFFECT),
         }
         Ok(body)
     }
@@ -183,6 +171,20 @@ impl Abilities {
             _ => return Err(ControlError::NotSupported),
         }
         Ok(())
+    }
+}
+
+/// Ask for `effect` in `body`, besides what is in there.
+fn put_effect(body: &mut Value, effect: &str) {
+    let color = ["color", "color_temperature"]
+        .into_iter()
+        .find_map(|name| Some((name, body.get(name)?.clone())));
+    if let Some((name, color)) = color {
+        // It would not count if the effect does not say it as well.
+        let action = json!({"effect": effect, "parameters": {name: color}});
+        body["effects_v2"] = json!({ "action": action });
+    } else {
+        body["effects"] = json!({ "effect": effect });
     }
 }
 
@@ -229,6 +231,8 @@ impl Look {
             let warmest = mirek(&schema["mirek_maximum"]).unwrap_or(WARMEST);
             (coldest, warmest)
         });
+        // A bridge can also say 0, which is no white.
+        let now = mirek(&white["mirek"]);
         let xy = &light["color"]["xy"];
         let is_dimmable = light["dimming"].is_object();
         let alerts = light["alert"]["action_values"].as_array();
@@ -251,9 +255,9 @@ impl Look {
                 timed_effects,
             },
             brightness: light["dimming"]["brightness"].as_f64(),
-            kelvin: mirek(&white["mirek"]).map(mirek_to_kelvin),
+            kelvin: now.map(mirek_to_kelvin),
             xy: xy["x"].as_f64().zip(xy["y"].as_f64()),
-            is_white: white["mirek_valid"] == json!(true),
+            is_white: now.is_some() && white["mirek_valid"] == json!(true),
             is_dynamic: light["dynamics"]["status"] == json!("dynamic_palette"),
             effect: ["effects", "timed_effects"]
                 .into_iter()
@@ -437,8 +441,7 @@ mod tests {
         json!(Look::of(light).map(|look| look.attributes()))
     }
 
-    // The colours below are what `homeassistant/util/color.py`, release
-    // 2026.5.2, gives for the same lamps.
+    // The colours below are what `homeassistant/util/color.py` gives for the same lamps.
 
     #[test]
     fn a_lamp_shows_its_colour_or_its_white() {

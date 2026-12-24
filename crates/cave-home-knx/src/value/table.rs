@@ -2,13 +2,17 @@
 // Portions of xknx (MIT): copyright Julius Mittenzwei, Matthias Alphart, Marvin Wichmann and the authors of xknx
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! The types a sensor can have. Names, numbers, units and limits are those of
-//! xknx 3.15.0 (`xknx/dpt/`, MIT), the classes those Home Assistant gives them
-//! (`components/knx/dpt.py`, release 2026.5.2, Apache-2.0).
+//! xknx (`xknx/dpt/`, MIT), the classes those Home Assistant gives them
+//! (`components/knx/dpt.py`, Apache-2.0), in the releases that
+//! `parity.manifest.toml` names.
 
 use super::ValueType;
+use crate::dpt::dpt9;
 
 /// All of them, in the order of their numbers.
-pub(super) const ALL: [ValueType; 169] = [
+pub(super) static ALL: [ValueType; 174] = [
+    ValueType::new(4, Some(1), "character").no_state_class(),
+    ValueType::new(4, Some(2), "character_latin_1").no_state_class(),
     ValueType::new(5, None, "1byte_unsigned"),
     ValueType::new(5, Some(1), "percent")
         .unit("%")
@@ -23,6 +27,7 @@ pub(super) const ALL: [ValueType; 169] = [
         .no_state_class()
         .within(0.0, 254.0),
     ValueType::new(5, Some(10), "pulse").unit("counter pulses"),
+    ValueType::new(5, Some(100), "fan_stage"),
     ValueType::new(6, None, "1byte_signed"),
     ValueType::new(6, Some(1), "percentV8").unit("%"),
     ValueType::new(6, Some(10), "counter_pulses").unit("counter pulses"),
@@ -64,38 +69,33 @@ pub(super) const ALL: [ValueType; 169] = [
     ValueType::new(9, Some(1), "temperature")
         .unit("°C")
         .device_class("temperature")
-        .within(-273.0, 670_760.0),
+        .within(-273.0, dpt9::MAX),
     ValueType::new(9, Some(2), "temperature_difference_2byte")
         .unit("K")
-        .device_class("temperature_delta")
-        .within(-670_760.0, 670_760.0),
-    ValueType::new(9, Some(3), "temperature_a")
-        .unit("K/h")
-        .within(-670_760.0, 670_760.0),
+        .device_class("temperature_delta"),
+    ValueType::new(9, Some(3), "temperature_a").unit("K/h"),
     ValueType::new(9, Some(4), "illuminance")
         .unit("lx")
         .device_class("illuminance")
-        .within(0.0, 670_760.0),
+        .within(0.0, dpt9::MAX),
     ValueType::new(9, Some(5), "wind_speed_ms")
         .unit("m/s")
         .device_class("wind_speed")
-        .within(0.0, 670_760.0),
+        .within(0.0, dpt9::MAX),
     ValueType::new(9, Some(6), "pressure_2byte")
         .unit("Pa")
         .device_class("pressure")
-        .within(0.0, 670_760.0),
+        .within(0.0, dpt9::MAX),
     ValueType::new(9, Some(7), "humidity")
         .unit("%")
         .device_class("humidity")
-        .within(0.0, 670_760.0),
-    ValueType::new(9, Some(8), "ppm").unit("ppm"),
+        .within(0.0, dpt9::MAX),
+    ValueType::new(9, Some(8), "ppm")
+        .unit("ppm")
+        .within(0.0, dpt9::MAX),
     ValueType::new(9, Some(9), "air_flow").unit("m³/h"),
-    ValueType::new(9, Some(10), "time_1")
-        .unit("s")
-        .within(-670_760.0, 670_760.0),
-    ValueType::new(9, Some(11), "time_2")
-        .unit("ms")
-        .within(-670_760.0, 670_760.0),
+    ValueType::new(9, Some(10), "time_1").unit("s"),
+    ValueType::new(9, Some(11), "time_2").unit("ms"),
     ValueType::new(9, Some(20), "voltage")
         .unit("mV")
         .device_class("voltage"),
@@ -116,18 +116,18 @@ pub(super) const ALL: [ValueType; 169] = [
     ValueType::new(9, Some(27), "temperature_f")
         .unit("°F")
         .device_class("temperature")
-        .within(-459.6, 670_760.0),
+        .within(-459.6, dpt9::MAX),
     ValueType::new(9, Some(28), "wind_speed_kmh")
         .unit("km/h")
         .device_class("wind_speed")
-        .within(0.0, 670_760.0),
+        .within(0.0, dpt9::MAX),
     ValueType::new(9, Some(29), "absolute_humidity")
         .unit("g/m³")
         .device_class("absolute_humidity")
-        .within(0.0, 670_760.96),
+        .within(0.0, dpt9::MAX),
     ValueType::new(9, Some(30), "concentration_ugm3")
         .unit("μg/m³")
-        .within(0.0, 670_760.96),
+        .within(0.0, dpt9::MAX),
     ValueType::new(9, Some(60000), "enthalpy").unit("H"),
     ValueType::new(12, None, "4byte_unsigned"),
     ValueType::new(12, Some(1), "pulse_4_ucount").unit("counter pulses"),
@@ -328,4 +328,6 @@ pub(super) const ALL: [ValueType; 169] = [
         .unit("varh")
         .device_class("reactive_energy")
         .state_class("total"),
+    ValueType::new(234, Some(1), "language_code_alpha2").no_state_class(),
+    ValueType::new(234, Some(2), "region_code_alpha2").no_state_class(),
 ];

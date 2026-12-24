@@ -161,6 +161,20 @@ async fn a_bridge_in_the_home_network_is_found() -> TestResult {
     Ok(())
 }
 
+/// One device tells of many places, and the bridge comes after it.
+#[tokio::test]
+async fn a_bridge_is_heard_beside_somebody_who_says_a_lot() -> TestResult {
+    let mut answers = Vec::new();
+    for port in 1000..1200 {
+        let place = SocketAddr::from(([192, 0, 2, 1], port));
+        answers.push(announcement(place, "00005EFFFE005301", "BSB002"));
+    }
+    let network = Network::of(answers).await?;
+    let heard = within(mdns::ask(network.address, LISTEN)).await??;
+    assert_eq!(heard.len(), 4);
+    Ok(())
+}
+
 #[tokio::test]
 async fn no_more_than_sixteen_places_are_looked_at() -> TestResult {
     let mut bridges = Vec::new();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v1/config.py
+// Source: home-assistant-libs/aiohue aiohue/v1/config.py
 //! v1 bridge config. Ports `aiohue.v1.config` line-by-line.
 //!
 //! Reference: <https://developers.meethue.com/documentation/configuration-api#72_get_configuration>.

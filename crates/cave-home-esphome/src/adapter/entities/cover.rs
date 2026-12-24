@@ -8,11 +8,11 @@ use crate::adapter::session::Version;
 use crate::messages::{
     CoverCommandRequest, CoverStateResponse, ListEntitiesCoverResponse, Numbered,
 };
+use cave_home_hub::Attributes;
 use cave_home_hub::command::{Cover, Percent};
 use cave_home_hub::feature::cover::{
-    CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP,
+    CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP, STOP_TILT,
 };
-use cave_home_hub::{Attributes, ControlError};
 use serde_json::json;
 
 const IS_OPENING: i32 = 1;
@@ -32,6 +32,10 @@ fn features(listed: &ListEntitiesCoverResponse, version: Version) -> u32 {
     }
     if listed.supports_tilt {
         features |= OPEN_TILT | CLOSE_TILT | SET_TILT_POSITION;
+    }
+    // Home Assistant does not ask for it yet.
+    if listed.supports_stop_tilt {
+        features |= STOP_TILT;
     }
     features
 }
@@ -82,21 +86,16 @@ pub fn shown(
 /// The home has seen to it that the cover can do it, by its
 /// `supported_features`, and has worked out what one button for everything
 /// means.
-pub fn message(
-    listed: &ListEntitiesCoverResponse,
-    command: Cover,
-) -> Result<Message, ControlError> {
+pub fn message(listed: &ListEntitiesCoverResponse, command: Cover) -> Message {
     let part = |percent: Percent| (f64::from(percent.get()) / 100.0) as f32;
     let (position, tilt) = match command {
         Cover::Open => (Some(1.0), None),
         Cover::Close => (Some(0.0), None),
         Cover::Position(percent) => (Some(part(percent)), None),
-        Cover::Stop => (None, None),
+        Cover::Stop | Cover::StopTilt => (None, None),
         Cover::OpenTilt => (None, Some(1.0)),
         Cover::CloseTilt => (None, Some(0.0)),
         Cover::TiltPosition(percent) => (None, Some(part(percent))),
-        // No device of this family can.
-        Cover::StopTilt => return Err(ControlError::NotSupported),
     };
     let command = CoverCommandRequest {
         key: listed.key,
@@ -106,6 +105,7 @@ pub fn message(
         tilt: tilt.unwrap_or_default(),
         stop: command == Cover::Stop,
         device_id: listed.device_id,
+        stop_tilt: command == Cover::StopTilt,
     };
-    Ok(command.body())
+    command.body()
 }

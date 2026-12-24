@@ -3,8 +3,9 @@
 
 use super::Net;
 use if_addrs::{IfAddr, Interface};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
 
 /// Where to look for devices.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -102,10 +103,23 @@ pub fn links(interfaces: &Interfaces) -> io::Result<Vec<Link>> {
     Ok(links.into_values().collect())
 }
 
+/// Where Linux has a folder for each network, with its name.
+pub const NAMES: &str = "/sys/class/net";
+
+/// The names of all networks of this computer: those in `folder`, where they are
+/// without a cable as well, and those with an address.
+pub fn names_in(folder: &Path) -> BTreeSet<String> {
+    let folders = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let folders = folders.filter_map(|entry| entry.file_name().into_string().ok());
+    let with_address = if_addrs::get_if_addrs().unwrap_or_default();
+    let with_address = with_address.into_iter().map(|interface| interface.name);
+    folders.chain(with_address).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TestResult;
+    use crate::testing::{Folder, TestResult};
     use std::net::Ipv4Addr;
 
     fn interface(name: &str, address: [u8; 4]) -> Interface {
@@ -120,6 +134,7 @@ mod tests {
             index: Some(2),
             oper_status: if_addrs::IfOperStatus::Up,
             is_p2p: false,
+            mac_addr: None,
         }
     }
 
@@ -155,6 +170,22 @@ mod tests {
         let only = Interfaces::Only(vec!["docker0".to_owned()]);
         assert!(only.has(&interface("docker0", [192, 0, 2, 1])));
         assert!(!only.has(&interface("eth0", [192, 0, 2, 1])));
+    }
+
+    #[test]
+    fn a_network_has_its_name_with_a_cable_and_without() -> TestResult {
+        let folder = Folder::new()?;
+        std::fs::create_dir(folder.path().join("eth7"))?;
+        let names = names_in(folder.path());
+        assert!(names.contains("eth7"), "the system has it");
+        assert!(
+            names.contains("lo") || names.contains("lo0"),
+            "it has an address"
+        );
+        assert!(!names.contains("etho"));
+        // Not every system has such a folder.
+        assert!(!names_in(&folder.path().join("x")).is_empty());
+        Ok(())
     }
 
     #[test]

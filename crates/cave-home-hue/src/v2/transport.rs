@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@394aa9394838841bbd5358d78edc140766db127c aiohue/v2/__init__.py (request layer)
+// Source: home-assistant-libs/aiohue aiohue/v2/__init__.py (request layer)
 //! Real CLIP-v2 HTTP transport — a [`V2Request`] implementation backed by
 //! `reqwest` + rustls.
 //!
@@ -36,7 +36,7 @@ pub const APP_KEY_HEADER: &str = "hue-application-key";
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 
 /// How long the bridge has for a whole answer. Home Assistant waits as long
-/// for the first one (`components/hue/bridge.py`, release 2026.5.2).
+/// for the first one (`components/hue/bridge.py`).
 pub(crate) const ANSWER_LIMIT: Duration = Duration::from_secs(10);
 
 /// After how much silence the operating system asks whether the other end is

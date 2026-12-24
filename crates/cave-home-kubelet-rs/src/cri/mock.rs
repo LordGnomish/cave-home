@@ -352,10 +352,11 @@ impl CriClient for MockCriClient {
 
     async fn remove_image(&self, image: ImageSpec) -> CriResult<()> {
         // Idempotent: keyed by repo-tag (the pull key) or image id.
-        self.state
-            .lock()
-            .images
-            .retain(|key, img| *key != image.image && img.id != image.image);
+        let mut state = self.state.lock();
+        if state.images.remove(&image.image).is_none() {
+            state.images.retain(|_, img| img.id != image.image);
+        }
+        drop(state);
         Ok(())
     }
 

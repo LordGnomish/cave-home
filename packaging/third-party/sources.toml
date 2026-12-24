@@ -19,6 +19,8 @@
 #              has a line at its head, which `sources.py --write` puts there
 #   data       the same, without room for such a line
 #   read_for   the crates that were written anew after its source was read
+#   cited_as   how our files name one of its files, as a regular expression: a
+#              crate that does so has to be listed here
 #
 # `packaging/sources.py` holds this against the files, and CI fails when it is
 # wrong. Another licence is allowed by adding it here, after reading it: it has
@@ -47,6 +49,7 @@ release   = "2026.5.2 and 2026.12.3"
 licence   = "Apache-2.0"
 copyright = "the authors of Home Assistant"
 note      = "Its licence names no holder. Which release a crate follows is in its parity.manifest.toml."
+cited_as  = 'components/[a-z_{},]+/[a-z_{},]+\.(py|json)'
 files     = [
     "crates/cave-home-automation/src/automation/conditions.rs",
     "crates/cave-home-automation/src/automation/engine.rs",
@@ -105,6 +108,7 @@ files     = [
 ]
 read_for  = [
     "cave-home-automation",
+    "cave-home-binary",
     "cave-home-calendar",
     "cave-home-configuration",
     "cave-home-core",
@@ -121,21 +125,31 @@ read_for  = [
     "cave-home-hue",
     "cave-home-hvac",
     "cave-home-knx",
+    "cave-home-lighting-wled",
+    "cave-home-lock",
     "cave-home-matter",
     "cave-home-mqtt-discovery",
     "cave-home-notify",
+    "cave-home-portal",
     "cave-home-portal-server",
     "cave-home-presence",
     "cave-home-shelly",
+    "cave-home-solar-evcc",
+    "cave-home-solar-forecast",
+    "cave-home-solar-hoymiles",
+    "cave-home-solar-sunspec",
+    "cave-home-unifi",
+    "cave-home-unifi-network",
     "cave-home-vacuum",
     "cave-home-water",
     "cave-home-weather",
+    "cave-home-zigbee",
 ]
 
 [[source]]
 name      = "the frontend of Home Assistant"
 upstream  = "https://github.com/home-assistant/frontend"
-release   = "20260429.0 and 20260429.4"
+release   = "20261125.7, and 20260429.0 for the history"
 licence   = "Apache-2.0"
 copyright = "the authors of Home Assistant"
 read_for  = ["cave-home-history", "cave-home-portal"]
@@ -162,7 +176,7 @@ name      = "the CLDR of Unicode"
 upstream  = "https://github.com/unicode-org/cldr"
 release   = "common/supplemental/windowsZones.xml, read on 2026-12-23"
 licence   = "Unicode-3.0"
-copyright = "2020-2024 Unicode, Inc."
+copyright = "2001–2026 Unicode, Inc."
 text      = "unicode-cldr.txt"
 note      = "The names Windows has for time zones."
 data      = ["crates/cave-home-calendar/src/feed/windows.txt"]
@@ -190,7 +204,7 @@ read_for  = ["cave-home-notify"]
 [[source]]
 name      = "aioesphomeapi"
 upstream  = "https://github.com/esphome/aioesphomeapi"
-release   = "44.24.1"
+release   = "46.35.1"
 licence   = "MIT"
 copyright = "2018 Otto Winter"
 text      = "aioesphomeapi.txt"
@@ -201,7 +215,7 @@ read_for  = ["cave-home-esphome"]
 [[source]]
 name      = "xknx"
 upstream  = "https://github.com/XKNX/xknx"
-release   = "3.15.0 and, for finding an interface, 4.1.1"
+release   = "4.1.1"
 licence   = "MIT"
 copyright = "Julius Mittenzwei, Matthias Alphart, Marvin Wichmann and the authors of xknx"
 text      = "xknx.txt"
@@ -215,7 +229,7 @@ read_for  = ["cave-home-finder", "cave-home-knx"]
 [[source]]
 name      = "aiohue"
 upstream  = "https://github.com/home-assistant-libs/aiohue"
-release   = "4.8.1"
+release   = "4.9.4"
 licence   = "Apache-2.0"
 copyright = "2018 Paulus Schoutsen"
 files     = [
@@ -240,7 +254,7 @@ read_for  = ["cave-home-shelly"]
 [[source]]
 name      = "python-overkiz-api"
 upstream  = "https://github.com/iMicknl/python-overkiz-api"
-release   = "1.20.3"
+release   = "2.3.4"
 licence   = "MIT"
 copyright = "2020 Mick Vleeshouwer"
 text      = "python-overkiz-api.txt"
@@ -280,7 +294,7 @@ read_for  = ["cave-home-freeathome"]
 [[source]]
 name      = "unifi-discovery"
 upstream  = "https://github.com/uilibs/unifi-discovery"
-release   = "1.4.0"
+release   = "1.5.0"
 licence   = "Apache-2.0"
 copyright = "2022 J. Nick Koston"
 read_for  = ["cave-home-finder"]
@@ -320,6 +334,16 @@ copyright = "2024 Paulmann Licht GmbH"
 text      = "ezsp.txt"
 note      = "Read for layouts that are in a document of Silicon Labs; no code is from it."
 read_for  = ["cave-home-zigbee", "cave-home-zigbee-stick"]
+
+[[source]]
+name      = "the models of the SunSpec Alliance"
+upstream  = "https://github.com/sunspec/models"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "the SunSpec Alliance"
+note      = "Its licence names no holder. Where a value stands and what it means."
+cited_as  = "sunspec/models"
+read_for  = ["cave-home-solar-sunspec"]
 
 [[source]]
 name      = "connectedhomeip"
@@ -398,6 +422,16 @@ licence   = "Apache-2.0"
 copyright = "the etcd authors"
 note      = "A part of api/etcdserverpb/rpc.proto and api/mvccpb/kv.proto."
 files     = ["crates/cave-home-kine-rs/proto/rpc.proto"]
+
+[[source]]
+name      = "kine"
+upstream  = "https://github.com/k3s-io/kine"
+release   = "not written down"
+licence   = "Apache-2.0"
+copyright = "the authors of kine"
+note      = "Its licence names no holder."
+cited_as  = "k3s-io/kine"
+read_for  = ["cave-home-kine-rs"]
 
 [[source]]
 name      = "flannel"

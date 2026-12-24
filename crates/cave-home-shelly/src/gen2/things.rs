@@ -132,7 +132,11 @@ const SENSORS: [(&str, Row); 6] = [
     ),
 ];
 
-const OBJECTS: Measure = Measure::plain(words::OBJECTS, None);
+const OBJECTS: Measure = Measure::plain(words::OBJECTS, Some("objects"));
+
+/// What a device says of a sensor that it has not got. It gives it a value all the
+/// same, such as -275 °C (`DRIVER_MISSING_ERROR`).
+const IS_NOT_BUILT_IN: &str = "Sensor driver missing from firmware";
 
 /// What a value is that a maker of a device has made, by its role.
 const ROLES: [(&str, &str, Measure); 5] = [
@@ -301,7 +305,9 @@ impl View<'_> {
         let status = &self.known.status[key];
         // `null` is a sensor that does not know it at the moment.
         let is_there = path.first().is_some_and(|name| status.get(name).is_some());
-        if !is_there {
+        let errors = status["errors"].as_array().into_iter().flatten();
+        let is_built_in = !errors.into_iter().any(|error| error == IS_NOT_BUILT_IN);
+        if !is_there || !is_built_in {
             return;
         }
         let shown = (measure.state(at(status, path)), measure.attributes());
@@ -434,6 +440,13 @@ impl View<'_> {
                 Some("opening") => "opening",
                 Some("closing") => "closing",
                 Some("closed") => "closed",
+                // One that has never measured its way knows where it went last,
+                // and before that nothing at all.
+                Some("stopped") if !has_position => match text(status, &["last_direction"]) {
+                    Some("close") => "closed",
+                    Some(_) => "open",
+                    None => thing::UNKNOWN,
+                },
                 Some(_) => "open",
                 None => thing::UNKNOWN,
             };
@@ -450,6 +463,7 @@ impl View<'_> {
                 features,
                 position: place_of("current_pos").filter(|_| has_position),
                 tilt: place_of("slat_pos"),
+                is_assumed: !has_position,
             };
             let shown = (Reading::Is(state.to_owned()), blind.attributes());
             let name = place.name.clone();
@@ -625,8 +639,18 @@ impl View<'_> {
                 }
             }
         }
+        for (_, key) in known.parts("motion") {
+            if let Some(motion) = at(&known.status, &[key, "motion"]) {
+                let (place, _) = self.one_of(key, "motion");
+                let unique_id = format!("{key}-motion");
+                let is_on = motion.as_bool();
+                self.is_so(&place, words::MOTION, &unique_id, Some("motion"), is_on);
+            }
+        }
         let presence = &known.status["presence"];
-        if presence.is_object() && known.settings("presence")["enable"] != json!(false) {
+        if presence.get("num_objects").is_some()
+            && known.settings("presence")["enable"] != json!(false)
+        {
             let place = self.whole();
             let count = number(presence, &["num_objects"]);
             let is_there = count.map(|count| count > 0.0);
@@ -685,7 +709,12 @@ impl View<'_> {
                 }
                 Some("switch") => {
                     let own = own.unwrap_or_else(|| format!("{word} {id}"));
-                    let is_on = at(&known.status, &[key, "state"]).and_then(Value::as_bool);
+                    // `null` is one that does not know it, and one without a
+                    // state is not there.
+                    let Some(state) = known.status[key].get("state") else {
+                        continue;
+                    };
+                    let is_on = state.as_bool();
                     let shown = attributes(json!({"device_class": "power"}));
                     let shown = (Reading::on_off(is_on), shown);
                     let name = format!("{} {own}", place.name);
@@ -1067,8 +1096,8 @@ mod tests {
                 "sensor em1:0-pf_em1 `Attic Power factor` 0.5",
                 "sensor em1:0-power_em1 `Attic Power` 1.0",
                 "sensor em1:0-voltage_em1 `Attic Voltage` 230.0",
-                "sensor em1data:0-total_act_energy `Attic Energy` 1.0000",
-                "sensor em1data:0-total_act_ret_energy `Attic Energy returned` 0.0000",
+                "sensor em1data:0-total_act_energy `Attic Energy` 1.0",
+                "sensor em1data:0-total_act_ret_energy `Attic Energy returned` 0.0",
             ]
         );
         let power = json!({"act_power": 5.0});
@@ -1089,7 +1118,7 @@ mod tests {
             told(&[("pm1:0", json!({"name": null}), clamp)]),
             [
                 "sensor pm1:0-current_pm1 `Attic Current` 0.2",
-                "sensor pm1:0-energy_pm1 `Attic Energy` 0.0050",
+                "sensor pm1:0-energy_pm1 `Attic Energy` 0.005",
                 "sensor pm1:0-power_pm1 `Attic Power` 3.0",
                 "sensor pm1:0-voltage_pm1 `Attic Voltage` 231.0",
             ]
@@ -1230,14 +1259,28 @@ mod tests {
             (json!("closed"), "closed"),
             (json!("open"), "open"),
             (json!("stopped"), "open"),
+            (json!("stopped: close"), "closed"),
+            (json!("stopped: open"), "open"),
             (json!(null), "unknown"),
         ] {
             for (has_position, has_slats, features) in
                 [(false, false, 11), (true, false, 15), (true, true, 255)]
             {
                 let config = json!({"name": null, "slat": {"enable": has_slats}});
+                // Where it went last counts only if it knows nothing better.
+                let last = state.as_str().and_then(|state| state.split_once(": "));
+                if last.is_some() && has_position {
+                    continue;
+                }
+                let (state, last) = last.map_or_else(
+                    || (state.clone(), json!(null)),
+                    |(state, last)| (json!(state), json!(last)),
+                );
+                let is_lost = state == "stopped" && last.is_null() && !has_position;
+                let shown = if is_lost { "unknown" } else { shown };
                 let mut status = json!({
                     "state": state, "pos_control": has_position, "current_pos": 40,
+                    "last_direction": last,
                 });
                 if has_slats {
                     status["slat_pos"] = json!(70);
@@ -1246,7 +1289,10 @@ mod tests {
                 let blind = things.pop().ok_or("no blind")?;
                 assert_eq!(blind.reading, Reading::Is(shown.to_owned()));
                 let has = |name: &str| blind.attributes.get(name).cloned();
-                assert_eq!(has("is_closed"), Some(json!(shown == "closed")));
+                let is_closed = (shown != "unknown").then_some(shown == "closed");
+                assert_eq!(has("is_closed"), Some(json!(is_closed)));
+                let is_assumed = (!has_position).then_some(json!(true));
+                assert_eq!(has("assumed_state"), is_assumed);
                 assert_eq!(has("supported_features"), Some(json!(features)));
                 let place = has_position.then(|| json!(40));
                 assert_eq!(has("current_position"), place);

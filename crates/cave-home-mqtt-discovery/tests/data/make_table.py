@@ -338,6 +338,15 @@ KINDS = {
     "number": ({"cmd_t": "c", "stat_t": "state"}, "7"),
     "select": ({"cmd_t": "c", "stat_t": "state", "options": ["a", "b"]}, "a"),
     "event": ({"stat_t": "state", "event_types": ["a"]}, {"event_type": "a"}),
+    "fan": ({"cmd_t": "c", "stat_t": "state", "pct_cmd_t": "p", "pct_stat_t": "state2"}, "ON"),
+    "valve": ({"cmd_t": "c", "stat_t": "state"}, "open"),
+    "siren": ({"cmd_t": "c", "stat_t": "state"}, "ON"),
+    "text": ({"cmd_t": "c", "stat_t": "state"}, "a"),
+    "update": ({"stat_t": "state", "l_ver_t": "state2"}, "39"),
+    "vacuum": ({"cmd_t": "c", "stat_t": "state"}, {"state": "cleaning"}),
+    "humidifier": ({"cmd_t": "c", "stat_t": "state", "hum_cmd_t": "h", "hum_stat_t": "state2"}, "ON"),
+    "water_heater": ({"mode_stat_t": "state", "temp_cmd_t": "t", "temp_stat_t": "state2"}, "eco"),
+    "alarm_control_panel": ({"cmd_t": "c", "stat_t": "state"}, "armed_away"),
 }
 for kind, (config, word) in KINDS.items():
     config = config | {"uniq_id": "k", "avty_t": "there", "json_attr_t": "more"}
@@ -356,6 +365,155 @@ for word in ["0", "false", "no", "off", "disable", "1", "true", "yes", "on", "en
     case(f"retained, {word}", "switch", {"cmd_t": "a", "name": "Plug", "ret": word}, call("switch.turn_on", "switch.plug"))
 case("retained, maybe", "switch", {"cmd_t": "a", "name": "Plug", "ret": "maybe"})
 
+# ---- fan ---------------------------------------------------------------------
+EF = "fan.air"
+F = {"name": "Air", "stat_t": "f", "cmd_t": "f/set"}
+SPEED = {"pct_cmd_t": "p/set", "pct_stat_t": "p"}
+PRESET = {"pr_mode_cmd_t": "m/set", "pr_mode_stat_t": "m", "pr_modes": ["auto", "sleep"]}
+TURN = {"osc_cmd_t": "o/set", "osc_stat_t": "o", "dir_cmd_t": "d/set", "dir_stat_t": "d"}
+case("fan", "fan", F, say("f", "ON"), say("f", "OFF"), say("f", "None"), say("f", ""), say("f", "x"), call("fan.turn_on", EF), call("fan.turn_off", EF), call("fan.toggle", EF), call("fan.set_percentage", EF, percentage=20))
+case("fan with a speed", "fan", F | SPEED, say("f", "ON"), say("p", "40"), say("p", "0"), say("p", "None"), say("p", "101"), say("p", "x"), say("p", ""), say("p", "33.3"), call("fan.set_percentage", EF, percentage=55), call("fan.set_percentage", EF, percentage=0), call("fan.turn_on", EF, percentage=70), say("p", "50"), call("fan.increase_speed", EF), call("fan.decrease_speed", EF, percentage_step=20))
+case("fan with three speeds", "fan", F | SPEED | {"spd_rng_min": 1, "spd_rng_max": 3}, say("f", "ON"), say("p", "1"), say("p", "2"), say("p", "3"), say("p", "0"), say("p", "4"), call("fan.set_percentage", EF, percentage=30), call("fan.set_percentage", EF, percentage=67), call("fan.set_percentage", EF, percentage=100), say("p", "1"), call("fan.increase_speed", EF))
+case("fan with many speeds", "fan", F | SPEED | {"spd_rng_min": 4, "spd_rng_max": 1023}, say("p", "4"), say("p", "500"), say("p", "1023"), say("p", "3"), say("p", "1"), call("fan.set_percentage", EF, percentage=1), call("fan.set_percentage", EF, percentage=50))
+case("fan with speeds the wrong way", "fan", F | SPEED | {"spd_rng_min": 5, "spd_rng_max": 5})
+case("fan with a speed of nothing", "fan", F | SPEED | {"spd_rng_min": 0})
+case("fan with modes", "fan", F | PRESET, say("m", "auto"), say("m", "storm"), say("m", ""), say("m", "None"), call("fan.set_preset_mode", EF, preset_mode="sleep"), call("fan.set_preset_mode", EF, preset_mode="storm"), call("fan.turn_on", EF, preset_mode="auto"))
+case("fan with a mode that means none", "fan", F | PRESET | {"pl_rst_pr_mode": "auto"})
+case("fan with half of the modes", "fan", F | {"pr_modes": ["auto"]})
+case("fan that turns", "fan", F | TURN, say("o", "oscillate_on"), say("o", "oscillate_off"), say("o", "x"), say("d", "forward"), say("d", "sideways"), say("d", ""), call("fan.oscillate", EF, oscillating=True), call("fan.oscillate", EF, oscillating=False), call("fan.set_direction", EF, direction="reverse"))
+case("fan with everything and templates", "fan", F | SPEED | PRESET | TURN | {"stat_val_tpl": "{{ value_json.s }}", "pct_val_tpl": "{{ value_json.p }}", "pr_mode_val_tpl": "{{ value_json.m }}", "osc_val_tpl": "{{ value_json.o }}", "dir_val_tpl": "{{ value_json.d }}", "cmd_tpl": "s-{{ value }}", "pct_cmd_tpl": "p-{{ value }}", "pr_mode_cmd_tpl": "m-{{ value }}", "osc_cmd_tpl": "o-{{ value }}", "dir_cmd_tpl": "d-{{ value }}"}, say("f", {"s": "ON"}), say("p", {"p": 20}), say("m", {"m": "auto"}), say("o", {"o": "oscillate_on"}), say("d", {"d": "reverse"}), call("fan.turn_on", EF, percentage=30, preset_mode="sleep"), call("fan.oscillate", EF, oscillating=True), call("fan.set_direction", EF, direction="forward"))
+case("fan without states", "fan", {"name": "Air", "cmd_t": "f/set", "pct_cmd_t": "p/set", "pr_mode_cmd_t": "m/set", "pr_modes": ["auto"], "osc_cmd_t": "o/set", "dir_cmd_t": "d/set"}, call("fan.turn_on", EF, percentage=40), call("fan.set_preset_mode", EF, preset_mode="auto"), call("fan.oscillate", EF, oscillating=True), call("fan.set_direction", EF, direction="reverse"), call("fan.turn_off", EF), call("fan.toggle", EF))
+case("fan with nothing to tell", "fan", {"name": "Air", "stat_t": "f"})
+
+# ---- valve -------------------------------------------------------------------
+EV = "valve.water"
+V = {"name": "Water", "stat_t": "v", "cmd_t": "v/set"}
+case("valve", "valve", V | {"pl_stop": "STOP", "dev_cla": "water"}, say("v", "open"), say("v", "closing"), say("v", "closed"), say("v", "opening"), say("v", "None"), say("v", ""), say("v", "x"), say("v", {"state": "open"}), say("v", {"position": 5}), call("valve.open_valve", EV), call("valve.close_valve", EV), call("valve.stop_valve", EV), say("v", "open"), call("valve.toggle", EV))
+case("valve with words", "valve", V | {"pl_open": "1", "pl_cls": "0", "stat_open": "OPEN", "stat_clsd": "CLOSED", "stat_opening": "UP", "stat_closing": "DOWN", "val_tpl": "{{ value_json.s }}", "cmd_tpl": "<{{ value }}>"}, say("v", {"s": "OPEN"}), say("v", {"s": "UP"}), say("v", {"s": "DOWN"}), say("v", {"s": "CLOSED"}), say("v", {"x": 1}), call("valve.open_valve", EV), call("valve.close_valve", EV))
+case("valve with a position", "valve", V | {"reports_position": True}, say("v", "40"), say("v", "100"), say("v", "0"), say("v", "150"), say("v", "x"), say("v", "opening"), say("v", "30"), say("v", {"position": 60, "state": "closing"}), say("v", {"position": 0}), say("v", {"state": "opening"}), say("v", "None"), call("valve.set_valve_position", EV, position=30), call("valve.open_valve", EV), call("valve.close_valve", EV))
+case("valve with a scale", "valve", V | {"reports_position": True, "pos_open": 80, "pos_clsd": 20, "cmd_tpl": "{{ value }}/{{ position }}/{{ position_open }}/{{ position_closed }}"}, say("v", "50"), say("v", "20"), say("v", "80"), call("valve.set_valve_position", EV, position=25), call("valve.set_valve_position", EV, position=100))
+case("valve with a position and words", "valve", V | {"reports_position": True, "pl_open": "OPEN"})
+case("valve that only opens", "valve", V | {"pl_cls": None}, say("v", "open"), call("valve.close_valve", EV), call("valve.open_valve", EV))
+case("valve without states", "valve", {"name": "Water", "cmd_t": "v/set"}, call("valve.open_valve", EV), call("valve.close_valve", EV))
+case("valve with a position and no states", "valve", {"name": "Water", "cmd_t": "v/set", "reports_position": True}, call("valve.set_valve_position", EV, position=30), call("valve.set_valve_position", EV, position=0))
+case("valve that is only seen", "valve", {"name": "Water", "stat_t": "v"}, say("v", "open"), say("v", "closed"))
+case("valve with a class that is none", "valve", V | {"dev_cla": "wine"})
+
+# ---- siren -------------------------------------------------------------------
+ES = "siren.hall"
+N2 = {"name": "Hall", "stat_t": "s", "cmd_t": "s/set"}
+TONES = {"av_tones": ["bell", "horn"]}
+case("siren", "siren", N2, say("s", "ON"), say("s", "OFF"), say("s", "None"), say("s", ""), say("s", "{}"), say("s", "x"), say("s", {"state": "ON", "duration": 10}), say("s", {"state": "OFF", "volume_level": 0.5}), say("s", {"tone": "bell"}), say("s", {"volume_level": 7}), call("siren.turn_on", ES), call("siren.turn_on", ES, duration=5, volume_level=0.25), call("siren.turn_off", ES), call("siren.toggle", ES))
+case("siren with tones", "siren", N2 | TONES, say("s", {"state": "ON", "tone": "horn"}), say("s", {"tone": "drum"}), call("siren.turn_on", ES, tone="bell"), call("siren.turn_on", ES, tone="drum"))
+case("siren that can only sound", "siren", N2 | {"sup_dur": False, "sup_vol": False, "stat_on": "1", "stat_off": "0"}, say("s", "1"), say("s", "0"), say("s", "ON"), call("siren.turn_on", ES), call("siren.turn_on", ES, duration=5))
+case("siren with templates", "siren", N2 | TONES | {"cmd_tpl": "{{ state }}{% if tone is defined %}-{{ tone }}{% endif %}{% if duration is defined %}-{{ duration }}{% endif %}{% if volume_level is defined %}-{{ volume_level }}{% endif %}", "stat_val_tpl": "{{ value_json.x }}"}, say("s", {"x": "ON"}), call("siren.turn_on", ES, tone="horn", duration=3, volume_level=1), call("siren.turn_off", ES))
+case("siren with a template to be silent", "siren", N2 | {"cmd_tpl": "{{ value }}!", "cmd_off_tpl": "{{ value }}?"}, call("siren.turn_on", ES), call("siren.turn_off", ES))
+case("siren without states", "siren", {"name": "Hall", "cmd_t": "s/set"} | TONES, call("siren.turn_on", ES, tone="bell", duration=5), call("siren.turn_off", ES), call("siren.toggle", ES))
+
+# ---- text --------------------------------------------------------------------
+ET = "text.note"
+X = {"name": "Note", "stat_t": "x", "cmd_t": "x/set"}
+case("text", "text", X, say("x", "hello"), say("x", ""), say("x", "None"), say("x", "y" * 255), say("x", "y" * 256), call("text.set_value", ET, value="good day"), call("text.set_value", ET, value=""))
+case("text with limits", "text", X | {"min": 2, "max": 5, "ptrn": "[a-z]+", "mode": "password", "val_tpl": "{{ value_json.v }}", "cmd_tpl": "<{{ value }}>"}, say("x", {"v": "abc"}), call("text.set_value", ET, value="abcd"), call("text.set_value", ET, value="a"), call("text.set_value", ET, value="abcdef"), call("text.set_value", ET, value="12"), say("x", {"v": "a"}), say("x", {"v": "abcdefg"}))
+case("text without a state", "text", {"name": "Note", "cmd_t": "x/set"}, call("text.set_value", ET, value="a"))
+case("text with limits the wrong way", "text", X | {"min": 5, "max": 2})
+case("text that is too long", "text", X | {"max": 256})
+case("text with a pattern that is none", "text", X | {"ptrn": "["})
+case("text with a mode that is none", "text", X | {"mode": "secret"})
+
+# ---- update ------------------------------------------------------------------
+EU = "update.lamp"
+U = {"name": "Lamp", "stat_t": "u", "l_ver_t": "l", "cmd_t": "u/set", "pl_inst": "GO"}
+case("update", "update", U, say("u", "1.0.0"), say("l", "1.0.0"), say("l", "1.1.0"), say("u", "1.1.0"), say("l", "1.0.9"), say("l", ""), say("u", ""), say("u", "{}"), say("l", "2024.2"), call("update.install", EU))
+case("update in one message", "update", {"name": "Lamp", "stat_t": "u", "dev_cla": "firmware", "tit": "Lamp firmware", "rel_s": "New colors", "rel_u": "https://example.com/new"}, say("u", {"installed_version": "1.0", "latest_version": "1.10"}), say("u", {"installed_version": "1.9", "latest_version": "1.10", "title": "Other", "release_summary": "s" * 300, "release_url": "https://example.com/a"}), say("u", {"in_progress": True}), say("u", {"update_percentage": 40}), say("u", {"update_percentage": None}), say("u", {"update_percentage": 140}), say("u", {"other": 1}), say("u", {"release_url": "no"}), say("u", {"entity_picture": "https://example.com/p.png"}), say("u", {"installed_version": "1.10"}), say("u", "5"), say("u", "[1]"))
+case("update with templates", "update", U | {"val_tpl": "{{ {'installed_version': value_json.i, 'latest_version': value_json.l} | to_json }}", "l_ver_tpl": "{{ value_json.n }}"}, say("u", {"i": "1", "l": "2"}), say("l", {"n": "3"}), say("u", {"x": 1}))
+case("update that compares", "update", U, *[step for pair in [("v1.2", "v1.10"), ("1.2.3", "1.2.3b1"), ("2024.1.0", "2024.1.0.dev1"), ("abc", "abd"), ("1.0", "1.0.0"), ("20231204", "20240101"), ("1.2.3-beta.2", "1.2.3"), ("10", "9"), ("a1b2c3d", "1.0.0")] for step in (say("u", pair[0]), say("l", pair[1]))])
+case("update with more digits", "update", U | {"dsp_prc": 2, "ent_pic": "https://example.com/p.png"}, say("u", "1"))
+case("update that cannot be started", "update", {"name": "Lamp", "stat_t": "u"}, say("u", {"installed_version": "1", "latest_version": "2"}), call("update.install", EU))
+case("update without a word to start it", "update", {"name": "Lamp", "stat_t": "u", "cmd_t": "u/set"}, say("u", {"installed_version": "1", "latest_version": "2"}))
+
+# ---- vacuum ------------------------------------------------------------------
+EB = "vacuum.robot"
+B = {"name": "Robot", "stat_t": "r", "cmd_t": "r/set"}
+ALL = {"sup_feat": ["start", "pause", "stop", "return_home", "fan_speed", "status", "send_command", "locate", "clean_spot"], "set_fan_spd_t": "r/speed", "fanspd_lst": ["low", "high"], "send_cmd_t": "r/send"}
+case("vacuum", "vacuum", B, *[say("r", {"state": word}) for word in ["cleaning", "docked", "paused", "returning", "idle", "error", "dancing", None]], say("r", "x"), say("r", ""), say("r", {"battery_level": 60, "state": "docked"}), call("vacuum.start", EB), call("vacuum.stop", EB), call("vacuum.return_to_base", EB), call("vacuum.clean_spot", EB), call("vacuum.pause", EB), call("vacuum.locate", EB))
+case("vacuum that can do everything", "vacuum", B | ALL, say("r", {"state": "cleaning", "fan_speed": "low"}), say("r", {"state": "docked"}), say("r", {"fan_speed": "storm"}), call("vacuum.pause", EB), call("vacuum.locate", EB), call("vacuum.set_fan_speed", EB, fan_speed="high"), call("vacuum.set_fan_speed", EB, fan_speed="storm"))
+case("vacuum with words", "vacuum", B | {"pl_strt": "GO", "pl_stop": "HALT", "pl_ret": "HOME", "pl_cln_sp": "HERE"}, call("vacuum.start", EB), call("vacuum.stop", EB), call("vacuum.return_to_base", EB), call("vacuum.clean_spot", EB))
+case("vacuum with a function that is none", "vacuum", B | {"sup_feat": ["fly"]})
+case("vacuum that only says how it is", "vacuum", {"name": "Robot", "stat_t": "r", "sup_feat": []}, say("r", {"state": "cleaning"}))
+case("vacuum that is told nothing", "vacuum", {"name": "Robot", "stat_t": "r"}, call("vacuum.start", EB))
+
+# ---- humidifier --------------------------------------------------------------
+EH2 = "humidifier.room"
+G = {"name": "Room", "stat_t": "h", "cmd_t": "h/set", "hum_cmd_t": "t/set", "hum_stat_t": "t"}
+MODES = {"modes": ["eco", "boost"], "mode_cmd_t": "m/set", "mode_stat_t": "m"}
+case("humidifier", "humidifier", G | {"curr_hum_t": "now", "act_t": "a"}, say("h", "ON"), say("t", "45"), say("t", "45.6"), say("t", "101"), say("t", "x"), say("t", ""), say("now", "39.5"), say("now", "140"), say("a", "humidifying"), say("a", "idle"), say("a", "dancing"), say("a", "None"), say("h", "OFF"), say("t", "None"), say("now", "None"), say("h", "None"), call("humidifier.turn_on", EH2), call("humidifier.turn_off", EH2), call("humidifier.toggle", EH2), call("humidifier.set_humidity", EH2, humidity=50), call("humidifier.set_humidity", EH2, humidity=101))
+case("humidifier with modes", "humidifier", G | MODES | {"dev_cla": "dehumidifier"}, say("m", "eco"), say("m", "party"), say("m", ""), say("m", "None"), call("humidifier.set_mode", EH2, mode="boost"), call("humidifier.set_mode", EH2, mode="party"))
+case("humidifier with limits", "humidifier", G | {"min_hum": 30, "max_hum": 80}, say("t", "20"), say("t", "30"), call("humidifier.set_humidity", EH2, humidity=20), call("humidifier.set_humidity", EH2, humidity=80))
+case("humidifier with limits the wrong way", "humidifier", G | {"min_hum": 80, "max_hum": 80})
+case("humidifier above everything", "humidifier", G | {"max_hum": 101})
+case("humidifier without a humidity", "humidifier", {"name": "Room", "cmd_t": "h/set"})
+case("humidifier with half of the modes", "humidifier", G | {"modes": ["eco"]})
+case("humidifier with a mode that means none", "humidifier", G | MODES | {"pl_rst_mode": "eco"})
+case("humidifier with a class that is none", "humidifier", G | {"dev_cla": "sauna"})
+case("humidifier without states", "humidifier", {"name": "Room", "cmd_t": "h/set", "hum_cmd_t": "t/set", "modes": ["eco"], "mode_cmd_t": "m/set"}, call("humidifier.turn_on", EH2), call("humidifier.set_humidity", EH2, humidity=50), call("humidifier.set_mode", EH2, mode="eco"), call("humidifier.turn_off", EH2))
+case("humidifier with templates", "humidifier", G | MODES | {"stat_val_tpl": "{{ value_json.s }}", "hum_state_tpl": "{{ value_json.h }}", "mode_stat_tpl": "{{ value_json.m }}", "cmd_tpl": "s{{ value }}", "hum_cmd_tpl": "h{{ value }}", "mode_cmd_tpl": "m{{ value }}"}, say("h", {"s": "ON"}), say("t", {"h": 50}), say("m", {"m": "eco"}), call("humidifier.turn_off", EH2), call("humidifier.set_humidity", EH2, humidity=61), call("humidifier.set_mode", EH2, mode="boost"))
+
+# ---- water heater ------------------------------------------------------------
+EW = "water_heater.tank"
+W = {"name": "Tank", "mode_cmd_t": "m/set", "mode_stat_t": "m", "temp_cmd_t": "t/set", "temp_stat_t": "t", "curr_temp_t": "now"}
+case("water heater", "water_heater", W, say("m", "eco"), say("m", "party"), say("m", ""), say("m", "None"), say("t", "55"), say("t", "x"), say("t", "None"), say("now", "48.37"), call("water_heater.set_operation_mode", EW, operation_mode="gas"), call("water_heater.set_operation_mode", EW, operation_mode="party"), call("water_heater.set_temperature", EW, temperature=50), call("water_heater.set_temperature", EW, temperature=50, operation_mode="eco"), call("water_heater.set_temperature", EW, temperature=90), call("water_heater.turn_on", EW))
+case("water heater with a switch", "water_heater", W | {"pow_cmd_t": "pw/set", "pl_on": "1", "pl_off": "0"}, call("water_heater.turn_on", EW), call("water_heater.turn_off", EW))
+case("water heater without states", "water_heater", {"name": "Tank", "mode_cmd_t": "m/set", "temp_cmd_t": "t/set"}, call("water_heater.set_operation_mode", EW, operation_mode="eco"), call("water_heater.set_temperature", EW, temperature=55))
+case("water heater with limits", "water_heater", W | {"min_temp": 30, "max_temp": 70, "precision": 0.5, "modes": ["off", "eco"], "init": 40, "opt": True}, say("t", "51.3"), call("water_heater.set_temperature", EW, temperature=60), call("water_heater.set_temperature", EW, temperature=20), call("water_heater.set_operation_mode", EW, operation_mode="eco"))
+case("water heater in Fahrenheit", "water_heater", W | {"temp_unit": "F"}, say("t", "122"), say("now", "100"), call("water_heater.set_temperature", EW, temperature=55))
+case("water heater with templates", "water_heater", W | {"val_tpl": "{{ value_json.v }}", "temp_stat_tpl": "{{ value_json.t }}", "mode_cmd_tpl": "m{{ value }}", "temp_cmd_tpl": "t{{ value }}"}, say("m", {"v": "eco"}), say("t", {"t": 50}), say("now", {"v": 44}), call("water_heater.set_operation_mode", EW, operation_mode="off"), call("water_heater.set_temperature", EW, temperature=52))
+case("water heater with a precision that is none", "water_heater", W | {"precision": 0.3})
+case("water heater that is only seen", "water_heater", {"name": "Tank", "curr_temp_t": "now"}, say("now", "40"))
+
+# ---- alarm -------------------------------------------------------------------
+EA = "alarm_control_panel.house"
+A = {"name": "House", "stat_t": "a", "cmd_t": "a/set"}
+ARM = ["alarm_arm_home", "alarm_arm_away", "alarm_arm_night", "alarm_arm_vacation", "alarm_disarm", "alarm_trigger"]
+case("alarm", "alarm_control_panel", A, *[say("a", word) for word in ["disarmed", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "pending", "arming", "disarming", "triggered", "x", "", "None"]], *[call(f"alarm_control_panel.{name}", EA) for name in ARM])
+case("alarm with a code", "alarm_control_panel", A | {"code": "1234"}, *[call(f"alarm_control_panel.{name}", EA, code="1234") for name in ARM], call("alarm_control_panel.alarm_disarm", EA, code="4321"), call("alarm_control_panel.alarm_disarm", EA))
+case("alarm with a word", "alarm_control_panel", A | {"code": "open sesame", "code_arm_required": False}, call("alarm_control_panel.alarm_arm_home", EA), call("alarm_control_panel.alarm_disarm", EA, code="open sesame"), call("alarm_control_panel.alarm_trigger", EA))
+case("alarm with a code the device looks at", "alarm_control_panel", A | {"code": "REMOTE_CODE", "cmd_tpl": "{{ action }}:{{ code }}"}, call("alarm_control_panel.alarm_disarm", EA, code="77"), call("alarm_control_panel.alarm_disarm", EA))
+case("alarm with a word the device looks at", "alarm_control_panel", A | {"code": "REMOTE_CODE_TEXT", "cmd_tpl": "{\"a\": \"{{ action }}\", \"c\": \"{{ code }}\"}"}, call("alarm_control_panel.alarm_arm_away", EA, code="abc"), call("alarm_control_panel.alarm_arm_away", EA))
+case("alarm with codes for some", "alarm_control_panel", A | {"code": "1", "code_disarm_required": False, "code_trigger_required": False}, call("alarm_control_panel.alarm_disarm", EA), call("alarm_control_panel.alarm_trigger", EA), call("alarm_control_panel.alarm_arm_away", EA))
+case("alarm with codes for the others", "alarm_control_panel", A | {"code": "1", "code_arm_required": False}, call("alarm_control_panel.alarm_arm_away", EA), call("alarm_control_panel.alarm_disarm", EA, code="1"), call("alarm_control_panel.alarm_trigger", EA, code="1"))
+case("alarm that can do little", "alarm_control_panel", A | {"sup_feat": ["arm_home", "trigger"], "pl_arm_home": "HOME", "pl_trig": "HELP", "pl_disarm": "OFF"}, call("alarm_control_panel.alarm_arm_home", EA), call("alarm_control_panel.alarm_arm_away", EA), call("alarm_control_panel.alarm_trigger", EA), call("alarm_control_panel.alarm_disarm", EA))
+case("alarm with a function that is none", "alarm_control_panel", A | {"sup_feat": ["bark"]})
+case("alarm without a state", "alarm_control_panel", {"name": "House", "cmd_t": "a/set"})
+case("alarm with a template", "alarm_control_panel", A | {"val_tpl": "{{ value_json.s }}"}, say("a", {"s": "armed_away"}))
+
+# ---- more of these kinds -----------------------------------------------------
+case("siren with half a message", "siren", N2 | TONES, say("s", "ON"), say("s", {"state": "OFF", "volume_level": 7}), say("s", {"state": "ON", "duration": "5"}), say("s", {"duration": 6, "x": 1}), say("s", {"state": "x", "duration": 7}), say("s", {"state": "None", "volume_level": "0.5"}), say("s", {"duration": -1}), say("s", "[1]"))
+case("siren with numbers for tones", "siren", N2 | {"av_tones": [1, 2]}, call("siren.turn_on", ES, tone=2), say("s", {"tone": 1}))
+case("siren that is told nothing", "siren", {"name": "Hall", "cmd_t": "s/set", "cmd_tpl": "{{ '' if duration is defined else None }}", "cmd_off_tpl": "{{ value }}"}, call("siren.turn_on", ES), call("siren.turn_off", ES), call("siren.turn_on", ES, duration=5))
+case("text of one length", "text", X | {"min": 3, "max": 3}, say("x", "abc"), say("x", "ab"))
+case("fan that is not waited for", "fan", F | SPEED | PRESET | TURN | {"opt": True}, call("fan.set_percentage", EF, percentage=20), say("p", "30"), call("fan.set_preset_mode", EF, preset_mode="auto"), call("fan.oscillate", EF, oscillating=True), call("fan.set_direction", EF, direction="forward"), call("fan.turn_on", EF))
+case("fan with other words", "fan", F | SPEED | PRESET | TURN | {"pl_on": "1", "pl_off": "0", "pl_osc_on": "y", "pl_osc_off": "n", "pl_rst_pct": "gone", "pl_rst_pr_mode": "bare"}, say("f", "1"), say("f", "0"), say("p", "7"), say("p", "gone"), say("m", "auto"), say("m", "bare"), say("o", "y"), say("o", "n"), call("fan.turn_on", EF), call("fan.turn_off", EF), call("fan.oscillate", EF, oscillating=True), call("fan.oscillate", EF, oscillating=False))
+case("valve that is not waited for", "valve", V | {"opt": True, "pl_stop": "S"}, call("valve.open_valve", EV), say("v", "closing"), call("valve.stop_valve", EV), call("valve.close_valve", EV))
+case("valve that cannot be told to stop", "valve", {"name": "Water", "stat_t": "v", "pl_stop": "S"}, call("valve.stop_valve", EV))
+case("valve with numbers in texts", "valve", V | {"reports_position": True, "pos_open": "50", "pos_clsd": 10.7}, say("v", {"position": "30"}), say("v", {"position": None}), say("v", {"position": 40, "state": "x"}), say("v", {"position": "x", "state": "opening"}), say("v", {"position": "x", "state": "x"}), say("v", {"position": "x"}))
+case("humidifier with other words", "humidifier", G | MODES | {"dev_cla": None, "pl_on": "1", "pl_off": "0", "pl_rst_hum": "gone", "pl_rst_mode": "bare", "curr_hum_t": "now", "act_t": "a"}, say("h", "1"), say("t", "40"), say("t", "gone"), say("now", "41"), say("now", "gone"), say("m", "eco"), say("m", "bare"), say("a", "drying"), say("h", "0"), call("humidifier.turn_on", EH2), call("humidifier.turn_off", EH2))
+case("water heater with a mode and a switch", "water_heater", {"name": "Tank", "modes": ["eco", "off"], "mode_stat_t": "m", "pow_cmd_t": "pw/set", "pow_cmd_tpl": "<{{ value }}>"}, say("m", "eco"), call("water_heater.turn_off", EW), call("water_heater.set_operation_mode", EW, operation_mode="off"))
+case("alarm with a number for a code", "alarm_control_panel", A | {"code": 1234}, call("alarm_control_panel.alarm_disarm", EA, code="1234"))
+case("alarm with nothing it can do", "alarm_control_panel", A | {"sup_feat": []}, call("alarm_control_panel.alarm_disarm", EA))
+case("alarm with a template and no code", "alarm_control_panel", A | {"cmd_tpl": "{{ action }}/{{ code }}/{{ value }}"}, call("alarm_control_panel.alarm_disarm", EA))
+case("update with a class that is none", "update", U | {"dev_cla": "hardware"})
+for kind, config in {"valve": {"cmd_t": "c", "dev_cla": "gas"}, "update": {"stat_t": "u", "dev_cla": "firmware"}, "humidifier": {"cmd_t": "c", "hum_cmd_t": "h", "dev_cla": "dehumidifier"}}.items():
+    case(f"called by its class, {kind}", kind, config | {"uniq_id": "k", "dev": {"ids": "d", "name": "Box"}})
+case("vacuum that knows rooms and has no id", "vacuum", B | {"clean_segments_command_topic": "r/rooms"})
+case("vacuum that knows rooms", "vacuum", B | {"clean_segments_command_topic": "r/rooms", "uniq_id": "k"}, say("r", {"state": "docked"}))
+case("update without a word to start it, asked", "update", {"name": "Lamp", "stat_t": "u", "cmd_t": "u/set"}, say("u", {"installed_version": 1, "latest_version": 2.5, "in_progress": "yes"}), say("u", {"in_progress": False}), call("update.install", EU))
+case("update that says how far it is", "update", U, say("u", {"installed_version": 1, "latest_version": 2, "update_percentage": 40.5}), say("u", {"in_progress": False, "update_percentage": 50}), say("u", {"installed_version": None}), say("u", {"release_url": "https://example.com/a", "title": 5}), say("u", {"release_url": "ftp://example.com"}), say("u", {"in_progress": "maybe"}))
+case("text that is not waited for", "text", X | {"opt": True}, call("text.set_value", ET, value="a"), say("x", "b"))
+case("text with a pattern", "text", X | {"ptrn": "ab"}, say("x", "abc"), say("x", "cab"), call("text.set_value", ET, value="abc"))
+for kind, entity, config in [("fan", EF, F | SPEED | PRESET | TURN), ("valve", EV, V | {"reports_position": True}), ("siren", ES, N2 | TONES), ("text", ET, X), ("vacuum", EB, B | ALL), ("humidifier", EH2, G | MODES), ("water_heater", EW, W), ("alarm_control_panel", EA, A), ("update", EU, U)]:
+    case(f"attributes of its own, {kind}", kind, config | {"json_attr_t": "j"}, say("j", {"x": 1} | {name: 1 for name in "direction oscillating percentage percentage_step preset_mode preset_modes current_position is_closed available_tones duration tone volume_level min max mode pattern fan_speed fan_speed_list humidity min_humidity max_humidity available_modes action current_humidity min_temp max_temp current_temperature temperature target_temp_high operation_list operation_mode changed_by code_format code_arm_required installed_version latest_version in_progress title".split()}))
+
 # ---- a device with several parts --------------------------------------------
 ORIGIN = {"name": "tool"}
 CASES.append({"name": "device", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "stat_t": "all", "avty_t": "there", "qos": 1, "cmps": {"plug": {"p": "switch", "cmd_t": "plug/set", "uniq_id": "h1", "name": "Plug", "val_tpl": "{{ value_json.plug }}"}, "warm": {"p": "sensor", "uniq_id": "h2", "dev_cla": "temperature", "unit_of_meas": "°C", "val_tpl": "{{ value_json.t }}"}}}, "steps": [say("there", "online"), say("all", {"plug": "ON", "t": 5}), call("switch.turn_off", "switch.hall_plug"), say("homeassistant/device/hall/config", {"dev": DEVICE, "o": ORIGIN, "stat_t": "all", "cmps": {"plug": {"p": "switch"}, "warm": {"p": "sensor", "uniq_id": "h2", "name": "Warmth", "val_tpl": "{{ value_json.t }}"}}}), say("homeassistant/device/hall/config", "")]})
@@ -365,6 +523,131 @@ CASES.append({"name": "device with a part that is nothing", "component": "device
 CASES.append({"name": "device with one part that is wrong", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "cmps": {"a": {"p": "switch", "uniq_id": "h1"}, "b": {"p": "switch", "uniq_id": "h2", "cmd_t": "x", "name": "B"}}}, "steps": []})
 CASES.append({"name": "device with a node", "component": "device", "topic": "homeassistant/device/node/hall/config", "config": {"dev": DEVICE, "o": ORIGIN, "~": "x", "cmps": {"a": {"p": "switch", "uniq_id": "h1", "cmd_t": "~/set", "~": "own", "name": "A"}}}, "steps": [say("homeassistant/device/node/hall/config", "")]})
 CASES.append({"name": "device without a device", "component": "device", "topic": "homeassistant/device/hall/config", "config": {"o": ORIGIN, "cmps": {}}, "steps": []})
+
+# ---- what came with the releases up to 2026.12 -------------------------------
+P1 = {"cmd_t": "a", "uniq_id": "1", "name": "Plug"}
+for at, value in enumerate([60, 0, -1, True, "60", 1.5, {"minutes": 5}, {"days": 1, "seconds": 0.5}, {"hours": "2"}, {"weeks": 1}, {}, {"seconds": -1}, None]):
+    case(f"message that ends, {at}", "switch", P1 | {"msg_exp_int": value}, call("switch.turn_on", "switch.plug"))
+case("not seen at first", "switch", P1 | {"vis": False}, call("switch.turn_on", "switch.plug"))
+case("not seen, in a word that is none", "switch", P1 | {"vis": "maybe"})
+for at, encoding in enumerate(["UTF-8", "utf8", "x-none", "u8"]):
+    case(f"encoding, {at}", "switch", P1 | {"stat_t": "b", "e": encoding}, say("b", "ON"))
+for kind, config in {"sensor": {"stat_t": "a"}, "binary_sensor": {"stat_t": "a"}, "button": {"cmd_t": "a"}}.items():
+    for category in ("config", "diagnostic"):
+        case(f"category {category}, {kind}", kind, config | {"uniq_id": "1", "name": "Plug", "ent_cat": category})
+case("device that is reached through itself", "switch", P1 | {"dev": DEVICE | {"via_device": "0815"}})
+case("device with a hub", "switch", P1 | {"dev": DEVICE | {"via_hub": "hub"}})
+for at, room in enumerate(["Living Room", "", "Hall"]):
+    case(f"device with a room, {at}", "switch", P1 | {"dev": DEVICE | {"sa": room}})
+case("device with a room and an id", "switch", P1 | {"dev": DEVICE | {"sa": "Kitchen"}, "def_ent_id": "switch.own"})
+case("device with a room and no id of its own", "switch", {"cmd_t": "a", "name": "Plug", "dev": DEVICE | {"sa": "Kitchen"}})
+case("device with a room, once more", "switch", P1 | {"dev": DEVICE | {"sa": "Kitchen"}}, say("homeassistant/sensor/other/config", {"stat_t": "b", "uniq_id": "2", "name": "Power", "dev": DEVICE}))
+CHILD = {"ids": "child", "name": "Socket"}
+case("device in a device", "switch", P1 | {"stat_t": "b", "dev": DEVICE | {"mf": "Example", "cdev": CHILD}}, say("b", "ON"), call("switch.turn_off", "switch.hall_socket_plug"))
+case("device in a device in a room", "switch", P1 | {"dev": DEVICE | {"sa": "Kitchen", "cdev": CHILD}})
+case("device in a device, by long names", "switch", P1 | {"dev": DEVICE | {"child_device": {"identifiers": ["child", 2], "name": "Socket"}}})
+case("device in a device without a name", "switch", P1 | {"dev": DEVICE | {"cdev": {"ids": "child"}}})
+case("device in a device and a thing without a name", "switch", P1 | {"name": None, "dev": DEVICE | {"cdev": CHILD}})
+case("device in a device without an id", "switch", {"cmd_t": "a", "name": "Plug", "dev": DEVICE | {"cdev": CHILD}})
+case("device in a device without identifiers", "switch", P1 | {"dev": DEVICE | {"cdev": {"name": "Socket"}}})
+case("device in a device with no identifiers", "switch", P1 | {"dev": DEVICE | {"cdev": {"ids": [], "name": "Socket"}}})
+case("device in a device with more", "switch", P1 | {"dev": DEVICE | {"cdev": CHILD | {"mf": "Example"}}})
+case("device in a device that comes later", "switch", P1 | {"dev": DEVICE}, say("homeassistant/switch/thing/config", P1 | {"dev": DEVICE | {"cdev": CHILD}}), say("homeassistant/switch/thing/config", P1 | {"dev": DEVICE}))
+case("two devices in a device", "switch", P1 | {"dev": DEVICE | {"cdev": CHILD}}, say("homeassistant/switch/other/config", P1 | {"uniq_id": "2", "dev": DEVICE | {"cdev": {"ids": "other", "name": "Lamp"}}}))
+case("device in itself", "switch", P1 | {"dev": DEVICE | {"cdev": {"ids": "0815", "name": "Socket"}}})
+
+
+def device(name, says, *steps):
+    CASES.append({"name": name, "component": "device", "topic": "homeassistant/device/hall/config", "config": {"dev": DEVICE, "o": ORIGIN} | says, "steps": list(steps)})
+
+
+OWN = {"plug": {"p": "switch", "cmd_t": "plug/set", "stat_t": "plug", "uniq_id": "h1", "name": "Plug"}}
+IN = {"lamp": {"p": "switch", "cmd_t": "lamp/set", "uniq_id": "h2", "name": "Lamp"}}
+device("devices in a device", {"cmps": OWN, "avty_t": "there", "msg_exp_int": 60, "cdevs": [{"ids": "one", "name": "One", "cmps": IN}, {"ids": ["two"], "name": "Two", "components": {"fan": {"platform": "switch", "command_topic": "fan/set", "unique_id": "h3", "name": "Fan"}}}]}, say("there", "online"), say("plug", "ON"), call("switch.turn_on", "switch.hall_one_lamp"))
+device("devices in a device that has nothing else", {"cdevs": [{"ids": "one", "name": "One", "cmps": IN}]}, say("homeassistant/device/hall/config", ""))
+device("devices in a device, one of them gone", {"cmps": OWN, "cdevs": [{"ids": "one", "name": "One", "cmps": IN}]}, say("homeassistant/device/hall/config", {"dev": DEVICE, "o": ORIGIN, "cmps": OWN, "cdevs": [{"ids": "one", "name": "One", "cmps": {"lamp": {"p": "switch"}}}]}))
+device("devices in a device, not in a list", {"cmps": OWN, "cdevs": {"ids": "one", "name": "One", "cmps": IN}})
+device("devices in a device, none", {"cdevs": []})
+device("devices in a device without parts", {"cmps": OWN, "cdevs": [{"ids": "one", "name": "One"}]})
+device("devices in a device with a part that is there already", {"cmps": OWN, "cdevs": [{"ids": "one", "cmps": OWN}]})
+device("devices in a device with one name", {"cmps": OWN, "cdevs": [{"ids": "one", "cmps": IN}, {"ids": ["two", "one"], "cmps": {}}]})
+device("devices in a device with the name of the device", {"cmps": OWN, "cdevs": [{"ids": "0815", "cmps": IN}]})
+device("devices in a device with a trigger", {"cmps": OWN, "cdevs": [{"ids": "one", "cmps": {"button": {"p": "device_automation", "atype": "trigger", "t": "b", "type": "press", "stype": "one"}}}]})
+device("devices in a device with an unknown field", {"cmps": OWN, "cdevs": [{"ids": "one", "mf": "Example", "cmps": IN}]})
+device("devices in a device that says one itself", {"cmps": OWN, "dev": DEVICE | {"cdev": CHILD}})
+device("device with nothing in it", {})
+device("device with messages that end never", {"cmps": OWN, "msg_exp_int": "never"})
+device("device with an encoding that is none", {"cmps": OWN, "e": "x-none"})
+
+TILT = C | {"stat_t": "c", "tilt_cmd_t": "t/set", "tilt_status_t": "t"}
+MOVES = [call("cover.open_cover_tilt", EC), call("cover.close_cover_tilt", EC), say("t", "20"), call("cover.close_cover_tilt", EC), say("t", "50"), call("cover.close_cover_tilt", EC), say("t", "80"), call("cover.close_cover_tilt", EC), say("t", "0"), call("cover.toggle_cover_tilt", EC), say("t", "100"), call("cover.toggle_cover_tilt", EC), call("cover.set_cover_tilt_position", EC, tilt_position=70)]
+for at, how in enumerate([
+    {"open_tilt_pos": 50, "clsd_tilt_pos": [0, 100]},
+    {"open_tilt_pos": 50, "clsd_tilt_pos": [100, 0]},
+    {"open_tilt_pos": 0},
+    {"open_tilt_pos": 30},
+    {"clsd_tilt_pos": 100, "open_tilt_pos": 0},
+    {"clsd_tilt_pos": 0},
+    {"tilt_strt_ang": -90, "tilt_end_ang": 90},
+    {"tilt_strt_ang": 0, "tilt_end_ang": 90},
+    {"tilt_strt_ang": 90, "tilt_end_ang": 0},
+    {"tilt_strt_ang": -45, "tilt_end_ang": 75},
+    {"tilt_strt_ang": -75, "tilt_end_ang": 45},
+    {"tilt_strt_ang": 30, "tilt_end_ang": 80},
+    {"tilt_strt_ang": -30, "tilt_end_ang": 50, "clsd_tilt_pos": [0, 100]},
+    {"tilt_strt_ang": -30, "tilt_end_ang": 50, "open_tilt_pos": 10},
+    {"tilt_strt_ang": -50, "tilt_end_ang": 30, "clsd_tilt_pos": [0, 100]},
+]):
+    case(f"tilt that is open somewhere, {at}", "cover", TILT | how, *MOVES)
+for at, how in enumerate([
+    {"tilt_strt_ang": -90}, {"tilt_end_ang": 90}, {"tilt_strt_ang": 5, "tilt_end_ang": 5}, {"tilt_strt_ang": -91, "tilt_end_ang": 90}, {"tilt_strt_ang": "0", "tilt_end_ang": 90}, {"tilt_strt_ang": 0.5, "tilt_end_ang": 90},
+    {"open_tilt_pos": 0, "clsd_tilt_pos": 0}, {"open_tilt_pos": 101}, {"open_tilt_pos": -1}, {"open_tilt_pos": "50"}, {"clsd_tilt_pos": 50}, {"clsd_tilt_pos": []}, {"clsd_tilt_pos": [0, 0]}, {"clsd_tilt_pos": None}, {"open_tilt_pos": None},
+    {"open_tilt_pos": 50, "tilt_clsd_val": 0}, {"open_tilt_pos": 50, "tilt_opnd_val": 100}, {"clsd_tilt_pos": 100}, {"tilt_strt_ang": 0, "tilt_end_ang": 90, "clsd_tilt_pos": 0},
+]):
+    case(f"tilt that cannot be, {at}", "cover", TILT | how, *MOVES[:2])
+case("tilt that is open somewhere, on a scale", "cover", TILT | {"open_tilt_pos": 50, "clsd_tilt_pos": [0, 100], "tilt_min": 0, "tilt_max": 180, "tilt_cmd_tpl": "{{ tilt_position }}:{{ value }}"}, *MOVES)
+case("tilt that is open somewhere, assumed", "cover", C | {"tilt_cmd_t": "t/set", "open_tilt_pos": 50, "clsd_tilt_pos": [0, 100]}, *MOVES[:2])
+case("tilt that is open somewhere, only seen", "cover", C | {"stat_t": "c", "tilt_status_t": "t", "open_tilt_pos": 50}, say("t", "50"))
+for at, how in enumerate([{"tilt_clsd_val": 100, "tilt_opnd_val": 0}, {"tilt_clsd_val": 100}, {"tilt_opnd_val": 0}, {"tilt_clsd_val": 50, "tilt_opnd_val": 0}, {"tilt_opnd_val": 150}, {"tilt_clsd_val": -20}, {"tilt_min": 100, "tilt_max": 0}, {"tilt_min": 0, "tilt_max": 255}]):
+    case(f"tilt with values, {at}", "cover", TILT | how, *MOVES[:2])
+
+BOTH = {"name": "Room", "mode_cmd_t": "m/set", "temp_cmd_t": "t/set", "temp_lo_cmd_t": "l/set", "temp_hi_cmd_t": "h/set", "modes": ["off", "heat", "cool", "heat_cool", "dry"]}
+SET = [call("climate.set_temperature", EH, temperature=19), call("climate.set_hvac_mode", EH, hvac_mode="heat_cool"), call("climate.set_temperature", EH, target_temp_low=18, target_temp_high=24), call("climate.set_hvac_mode", EH, hvac_mode="cool"), call("climate.set_hvac_mode", EH, hvac_mode="dry"), call("climate.set_hvac_mode", EH, hvac_mode="heat_cool"), call("climate.set_temperature", EH, temperature=20), call("climate.set_temperature", EH, target_temp_low=17, target_temp_high=23, hvac_mode="heat_cool"), call("climate.turn_off", EH), call("climate.turn_on", EH), call("climate.set_temperature", EH, temperature=22, hvac_mode="heat")]
+STATES = {"temp_stat_t": "t", "temp_lo_stat_t": "l", "temp_hi_stat_t": "h"}
+SAID = [say("t", "20"), say("l", "18"), say("h", "24"), say("t", "None"), say("l", "None"), say("h", "23"), say("t", "21"), say("t", "x"), say("l", "17")]
+case("climate with one temperature or two, assumed", "climate", BOTH, *SET)
+case("climate with one temperature or two, as it says", "climate", BOTH | STATES | {"mode_stat_t": "m"}, *SAID, say("m", "heat_cool"), say("m", "heat"), *SET[:4])
+case("climate with one temperature or two, as it says, not waited for", "climate", BOTH | STATES | {"opt": True}, *SAID, *SET)
+case("climate with one temperature or two, the one is said", "climate", BOTH | {"temp_stat_t": "t"}, say("t", "20"), *SET)
+case("climate with one temperature or two, the two are said", "climate", BOTH | {"temp_lo_stat_t": "l", "temp_hi_stat_t": "h"}, say("l", "18"), say("h", "24"), *SET)
+case("climate with one temperature or two, half of the two is said", "climate", BOTH | {"temp_lo_stat_t": "l"}, say("l", "18"), *SET)
+case("climate with one temperature or two and one way", "climate", BOTH | {"modes": ["off", "heat_cool"]}, *SET[:3])
+case("climate with one temperature or two, that only cools", "climate", BOTH | {"modes": ["off", "cool", "heat_cool"]}, *SET[:4])
+case("climate with one temperature or two and no heat_cool", "climate", BOTH | {"modes": ["off", "heat"]}, call("climate.set_temperature", EH, temperature=19), call("climate.set_temperature", EH, target_temp_low=18, target_temp_high=24))
+case("climate with one temperature or two, once more", "climate", BOTH | STATES | {"mode_stat_t": "m"}, say("t", "20"), say("l", "18"), say("homeassistant/climate/thing/config", BOTH | STATES | {"mode_stat_t": "m", "temp_step": 0.5}), say("t", "20"))
+for at, modes in enumerate([["heat", "cool"], ["dry", "off"], ["cool"], [], "heat", ["Heat"], ["heat", None]]):
+    case(f"climate that begins, {at}", "climate", {"name": "Room", "mode_cmd_t": "m/set", "modes": modes}, call("climate.turn_on", EH))
+for unit in ("F", "C"):
+    case(f"climate at its limits, {unit}", "climate", H | {"temp_unit": unit, "min_temp": 40.99 if unit == "F" else 5.04, "max_temp": 88.03 if unit == "F" else 30.96}, *[call("climate.set_temperature", EH, temperature=value) for value in (4.9, 4.95, 5, 5.02, 5.04, 30.96, 31, 31.1, 31.2)])
+case("water heater at its limits", "water_heater", {"name": "Boiler", "temp_cmd_t": "t/set", "temp_stat_t": "t", "min_temp": 45.04, "max_temp": 60}, call("water_heater.set_temperature", "water_heater.boiler", temperature=45), call("water_heater.set_temperature", "water_heater.boiler", temperature=60.02))
+
+case("valve that stops on its way", "valve", V | {"reports_position": True, "pl_stop": "S"}, say("v", {"position": 40, "state": "opening"}), say("v", {"position": 45}), say("v", {"position": 40, "state": "closing"}), say("v", "30"), say("v", {"position": 25, "state": "stopped"}), say("v", "opening"), say("v", {"position": 25, "state": "closing"}), say("v", {"position": "x"}), say("v", "None"))
+case("a kind of the newest release", "infrared", {"cmd_t": "a", "name": "Remote", "uniq_id": "1"})
+for name, component, config, words in [
+    ("sensor of radon", "sensor", {"dev_cla": "radon", "unit_of_meas": "Bq/m³", "stat_cla": "measurement"}, ["40"]),
+    ("sensor of radon in another unit", "sensor", {"dev_cla": "radon", "unit_of_meas": "pCi/L"}, ["1.1"]),
+    ("sensor of radon in no unit", "sensor", {"dev_cla": "radon", "unit_of_meas": "%"}, ["40"]),
+    ("sensor of radon that adds up", "sensor", {"dev_cla": "radon", "unit_of_meas": "Bq/m³", "stat_cla": "total"}, ["40"]),
+    ("sensor in atmospheres", "sensor", {"dev_cla": "pressure", "unit_of_meas": "atm"}, ["1"]),
+    ("sensor in atmospheres of the weather", "sensor", {"dev_cla": "atmospheric_pressure", "unit_of_meas": "atm"}, ["1"]),
+    ("sensor in therms", "sensor", {"dev_cla": "energy", "unit_of_meas": "thm", "stat_cla": "total"}, ["3"]),
+    ("sensor in therms that are kept", "sensor", {"dev_cla": "energy_storage", "unit_of_meas": "thm"}, ["3"]),
+    ("a window that breaks", "binary_sensor", {"dev_cla": "glass_break"}, ["ON"]),
+]:
+    config = {"stat_t": "s", "uniq_id": "1"} | config
+    case(name, component, config, *[say("s", word) for word in words])
+    if component == "sensor":
+        case(name.replace("sensor", "number"), "number", {name: value for name, value in config.items() if name != "stat_cla"} | {"cmd_t": "c"}, *[say("s", word) for word in words])
 
 # ---- an announcement that changes -------------------------------------------
 T = "homeassistant/switch/thing/config"
@@ -379,3 +662,40 @@ here = pathlib.Path(__file__).parent
 lines = ",\n".join(json.dumps(entry, ensure_ascii=False) for entry in CASES)
 (here / "announcements.json").write_text(f"[\n{lines}\n]\n")
 print(len(CASES))
+
+# ---- triggers of a device, for the rules -------------------------------------
+# Each with what is said on its topic afterwards.
+T = {"atype": "trigger", "t": "remote", "type": "button_short_press", "stype": "button_1", "dev": DEVICE}
+ONE = T | {"pl": "one"}
+TRIGGERS = [
+    [ONE, ["one", "two", "", "ONE", " one"]],
+    [T, ["one", "", "{}"]],
+    [T | {"pl": None}, ["one"]],
+    [T | {"pl": ""}, ["one", ""]],
+    [T | {"pl": 1}, ["1", "1.0"]],
+    [T | {"pl": True}, ["True", "true"]],
+    [ONE | {"val_tpl": "{{ value_json.action }}"}, [{"action": "one"}, {"action": "two"}, {"x": "one"}, "one", ""]],
+    [ONE | {"val_tpl": None}, ["one"]],
+    [T | {"val_tpl": "{{ value_json.action }}"}, [{"x": 1}]],
+    [T | {"pl": "{{ 'on' }}e"}, ["one", "{{ 'on' }}e"]],
+    [ONE | {"val_tpl": "{{ value | upper }}", "pl": "ONE"}, ["one"]],
+    [ONE | {"qos": 1, "name": "Remote", "x": 1}, ["one"]],
+    [ONE | {"qos": 3}, []],
+    [ONE | {"atype": "condition"}, []],
+    [{name: value for name, value in ONE.items() if name != "atype"}, []],
+    [{name: value for name, value in ONE.items() if name != "t"}, []],
+    [{name: value for name, value in ONE.items() if name != "type"}, []],
+    [{name: value for name, value in ONE.items() if name != "stype"}, []],
+    [{name: value for name, value in ONE.items() if name != "dev"}, []],
+    [ONE | {"type": 1, "stype": 2}, ["one"]],
+    [ONE | {"stype": None}, []],
+    [ONE | {"val_tpl": "{{ value"}, []],
+    [ONE | {"t": "remote/x+"}, []],
+    [{"~": "far"} | ONE | {"t": "~/remote"}, ["one"], "far/remote"],
+    [ONE | {"t": "+/remote"}, ["one"], "far/remote"],
+]
+lines = ",\n".join(
+    json.dumps({"config": config, "topic": topic[0] if topic else "remote", "says": [says if isinstance(says, str) else json.dumps(says) for says in all_said]})
+    for config, all_said, *topic in TRIGGERS
+)
+(pathlib.Path(__file__).parent / "triggers.json").write_text(f"[\n{lines}\n]\n")

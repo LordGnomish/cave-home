@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/models/zone.py
+// Source: home-assistant-libs/aiohue aiohue/v2/models/zone.py
 //! v2 Zone resource. Mirrors `aiohue.v2.models.zone`.
 //!
 //! A Zone groups light *services* (not devices) so a single light service

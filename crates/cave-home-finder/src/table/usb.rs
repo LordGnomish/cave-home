@@ -33,7 +33,7 @@ const FTDI: u16 = 0x0403;
 const WCH: u16 = 0x1a86;
 const ESPRESSIF: u16 = 0x303a;
 
-const STICKS: [Row; 19] = {
+const STICKS: [Row; 20] = {
     use Kind::{ZWaveStick, ZigbeeOrThreadStick, ZigbeeStick};
     [
         Row(
@@ -43,6 +43,12 @@ const STICKS: [Row; 19] = {
             ZigbeeOrThreadStick,
         ),
         Row(ESPRESSIF, &[0x4001], &["zwa-2"], ZWaveStick),
+        Row(
+            ESPRESSIF,
+            &[0x4001],
+            &["sonoff", "max", "cc2674p10"],
+            ZigbeeStick,
+        ),
         Row(
             SILICON_LABS,
             &[0xea60],

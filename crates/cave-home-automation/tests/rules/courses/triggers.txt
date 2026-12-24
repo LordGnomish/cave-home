@@ -1138,3 +1138,34 @@ actions test.say
           data: { day: true }
 --- course
 +172800
+
+=== a template over all lamps is asked once a second
+state light.a off
+state light.b off
+state light.c off
+state sensor.n 0
+actions test.say
+--- rules
+- alias: Lamps
+  mode: parallel
+  triggers:
+    - trigger: template
+      value_template: "{{ states.light | selectattr('state', 'eq', 'on') | list | count == 2 }}"
+    - trigger: template
+      value_template: "{{ states.light | selectattr('state', 'eq', 'on') | list | count == 2 and states('sensor.n') | int > 0 }}"
+      id: named
+  actions:
+    - action: test.say
+      data: { id: "{{ trigger.id }}", by: "{{ trigger.entity_id }}" }
+--- course
++3 set light.a on
++0.2 set light.b on
++0.2 set light.c on
++0.2 set light.c off
++3 set light.b off
++0.3 set light.b on
++0.1 set sensor.n 1
++3 set light.b off
++3 set light.b on
++0.1 set light.a off
++5

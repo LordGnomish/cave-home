@@ -76,7 +76,7 @@ impl ConfigEntry {
         source: ConfigEntrySource,
     ) -> Self {
         Self {
-            entry_id: Ulid::new().to_string(),
+            entry_id: Ulid::generate().to_string(),
             domain: domain.into(),
             title: title.into(),
             data,

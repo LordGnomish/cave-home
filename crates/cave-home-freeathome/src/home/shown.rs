@@ -79,6 +79,14 @@ impl Shown {
         self.remove_missing(view)
     }
 
+    /// The unique ids of the door openers that the home knows, also from before
+    /// this start.
+    pub fn locks(&self) -> HashSet<String> {
+        let own = self.home.own_entities(PLATFORM).into_iter();
+        let locks = own.filter(|own| own.domain() == "lock");
+        locks.map(|own| own.unique_id().to_owned()).collect()
+    }
+
     /// Have the home show how `thing` is, if it knows it.
     ///
     /// # Errors
@@ -242,12 +250,14 @@ impl Shown {
     fn add(&mut self, key: &Key, thing: &Thing) -> Result<(), Refused> {
         let before = self.entities.remove(key);
         let known = self.home.own_entities(PLATFORM);
-        let is_new = !known.iter().any(|own| self::key(own) == *key);
+        let is_back = self.home.remembers(PLATFORM, &key.0, &key.1);
+        let is_new = !is_back && !known.iter().any(|own| self::key(own) == *key);
         let target = thing.target.clone();
         let way = target.map(|target| Arc::new(Way::new(self.link.clone(), target)));
         let spots = before.as_ref().map(|entity| entity.spots.clone());
-        // Where it was when this program started stays as it is: a person may
-        // have moved it in the home. From then on it follows the app.
+        // Where it was when this program started, or when it went away, stays as
+        // it is: a person may have moved it in the home. From then on it follows
+        // the app.
         let spots = spots.unwrap_or_else(|| {
             if is_new {
                 (None, None)
@@ -336,10 +346,10 @@ impl Shown {
     /// is not removed yet.
     ///
     /// What is not there when somebody looks may come back: an access point
-    /// that has just started may not know everything yet, and with an entity
-    /// the name and the room are lost that a person has given it. If nothing
-    /// is there of what the home knows, it is another house, and nothing is
-    /// removed.
+    /// that has just started may not know everything yet. A thing that is
+    /// removed is not on the page any more, and comes back with the name and the
+    /// room that a person has given it. If nothing is there of what the home
+    /// knows, it is another house, and nothing is removed.
     fn remove_missing(&mut self, view: &View) -> Result<bool, Refused> {
         let there: HashSet<(&str, &str)> = view
             .things

@@ -3,13 +3,14 @@
 //! What the devices behind a Somfy box are and what moves them.
 //!
 //! The table is the one of the integration `overkiz` of Home Assistant
-//! (Apache-2.0, release 2026.5.2, `COVER_DESCRIPTIONS` in `cover.py`), with
-//! `RTSGeneric` and the two `…Uno` as release 2026.12.3 has them. Two things
-//! are different: a device that can stop can stop whatever it is, and a motor of
-//! which the box does not know what it moves counts as a gate until the
-//! household says what it is.
+//! (Apache-2.0, `COVER_DESCRIPTIONS` in `cover.py`; the release stands in
+//! `parity.manifest.toml`). Two things are different. A motor of which the box
+//! does not know what it moves counts as a gate until the household says what it
+//! is. And one with a single button, which opens, stops and closes in turn, is
+//! moved only when the household has said that it wants that.
 
 use super::said::Device;
+use super::things::Wish;
 use crate::DeviceClass;
 
 /// A kind of device that opens and closes.
@@ -24,6 +25,9 @@ pub struct Kind {
     /// The state that says whether it is closed.
     pub closed: Option<&'static str>,
     pub slats: Option<Slats>,
+    /// Whether anybody may move it. One with a single button does something with
+    /// each press, and nobody knows what.
+    pub moves: bool,
 }
 
 /// How far something is, from 0 to 100.
@@ -75,6 +79,7 @@ const fn kind(key: &'static str, class: DeviceClass) -> Kind {
         place: CLOSURE,
         closed: OPEN_CLOSED,
         slats: None,
+        moves: true,
     }
 }
 
@@ -87,24 +92,82 @@ const fn awning(key: &'static str) -> Kind {
     }
 }
 
+/// How far the slats of a blind with RTS go with each command, from 1 to 127.
+const STEP: &[i64] = &[5];
+
 /// A blind whose slats go a little further with each command.
-const fn stepwise(key: &'static str, step: &'static [i64], closed: Option<&'static str>) -> Kind {
+const fn stepwise(key: &'static str) -> Kind {
     Kind {
         place: None,
-        closed,
+        closed: None,
         slats: Some(Slats {
             place: None,
-            open: Some(("tiltPositive", step)),
-            close: Some(("tiltNegative", step)),
+            open: Some((FURTHER, STEP)),
+            close: Some((BACK, STEP)),
         }),
         ..kind(key, DeviceClass::Blind)
     }
 }
 
+const FURTHER: &str = "tiltPositive";
+const BACK: &str = "tiltNegative";
+
+/// A blind that has only slats, and says nothing about them.
+const ONLY_SLATS: &str = "TiltOnlyVenetianBlind";
+
+/// What no device can be asked for.
+const NOTHING: &str = "";
+
+/// A door or a gate that has one button.
+const fn one_button(key: &'static str, class: DeviceClass) -> Kind {
+    Kind {
+        open: ONE_BUTTON,
+        close: ONE_BUTTON,
+        place: None,
+        closed: None,
+        moves: false,
+        ..kind(key, class)
+    }
+}
+
+/// The press of that button.
+pub const ONE_BUTTON: &str = "cycle";
+
+/// A door or a gate that says in a way of its own whether it is closed.
+const fn way_in(key: &'static str, class: DeviceClass, closed: &'static str) -> Kind {
+    Kind {
+        place: None,
+        closed: Some(closed),
+        ..kind(key, class)
+    }
+}
+
+const PEDESTRIAN: &str = "core:OpenClosedPedestrianState";
+const UNKNOWN: &str = "core:OpenClosedUnknownState";
+
 /// Those that are told by their `widget`.
-const WIDGETS: [Kind; 12] = [
+const WIDGETS: [Kind; 27] = [
     awning("PergolaHorizontalAwning"),
     awning("PergolaHorizontalAwningUno"),
+    // These two say "open" when they are closed. Their position is right.
+    Kind {
+        closed: None,
+        ..awning("PositionableHorizontalAwningUno")
+    },
+    Kind {
+        closed: None,
+        ..kind("PositionableRollerShutterUno", DeviceClass::Shutter)
+    },
+    // It only says where it is to go, and takes no closure.
+    Kind {
+        place: Some(Axis {
+            state: "core:TargetClosureState",
+            set: "setDeployment",
+            is_inverted: true,
+        }),
+        closed: None,
+        ..kind("PositionableScreenUno", DeviceClass::Blind)
+    },
     // Its lower edge moves by itself, and is shown like slats.
     Kind {
         open: "upperOpen",
@@ -126,14 +189,42 @@ const WIDGETS: [Kind; 12] = [
         }),
         ..kind("PositionableDualRollerShutter", DeviceClass::Shutter)
     },
-    stepwise("TiltOnlyVenetianBlind", &[1, 0], OPEN_CLOSED),
-    // How far, from 1 to 127, and how fast, from 1 to 15.
-    stepwise("UpDownExteriorVenetianBlind", &[15, 1], None),
-    stepwise("UpDownVenetianBlind", &[15, 1], None),
+    // Up and down both turn its slats until they are closed. The position that
+    // somebody has saved in the motor opens them.
     Kind {
-        closed: Some("core:OpenClosedUnknownState"),
+        open: NOTHING,
+        close: NOTHING,
+        place: None,
+        slats: Some(Slats {
+            place: None,
+            open: Some(("my", &[])),
+            close: Some(("close", &[])),
+        }),
+        ..kind(ONLY_SLATS, DeviceClass::Blind)
+    },
+    stepwise("UpDownExteriorVenetianBlind"),
+    stepwise("UpDownVenetianBlind"),
+    stepwise("UpDownSheerScreen"),
+    // Its flaps are open at 60 of 100. At 100 they are turned to the other side.
+    Kind {
+        place: None,
+        closed: Some("core:SlatsOpenClosedState"),
+        slats: Some(Slats {
+            place: ORIENTATION,
+            open: Some(("setOrientation", &[40])),
+            close: Some(("closeSlats", &[])),
+        }),
+        ..kind("BioclimaticPergola", DeviceClass::Awning)
+    },
+    Kind {
+        closed: Some(UNKNOWN),
         ..kind("PositionableGarageDoor", DeviceClass::Garage)
     },
+    way_in(
+        "DiscretePositionableGarageDoor",
+        DeviceClass::Garage,
+        UNKNOWN,
+    ),
     Kind {
         closed: Some("core:OpenClosedPartialState"),
         ..kind(
@@ -141,11 +232,37 @@ const WIDGETS: [Kind; 12] = [
             DeviceClass::Garage,
         )
     },
+    way_in(
+        "DiscreteGateWithPedestrianPosition",
+        DeviceClass::Gate,
+        PEDESTRIAN,
+    ),
+    way_in(
+        "SlidingDiscreteGateWithPedestrianPosition",
+        DeviceClass::Gate,
+        PEDESTRIAN,
+    ),
+    way_in(
+        "OpenCloseGateWithPedestrianPosition",
+        DeviceClass::Gate,
+        PEDESTRIAN,
+    ),
+    way_in(
+        "OpenCloseSlidingGateWithPedestrianPosition",
+        DeviceClass::Gate,
+        PEDESTRIAN,
+    ),
     Kind {
-        place: None,
-        closed: Some("core:OpenClosedPedestrianState"),
-        ..kind("DiscreteGateWithPedestrianPosition", DeviceClass::Gate)
+        closed: Some(PEDESTRIAN),
+        ..kind("PositionableGateWithPedestrianPosition", DeviceClass::Gate)
     },
+    one_button("OpenCloseGate4T", DeviceClass::Gate),
+    one_button("OpenCloseSlidingGate4T", DeviceClass::Gate),
+    one_button("CyclicSlidingGateOpener", DeviceClass::Gate),
+    one_button("CyclicSwingingGateOpener", DeviceClass::Gate),
+    one_button("UpDownGarageDoor4T", DeviceClass::Garage),
+    one_button("OpenCloseSlidingGarageDoor4T", DeviceClass::Garage),
+    one_button("CyclicGarageDoor", DeviceClass::Garage),
     Kind {
         open: "up",
         close: "down",
@@ -153,30 +270,28 @@ const WIDGETS: [Kind; 12] = [
         closed: None,
         ..kind(GENERIC, DeviceClass::Gate)
     },
-    // These two say "open" when they are closed. Their position is right.
-    Kind {
-        closed: None,
-        ..awning("PositionableHorizontalAwningUno")
-    },
-    Kind {
-        closed: None,
-        ..kind("PositionableRollerShutterUno", DeviceClass::Shutter)
-    },
 ];
 
 /// A motor of which the box does not know what it moves.
 const GENERIC: &str = "RTSGeneric";
 
-/// Those that are told by their `uiClass`.
-const CLASSES: [Kind; 14] = [
+/// `kind` with slats that go to a position, if the device has any.
+const fn turning(kind: Kind) -> Kind {
     Kind {
-        closed: None,
         slats: Some(Slats {
             place: ORIENTATION,
             open: None,
             close: None,
         }),
-        ..kind("AdjustableSlatsRollerShutter", DeviceClass::Blind)
+        ..kind
+    }
+}
+
+/// Those that are told by their `uiClass`.
+const CLASSES: [Kind; 14] = [
+    Kind {
+        closed: None,
+        ..turning(kind("AdjustableSlatsRollerShutter", DeviceClass::Blind))
     },
     awning("Awning"),
     kind("Curtain", DeviceClass::Curtain),
@@ -194,24 +309,14 @@ const CLASSES: [Kind; 14] = [
         place: None,
         ..kind("Gate", DeviceClass::Gate)
     },
-    Kind {
-        place: None,
-        closed: Some("core:SlatsOpenClosedState"),
-        slats: Some(Slats {
-            place: ORIENTATION,
-            open: Some(("openSlats", &[])),
-            close: Some(("closeSlats", &[])),
-        }),
-        ..kind("Pergola", DeviceClass::Awning)
-    },
-    kind("RollerShutter", DeviceClass::Shutter),
+    turning(kind("Pergola", DeviceClass::Awning)),
+    turning(kind("RollerShutter", DeviceClass::Shutter)),
     kind("Screen", DeviceClass::Blind),
     kind("Shutter", DeviceClass::Shutter),
     kind("SwingingShutter", DeviceClass::Shutter),
     Kind {
-        place: None,
         slats: Some(Slats {
-            place: None,
+            place: ORIENTATION,
             open: Some(("tiltUp", &[])),
             close: Some(("tiltDown", &[])),
         }),
@@ -231,16 +336,17 @@ impl Kind {
             .or_else(|| classes.find(|kind| kind.key == device.class))
     }
 
-    /// What `device` is, when the household says that it is a `wish`.
+    /// What `device` is, with what the household says of it.
     ///
     /// What the box calls a garage door or a gate stays one, so that nobody
     /// closes it together with the blinds. An awning goes out with "down" and
     /// comes in with "up". The box knows that of its own awnings; of any other
     /// motor that is to be one, everything is turned round.
-    pub fn wished(device: &Device, wish: Option<DeviceClass>) -> Option<Self> {
-        let kind = *Self::of(device)?;
+    pub fn wished(device: &Device, wish: &Wish) -> Option<Self> {
+        let mut kind = *Self::of(device)?;
+        kind.moves |= wish.one_button;
         let is_sure = kind.class.is_a_way_in() && kind.key != GENERIC;
-        let Some(class) = wish.filter(|_| !is_sure) else {
+        let Some(class) = wish.class.filter(|_| !is_sure) else {
             return Some(kind);
         };
         let is_turned = class == DeviceClass::Awning && kind.class != DeviceClass::Awning;
@@ -262,6 +368,17 @@ impl Kind {
         })
     }
 }
+
+/// Whether `device` has only slats, which have a button for a step each way.
+pub fn has_only_slats(device: &Device) -> bool {
+    device.widget == ONLY_SLATS
+}
+
+/// The orders of these two buttons, and their names.
+pub const STEPS: [(&str, &str, &[i64]); 2] = [
+    (FURTHER, "Open tilt one step", STEP),
+    (BACK, "Close tilt one step", STEP),
+];
 
 impl Axis {
     /// A number of the box as a number of the home, and the other way round.

@@ -30,7 +30,7 @@ impl Context {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            id: ulid::Ulid::new().to_string(),
+            id: ulid::Ulid::generate().to_string(),
             user_id: None,
             parent_id: None,
         }
@@ -40,7 +40,7 @@ impl Context {
     #[must_use]
     pub fn with_links(user_id: Option<String>, parent_id: Option<String>) -> Self {
         Self {
-            id: ulid::Ulid::new().to_string(),
+            id: ulid::Ulid::generate().to_string(),
             user_id,
             parent_id,
         }

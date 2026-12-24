@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
-// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/bridge.py
+// Source: home-assistant/core homeassistant/components/hue/bridge.py
 //! `HueBridge` — the high-level wrapper that ties either a v1 or a v2 bridge
 //! into the cave-home runtime. Mirrors `homeassistant.components.hue.bridge.HueBridge`.
 //!
@@ -11,8 +11,7 @@
 //! 2. Calls `api.initialize()` with a timeout.
 //! 3. Catches `LinkButtonNotPressed` / Unauthorized and re-runs the
 //!    config-flow (we surface those as [`HueError::LinkButtonNotPressed`] /
-//!    [`HueError::Unauthorized`] so the Portal admin module + cavectl can
-//!    drive a re-pair UI).
+//!    [`HueError::Unauthorized`] so that whoever calls can pair again).
 //! 4. Forwards platform setup to the per-resource controllers.
 //!
 //! We model the same four steps without HA's `hass`/`ConfigEntry` types.

@@ -13,8 +13,8 @@
 //! ## Grandma-friendly UX note (Charter §6.3, ADR-007)
 //! Users never see "discriminator" / "passcode" / "VID/PID" in the UI:
 //! - Portal **"Matter cihazı ekle"** scans QR via the phone camera.
-//! - cavectl **`matter pair --code <QR or 11/21-digit>`** accepts either
-//!   form and routes it through this parser.
+//! - Whoever cannot scan it types the 11 or 21 digits next to it; this parser
+//!   reads either form.
 
 use crate::error::{MatterError, Result};
 use crate::num::{low_u8, low_u16};

@@ -243,6 +243,8 @@ async fn whoever_wants_what_a_device_cannot_do_is_told() -> TestResult {
     let error = house.call("light.turn_on", on).await;
     let error = error.err().ok_or("it was not done")?.to_string();
     assert!(error.contains("does not want to"), "{error}");
+    // The lamp can be reached, and that is not the reason.
+    assert!(error.contains("has not done it"), "{error}");
     Ok(())
 }
 

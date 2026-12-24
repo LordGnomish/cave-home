@@ -21,7 +21,7 @@ use serde_json::json;
 use cave_home_unifi_network::{Command, NetworkClient, NetworkDevice, PoeMode};
 
 use super::types::{
-    Envelope, HealthSubsystem, NetworkEvent, Site, WireClient, WireDevice, WireEvent,
+    Envelope, HealthSubsystem, NetworkEvent, Site, WireClient, WireDevice, WireEvent, WireWlan,
 };
 use crate::client::ConsoleClient;
 use crate::error::{Result, UnifiError};
@@ -118,8 +118,9 @@ impl<'a, T: HttpTransport> NetworkApi<'a, T> {
         }
         let url = self.client.console().network_site_url(site, "cmd/stamgr");
         let body = json!({ "cmd": cmd, "mac": mac });
-        let _: Envelope<serde_json::Value> = self.client.post_json(url, &body, endpoint).await?;
-        Ok(())
+        let env: Envelope<serde_json::Value> = self.client.post_json(url, &body, endpoint).await?;
+        // A refusal comes with the status 200 as well.
+        env.into_data().map(|_| ())
     }
 
     /// Block a client by MAC (`cmd/stamgr` `block-sta`).
@@ -146,6 +147,37 @@ impl<'a, T: HttpTransport> NetworkApi<'a, T> {
     pub async fn reconnect_client(&self, site: &str, mac: &str) -> Result<()> {
         self.stamgr(site, "kick-sta", mac, "network/reconnect")
             .await
+    }
+
+    /// The Wi-Fi networks of a site (`rest/wlanconf`).
+    ///
+    /// # Errors
+    /// Transport / HTTP / decode errors, or an `rc=error` envelope.
+    pub async fn wlans(&self, site: &str) -> Result<Vec<WireWlan>> {
+        let url = self
+            .client
+            .console()
+            .network_site_url(site, "rest/wlanconf");
+        let env: Envelope<WireWlan> = self.client.get_json(url, "network/wlans").await?;
+        env.into_data()
+    }
+
+    /// Switch a Wi-Fi network on or off, by its id (`PUT rest/wlanconf/{id}`).
+    ///
+    /// # Errors
+    /// Empty id, transport / HTTP / decode errors, or an `rc=error` envelope.
+    pub async fn set_wlan_enabled(&self, site: &str, id: &str, enabled: bool) -> Result<()> {
+        if id.is_empty() {
+            return Err(UnifiError::InvalidArgument("empty Wi-Fi id".into()));
+        }
+        let url = self
+            .client
+            .console()
+            .network_site_url(site, &format!("rest/wlanconf/{id}"));
+        let req = HttpRequest::new(HttpMethod::Put, url).json(&json!({ "enabled": enabled }))?;
+        let resp = self.client.send(req, "network/set_wlan").await?;
+        let env: Envelope<serde_json::Value> = resp.json_body()?;
+        env.into_data().map(|_| ())
     }
 
     /// Set a switch port's PoE mode (`PUT rest/device/{id}` with a single
@@ -195,11 +227,22 @@ impl<'a, T: HttpTransport> NetworkApi<'a, T> {
                 port,
                 mode,
             } => self.set_poe(site, device_id, *port, *mode).await,
-            Command::SetWlanEnabled { .. }
-            | Command::SetPortForwardEnabled { .. }
-            | Command::SetDeviceLed { .. } => Err(UnifiError::InvalidArgument(format!(
-                "command {command:?} is not yet wired to a REST call"
-            ))),
+            // A person knows the network by its name, the console by its id.
+            Command::SetWlanEnabled { wlan, enabled } => {
+                let known = self.wlans(site).await?;
+                let known = known
+                    .iter()
+                    .find(|known| known.id == *wlan || known.name == *wlan)
+                    .ok_or_else(|| {
+                        UnifiError::InvalidArgument(format!("there is no Wi-Fi `{wlan}`"))
+                    })?;
+                self.set_wlan_enabled(site, &known.id, *enabled).await
+            }
+            Command::SetPortForwardEnabled { .. } | Command::SetDeviceLed { .. } => {
+                Err(UnifiError::InvalidArgument(format!(
+                    "command {command:?} is not yet wired to a REST call"
+                )))
+            }
         }
     }
 }
@@ -280,6 +323,42 @@ mod tests {
         let api = NetworkApi::new(&client);
         let err = api.block_client("default", "").await.unwrap_err();
         assert!(matches!(err, UnifiError::InvalidArgument(_)));
+    }
+
+    /// The console answers 200 to a command it refuses.
+    #[tokio::test]
+    async fn a_command_that_is_refused_is_an_error() -> Result<()> {
+        let refusal = br#"{"meta":{"rc":"error","msg":"api.err.NoPermission"},"data":[]}"#;
+        let client = client_returning(refusal);
+        let answer = NetworkApi::new(&client).block_client("default", "aa").await;
+        let error = answer.err().map(|error| error.to_string());
+        assert!(error.is_some_and(|error| error.contains("NoPermission")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_wifi_network_is_switched_by_its_name() -> Result<()> {
+        let t = MockTransport::new();
+        let known = br#"{"meta":{"rc":"ok"},"data":[
+            {"_id":"w1","name":"Kestrel","enabled":true},
+            {"_id":"w2","name":"Visitors","enabled":true,"is_guest":true}]}"#;
+        t.push(HttpResponse::json(200, known.to_vec()));
+        let done = br#"{"meta":{"rc":"ok"},"data":[]}"#;
+        t.set_fallback(HttpResponse::json(200, done.to_vec()));
+        let client = ConsoleClient::new(Console::legacy("h"), t, Credentials::api_key("KEY"));
+        let command = Command::SetWlanEnabled {
+            wlan: "Visitors".into(),
+            enabled: false,
+        };
+        NetworkApi::new(&client)
+            .execute("default", &command)
+            .await?;
+        let sent = client.transport().last_request();
+        let sent = sent.ok_or_else(|| UnifiError::Decode("nothing sent".into()))?;
+        assert_eq!(sent.method, HttpMethod::Put);
+        assert_eq!(sent.url, "https://h:8443/api/s/default/rest/wlanconf/w2");
+        assert_eq!(sent.body.as_deref(), Some(&br#"{"enabled":false}"#[..]));
+        Ok(())
     }
 
     #[tokio::test]

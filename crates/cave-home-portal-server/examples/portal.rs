@@ -24,7 +24,9 @@
 //! | `remove light.sofa` | the lamp has left the home |
 //! | `stop` | the program ends, as with Ctrl-D |
 
-use cave_home_hub::command::{Climate, Code, Color, Cover, Lock, Temperature, TurnOn};
+use cave_home_hub::command::{
+    Climate, Code, Color, Cover, Fan, Lock, MediaPlayer, Percent, Temperature, TurnOn,
+};
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Home, HomeConfig, NewEntity,
 };
@@ -74,6 +76,15 @@ const ROOMS: [(&str, &[Device]); 3] = [
                     "hvac_action":"heating"}"#,
             ),
             (
+                "media_player",
+                "Radio",
+                "playing",
+                r#"{"supported_features":22973,"volume_level":0.35,"is_volume_muted":false,
+                    "source":"Radio","source_list":["Radio","Bluetooth","Record player"],
+                    "media_content_type":"music","media_title":"Rain on the roof",
+                    "media_artist":"The Invented Quartet"}"#,
+            ),
+            (
                 "sensor",
                 "Temperature",
                 "21.4",
@@ -85,6 +96,13 @@ const ROOMS: [(&str, &[Device]); 3] = [
         "Kitchen",
         &[
             ("light", "Worktop", "off", "{}"),
+            (
+                "fan",
+                "Ceiling fan",
+                "on",
+                r#"{"supported_features":57,"percentage":66,"percentage_step":33.333333333333336,
+                    "preset_modes":["auto","sleep"],"preset_mode":null}"#,
+            ),
             ("switch", "Coffee machine", "off", "{}"),
             ("sensor", "Power", "0.4", r#"{"unit_of_measurement":"kW"}"#),
         ],
@@ -135,6 +153,13 @@ const ROOMS: [(&str, &[Device]); 3] = [
 
 /// What these three are parts of: one small box on the wall.
 const ONE_BOX: [&str; 3] = ["Hall motion", "Hall temperature", "Hall battery"];
+
+/// What the radio plays, and by whom.
+const TRACKS: [(&str, &str); 3] = [
+    ("Morning in the garden", "Nobody's Band"),
+    ("Rain on the roof", "The Invented Quartet"),
+    ("Slow train", "Nobody's Band"),
+];
 
 /// What somebody has to type for the lock.
 const CODE: &str = "2580";
@@ -308,6 +333,68 @@ impl Known {
         })
     }
 
+    /// A programme says itself how fast, and a speed ends the programme.
+    fn blow(&self, wanted: Fan) -> Result<(), ControlError> {
+        let (state, speed, programme) = match wanted {
+            Fan::Off => ("off", Some(0), None),
+            Fan::Speed(speed) => ("on", Some(speed.get()), None),
+            Fan::Preset(one) => ("on", None, Some(one)),
+            Fan::On { speed, preset } => ("on", speed.map(Percent::get), preset),
+            _ => return Err(ControlError::NotSupported),
+        };
+        self.report(state, |says| {
+            let was_off = says.get("percentage") == Some(&json!(0));
+            let speed = speed.or_else(|| was_off.then_some(33));
+            if let Some(speed) = speed {
+                says.insert("percentage".to_owned(), json!(speed));
+            }
+            says.insert("preset_mode".to_owned(), json!(programme));
+        })
+    }
+
+    fn play(&self, wanted: MediaPlayer) -> Result<(), ControlError> {
+        let id = self.id.get().map_or("", String::as_str);
+        let before = self.home.states().get(id);
+        let is = before.as_ref().map_or("", |state| &*state.state);
+        let does = match wanted {
+            MediaPlayer::On | MediaPlayer::Play | MediaPlayer::Next | MediaPlayer::Previous => {
+                "playing"
+            }
+            MediaPlayer::Pause => "paused",
+            MediaPlayer::Stop => "idle",
+            MediaPlayer::Off => "off",
+            _ => is,
+        };
+        self.report(does, |says| {
+            let title = says.get("media_title").cloned().unwrap_or_default();
+            let now = TRACKS.iter().position(|(track, _)| title == *track);
+            let to = |by| TRACKS[(now.unwrap_or_default() + by) % TRACKS.len()];
+            let new = match wanted {
+                MediaPlayer::Next => {
+                    let (title, artist) = to(1);
+                    vec![
+                        ("media_title", json!(title)),
+                        ("media_artist", json!(artist)),
+                    ]
+                }
+                MediaPlayer::Previous => {
+                    let (title, artist) = to(TRACKS.len() - 1);
+                    vec![
+                        ("media_title", json!(title)),
+                        ("media_artist", json!(artist)),
+                    ]
+                }
+                MediaPlayer::Volume(level) => vec![("volume_level", json!(level))],
+                MediaPlayer::Mute(is_silent) => vec![("is_volume_muted", json!(is_silent))],
+                MediaPlayer::Source(source) => vec![("source", json!(source))],
+                _ => Vec::new(),
+            };
+            for (name, value) in new {
+                says.insert(name.to_owned(), value);
+            }
+        })
+    }
+
     fn turn(&self, slats: u8) -> Result<(), ControlError> {
         let id = self.id.get().map_or("", String::as_str);
         let state = self.home.states().get(id).map(|state| state.state);
@@ -325,6 +412,8 @@ impl Control for Obedient {
                 Command::TurnOff(_) => self.0.report("off", |_| {}),
                 Command::Cover(wanted) => self.0.clone().cover(wanted),
                 Command::Climate(wanted) => self.0.climate(wanted),
+                Command::Fan(wanted) => self.0.blow(wanted),
+                Command::MediaPlayer(wanted) => self.0.play(wanted),
                 Command::Lock(wanted, code) => self.0.clone().lock(wanted, code.as_ref()),
                 _ => Err(ControlError::NotSupported),
             }
