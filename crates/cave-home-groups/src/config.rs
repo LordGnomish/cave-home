@@ -7,7 +7,7 @@ use crate::messages::Messages;
 use crate::nested::{MOST, Nested};
 use cave_home_configuration::{Block, Expected, Field, Findings, Node, Place, Value};
 use cave_home_core::util::slugify;
-use cave_home_hub::units::Units;
+use cave_home_hub::units::{Units, is_known};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The platform that a group has in the section of its kind.
@@ -51,7 +51,8 @@ pub enum Kind {
         mode: Mode,
         device_class: Option<String>,
     },
-    Cover,
+    /// Blinds, and what they are (`device_class`).
+    Cover(Option<&'static str>),
     Valve,
     Fan,
     Lock,
@@ -181,6 +182,44 @@ pub fn sections() -> [&'static str; 11] {
 pub fn platform(item: &Node) -> Option<&str> {
     item.field("platform")?.to_text().ok()
 }
+
+/// What a group of blinds can be of (`device_class`).
+const BLINDS: [&str; 10] = [
+    "awning", "blind", "curtain", "damper", "door", "garage", "gate", "shade", "shutter", "window",
+];
+
+/// What something is that is on or off (`device_class`).
+const ON_OR_OFF: [&str; 29] = [
+    "battery",
+    "battery_charging",
+    "carbon_monoxide",
+    "cold",
+    "connectivity",
+    "door",
+    "garage_door",
+    "gas",
+    "glass_break",
+    "heat",
+    "light",
+    "lock",
+    "moisture",
+    "motion",
+    "moving",
+    "occupancy",
+    "opening",
+    "plug",
+    "power",
+    "presence",
+    "problem",
+    "running",
+    "safety",
+    "smoke",
+    "sound",
+    "tamper",
+    "update",
+    "vibration",
+    "window",
+];
 
 const STATE_CLASSES: [&str; 4] = [
     "measurement",
@@ -465,6 +504,18 @@ fn icon(block: &Block<'_>) -> Option<String> {
     })
 }
 
+/// The word in `node` for what something is, in small letters.
+fn class(
+    node: &Node,
+    is_known: impl Fn(&str) -> bool,
+    such_as: &'static str,
+) -> Result<String, Expected> {
+    let word = text(node).map_err(|_| Expected::Said(such_as))?;
+    let word = word.to_lowercase();
+    let is_known = is_known(&word);
+    is_known.then_some(word).ok_or(Expected::Said(such_as))
+}
+
 fn mode(block: &Block<'_>) -> Mode {
     match block.take("all", Node::to_bool) {
         Some(true) => Mode::All,
@@ -500,9 +551,15 @@ fn kind(domain: &str, block: &Block<'_>) -> Option<Kind> {
         "switch" => Kind::Switch(mode(block)),
         "binary_sensor" => Kind::Binary {
             mode: mode(block),
-            device_class: block.take("device_class", text),
+            device_class: block.take("device_class", |node| {
+                let such_as = "a kind of what is on or off, such as `window`";
+                class(node, |word| ON_OR_OFF.contains(&word), such_as)
+            }),
         },
-        "cover" => Kind::Cover,
+        "cover" => {
+            let device_class = block.take("device_class", |node| node.to_word(&BLINDS));
+            Kind::Cover(device_class)
+        }
         "valve" => Kind::Valve,
         "fan" => Kind::Fan,
         "lock" => Kind::Lock,
@@ -512,7 +569,9 @@ fn kind(domain: &str, block: &Block<'_>) -> Option<Kind> {
         _ => {
             let words = Calculation::ALL.map(|(word, _)| word);
             let word = block.needed("type", |node| node.to_word(&words));
-            let device_class = block.take("device_class", text);
+            let device_class = block.take("device_class", |node| {
+                class(node, is_known, "a kind of sensor, such as `temperature`")
+            });
             let units = device_class.as_deref().and_then(Units::of);
             let unit = block.take("unit_of_measurement", |node| {
                 let unit = text(node)?;

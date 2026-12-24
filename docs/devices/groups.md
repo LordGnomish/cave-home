@@ -28,6 +28,9 @@ binary_sensor:
     entities: [binary_sensor.window_kitchen, binary_sensor.window_bath]
 ```
 
+`device_class` says what it is, for a picture that fits: `window` or `door` for
+something that is on or off, `curtain`, `shutter` or `awning` for a `cover`.
+
 The first one is `light.downstairs`. What a rule asks of it, its members are
 asked for, each in the way it knows: a lamp without colours is only made as
 bright as the others.
@@ -121,7 +124,10 @@ the message for that person. Who can get messages at all stands in
 - A group for messages needs a name that no person and no phone has already;
   otherwise it is left out, and the log says so.
 - A room with some lamps and a group of them has each lamp switched once.
-- A group cannot be in itself, also not through another one.
+- A group can have groups in it, and these can as well, up to 20 in one another.
+  It cannot be in itself, also not through another one.
+- Blinds in a group move at the speed that a rule asks for, if they know it. The
+  others move as they always do.
 - A group whose members are all away is away. One without a member that says
   something is `unknown`.
 - What you take out of the file leaves your home at the next start.

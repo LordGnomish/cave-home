@@ -121,7 +121,8 @@ To raise a release:
 2. **Replay the comparisons.** Where a crate has programs that ask the
    upstream itself (`tests/tools/`, `tools/compare.py`), run them against
    the new release and keep the new answers. The tests that fail now are
-   the work.
+   the work. For Home Assistant, `python3 tools/home_assistant.py CRATE …`
+   asks the release that the manifest of the crate names.
 3. **Then change the number**, everywhere in the manifest.
 
 Never the number alone: it says that somebody has read the new release.

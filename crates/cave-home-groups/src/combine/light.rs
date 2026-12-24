@@ -36,7 +36,6 @@ pub fn light(members: &Members<'_>, mode: Mode) -> Shown {
     let mut shown = attributes([
         ("supported_features", Some(json!(features))),
         ("supported_color_modes", Some(json!(modes))),
-        ("icon", Some(json!("mdi:lightbulb-group"))),
         (
             "min_color_temp_kelvin",
             is_white.then(|| json!(whites.warmest)),
@@ -111,7 +110,8 @@ fn modes(members: &Members<'_>) -> Vec<String> {
     modes
 }
 
-/// The effects of all of them. The one that is none comes first.
+/// The effects of all of them, in the order of their names. Those for none come
+/// first.
 fn effects(members: &Members<'_>) -> Vec<String> {
     let mut effects: Vec<String> = Vec::new();
     for list in members.values("effect_list") {
@@ -120,9 +120,10 @@ fn effects(members: &Members<'_>) -> Vec<String> {
     }
     effects.sort_unstable();
     effects.dedup();
-    if let Some(place) = effects.iter().position(|effect| effect == "None") {
-        let none = effects.remove(place);
-        effects.insert(0, none);
+    for none in ["None", "off"] {
+        if let Some(place) = effects.iter().position(|effect| effect == none) {
+            effects[..=place].rotate_right(1);
+        }
     }
     effects
 }

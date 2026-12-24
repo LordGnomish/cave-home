@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a home has besides its devices: switches, numbers and texts that
 //! somebody has made up, counters and timers, schedules, scenes and scripts, each
-//! in the section it has in Home Assistant 2026.5.2 ([`cave_home_helpers`]).
+//! in the section it has in Home Assistant ([`cave_home_helpers`]).
 //!
 //! They are always there, also without a section: a rule can make a scene of its
 //! own, and what somebody has taken out of the file is to leave the home.

@@ -2,8 +2,8 @@
 //! What a group says, going by what its members say.
 //!
 //! Nothing here knows a home: it gets the states of the members and returns what
-//! the group shows, as `components/group/<domain>.py` of Home Assistant 2026.5.2
-//! finds it out.
+//! the group shows, as `components/group/<domain>.py` of Home Assistant finds it
+//! out.
 
 mod light;
 mod moving;
@@ -191,7 +191,7 @@ pub fn combined(
         Kind::Old(old) => return before.old.see(old, members, changed.map(|(id, _)| id)),
         Kind::Light(mode) => light::light(&there, *mode),
         Kind::Switch(mode) | Kind::Binary { mode, .. } => switch(&there, *mode),
-        Kind::Cover => moving::cover(&there),
+        Kind::Cover(class) => moving::cover(&there, *class),
         Kind::Valve => moving::valve(&there),
         Kind::Fan => moving::fan(&there),
         Kind::Lock => lock(&there, ids),
@@ -210,7 +210,7 @@ pub fn combined(
     }
     let is_told = matches!(
         kind,
-        Kind::Light(_) | Kind::Switch(_) | Kind::Cover | Kind::Valve | Kind::Fan
+        Kind::Light(_) | Kind::Switch(_) | Kind::Cover(_) | Kind::Valve | Kind::Fan
     );
     if is_told && there.is_assumed() {
         let assumed = "assumed_state".to_owned();
