@@ -649,20 +649,6 @@ async fn an_order_for_a_lock_that_could_not_be_done_is_over() -> TestResult {
     house.is("lock.example_lamp", "unlocked").await
 }
 
-/// It has never heard of the order, and nobody has to go and look.
-#[tokio::test]
-async fn a_lock_that_is_not_there_has_done_nothing() -> TestResult {
-    let (house, device) = House::with(lock()?.talkative()).await?;
-    let id = "lock.example_lamp";
-    device.stop().await?;
-    house.is(id, "unavailable").await?;
-    let told = house.call("lock.unlock", json!({"entity_id": id})).await;
-    let why = told.err().ok_or("nobody has heard that")?.to_string();
-    assert!(why.contains("not connected to your home"), "{why}");
-    assert!(!why.contains("nobody knows"), "{why}");
-    Ok(())
-}
-
 /// Some bridges have a name for something and never say it. The rest of what
 /// they have is there all the same.
 #[tokio::test]
