@@ -116,6 +116,8 @@ pub struct Sum {
     growth: f64,
     /// The most decimals a number in it had, [`ALL`] for one that is an `f64`.
     decimals: u8,
+    /// The same for the growth, which comes from the number before as well.
+    growth_decimals: u8,
 }
 
 impl Sum {
@@ -129,11 +131,15 @@ impl Sum {
             largest: f64::NEG_INFINITY,
             growth: 0.0,
             decimals: 0,
+            growth_decimals: 0,
         }
     }
 
     pub fn add(&mut self, window: &Window) {
         let growth = window.growth.value();
+        if self.meter != Meter::Angle {
+            self.grow(0.0, window.growth);
+        }
         let share = match self.meter {
             Meter::Angle if growth > 0.0 => growth,
             Meter::Angle | Meter::None => 1.0,
@@ -171,6 +177,13 @@ impl Sum {
         self.decimals = self.decimals.max(number.decimals().unwrap_or(ALL));
     }
 
+    /// A meter has grown by `growth`, which was made from `number`.
+    fn grow(&mut self, growth: f64, number: Number) {
+        self.growth += growth;
+        let decimals = number.decimals().unwrap_or(ALL);
+        self.growth_decimals = self.growth_decimals.max(decimals);
+    }
+
     /// The average, `None` if there was no value.
     pub fn mean(&self) -> Option<f64> {
         if self.covered <= 0 {
@@ -191,7 +204,8 @@ impl Sum {
     }
 
     /// It as the window that begins at `start`. The average has two decimals
-    /// more than the device says, and the growth as many as the device.
+    /// more than the device says, and the growth as many as the device, also if
+    /// the last number has fewer: from 102.5 to 103 it is 0.5.
     pub fn window(&self, start: i64) -> Option<Window> {
         let short = |value| Number::rounded(value, self.decimals);
         let mean = Number::rounded(self.mean()?, self.decimals.saturating_add(2));
@@ -208,7 +222,7 @@ impl Sum {
                 let share = east.hypot(north) / i64_to_f64(self.covered);
                 Number::rounded(share.max(LEAST_SHARE), 6)
             } else {
-                short(self.growth)
+                Number::rounded(self.growth, self.decimals.max(self.growth_decimals))
             },
         })
     }
@@ -260,11 +274,12 @@ pub fn windows_of(
                 let next = rule.resets.partition_point(|at| *at <= since);
                 let next = rule.resets.get(next).filter(|at| **at <= until);
                 let has_begun_again = next.is_some();
-                sum.growth += if has_begun_again {
+                let growth = if has_begun_again {
                     number.value()
                 } else {
                     rule.meter.growth(last.value(), number.value())
                 };
+                sum.grow(growth, last);
             }
             last = Some((until, number));
         }
