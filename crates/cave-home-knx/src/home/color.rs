@@ -2,10 +2,11 @@
 //! The colors and whites of a lamp, in each of the ways KNX has for them.
 //!
 //! How a color is told and shown is as in Home Assistant
-//! (`components/knx/light.py`, release 2026.5.2) and in xknx
-//! (`xknx/devices/light.py`, MIT).
+//! (`components/knx/light.py`) and in xknx (`xknx/devices/light.py`, MIT).
 
-use super::point::{Heard, Point, Say, bit, byte, percent, say_bit, say_byte, say_percent};
+use super::point::{
+    Content, Heard, Point, Say, bit, byte, percent, say_bit, say_byte, say_percent,
+};
 use crate::GroupAddress;
 use crate::dpt::{dpt5, dpt9, dpt232, dpt242, dpt251};
 use crate::installation::{Colors, Dimmer, White, WhiteForm};
@@ -640,9 +641,12 @@ impl Paint {
 
 fn say_xyy(point: &Point<dpt242::Xyy>, color: dpt242::Xyy) -> Option<Vec<Say>> {
     let bytes = dpt242::encode(color).ok()?;
-    let is_whole = color.point.is_some() && color.brightness.is_some();
-    let say = Say::write(point.target()?, Payload::Bytes(bytes.into()));
     // The point and the brightness can come one after the other.
-    let counts = !is_whole;
-    Some(vec![Say { counts, ..say }])
+    let content = match (color.point, color.brightness) {
+        (Some(_), None) => Content::Color,
+        (None, Some(_)) => Content::Brightness,
+        _ => Content::Whole,
+    };
+    let to = point.target()?;
+    Some(vec![Say::some(content, to, Payload::Bytes(bytes.into()))])
 }
