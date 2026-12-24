@@ -2,7 +2,7 @@
 //! Services that another crate offers: a helper for its timers, and an adapter
 //! for its lamps.
 
-use crate::support::{Scratch, TestError, TestResult, device, entity};
+use crate::support::{Scratch, TestError, TestResult, device, entity, within};
 use cave_home_hub::service::{Asked, EntityService, Field, ServiceHandle, Whom};
 use cave_home_hub::{
     Attributes, Context, ControlError, HassError, Home, Refused, SupportsResponse,
@@ -259,10 +259,12 @@ async fn who_cannot_do_it_is_an_error_only_by_its_name() -> TestResult {
     let home = &kitchen.home;
     let unreachable = ControlError::Unreachable("no power".to_owned());
     let unsuitable = ControlError::Unsuitable("it is boiled already".to_owned());
+    let not_done = ControlError::NotDone("its spring is stuck".to_owned());
     let _handles = [
         home.add_service(service("cancel"), but_egg(ControlError::NotSupported))?,
         home.add_service(service("pause"), but_egg(unreachable))?,
         home.add_service(service("finish"), but_egg(unsuitable))?,
+        home.add_service(service("start"), but_egg(not_done))?,
     ];
     let (ask, mut noted) = notes();
     let _louder = home.add_service(service("louder").needs(&[2, 4 | 8]), ask)?;
@@ -289,6 +291,16 @@ async fn who_cannot_do_it_is_an_error_only_by_its_name() -> TestResult {
             "timer.finish",
             &found,
             Some("timer.egg: it is boiled already"),
+        ),
+        (
+            "timer.start",
+            &named,
+            Some("timer.egg: the device has not done it: its spring is stuck"),
+        ),
+        (
+            "timer.start",
+            &found,
+            Some("timer.egg: the device has not done it: its spring is stuck"),
         ),
         (
             "timer.louder",
@@ -450,10 +462,13 @@ async fn a_service_goes_with_whoever_has_offered_it() -> TestResult {
     drop(second);
     assert!(!is_there());
 
-    // One that is still held when the home stops harms nobody.
-    let (third, _) = offer()?;
+    // Also one that is still held when the home stops, with all that it owns:
+    // the task of an adapter waits until nobody can ask it for anything.
+    let (third, mut noted) = offer()?;
     home.stop().await?;
     drop(third);
+    assert!(!is_there());
+    assert!(within(noted.0.recv()).await?.is_none());
     assert_eq!(offer().err(), Some(Refused::Stopped));
     Ok(())
 }
@@ -465,11 +480,14 @@ async fn nobody_takes_the_place_of_a_service_of_the_home() -> TestResult {
         ("light", "turn_on"),
         ("cover", "toggle"),
         ("homeassistant", "turn_off"),
+        // Nobody can tell the two apart in a call.
+        ("Light", "turn_on"),
+        ("light", "Turn_ON"),
     ] {
         let service = EntityService::new(domain, name, Whom::Domain("light"), |_| Ok(()));
         let refused = kitchen.home.add_service(service, |_, ()| ready(Ok(None)));
-        let expected = Refused::OwnService(format!("{domain}.{name}"));
-        assert_eq!(refused.err(), Some(expected));
+        let own = format!("{domain}.{name}").to_lowercase();
+        assert_eq!(refused.err(), Some(Refused::OwnService(own)));
         assert!(kitchen.home.services().has_service(domain, name));
     }
     // In the same domain there is room for more.
@@ -478,6 +496,14 @@ async fn nobody_takes_the_place_of_a_service_of_the_home() -> TestResult {
     kitchen
         .call("light.wink", json!({ "entity_id": "all" }))
         .await?;
+    // One with a capital letter is one like the others, and goes like them.
+    let service = EntityService::new("Wled", "Wink", Whom::Domain("light"), |_| Ok(()));
+    let wink = kitchen.home.add_service(service, |_, ()| ready(Ok(None)))?;
+    kitchen
+        .call("wled.wink", json!({ "entity_id": "all" }))
+        .await?;
+    drop(wink);
+    assert!(!kitchen.home.services().has_service("wled", "wink"));
     Ok(())
 }
 
@@ -522,15 +548,19 @@ async fn a_helper_reports_its_state_by_itself() -> TestResult {
 async fn a_general_service_tells_a_helper_what_it_takes() -> TestResult {
     let kitchen = Kitchen::new()?;
     let on = EntityService::new("timer", "turn_on", Whom::Domain("timer"), |fields| {
+        fields.get("rings").map(Field::yes_or_no).transpose()?;
         fields.get("duration").map(Field::duration).transpose()
     });
     let (ask, mut noted) = notes();
-    let _on = kitchen.home.add_service(on.takes(&["duration"]), ask)?;
+    let on = on.takes(&["duration", "rings"]);
+    let _on = kitchen.home.add_service(on, ask)?;
     let minute = Some(Duration::from_secs(60));
     for (name, value, expected) in [
         // How bright is for the lamps in the kitchen.
         ("brightness", json!(7), None),
         ("duration", json!(60), minute),
+        // Nobody else in any home takes that.
+        ("rings", json!(true), None),
     ] {
         let mut data = json!({ "area_id": "kitchen" });
         data[name] = value;
@@ -538,12 +568,22 @@ async fn a_general_service_tells_a_helper_what_it_takes() -> TestResult {
         let both = ["timer.egg", "timer.tea"].map(|id| (id.to_owned(), false, expected));
         assert_eq!(noted.all(), both, "{name}");
     }
-    let soon = json!({ "area_id": "kitchen", "duration": "soon" });
-    let refused = kitchen.call("homeassistant.turn_on", soon).await;
-    let said = refused.err().map(|error| error.to_string());
-    let expected = "service validation error: light.turn_on does not take `duration`; \
-                    timer.turn_on takes seconds, or a time like `00:01:30`, for `duration`";
-    assert_eq!(said.as_deref(), Some(expected));
+    // Nor does anybody take it like this. What else can be told how long, a siren,
+    // is not in the kitchen.
+    for (name, expected) in [
+        (
+            "duration",
+            "light.turn_on does not take `duration`; timer.turn_on takes seconds, or a time like \
+             `00:01:30`, for `duration`",
+        ),
+        ("rings", "timer.turn_on takes `true` or `false` for `rings`"),
+    ] {
+        let mut soon = json!({ "area_id": "kitchen" });
+        soon[name] = json!("soon");
+        let refused = kitchen.call("homeassistant.turn_on", soon).await;
+        let said = refused.err().map(|error| error.to_string());
+        assert_eq!(said, Some(format!("service validation error: {expected}")));
+    }
     assert_eq!(noted.all(), []);
     Ok(())
 }

@@ -5,7 +5,7 @@
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Alarm, Code, Command, Siren};
 use cave_home_hub::feature::alarm_control_panel::{
-    ARM_AWAY, ARM_HOME, ARM_NIGHT, ARM_VACATION, TRIGGER,
+    ARM_AWAY, ARM_CUSTOM, ARM_HOME, ARM_NIGHT, ARM_VACATION, TRIGGER,
 };
 use cave_home_hub::feature::siren::{DURATION, TONES, TURN_OFF, TURN_ON, VOLUME_SET};
 use serde_json::{Value, json};
@@ -124,7 +124,7 @@ async fn a_tone_is_one_that_the_siren_has() -> TestResult {
 #[tokio::test]
 async fn an_alarm_is_armed_with_a_code_and_disarmed() -> TestResult {
     let mut alarm = OneDevice::new("alarm_control_panel")?;
-    let all = ARM_HOME | ARM_AWAY | ARM_NIGHT | ARM_VACATION | TRIGGER;
+    let all = ARM_HOME | ARM_AWAY | ARM_NIGHT | ARM_VACATION | ARM_CUSTOM | TRIGGER;
     let code = Some(Code::new("2580".to_owned()));
     let typed = json!({ "code": 2580 });
     for (service, needs, wants_code, expected) in [
@@ -133,6 +133,12 @@ async fn an_alarm_is_armed_with_a_code_and_disarmed() -> TestResult {
         ("alarm_arm_away", ARM_AWAY, true, Alarm::ArmAway),
         ("alarm_arm_night", ARM_NIGHT, true, Alarm::ArmNight),
         ("alarm_arm_vacation", ARM_VACATION, true, Alarm::ArmVacation),
+        (
+            "alarm_arm_custom_bypass",
+            ARM_CUSTOM,
+            true,
+            Alarm::ArmCustom,
+        ),
         ("alarm_trigger", TRIGGER, false, Alarm::Trigger),
     ] {
         alarm.says("disarmed", &json!({ "supported_features": needs }))?;

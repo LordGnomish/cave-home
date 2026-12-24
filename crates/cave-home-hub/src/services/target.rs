@@ -15,8 +15,8 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const ENTITY_ID: &str = "entity_id";
-pub const AREA_ID: &str = "area_id";
-pub const DEVICE_ID: &str = "device_id";
+const AREA_ID: &str = "area_id";
+const DEVICE_ID: &str = "device_id";
 
 /// What a call can be for. The home has nothing yet that the last two could
 /// mean.
@@ -62,6 +62,17 @@ impl Found {
     /// Whether there is all that the target names.
     pub fn is_whole(&self) -> bool {
         self.missing.is_empty() && self.by_name.is_empty()
+    }
+
+    /// The rooms and devices, or `all`, as a person reads it. It is empty for a
+    /// call that names entities alone, or nobody.
+    pub fn places(&self) -> String {
+        let Target::These { rooms, devices, .. } = &self.known else {
+            return format!("`{ALL}`");
+        };
+        let rooms = rooms.iter().map(|id| format!("the room `{id}`"));
+        let devices = devices.iter().map(|id| format!("the device `{id}`"));
+        rooms.chain(devices).collect::<Vec<_>>().join(", ")
     }
 
     /// Have the log say what a call of `domain.service` names in vain.

@@ -19,10 +19,12 @@
 //! - Of those that are found through a room or a device, whatever cannot do it
 //!   is left out without a word: whoever opens the covers of a room does not
 //!   mean its lamps. That a device itself says so when it is asked is the same.
+//!   If there is no cover at all that can be reached, the log says so.
 //! - Something a service does not take, a value it cannot use or no target at
 //!   all is an error; there has been no call then.
-//! - The devices are asked at the same time. If one of them could not be, the
-//!   others have been all the same, and the call returns the error.
+//! - The devices are asked at the same time. If one of them could not be, or has
+//!   not done it, the others have been asked all the same, and the call returns
+//!   the error. A mistake in an adapter is one of its device as well.
 //! - The general services pass a call on to the domains of its entities, and
 //!   leave out what has no such service ([`general`]).
 //!
@@ -42,6 +44,7 @@ mod light;
 mod lock;
 mod media_player;
 mod number;
+mod pattern;
 mod scene;
 mod select;
 mod siren;
@@ -58,10 +61,11 @@ use crate::service::{Asked, Entity, Field, Fields, Whom};
 use crate::{Attributes, Clock, Command, Control, ControlError, Refused, RegistryEntry};
 use cave_home_automation::service::{ServiceHandler, ServiceResponse, service_handler};
 use cave_home_automation::{HassError, HassResult, ServiceCall, ServiceRegistry, SupportsResponse};
+use futures::FutureExt;
 use futures::future::{BoxFuture, join_all};
-use regex::Regex;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use target::Target;
@@ -133,17 +137,16 @@ const fn plain(
     }
 }
 
+impl Service {
+    /// Whether it takes the field `name`, besides whom it is for.
+    fn knows(&self, name: &str) -> bool {
+        self.takes.iter().any(|group| group.contains(&name))
+    }
+}
+
 /// This command, whatever the entity does at the moment.
 fn always(command: Command) -> Choose {
     Box::new(move |_| Ok(command.clone()))
-}
-
-/// Whether `text` is of the form that `pattern` says, `None` if nobody can read
-/// that. It counts from the beginning on, and not necessarily to the end
-/// (`re.match` in Python).
-fn is_like(pattern: &str, text: &str) -> Option<bool> {
-    let pattern = Regex::new(&format!("^(?:{pattern})")).ok()?;
-    Some(pattern.is_match(text))
 }
 
 /// Whether a cover or a valve is closed, as it says itself or by its position.
@@ -306,7 +309,10 @@ async fn carry_out(
 ) -> HassResult<ServiceResponse> {
     // The home is not held while the entities are asked.
     let asked = asked(&*running(&home)?, &offer, &call)?.into_iter();
-    let answers = asked.map(|one| async move { (one.id, one.is_named, one.answer.await) });
+    let answers = asked.map(|one| async move {
+        let answer = AssertUnwindSafe(one.answer).catch_unwind().await;
+        (one.id, one.is_named, answer.unwrap_or_else(|_| mistake()))
+    });
     let (mut said, mut failed) = (Map::new(), Vec::new());
     for (id, is_named, answer) in join_all(answers).await {
         match answer {
@@ -326,6 +332,13 @@ async fn carry_out(
     Ok(call.return_response.then_some(Value::Object(said)))
 }
 
+/// The answer of a device whose adapter has a mistake in it. The others are
+/// asked all the same.
+fn mistake() -> Result<ServiceResponse, ControlError> {
+    let why = "the part of your home that speaks with it has failed";
+    Err(ControlError::NotDone(why.to_owned()))
+}
+
 /// An entity that is asked for something as soon as somebody waits for the
 /// answer.
 struct Waiting {
@@ -333,6 +346,14 @@ struct Waiting {
     /// Whether the call names it.
     is_named: bool,
     answer: Answer,
+}
+
+/// Somebody whom a call is for, and the way to it.
+struct Reached {
+    entity: Entity,
+    /// Whether the call names it.
+    is_named: bool,
+    control: Option<Arc<dyn Control>>,
 }
 
 /// The entities that `call` is for, each with what it is asked for.
@@ -345,46 +366,21 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
 
     // What is asked may go by the state, which must not change meanwhile.
     let _turn = home.turn().map_err(HassError::msg)?;
-    let mut found = target.found(home);
-    let wanted = found.entities.take();
-    let mut wanted = wanted.unwrap_or_else(|| home.everything());
-    home.each_once(&mut wanted);
-    let (mut there, mut of_others) = (Vec::new(), Vec::new());
-    for (id, is_named) in wanted {
-        let known = home.known.read().entities.get(&id);
-        let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
-        if is_of_others {
-            of_others.extend(is_named.then_some(id));
-        } else if let Some((entity, control)) = known.and_then(|known| home.reachable(known)) {
-            there.push((entity, is_named, control));
-        } else {
-            found.missing.extend(is_named.then_some(id));
-        }
-    }
-    if !of_others.is_empty() {
-        tracing::warn!(
-            target: "cave_home_hub",
-            "{}.{} is not for {}",
-            offer.domain,
-            offer.name,
-            of_others.join(", ")
-        );
-    }
-    found.say(offer.domain, offer.name);
     let mut asked = Vec::new();
-    for (entity, is_named, control) in there {
+    for one in there(home, offer, &target) {
+        let (entity, is_named) = (one.entity, one.is_named);
         let features = entity.features();
         let features = features.unwrap_or_else(|| (offer.features)(&entity.state.attributes));
         let mut needs = offer.needs.iter();
         let can = offer.needs.is_empty() || needs.any(|needs| features & needs == *needs);
         let id = entity.id.clone();
-        let one = Asked {
+        let asks = Asked {
             entity,
             is_named,
             context: call.context.clone(),
             wants_answer: call.return_response,
         };
-        if let Some(answer) = can.then(|| ask(one, control)).flatten() {
+        if let Some(answer) = can.then(|| ask(asks, one.control)).flatten() {
             asked.push(Waiting {
                 id,
                 is_named,
@@ -396,6 +392,48 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
         }
     }
     Ok(asked)
+}
+
+/// Whoever `offer` is for and `target` stands for, if it can be reached. The log
+/// says who of those that are named is not among them, and if there is nobody at
+/// all.
+fn there(home: &Inner, offer: &Offer, target: &Target) -> Vec<Reached> {
+    let (domain, name) = (offer.domain, offer.name);
+    let mut found = target.found(home);
+    let wanted = found.entities.take();
+    let mut wanted = wanted.unwrap_or_else(|| home.everything());
+    home.each_once(&mut wanted);
+    let (mut there, mut of_others) = (Vec::new(), Vec::new());
+    for (id, is_named) in wanted {
+        let known = home.known.read().entities.get(&id);
+        let is_of_others = known.as_ref().is_some_and(|known| !offer.whom.has(known));
+        if is_of_others {
+            of_others.extend(is_named.then_some(id));
+        } else if let Some((entity, control)) = known.and_then(|known| home.reachable(known)) {
+            there.push(Reached {
+                entity,
+                is_named,
+                control,
+            });
+        } else {
+            found.missing.extend(is_named.then_some(id));
+        }
+    }
+    if !of_others.is_empty() {
+        let others = of_others.join(", ");
+        tracing::warn!(target: "cave_home_hub", "{domain}.{name} is not for {others}");
+    }
+    found.say(domain, name);
+    let places = found.places();
+    let is_said = !of_others.is_empty() || !found.is_whole();
+    if there.is_empty() && !is_said && !places.is_empty() {
+        tracing::warn!(
+            target: "cave_home_hub",
+            "{domain}.{name} for {places}: there is no `{}` that can be reached",
+            offer.whom.domain()
+        );
+    }
+    there
 }
 
 impl Inner {
