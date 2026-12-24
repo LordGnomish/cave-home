@@ -197,7 +197,7 @@
    "ssid": "example",
    "sta_ip": "192.0.2.20",
    "sta_ip6": [
-    "fe80::2233:aabb:ccdd:eeff"
+    "fe80::200:5eff:fe00:5301"
    ],
    "status": "got ip"
   },
