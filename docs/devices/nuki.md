@@ -1,8 +1,9 @@
 # Door locks and Openers of Nuki
 
 The lock is in your home with its state, the sensor at the door and its battery.
-You lock, unlock and open it from the page and with your rules, and it says who
-was at the door.
+You lock and unlock it from the page and with your rules, and it says who was at
+the door. Rules can also pull the latch, with `lock.open`; the page has no button
+for that.
 
 ## A lock with Wi-Fi or Thread
 
@@ -15,7 +16,11 @@ the lock, choose *Features & Configuration* and then *MQTT*:
 2. Leave *Allow locking* on. Without it the lock only says how it is.
 3. Switch *Home Assistant discovery* off. Your home does not need it.
 
-The lock looks for your home at port 1883.
+The lock looks for your home at port 1883. After your hub has started again it can
+take up to an hour until the lock connects, because it tries once in an hour. If
+that is too long, open the *MQTT* settings in the app and save them once more.
+Only your home tells the lock what to do; what other devices or programs that sign
+in to your home send to it goes nowhere.
 
 What the lock and your home say to each other is not encrypted, because the lock
 cannot do that. Whoever is in your network can read it. Keep guests in a network
@@ -56,8 +61,8 @@ nuki:
     40002: Can
 ```
 
-- With a `code` of 4 to 12 digits nobody unlocks or opens the door from the page
-  without it, and a rule needs it in `code`. Nobody needs it for locking. After
+- With a `code` of 4 to 12 digits the page asks for it before it unlocks the
+  door, and a rule needs it in `code`. Nobody needs it for locking. After
   five wrong ones in a row your home takes none for five minutes. If there is a
   mistake in this section, or in `secrets.yaml`, your home goes on with the code
   from before, if it can still read that. If it cannot, nobody unlocks the door
@@ -101,7 +106,7 @@ with `unlatch: true` it pulls the latch as well. `nuki.set_continuous_mode` with
 
 | The lock is | That means |
 | ----------- | ---------- |
-| locked, unlocked, open | The lock has said so. |
+| locked, unlocked, open | The lock has said so. One that has lost its power is shown as before for up to eight minutes. |
 | jammed | It could not turn. Look at the door. |
 | unknown | The lock itself does not know, or has just come back and has not said it yet. |
 | not available | Your home does not hear the lock. Nobody knows how the door is. |
