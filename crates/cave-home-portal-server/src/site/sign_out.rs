@@ -4,7 +4,7 @@
 use super::{Reader, Site, form};
 use crate::answer::{self, Answer};
 use crate::message::Message;
-use crate::sessions::Cookie;
+use crate::sessions::{Cookie, PlainCookies};
 use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{self, SignOut, field};
 use hyper::body::Incoming;
@@ -39,6 +39,7 @@ impl Site {
             return reader.refused(Problem::OldPage, serving::SIGN_OUT);
         }
         let id = signed_in.id;
+        let others: PlainCookies = request.extensions().get().cloned().unwrap_or_default();
         let form = form(request, &[signed_in.cookie]).await;
         let word = form.as_ref().and_then(|form| form.field(field::ACTION));
         let one = match word.and_then(SignOut::from_word) {
@@ -46,7 +47,14 @@ impl Site {
             Some(SignOut::Everywhere) => None,
             None => return reader.refused(Problem::OldPage, serving::SIGN_OUT),
         };
-        let is_for_good = self.register.sign_out(one, SystemTime::now()).await;
+        let mut is_for_good = self.register.sign_out(one, SystemTime::now()).await;
+        if one.is_some() {
+            // That one may have ended before.
+            if let Some(other) = self.find(others.get()) {
+                let other = Some(other.id);
+                is_for_good &= self.register.sign_out(other, SystemTime::now()).await;
+            }
+        }
         let answer = if is_for_good {
             answer::see_other(serving::SIGN_IN)
         } else {

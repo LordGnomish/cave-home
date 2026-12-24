@@ -55,7 +55,7 @@ impl Identity {
         let made = rcgen::generate_simple_self_signed(vec!["console.example.net".to_owned()])?;
         Ok(Self {
             certificate: made.cert.der().to_vec(),
-            key: made.key_pair.serialize_der(),
+            key: made.signing_key.serialize_der(),
         })
     }
 
