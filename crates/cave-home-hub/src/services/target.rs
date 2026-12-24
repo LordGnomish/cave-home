@@ -6,7 +6,8 @@
 //! device, each of them one or several, and all of that together.
 //!
 //! A room has the entities that are placed in it and those of its devices that
-//! have no room of their own.
+//! have no room of their own. What only sets a device up
+//! ([`Home::add_setting`](crate::Home::add_setting)) is not among them.
 
 use crate::home::Inner;
 use cave_home_automation::state::valid_entity_id;
@@ -159,7 +160,9 @@ impl Target {
         if !(rooms.is_empty() && devices.is_empty()) {
             let is_meant =
                 |ids: &[String], id: Option<&String>| id.is_some_and(|id| ids.contains(id));
-            for entity in known.entities.list() {
+            // A setting is asked when it is named (`_include_entry`).
+            let used = known.entities.list().into_iter();
+            for entity in used.filter(|entity| entity.entity_category.is_none()) {
                 let room = known.area_of(&entity.entity_id).map(|room| room.id);
                 let device = entity.device_id.as_ref();
                 if is_meant(rooms, room.as_ref()) || is_meant(devices, device) {
@@ -167,7 +170,13 @@ impl Target {
                 }
             }
         }
-        found.extend(entities.iter().map(|id| (id.clone(), true)));
+        drop(known);
+        found.extend(
+            home.without_groups(entities)
+                .into_iter()
+                .map(|id| (id, true)),
+        );
+        let known = home.known.read();
         let rooms = rooms.iter().cloned();
         let (rooms, no_rooms): (Vec<_>, Vec<_>) =
             rooms.partition(|id| known.areas.get(id).is_some());
@@ -192,6 +201,66 @@ impl Target {
             },
             missing,
             by_name,
+        }
+    }
+}
+
+/// Whoever adds an entity that stands for several others
+/// (`components/group/`), with their ids in its attribute `entity_id`.
+const GROUP: &str = "group";
+
+impl Inner {
+    /// What the group `id` has in it, `None` if it is none.
+    fn in_group(&self, id: &str) -> Option<Vec<String>> {
+        let known = self.known.read().entities.get(id)?;
+        if known.platform != GROUP {
+            return None;
+        }
+        let state = self.states.get(id)?;
+        let members = state.attributes.get(ENTITY_ID)?.as_array()?.iter();
+        Some(
+            members
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    /// `ids` with what is in a group in the place of the group, each once, for
+    /// those groups that cannot be asked themselves: the ones of anything, and
+    /// those of locks (`expand_entity_ids`, `helpers/group.py`).
+    fn without_groups(&self, ids: &[String]) -> BTreeSet<String> {
+        let (mut found, mut seen) = (BTreeSet::new(), BTreeSet::new());
+        let mut next = ids.to_vec();
+        while let Some(id) = next.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let is_open = id.starts_with("group.") || id.starts_with("lock.");
+            match self.in_group(&id).filter(|_| is_open) {
+                Some(members) => next.extend(members),
+                None => {
+                    found.insert(id);
+                }
+            }
+        }
+        found
+    }
+
+    /// Leave out the groups in `found` that nobody has named and whose members are
+    /// all in there: a lamp that hangs in a room with its group would be asked
+    /// twice, and a toggle would do nothing.
+    pub fn each_once(&self, found: &mut Named) {
+        let groups: Vec<String> = found
+            .iter()
+            .filter(|(id, is_named)| {
+                let members = (!**is_named).then(|| self.in_group(id)).flatten();
+                members.is_some_and(|members| members.iter().all(|id| found.contains_key(id)))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in groups {
+            found.remove(&id);
         }
     }
 }
