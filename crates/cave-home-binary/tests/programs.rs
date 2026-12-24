@@ -16,8 +16,8 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The names of the programs of the crates in `crates`: the `[[bin]]` sections, and
-/// the files in the folders `src/bin`.
+/// The names of the programs of the crates in `crates`: the `[[bin]]` sections, the
+/// files in the folders `src/bin`, and a `src/main.rs` that no section has.
 fn programs(crates: &Path) -> std::io::Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for folder in std::fs::read_dir(crates)? {
@@ -28,6 +28,11 @@ fn programs(crates: &Path) -> std::io::Result<BTreeSet<String>> {
         for section in manifest.split("[[bin]]").skip(1) {
             let section = section.split("\n[").next().unwrap_or_default();
             let mut lines = section.lines().filter_map(|line| line.split_once('='));
+            let name = lines.find(|(key, _)| key.trim() == "name");
+            names.extend(name.map(|(_, name)| name.trim().trim_matches('"').to_owned()));
+        }
+        if folder.join("src/main.rs").is_file() && !manifest.contains("\"src/main.rs\"") {
+            let mut lines = manifest.lines().filter_map(|line| line.split_once('='));
             let name = lines.find(|(key, _)| key.trim() == "name");
             names.extend(name.map(|(_, name)| name.trim().trim_matches('"').to_owned()));
         }
