@@ -862,7 +862,11 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
     let path = data_dir.path().join(cave_home_hub::FILE_NAME);
     let (api, devices) = free_places(own_address())?;
     let newer = format!("{{\"version\":{}}}", cave_home_hub::FILE_VERSION + 1);
-    for (content, reason) in [("rooms", "damaged"), (&*newer, "newer version")] {
+    for (content, reason) in [
+        ("rooms", "are damaged — "),
+        ("{\n  \"version\": 1,\n}\n", "are damaged near line 3 — "),
+        (&*newer, "newer version"),
+    ] {
         fs::write(&path, content)?;
         let output = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
         let message = refused(&output);
@@ -2133,9 +2137,16 @@ fn a_home_that_knows_no_device_yet_lists_none() -> TestResult {
 
 #[test]
 fn names_that_cannot_be_read_are_a_message() -> TestResult {
-    let cases: [(Put, &str); 5] = [
-        (|path| fs::write(path, "rooms"), "damaged"),
-        (|path| fs::write(path, "{ \"version\": 1 }"), "damaged"),
+    let cases: [(Put, &str); 6] = [
+        (|path| fs::write(path, "rooms"), "are damaged — "),
+        (
+            |path| fs::write(path, "{ \"version\": 1 }"),
+            "are damaged — ",
+        ),
+        (
+            |path| fs::write(path, "{\n  \"version\": 1,\n}\n"),
+            "are damaged near line 3 — ",
+        ),
         (
             |path| fs::write(path, "{ \"version\": 99 }"),
             "newer version",

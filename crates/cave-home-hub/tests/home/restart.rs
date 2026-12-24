@@ -972,6 +972,34 @@ fn a_damaged_file_stops_the_start_and_is_left_alone() -> TestResult {
     Ok(())
 }
 
+/// Somebody has written a name into the file, and a comma too many. The message says
+/// where to look, if there is more than one line.
+#[test]
+fn a_mistake_in_the_file_is_said_with_its_line() -> TestResult {
+    let hall = "\"name\": \"Hall\"";
+    let beginning: Vec<&str> = EVERYTHING.lines().take(9).collect();
+    for (content, line) in [
+        (with(hall, &format!("{hall},"))?, Some(5)),
+        // One behind the last field is found when the reader is past it.
+        ("{\n\"version\": 1,\n}\n".to_owned(), Some(3)),
+        (with("\"model\"", "\"colour\"")?, Some(21)),
+        (beginning.join("\n"), Some(9)),
+        (String::new(), None),
+        ("{\"version\": 1,}\n".to_owned(), None),
+        // Nothing is wrong with any line of this one.
+        (with("\"id\": \"hall\"", "\"id\": \"kitchen\"")?, None),
+    ] {
+        let scratch = Scratch::new()?;
+        write(scratch.path(), &content)?;
+        let said = refused(&scratch)?.to_string();
+        let there = line.map(|line| format!(" near line {line} — correct it there, "));
+        let there = there.unwrap_or_else(|| " — ".to_owned());
+        let expected = format!("are damaged{there}put a saved copy back, or delete the file");
+        assert!(said.contains(&expected), "{content}: {said}");
+    }
+    Ok(())
+}
+
 #[test]
 fn rooms_that_cannot_be_are_damage() -> TestResult {
     let (hall, kitchen) = ("\"id\": \"hall\"", "\"name\": \"Hall\"");
