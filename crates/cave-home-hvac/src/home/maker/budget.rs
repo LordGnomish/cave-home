@@ -234,6 +234,37 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// The home was stopped, and knows how many there were.
+    #[test]
+    fn a_stop_that_was_a_good_one_costs_no_calls() {
+        let (mut budget, path) = budget("stop", 100, 100);
+        for _ in 0..12 {
+            for _ in 0..3 {
+                assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+            }
+            budget.stop();
+            budget = Budget::open(path.clone(), 100, 100);
+        }
+        let left = (0..100).take_while(|_| budget.take(Who::Somebody, NOON).is_ok());
+        assert_eq!(left.count(), 64);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The power went after a few of them.
+    #[test]
+    fn the_first_calls_of_a_start_count_whatever_happens() {
+        let (mut budget, path) = budget("power", 100, 100);
+        for _ in 0..4 {
+            for _ in 0..3 {
+                assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+            }
+            budget = Budget::open(path.clone(), 100, 100);
+        }
+        let left = (0..100).take_while(|_| budget.take(Who::Somebody, NOON).is_ok());
+        assert!(left.count() <= 88);
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn the_calls_last_for_the_day() {
         let (budget, _) = budget("pace", 120, 1450);

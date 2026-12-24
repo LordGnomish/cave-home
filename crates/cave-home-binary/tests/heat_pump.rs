@@ -370,6 +370,7 @@ async fn somebody_signs_in_once_and_the_heat_pump_is_in_the_home() -> TestResult
     assert!(back.starts_with("http://localhost:4200/?"), "{back}");
     sign_in.types(&back).await?;
     sign_in.says("You are signed in.").await?;
+    sign_in.says("sudo systemctl restart cave-home").await?;
     assert!(within("its end", sign_in.process.wait()).await??.success());
     let path = folder.path().join(TOKENS);
     assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
@@ -522,5 +523,69 @@ async fn signing_out_works_whatever_the_settings_say() -> TestResult {
     let (told, is_done) = said(&["vicare", "sign-out"], folder.path()).await?;
     assert!(!is_done, "{told}");
     assert!(folder.path().join("maker.json").exists());
+    Ok(())
+}
+
+/// The home keeps what was all right, for a day on which nobody can read the file.
+/// What it keeps is the no.
+#[tokio::test]
+async fn a_no_stays_a_no_when_the_file_is_broken() -> TestResult {
+    let maker = Maker::open().await?;
+    let folder = home_with(&maker, "")?;
+    signed_in(&folder, false)?;
+    let home = Program::run(folder.path()).await?;
+    maker.is_asked().await?;
+    home.stop().await?;
+    let path = folder.path().join("configuration.yaml");
+    let text = fs::read_to_string(&path)?;
+    let no = text.replace("maker: true", "maker: false");
+    maker.with(|inner| inner.questions.clear());
+    for settings in [no.clone(), format!("{no}knx: [")] {
+        fs::write(&path, settings)?;
+        let mut home = Program::run(folder.path()).await?;
+        home.says("nobody has agreed yet").await?;
+        sleep(Duration::from_secs(1)).await;
+        home.stop().await?;
+        assert_eq!(maker.with(|inner| inner.questions.len()), 0);
+    }
+    Ok(())
+}
+
+/// Nobody sets the hot water back then.
+#[tokio::test]
+async fn a_no_during_extra_heat_says_what_stays() -> TestResult {
+    let maker = Maker::open().await?;
+    let folder = home_with(&maker, "")?;
+    let path = folder.path().join("configuration.yaml");
+    let text = fs::read_to_string(&path)?;
+    fs::write(&path, text.replace("maker: true", "maker: false"))?;
+    let (checked, _) = said(&["check-config"], folder.path()).await?;
+    assert!(!checked.contains("extra heat"), "{checked}");
+    fs::write(folder.path().join("heat-pump-extra-heat.json"), "{}")?;
+    let mut home = Program::run(folder.path()).await?;
+    home.says("extra heat was on").await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// The home does not say that it asks the maker while it does not.
+#[tokio::test]
+async fn a_note_of_the_way_back_that_is_damaged_is_told_once() -> TestResult {
+    let maker = Maker::open().await?;
+    let folder = home_with(&maker, "")?;
+    signed_in(&folder, false)?;
+    let note = folder.path().join("heat-pump-extra-heat.json");
+    fs::write(&note, "a letter")?;
+    let mut home = Program::run(folder.path()).await?;
+    home.says("how warm it was before the extra heat").await?;
+    // It is tried again after one second, and after two more.
+    sleep(Duration::from_secs(4)).await;
+    fs::remove_file(note)?;
+    home.says("your heat pump works now").await?;
+    maker.is_asked().await?;
+    let printed = home.stop().await?;
+    let count = |text: &str| printed.iter().filter(|line| line.contains(text)).count();
+    assert_eq!(count("how warm it was before the extra heat"), 1);
+    assert_eq!(count("asks the maker"), 1, "{printed:#?}");
     Ok(())
 }

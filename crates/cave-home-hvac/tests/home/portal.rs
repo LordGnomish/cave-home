@@ -17,6 +17,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+/// The heat pump that is there unless a test says otherwise.
+const GATEWAY: &str = "7571381000000001";
+
 pub const CLIENT: &str = "client-of-the-test";
 
 /// How it answers a question about the heat pump.
@@ -48,6 +51,8 @@ pub struct Model {
     pub last_access: String,
     /// What it says instead of handing out tokens (RFC 6749, 5.2).
     pub token_error: Option<&'static str>,
+    /// Where the heat pump of the account is, or none.
+    pub gateway: Option<&'static str>,
     /// How often somebody has asked for tokens.
     pub token_requests: u32,
     pub lasts: i64,
@@ -200,6 +205,7 @@ pub fn winter() -> Model {
         good_from: None,
         last_access: String::new(),
         token_error: None,
+        gateway: Some(GATEWAY),
         token_requests: 0,
         lasts: 3600,
         is_rotating: true,
@@ -445,7 +451,8 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
     let Some(path) = path.strip_prefix("/iot/v2") else {
         return says(404, &json!({}));
     };
-    let device = "/features/installations/4711/gateways/7571381000000001/devices/0/features/";
+    let device = model.gateway.unwrap_or("none");
+    let device = &format!("/features/installations/4711/gateways/{device}/devices/0/features/");
     if method == "GET" {
         model.questions.push(path.to_owned());
         if model.mood != Mood::Willing {
@@ -457,20 +464,23 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
                 { "id": "0", "modelId": "E3_Vitocal_250A", "status": model.status, "deviceType": "heating" },
                 { "id": "../0", "modelId": "Odd", "status": "Online", "deviceType": "heating" },
             ]);
-            let gateway = json!({ "serial": "7571381000000001", "devices": devices });
+            let gateways = model.gateway.into_iter();
+            let gateways =
+                gateways.map(|serial| json!({ "serial": serial, "devices": devices.clone() }));
+            let gateways: Vec<Value> = gateways.collect();
             return says(
                 200,
-                &json!({ "data": [{ "id": 4711, "gateways": [gateway] }] }),
+                &json!({ "data": [{ "id": 4711, "gateways": gateways }] }),
             );
         }
-        return if path == device {
+        return if path == *device {
             says(200, &json!({ "data": model.features }))
         } else {
             says(404, &json!({ "statusCode": 404 }))
         };
     }
     let command = path
-        .strip_prefix(device)
+        .strip_prefix(device.as_str())
         .and_then(|rest| rest.split_once("/commands/"));
     let (Some((feature, command)), Ok(body)) = (command, serde_json::from_str::<Value>(body))
     else {

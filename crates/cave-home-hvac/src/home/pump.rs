@@ -964,7 +964,7 @@ mod tests {
     use super::super::{LOG, MostWrites, Pace};
     use super::{Place, Pump};
     use crate::Lang;
-    use cave_home_hub::command::Climate;
+    use cave_home_hub::command::{Climate, HvacMode, Temperature};
     use cave_home_hub::{Command, ControlError, Home, HomeConfig};
     use std::error::Error;
     use std::path::PathBuf;
@@ -1656,6 +1656,125 @@ mod tests {
         assert_eq!(on_answered.try_recv()?, Ok(()));
         assert_eq!(off_answered.try_recv()?, Ok(()));
         assert!(pump.record.is_none());
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// A circuit that heats, with its programmes and how warm they are.
+    fn rooms() -> Readings {
+        let words = ["normal", "reduced"].map(str::to_owned);
+        let program = Reading {
+            value: Some(Value::Text("normal".to_owned())),
+            takes: Some(Takes::Words(words.to_vec())),
+        };
+        let degrees = |degrees: f64| with(degrees).into_values().next().unwrap_or_default();
+        let mut readings = heating("heating");
+        readings.insert(What::Program.of(0), program);
+        readings.insert(What::NormalTemperature.of(0), degrees(21.0));
+        readings.insert(What::ReducedTemperature.of(0), degrees(16.0));
+        readings
+    }
+
+    /// Somebody who is cold in the evening does not hear that it was changed too
+    /// often in the morning, however it was made colder.
+    #[tokio::test]
+    async fn the_rooms_can_always_be_made_warmer_again() -> Result<(), Box<dyn Error>> {
+        let temperature = |to: f64| {
+            Command::Climate(Climate::Temperature {
+                to: Temperature::To(to),
+                mode: None,
+            })
+        };
+        let preset = |name: &str| Command::Climate(Climate::Preset(name.to_owned()));
+        let mode = |mode: HvacMode| Command::Climate(Climate::Mode(mode));
+        for (name, colder, warmer) in [
+            ("degrees", temperature(10.0), temperature(21.0)),
+            ("preset", preset("sleep"), preset("home")),
+            ("mode", mode(HvacMode::Cool), mode(HvacMode::Auto)),
+        ] {
+            let (mut pump, folder) = pump(&format!("warmer-{name}"))?;
+            let mut now = Instant::now();
+            pump.learn(rooms())?;
+            let water = Thing::One(water_point());
+            let (_, written) = done(&mut pump, now, water, Command::Number(48.0))?;
+            let (mut writes, mut refused) = (written.len(), 0);
+            for _ in 0..200 {
+                now += minutes(2);
+                let (answer, written) = done(&mut pump, now, Thing::Heating(0), colder.clone())?;
+                writes += written.len();
+                refused += usize::from(answer.is_err());
+                now += minutes(2);
+                let (answer, written) = done(&mut pump, now, Thing::Heating(0), warmer.clone())?;
+                writes += written.len();
+                assert_eq!(answer, Ok(()), "{name}");
+            }
+            assert!(refused > 50, "{name}: {refused}");
+            assert!(writes <= 100, "{name}: {writes}");
+            std::fs::remove_dir_all(folder)?;
+        }
+        Ok(())
+    }
+
+    /// Warmer and warmer, step by step: that is not to cost another circuit its way
+    /// back from off.
+    #[tokio::test]
+    async fn steps_to_a_warmer_room_leave_something_for_on_again() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("steps")?;
+        let mut now = Instant::now();
+        let mut readings = rooms();
+        for (point, reading) in heating("heating") {
+            if point.what == What::Mode {
+                readings.insert(What::Mode.of(1), reading);
+            }
+        }
+        pump.learn(readings)?;
+        for step in 0..89 {
+            now += minutes(4);
+            let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+            let water = Thing::One(water_point());
+            assert_eq!(done(&mut pump, now, water, Command::Number(to))?.0, Ok(()));
+        }
+        now += minutes(4);
+        let off = Command::Climate(Climate::Off);
+        assert_eq!(done(&mut pump, now, Thing::Heating(1), off)?.0, Ok(()));
+        for step in 1..20 {
+            now += minutes(4);
+            let to = Temperature::To(21.0 + f64::from(step));
+            let warmer = Command::Climate(Climate::Temperature { to, mode: None });
+            let (answer, _) = done(&mut pump, now, Thing::Heating(0), warmer)?;
+            assert!(step > 1 || answer.is_ok());
+        }
+        now += minutes(4);
+        let on = Command::Climate(Climate::On(None));
+        assert_eq!(done(&mut pump, now, Thing::Heating(1), on)?.0, Ok(()));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Whether it is colder now is not known. It is to be warm in any case.
+    #[tokio::test]
+    async fn after_an_error_there_is_room_as_well() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("doubt")?;
+        let mut now = Instant::now();
+        pump.learn(rooms())?;
+        for step in 0..89 {
+            now += minutes(4);
+            let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+            let water = Thing::One(water_point());
+            assert_eq!(done(&mut pump, now, water, Command::Number(to))?.0, Ok(()));
+        }
+        now += minutes(4);
+        let temperature = |to: f64| {
+            let to = Temperature::To(to);
+            Command::Climate(Climate::Temperature { to, mode: None })
+        };
+        let (colder, _answer) = order(Thing::Heating(0), temperature(10.0));
+        pump.take(colder, now);
+        assert!(pump.next_write(now + minutes(1)).is_some());
+        pump.written(&Err(NotDone::NotTaken));
+        now += minutes(4);
+        let (answer, written) = done(&mut pump, now, Thing::Heating(0), temperature(21.0))?;
+        assert_eq!((answer, written), (Ok(()), vec![Value::Number(21.0)]));
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }

@@ -388,6 +388,9 @@ mod tests {
             "{client_id: an-id, data_goes_to_the_maker: false, scan_interval: 5}",
             "{client_id: an-id, data_goes_to_the_maker: perhaps}",
             "{client_id: !secret not-there, data_goes_to_the_maker: false}",
+            // In two sections: one no is enough, wherever it stands.
+            &format!("{{data_goes_to_the_maker: false}}\nvicare second: {{{FINE}}}"),
+            &format!("{{{FINE}}}\nvicare second: {{data_goes_to_the_maker: false}}"),
         ] {
             let (settings, told) = read(now)?;
             assert_eq!(settings, None, "{now}");
