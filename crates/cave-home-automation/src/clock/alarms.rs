@@ -164,9 +164,19 @@ impl Alarms {
 
     /// The clock stands somewhere else, where the sun rises at another time.
     pub fn has_moved(&self) {
+        self.set_anew(|moments| matches!(moments, Moments::BySun(_)));
+    }
+
+    /// The clock goes by another time zone, in which it shows another time.
+    pub fn has_another_zone(&self) {
+        self.set_anew(|_| true);
+    }
+
+    /// Those with such moments are due at others from now on.
+    fn set_anew(&self, is_concerned: impl Fn(&Moments) -> bool) {
         let now = self.shared.face.hands.read();
         for alarm in self.shared.set.lock().alarms.values_mut() {
-            if matches!(alarm.moments, Moments::BySun(_)) {
+            if is_concerned(&alarm.moments) {
                 alarm.due = alarm.next(now.shown, &self.shared.face);
             }
         }

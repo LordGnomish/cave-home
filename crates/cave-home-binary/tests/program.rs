@@ -13,7 +13,7 @@ use scratch::Scratch;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Output, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -207,8 +207,13 @@ impl Started {
 
 /// Ask `program` to end, as an init system does.
 fn terminate(program: &Child) -> TestResult {
+    send(program, "TERM")
+}
+
+/// Send `program` this signal.
+fn send(program: &Child, signal: &str) -> TestResult {
     let killed = Command::new("kill")
-        .args(["-s", "TERM", &program.id().to_string()])
+        .args(["-s", signal, &program.id().to_string()])
         .status()?;
     assert!(killed.success());
     Ok(())
@@ -296,12 +301,20 @@ fn with_a_full_log(data_dir: &Path) -> Result<Child, TestError> {
     let many: Vec<String> = (0..5000).map(|n| format!("number_{n}: 1\n")).collect();
     fs::write(data_dir.join("configuration.yaml"), many.concat())?;
     let (api, devices) = free_places(own_address())?;
-    let mut program = start_at("run", data_dir, api, devices)
-        .stdout(Stdio::piped())
-        .spawn()?;
+    let mut command = start_at("run", data_dir, api, devices);
+    until_it_answers(command.stdout(Stdio::piped()), api)
+}
+
+/// Start the home of `command`, and wait until it answers at `api`. Nobody
+/// reads what it says.
+fn until_it_answers(command: &mut Command, api: SocketAddr) -> Result<Child, TestError> {
+    let mut program = command.spawn()?;
     let begun = Instant::now();
     let mut answer = String::new();
     while !answer.starts_with("HTTP/1.1 200") {
+        if let Some(status) = program.try_wait()? {
+            return Err(format!("it has ended: {status}").into());
+        }
         if begun.elapsed() > WAIT {
             program.kill()?;
             return Err("it waits for whoever reads its log".into());
@@ -364,6 +377,67 @@ fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
     Ok(())
 }
 
+/// The window of its terminal is closed, or somebody sends the signal with
+/// which other services read their settings again. For a home it is a stop.
+#[test]
+fn a_home_that_is_hung_up_stops_in_order() -> TestResult {
+    let (here, data_dir) = (own_address(), Scratch::new()?);
+    let home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        let home = start_at("run", data_dir.path(), api, devices);
+        // Also when the tests themselves are started with `nohup`.
+        let mut command = Command::new("env");
+        command.arg("--default-signal=HUP");
+        command.arg(home.get_program()).args(home.get_args());
+        command
+    })?;
+    home.stop_by("HUP")?;
+    Ok(())
+}
+
+/// Whoever has started it with `nohup` wants it to go on without them.
+#[test]
+fn a_home_that_nobody_can_hang_up_goes_on() -> TestResult {
+    let (here, data_dir) = (own_address(), Scratch::new()?);
+    let mut home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        limited(
+            "trap '' HUP",
+            &start_at("run", data_dir.path(), api, devices),
+        )
+    })?;
+    let mut lamp = home.lamp("lamp")?;
+    send(&home.program, "HUP")?;
+    // A stop disconnects the lamp long before the last of these.
+    for _ in 0..2000 {
+        lamp.expect_served()?;
+    }
+    home.expect_running()?;
+    home.stop()?;
+    Ok(())
+}
+
+/// As with `cave-home run >> log.txt` on a full disk. Each of its lines is
+/// lost, the first like all others, and nothing else.
+#[test]
+fn a_home_without_room_for_its_log_starts_and_stops_in_order() -> TestResult {
+    for name in ["run", "agent"] {
+        let data_dir = Scratch::new()?;
+        let (api, devices) = free_places(own_address())?;
+        let mut command = start_at(name, data_dir.path(), api, devices);
+        let mut program = until_it_answers(into_a_full_disk(&mut command)?, api)?;
+        terminate(&program)?;
+        let status = program.wait()?;
+        assert!(status.success(), "{name}: {status}");
+    }
+    // Nobody can read either why a home has not started. It ends as always.
+    let damaged = Scratch::new()?;
+    fs::write(damaged.path().join(cave_home_hub::FILE_NAME), "")?;
+    let (api, devices) = free_places(own_address())?;
+    let mut command = start_at("run", damaged.path(), api, devices);
+    let status = into_a_full_disk(&mut command)?.status()?;
+    assert_eq!(status.code(), Some(1), "{status}");
+    Ok(())
+}
+
 // ---- a program with room for few connections --------------------------------------
 
 /// How many files the program may have open at the same time in the tests
@@ -400,6 +474,13 @@ fn with_a_full_disk(command: &Command) -> Command {
     // The limit on the size of a file is an error only where its signal is
     // left out (setrlimit(2), RLIMIT_FSIZE).
     limited("trap '' XFSZ; ulimit -f 0", command)
+}
+
+/// `command`, with a file on a full disk for everything it says: there is room
+/// for none of it (full(4)).
+fn into_a_full_disk(command: &mut Command) -> std::io::Result<&mut Command> {
+    let full = fs::OpenOptions::new().write(true).open("/dev/full")?;
+    Ok(command.stdout(full.try_clone()?).stderr(full))
 }
 
 /// The program, running with room for [`FILES`] open files. It is ended when
@@ -587,8 +668,13 @@ impl Home {
 
     /// Send the program SIGTERM, and expect it to stop in order. Returns
     /// everything it has printed.
-    fn stop(mut self) -> Result<Vec<String>, TestError> {
-        terminate(&self.program)?;
+    fn stop(self) -> Result<Vec<String>, TestError> {
+        self.stop_by("TERM")
+    }
+
+    /// The same with another signal.
+    fn stop_by(mut self, signal: &str) -> Result<Vec<String>, TestError> {
+        send(&self.program, signal)?;
         self.wait_for(SAVED)?;
         self.wait_for("your devices are disconnected")?;
         self.wait_for("home stopped cleanly")?;
@@ -623,6 +709,63 @@ impl Lamp {
         self.0.write_all(&[0xc0, 0x00])?;
         self.expect([0xd0, 0x00])
     }
+}
+
+/// The lamps of a household have a name and a password already, from the home
+/// they had before. Nobody has to type anything into them.
+#[test]
+fn the_devices_can_have_a_name_and_a_password_of_the_household() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(FILE_NAME);
+    fs::write(&path, "name: Haus am See\npassword: 12 Lampen im Garten\n")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let mut home = Home::start(data_dir.path())?;
+    let line = home.printed.last().ok_or("it said nothing")?;
+    assert!(
+        line.contains(", User Haus am See, and the password"),
+        "{line}"
+    );
+    home.lamp("lamp")?.expect_served()?;
+    // Nobody else gets in, the name of other homes included.
+    let own = home.login.clone();
+    for (name, password) in [("home", &*own.1), (&*own.0, "12 lampen im garten")] {
+        home.login = (name.to_owned(), password.to_owned());
+        assert!(home.lamp("lamp").is_err(), "{name} {password}");
+    }
+    let printed = home.stop()?;
+    assert!(!printed.concat().contains(&own.1), "{printed:#?}");
+    Ok(())
+}
+
+/// A person who has written a password into one of the two files that is too
+/// short reads what a password needs, and which file it is.
+#[test]
+fn a_password_that_is_too_short_ends_the_program_with_what_to_do() -> TestResult {
+    for (file, whose) in [(FILE_NAME, "your devices"), (FAMILY, "your family")] {
+        let data_dir = Scratch::new()?;
+        let path = data_dir.path().join(file);
+        fs::write(&path, "name: us\npassword: 12345678\n")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        let (api, devices) = free_places(own_address())?;
+        let output = output_of(&mut start_at("run", data_dir.path(), api, devices))?;
+        let message = refused(&output);
+        assert_eq!(output.status.code(), Some(1), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+        let expected = format!(
+            "the password for {whose} in `{}` is too short",
+            path.display()
+        );
+        assert!(message.contains(&expected), "{message}");
+        assert!(message.contains("15 to 64 characters"), "{message}");
+        assert!(!message.contains("12345678"), "{message}");
+        // The check says so before somebody starts the home again.
+        let mut check = Command::new(env!("CARGO_BIN_EXE_cave-home"));
+        check.args(["check-config", "--data-dir"]);
+        let output = output_of(check.arg(data_dir.path()))?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(refused(&output).contains(&expected), "{output:?}");
+    }
+    Ok(())
 }
 
 /// The most likely slip of the first hour. The lamp tries again and again, and
@@ -883,6 +1026,21 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
         assert_eq!(printed.lines().count(), 1, "{printed}");
         assert_eq!(fs::read_to_string(&path)?, content);
     }
+    Ok(())
+}
+
+/// Nobody can make a folder there, and the system says that something above it
+/// is missing.
+#[test]
+fn a_data_folder_that_cannot_be_ends_the_program_with_a_message() -> TestResult {
+    let path = Path::new("/proc/cave-home-data");
+    let (api, devices) = free_places(own_address())?;
+    let output = output_of(&mut start_at("run", path, api, devices))?;
+    let message = refused(&output);
+    assert_eq!(output.status.code(), Some(1), "{message}");
+    assert_eq!(message.lines().count(), 1, "{message}");
+    let expected = "the data folder `/proc/cave-home-data` cannot be written";
+    assert!(message.contains(expected), "{message}");
     Ok(())
 }
 
@@ -1271,6 +1429,38 @@ fn the_largest_file_is_followed_and_nothing_beyond_it_is_read() -> TestResult {
     Ok(())
 }
 
+/// Somebody finds out in the evening that the computer goes by the time of
+/// Greenwich, and puts that right. Nobody has to start the home again.
+#[test]
+fn a_home_goes_by_the_time_zone_that_somebody_has_put_right() -> TestResult {
+    let (here, data_dir, computer) = (own_address(), Scratch::new()?, Scratch::new()?);
+    // `TZ` can name a link such as `/etc/localtime`.
+    let link = computer.path().join("localtime");
+    let put_right = |zone: &str| {
+        let new = computer.path().join("new");
+        symlink(format!("/usr/share/zoneinfo/{zone}"), &new)?;
+        fs::rename(new, &link)
+    };
+    put_right("Etc/UTC")?;
+    let mut home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        let mut command = start_at("run", data_dir.path(), api, devices);
+        command.env("TZ", format!(":{}", link.display()));
+        command
+    })?;
+    put_right("Asia/Kathmandu")?;
+    home.wait_for("time zone")?;
+    let said = home.printed.last().cloned().ok_or("it said nothing")?;
+    let expected = "cave-home: the time zone of this computer has changed: it is ";
+    assert!(said.starts_with(expected), "{said}");
+    let expected = " now in Asia/Kathmandu, and your rules go by that — start your home again so \
+                    that schedules and what it counts by the day do too";
+    assert!(said.ends_with(expected), "{said}");
+    let printed = home.stop()?;
+    let about = printed.iter().filter(|line| line.contains("time zone"));
+    assert_eq!(about.count(), 1, "{printed:#?}");
+    Ok(())
+}
+
 // ---- a mistake in the file, and the rules from before ------------------------------------
 
 /// The copy the home keeps of the last rules without a mistake.
@@ -1632,6 +1822,29 @@ fn a_long_list_of_what_the_home_does_not_have_is_cut() -> TestResult {
     Ok(())
 }
 
+/// The check does not know the home, and is as short about what would do nothing
+/// in every one.
+#[test]
+fn a_long_list_of_what_would_do_nothing_is_cut_and_counted() -> TestResult {
+    const MOST: usize = 50;
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(RULES);
+    for more in [0, 1, 10] {
+        let ids: Vec<String> = (0..MOST + more).map(|n| format!("switch.s{n}")).collect();
+        let text = rule("Stairs").replace("light.stairs", &format!("[{}]", ids.join(", ")));
+        fs::write(&path, text)?;
+        let (said, code) = check(&[&path.to_string_lossy()])?;
+        let said: Vec<&str> = said.lines().collect();
+        assert_eq!(code, 1, "{said:#?}");
+        assert_eq!(said.len(), MOST + usize::from(more > 0) + 1, "{said:#?}");
+        if more > 0 {
+            let rest = said[MOST];
+            assert!(rest.contains(&format!("{more} more")), "{rest}");
+        }
+    }
+    Ok(())
+}
+
 // ---- the rules without a home ------------------------------------------------------------
 
 /// `cave-home check-automations` with `arguments`: what it prints and its exit
@@ -1878,6 +2091,21 @@ fn an_action_for_another_kind_of_device_is_said_at_the_start_and_by_the_check() 
         path.display()
     );
     assert_eq!((said, code), (expected, 1));
+    Ok(())
+}
+
+/// A person writes `script.flash` with whatever that script asks for, a lamp for
+/// example. It is not for a script what `light.toggle` has it for.
+#[test]
+fn what_a_rule_gives_a_script_is_no_action_for_another_kind() -> TestResult {
+    let data_dir = Scratch::new()?;
+    let path = data_dir.path().join(RULES);
+    for (action, code) in [("script.flash", 0), ("script.turn_on", 1)] {
+        let text = rule("Porch").replace("light.toggle", action);
+        fs::write(&path, text.replace("target:", "data:"))?;
+        let (said, found) = check(&[&path.to_string_lossy()])?;
+        assert_eq!(found, code, "{action}: {said}");
+    }
     Ok(())
 }
 

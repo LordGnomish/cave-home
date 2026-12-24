@@ -213,6 +213,48 @@ async fn after_a_last_will_it_is_asked_for_a_while_who_is_there() -> TestResult 
     Ok(())
 }
 
+/// Somebody has cleared the last will of a lamp that is there, and the lamp has
+/// answered. It is like any other then, and keeps its topic when it has no power.
+#[tokio::test(start_paused = true)]
+async fn a_lamp_that_has_answered_keeps_its_topic_when_it_loses_its_power() -> TestResult {
+    let mut home = Silence::new().await?;
+    let report = r#"{"Uptime":"0T00:05:00","POWER":"ON"}"#;
+    for last_will in ["Online", ""] {
+        home.says("tele/lamp/LWT", last_will).await?;
+        home.introduce(report).await?;
+        assert!(home.home.states().is_state("switch.reading_lamp", "on"));
+    }
+    home.says("tele/lamp/LWT", "Offline").await?;
+    assert_eq!(home.questions().await?.len(), 6);
+    // That is no proof of a device, and may be from one all the same.
+    home.says("stat/lamp/POWER", "OFF").await?;
+    assert_eq!(home.questions().await?.len(), 6);
+    home.stop().await
+}
+
+/// Nobody waits for an answer of a lamp that has no power. That it owes one is
+/// not said either when somebody else is asked, long after it has gone.
+#[tokio::test(start_paused = true)]
+async fn a_lamp_that_has_gone_is_no_line_while_another_one_is_asked() -> TestResult {
+    let (log, _listening) = Log::new();
+    let mut home = Silence::new().await?;
+    home.says("tele/lamp/LWT", "Online").await?;
+    home.introduce(r#"{"Uptime":"0T00:05:00","POWER":"ON"}"#)
+        .await?;
+    home.says("tele/lamp/LWT", "Offline").await?;
+    assert_eq!(home.questions().await?.len(), 6);
+    home.says("tele/other/LWT", "Online").await?;
+    let its_address = r#"{"StatusNET":{"Mac":"00:00:5E:00:53:0B"}}"#;
+    home.says("stat/other/STATUS5", its_address).await?;
+    let questions = home.questions().await?;
+    assert_ne!(questions, []);
+    for (_, topic) in questions {
+        assert!(topic.starts_with("cmnd/other/"), "{topic}");
+    }
+    assert_eq!(log.lines(), Vec::<String>::new());
+    home.stop().await
+}
+
 /// The last thing a lamp has said before it goes can arrive behind its last
 /// will. It is not about the other one with this topic, which is still there
 /// and dark.

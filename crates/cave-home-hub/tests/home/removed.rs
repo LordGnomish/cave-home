@@ -209,7 +209,7 @@ async fn a_room_that_was_removed_meanwhile_does_not_come_back() -> TestResult {
 }
 
 /// A person has taken the device out of the room its adapter suggests, and it
-/// stays out of it.
+/// stays out of it. A room that is gone is not made for it again.
 #[test]
 fn a_device_that_is_back_is_not_put_where_its_adapter_suggests() -> TestResult {
     let scratch = Scratch::new()?;
@@ -223,8 +223,10 @@ fn a_device_that_is_back_is_not_put_where_its_adapter_suggests() -> TestResult {
     assert_eq!(device.area_id.as_deref(), Some("hall"));
     home.devices().set_area(&device.id, None)?;
     light.remove()?;
+    home.areas().remove("hall")?;
     let light = home.add(suggesting, None)?;
     assert_eq!(known(&home, &light)?.1.area_id, None);
+    assert_eq!(home.areas().list(), []);
     Ok(())
 }
 
