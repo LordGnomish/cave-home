@@ -3,7 +3,7 @@
 //! households, and a phone.
 
 use cave_home_tls::{Certificates, Files, Name, provider};
-use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
 use std::path::{Path, PathBuf};
@@ -148,22 +148,20 @@ impl Connection {
 }
 
 /// Somebody who gives certificates to households, and whom every phone trusts.
-pub struct Giver {
-    key: KeyPair,
-    certificate: rcgen::Certificate,
-}
+pub struct Giver(CertifiedIssuer<'static, KeyPair>);
 
 impl Giver {
     pub fn new() -> Result<Self, TestError> {
-        let key = KeyPair::generate()?;
         let mut params = CertificateParams::default();
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let certificate = params.self_signed(&key)?;
-        Ok(Self { key, certificate })
+        Ok(Self(CertifiedIssuer::self_signed(
+            params,
+            KeyPair::generate()?,
+        )?))
     }
 
     pub fn der(&self) -> &[u8] {
-        self.certificate.der()
+        self.0.der()
     }
 
     /// A certificate for `names` until `ends`, and its key, as PEM.
@@ -173,7 +171,7 @@ impl Giver {
         let mut params = CertificateParams::new(names)?;
         params.not_before = (today() - 60 * DAY).into();
         params.not_after = ends.into();
-        let certificate = params.signed_by(&key, &self.certificate, &self.key)?;
+        let certificate = params.signed_by(&key, &self.0)?;
         Ok([certificate.pem(), key.serialize_pem()])
     }
 }
