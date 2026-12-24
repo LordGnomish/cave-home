@@ -285,6 +285,11 @@ impl Look<'_> {
             return;
         }
         let is_for_every_kind = matches!(service, "turn_on" | "turn_off" | "toggle");
+        // `script.flash` is a script that somebody has written, and what stands
+        // there are its values.
+        if domain == "script" && !is_for_every_kind {
+            return;
+        }
         let mut fields = data.as_object().into_iter().flat_map(|data| data.keys());
         // Something like `brightness` would not be for every kind.
         let is_bare = fields.all(|name| TARGET.contains(&name.as_str()));

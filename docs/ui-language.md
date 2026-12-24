@@ -310,7 +310,8 @@ because the log puts `cave-home:` in front of it.
 | The folder for everything the home remembers cannot be written | `{}` veri klasörüne yazılamıyor ({}) — onu cave-home'un yazabileceği hâle getir ya da `--data-dir` ile başka bir klasör seç | the data folder `{}` cannot be written ({}) — make it writable for cave-home, or choose another one with `--data-dir` | in den Datenordner `{}` kann nicht geschrieben werden ({}) — mach ihn für cave-home beschreibbar oder wähle mit `--data-dir` einen anderen |
 | Sign-in of the family: the file cannot be read | ailenin giriş bilgileri `{}` dosyasından okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir | the sign-in for your family in `{}` cannot be read ({}) — make the file readable for cave-home | die Anmeldedaten deiner Familie in `{}` können nicht gelesen werden ({}) — mach die Datei für cave-home lesbar |
 | … others can read the file too | bu bilgisayarın başka kullanıcıları ailenin `{}` dosyasındaki giriş bilgilerini okuyabilir ya da değiştirebilir — `chmod 600 {}` ile dosyayı yeniden yalnızca sana açık yap; birisi onu görmüş olabilirse dosyayı sil, bir sonraki açılış yeni giriş bilgileri oluşturur | other users of this computer can read or change the sign-in for your family in `{}` — make it private again with `chmod 600 {}`; if somebody may have seen it, delete the file, and the next start makes a new sign-in | andere Benutzer dieses Computers können die Anmeldedaten deiner Familie in `{}` lesen oder ändern — mach die Datei mit `chmod 600 {}` wieder privat; wenn jemand sie gesehen haben könnte, lösche die Datei, und der nächste Start erstellt neue Anmeldedaten |
-| … the file is damaged | ailenin `{}` dosyasındaki giriş bilgileri bozulmuş — dosyanın saklanan bir kopyasını geri koy ya da dosyayı sil: bir sonraki açılış yeni giriş bilgileri oluşturur, ailen de o zaman onları kullanır | the sign-in for your family in `{}` is damaged — put a saved copy back, or delete the file: the next start makes a new sign-in, which your family then needs | die Anmeldedaten deiner Familie in `{}` sind beschädigt — leg eine gesicherte Kopie zurück oder lösche die Datei: Der nächste Start erstellt neue Anmeldedaten, die deine Familie dann braucht |
+| … the file is damaged | ailenin `{}` dosyasındaki giriş bilgileri bozulmuş: dosyada bir `name: …` satırı ve bir `password: …` satırı olmalı, geri kalan her satır `#` ile başlamalı — bunu düzelt, dosyanın saklanan bir kopyasını geri koy ya da dosyayı sil: bir sonraki açılış yeni giriş bilgileri oluşturur, ailen de o zaman onları kullanır | the sign-in for your family in `{}` is damaged: it needs one line `name: …` and one line `password: …`, and a `#` in front of everything else — correct that, put a saved copy back, or delete the file: the next start makes a new sign-in, which your family then needs | die Anmeldedaten deiner Familie in `{}` sind beschädigt: Die Datei braucht eine Zeile `name: …` und eine Zeile `password: …`, und jede andere Zeile beginnt mit `#` — berichtige das, leg eine gesicherte Kopie zurück oder lösche die Datei: Der nächste Start erstellt neue Anmeldedaten, die deine Familie dann braucht |
+| … the password somebody has chosen is too short or too long | ailenin `{}` dosyasındaki şifresi çok kısa ya da çok uzun: kendi belirlediğin bir şifrede 15 ile 64 arası karakter olmalı, boşluklar ve çizgiler sayılmaz — dosyaya başka bir şifre yaz ya da dosyayı sil: bir sonraki açılış yeni giriş bilgileri oluşturur, ailen de o zaman onları kullanır | the password for your family in `{}` is too short or too long: one of your own has 15 to 64 characters, and blanks and dashes do not count — write another one into the file, or delete it: the next start makes a new sign-in, which your family then needs | das Passwort deiner Familie in `{}` ist zu kurz oder zu lang: Ein eigenes hat 15 bis 64 Zeichen, und Leerzeichen und Striche zählen nicht — schreib ein anderes in die Datei oder lösche sie: Der nächste Start erstellt neue Anmeldedaten, die deine Familie dann braucht |
 | … there is no password | bu bilgisayar ailen için bir şifre üretemedi ({}) | this computer could not make up a password for your family ({}) | dieser Computer konnte sich kein Passwort für deine Familie ausdenken ({}) |
 | List of who is signed in: the file cannot be read | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, okunamıyor ({}) — dosyayı cave-home'un okuyabileceği hâle getir ya da sil: o zaman herkes bir kez daha giriş yapar | the list of who is signed in to your home, `{}`, cannot be read ({}) — make the file readable for cave-home, or delete it: everybody then signs in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, kann nicht gelesen werden ({}) — mach die Datei für cave-home lesbar oder lösche sie: Dann melden sich alle noch einmal an |
 | … the file is damaged | evinin sayfasına kimlerin giriş yaptığını gösteren liste, `{}`, bozulmuş: herkesin bir kez daha giriş yapması gerekiyor | the list of who is signed in to your home, `{}`, is damaged: everybody has to sign in once more | die Liste, wer auf der Seite deines Zuhauses angemeldet ist, `{}`, ist beschädigt: Alle müssen sich noch einmal anmelden |
@@ -338,6 +339,11 @@ gir. Ad zaten yazılı. Çizgileri yazmasan da olur, büyük harf de
 kullanabilirsin. Her telefonda, tablette ve bilgisayarda bir kez giriş yapman
 yeter.
 
+Bunun yerine kendi şifreni yazabilirsin, en iyisi başka hiçbir yerde
+kullanmadığın bir şifre. 15 ile 64 arası karakter olmalı, boşluklar ve
+çizgiler sayılmaz. Evin onu bir sonraki açılışta alır ve herkesin onunla bir
+kez daha giriş yapması gerekir.
+
 Bu dosyayı kimseye gösterme. Evin onu her açılışta okur ve hiç değiştirmez.
 Silersen bir sonraki açılış yeni giriş bilgileri oluşturur ve herkesin onlarla
 bir kez daha giriş yapması gerekir.
@@ -349,6 +355,11 @@ The sign-in for the people in your home.
 Open the page of your home on a phone, a tablet or a computer, and type this
 password. The name is there already. You can leave out the dashes, and capital
 letters are fine too. Each phone, tablet or computer stays signed in.
+
+You can put a password of your own in the place of this one, ideally one that
+you use nowhere else. It needs 15 to 64 characters, and blanks and dashes do
+not count. Your home takes it at its next start, and everybody has to sign in
+again with it.
 
 Keep this file private. Your home reads it at every start and never changes
 it. If you delete it, the next start makes a new sign-in, and everybody has
@@ -362,6 +373,11 @@ Die Anmeldedaten für die Menschen in deinem Zuhause.
 Computer und gib dieses Passwort ein. Der Name steht schon da. Die Striche
 kannst du weglassen, und Großbuchstaben sind auch in Ordnung. Jedes Handy,
 jedes Tablet und jeder Computer bleibt angemeldet.
+
+Du kannst ein eigenes Passwort an die Stelle von diesem setzen, am besten
+eines, das du sonst nirgends verwendest. Es braucht 15 bis 64 Zeichen, und
+Leerzeichen und Striche zählen nicht. Dein Zuhause übernimmt es beim nächsten
+Start, und alle müssen sich damit noch einmal anmelden.
 
 Behalte diese Datei für dich. Dein Zuhause liest sie bei jedem Start und
 ändert sie nie. Wenn du sie löschst, erstellt der nächste Start neue

@@ -779,8 +779,9 @@ fn take_port(it: &mut std::slice::Iter<'_, String>, flag: &str) -> Result<u16, P
 // What the pages of the commands that start something say about their options.
 // The text begins right after the quote, or the first line loses its indent.
 
-const NAME: &str = "    --name <name>        a name for this home (the letters a to z, numbers,
-                         dashes): the page of your home does not show it yet
+const NAME: &str = "    --name <name>        a name for this computer (the letters a to z, numbers,
+                         dashes); the name on the page of your home is one of
+                         its settings: `cave-home help check-config`
 ";
 const KIND_AND_DATA: &str =
     "    --role <role>        hub, secondary, or ml (the kind of node this is)
@@ -882,7 +883,8 @@ cave-home run — start your home
 
   Lamps, plugs and switches with Tasmota appear on the page as soon as they
   connect to your home. The name and the password for them are in the file
-  device-sign-in.txt. The first start puts both files in the data folder.
+  device-sign-in.txt. The first start puts both files in the data folder, and
+  each of them says how you can choose another password.
 
   Your home follows the rules you write for it: `cave-home help
   check-automations` says in which file. Where your home is, who lives there
@@ -998,11 +1000,12 @@ fn settings_page() -> String {
         "\
 cave-home check-config — look for mistakes in the settings of your home
 
-  Where your home is, who lives there, its rules and its devices stand in
-  the file {SETTINGS} in its data folder, or in files that are
-  named in there. It is written as in Home Assistant, and your home reads it
-  when it starts: start it again after a change. Without the file your home
-  has its devices with Tasmota, its rules and a Hue bridge that is paired.
+  What your home is called, where it is, who lives there, its rules and its
+  devices stand in the file {SETTINGS} in its data folder, or in
+  files that are named in there. It is written as in Home Assistant, and your
+  home reads it when it starts: start it again after a change. Without the file
+  your home has its devices with Tasmota, its rules and a Hue bridge that is
+  paired.
 
   This command reads it in the same way and says what you have to change,
   with the file and the line. It changes nothing, and your home can keep
@@ -1010,7 +1013,8 @@ cave-home check-config — look for mistakes in the settings of your home
   your home, put `sudo` in front.
 
   It also looks at the options with which the system starts your home, in
-  /etc/default/cave-home. With a mistake there your home does not start.
+  /etc/default/cave-home, and at the two files with the passwords. With a
+  mistake in one of these your home does not start.
 
   Any other mistake does not stop your home: until you have corrected it, your
   home goes on with what stood there before.
@@ -2326,13 +2330,13 @@ mod tests {
         Ok(())
     }
 
-    /// Until the page shows it, nobody is to wonder why it does not.
+    /// Nobody is to wonder why the page does not show it.
     #[test]
-    fn the_name_of_the_home_is_said_to_be_on_no_page_yet() -> TestResult {
+    fn the_name_on_the_page_is_said_to_stand_somewhere_else() -> TestResult {
         for topic in ["run", "server", "agent", "etcd"] {
             let page = help_text(Some(topic));
             let text = about(&page, "--name").ok_or("not explained")?;
-            assert!(text.contains("does not show it yet"), "{topic}: {text}");
+            assert!(text.contains("check-config"), "{topic}: {text}");
         }
         Ok(())
     }

@@ -850,6 +850,26 @@ pub(crate) fn no_home_in(folder: &Path) -> String {
 /// # Errors
 /// What it says about files with a mistake in them, or without a home.
 pub fn check(folder: &Path) -> Result<String, String> {
+    let settings = check_settings(folder);
+    if fs::read_dir(folder).is_err() {
+        return settings;
+    }
+    // With a mistake in one of these a home does not start at all.
+    let sign_ins = [
+        crate::sign_in::SignIn::look(folder).err(),
+        cave_home_portal_server::SignIn::look(folder).err(),
+    ];
+    let wrong = sign_ins.iter().flatten().map(ToString::to_string);
+    let wrong: Vec<String> = wrong.collect();
+    if wrong.is_empty() {
+        return settings;
+    }
+    let settings = settings.unwrap_or_else(|said| said);
+    Err([vec![settings], wrong].concat().join("\n"))
+}
+
+/// The part of [`check`] about the settings and the rules.
+fn check_settings(folder: &Path) -> Result<String, String> {
     match fs::read_dir(folder).map_err(|error| error.kind()) {
         Err(ErrorKind::PermissionDenied) => {
             return Err(format!(

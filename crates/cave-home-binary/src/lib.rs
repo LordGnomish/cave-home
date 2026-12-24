@@ -80,6 +80,7 @@ pub mod pairing;
 pub mod server;
 pub mod shutdown;
 pub mod sign_in;
+mod signals;
 pub mod supervisor;
 pub mod table;
 #[cfg(feature = "tls")]

@@ -186,7 +186,7 @@ impl<'m> Moment<'m> {
         let moment = said_by(&state, self.home);
         let time = moment.map(|said| match said {
             Said::Daily(time) => time,
-            Said::Once(moment) => self.home.clock().show(moment).time(),
+            Said::Once(moment) | Said::At(moment) => self.home.clock().show(moment).time(),
         });
         time.ok_or_else(|| HassError::ConditionError(format!("`{text}` says no time")))
     }
@@ -487,7 +487,10 @@ pub fn is_true(text: &str, home: &Arc<StateMachine>, variables: &Variables) -> H
 pub enum Said {
     /// Every day.
     Daily(time::Time),
+    /// On the day on which the clock shows this date and this time.
     Once(OffsetDateTime),
+    /// At this moment, whatever the clock shows then.
+    At(OffsetDateTime),
 }
 
 /// The time that a helper for dates, an entity for a time of day or a sensor
@@ -502,7 +505,7 @@ pub fn said_by(state: &State, home: &StateMachine) -> Option<Said> {
         let moment = template::moment_in(&state.state, clock);
         return moment
             .filter(|_| matches!(class, Some("timestamp" | "uptime")))
-            .map(Said::Once);
+            .map(Said::At);
     }
     if state.domain == "time" {
         return template::clock_time(&state.state).map(Said::Daily);

@@ -58,7 +58,8 @@ pub const COPY_NAME: &str = "automations.last-good.yaml";
 /// tells a file that is too long from the longest one.
 const MOST: u64 = MAX_BYTES as u64 + 1;
 
-/// How many lines there are at most about what the home does not have.
+/// How many lines there are at most about what the home does not have, or what
+/// does nothing in it. How many more there would be is one more.
 const MOST_MISSING: usize = 50;
 
 /// Where the rules of a home stand.
@@ -154,9 +155,25 @@ impl Lines<'_> {
         }
     }
 
-    fn missing(&self, missing: &Missing) -> String {
-        let (line, what) = missing.line_and_rest();
-        self.say(line, &what)
+    /// A line for each of `missing`, and one about those that are too many.
+    fn all_missing(&self, missing: &[Missing]) -> Vec<String> {
+        let mut said: Vec<String> = missing
+            .iter()
+            .take(MOST_MISSING)
+            .map(|missing| {
+                let (line, what) = missing.line_and_rest();
+                self.say(line, &what)
+            })
+            .collect();
+        let more = missing.len().saturating_sub(MOST_MISSING);
+        if more > 0 {
+            let of = match self {
+                Self::File(name) => format!("{name}: "),
+                Self::Parts(_) => String::new(),
+            };
+            said.push(format!("{of}{more} more like these are left out here"));
+        }
+        said
     }
 }
 
@@ -516,8 +533,7 @@ fn about(file: &RuleFile, lines: &Lines<'_>) -> (Vec<String>, bool) {
         about.extend(lines.note(note));
     }
     let in_vain = missing::in_every_home(&file.rules);
-    let those = in_vain.iter().take(MOST_MISSING);
-    about.extend(those.map(|missing| lines.missing(missing)));
+    about.extend(lines.all_missing(&in_vain));
     (about, !in_vain.is_empty())
 }
 
@@ -546,18 +562,7 @@ fn follow_rules(home: &Home, file: RuleFile, lines: &Lines<'_>) -> Result<Follow
     for note in &file.notes {
         about.extend(lines.note(note));
     }
-    let those = missing.iter().take(MOST_MISSING);
-    about.extend(those.map(|missing| lines.missing(missing)));
-    let more = missing.len().saturating_sub(MOST_MISSING);
-    if more > 0 {
-        let of = match lines {
-            Lines::File(name) => format!("{name}: "),
-            Lines::Parts(_) => String::new(),
-        };
-        about.push(format!(
-            "{of}{more} more of what these rules name is not in your home"
-        ));
-    }
+    about.extend(lines.all_missing(&missing));
     Ok(Followed { about, on, off })
 }
 
