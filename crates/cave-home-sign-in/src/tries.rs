@@ -115,7 +115,7 @@ const _: () = {
 };
 
 /// After this long without a wrong try the ones before are forgotten.
-const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
+pub const WRONG_TRIES_COUNT_FOR: Duration = Duration::from_secs(15 * 60);
 
 /// The addresses whose wrong tries are remembered. For one more the one is
 /// forgotten that tried longest ago; the pace of all together stays.

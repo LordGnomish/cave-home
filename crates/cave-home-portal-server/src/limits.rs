@@ -8,7 +8,7 @@
 //! the page away from the others. So whatever a browser can take has an end.
 //! A household is far away from each of these numbers.
 
-use cave_home_sign_in::tries::Rule;
+use cave_home_sign_in::tries::{Rule, WRONG_TRIES_COUNT_FOR};
 use std::time::Duration;
 
 /// Connections at once. A browser has six to one address at most, so there is
@@ -75,6 +75,11 @@ pub const TIME_FOR_A_FORM: Duration = Duration::from_secs(10);
 /// (cave-home-portal, `assets/portal.js`), and has to hear this one.
 pub const TIME_FOR_A_DEVICE: Duration = Duration::from_secs(8);
 
+/// The same for a device with a motor, which may answer when it is there. A lock
+/// of Nuki has half a minute for its bolt and gives up by itself five seconds
+/// later (cave-home-lock). The script waits a little longer than this.
+pub const TIME_FOR_A_MOTOR: Duration = Duration::from_secs(40);
+
 /// Open pages of one session at once, each with its stream. One more takes the
 /// place of the one that was opened first.
 ///
@@ -105,8 +110,7 @@ pub const SESSIONS: usize = 64;
 
 /// How long a session lasts without being used. It is as long as Home
 /// Assistant keeps the sign-in of a browser that does not come back
-/// (`REFRESH_TOKEN_EXPIRATION`, `homeassistant/auth/const.py`, release
-/// 2026.5.2).
+/// (`REFRESH_TOKEN_EXPIRATION`, `homeassistant/auth/const.py`).
 pub const LONGEST_ABSENCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
 /// How long a browser keeps the cookie of a session: 400 days, which is as
@@ -114,6 +118,17 @@ pub const LONGEST_ABSENCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// is given the cookie anew long before that, and it is the hub that decides
 /// when a session ends.
 pub const LONGEST_COOKIE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
+
+/// So many codes a lock takes one after the other before it has moved. Five are
+/// for a person who has to look twice, as for a password.
+pub const CODES_IN_A_ROW: u32 = Rule::PEOPLE.of_one_address.free;
+
+/// After those it takes one in this time. Somebody who mistypes has a moment to
+/// look the code up, and all codes of four digits take a week.
+pub const PAUSE_BETWEEN_CODES: Duration = Duration::from_secs(60);
+
+/// After this long without a code the ones before are forgotten.
+pub const CODES_COUNT_FOR: Duration = WRONG_TRIES_COUNT_FOR;
 
 /// What is said above about one number and another.
 const _: () = {
@@ -126,11 +141,15 @@ const _: () = {
     assert!(LONGEST_ABSENCE.as_secs() < LONGEST_COOKIE.as_secs());
     // Whoever waits with a password has a connection, and there are not many.
     assert!(Rule::PEOPLE.waiting == CONNECTIONS / 4);
+    // To wait until the codes are forgotten is no faster than one a minute.
+    let forgotten = CODES_COUNT_FOR.as_secs() / CODES_IN_A_ROW as u64;
+    assert!(forgotten > PAUSE_BETWEEN_CODES.as_secs());
+    assert!(10_000 * PAUSE_BETWEEN_CODES.as_secs() / (24 * 60 * 60) >= 6);
 };
 
 #[cfg(test)]
 mod tests {
-    use super::TIME_FOR_A_DEVICE;
+    use super::{TIME_FOR_A_DEVICE, TIME_FOR_A_MOTOR};
     use crate::testing::TestResult;
     use std::path::Path;
     use std::time::Duration;
@@ -140,11 +159,16 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"));
         let path = path.join("../cave-home-portal/assets/portal.js");
         let script = std::fs::read_to_string(path)?;
-        let after = script.split_once("const inTime = ");
-        let waits = after.and_then(|(_, after)| after.split_once(';'));
-        let (waits, _) = waits.ok_or("the script has another name for it")?;
-        let waits = Duration::from_millis(waits.parse()?);
-        assert!(TIME_FOR_A_DEVICE < waits, "{waits:?}");
+        for (name, time) in [
+            ("const inTime = ", TIME_FOR_A_DEVICE),
+            ("const onTheWay = ", TIME_FOR_A_MOTOR),
+        ] {
+            let after = script.split_once(name);
+            let waits = after.and_then(|(_, after)| after.split_once(';'));
+            let (waits, _) = waits.ok_or("the script has another name for it")?;
+            let waits = Duration::from_millis(waits.parse()?);
+            assert!(time < waits, "{name}{waits:?}");
+        }
         Ok(())
     }
 }

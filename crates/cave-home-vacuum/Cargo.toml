@@ -13,15 +13,14 @@ upstream    = "Hypfer/Valetudo + home-assistant/core (vacuum)"
 port-method = "behavioural-reimplementation"
 adr         = "ADR-017, ADR-035"
 
-# What was read: the source of these releases, both Apache-2.0.
+# What was read, both Apache-2.0. The releases are in `upstream_release` in
+# parity.manifest.toml, and nowhere else.
 [package.metadata.upstream.valetudo]
 repo    = "Hypfer/Valetudo"
-release = "2026.12.0"
 subpath = "backend/lib"
 
 [package.metadata.upstream.home-assistant]
 repo    = "home-assistant/core"
-release = "2026.5.2"
 subpath = "homeassistant/components/vacuum"
 
 [dependencies]

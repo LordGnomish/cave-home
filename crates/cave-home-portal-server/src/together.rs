@@ -55,7 +55,11 @@ async fn lights_off(home: &Home, room: Option<&str>) -> Result<(), Refusal> {
         // The home has asked them all, and names those that have failed.
         Ok(Err(error @ HassError::Other(_))) => Err(Refusal::because(Problem::NotAll, &error)),
         Ok(Err(error)) => Err(Refusal::because(Problem::Hub, &error)),
-        Err(_) => Err(Refusal::no_answer(Problem::NotAll, "light.turn_off")),
+        Err(_) => Err(Refusal::no_answer(
+            Problem::NotAll,
+            "light.turn_off",
+            TIME_FOR_A_DEVICE,
+        )),
     }
 }
 
@@ -111,7 +115,7 @@ fn to_close(home: &Home, room: Option<&str>, named: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::carry_out;
-    use crate::limits::TIME_FOR_A_DEVICE;
+    use crate::limits::TIME_FOR_A_MOTOR;
     use crate::refusal::Refusal;
     use crate::testing::{Hub, TestResult};
     use cave_home_portal::page::Problem;
@@ -132,15 +136,34 @@ mod tests {
         }
         let begun = Instant::now();
         let answer = carry_out(&hub.home, None, Together::BlindsDown, &[]).await;
-        assert_eq!(begun.elapsed(), TIME_FOR_A_DEVICE);
+        assert_eq!(begun.elapsed(), TIME_FOR_A_MOTOR);
         let reasons = ["one", "three", "two"]
-            .map(|name| format!("cover.{name}: no answer within 8 seconds"))
+            .map(|name| format!("cover.{name}: no answer within 40 seconds"))
             .join("; ");
         let refusal = Refusal {
             problem: Problem::NotAll,
             reason: Some(reasons),
         };
         assert_eq!(answer, Err(refusal));
+        Ok(())
+    }
+
+    /// The log says the same every time, whoever is the first to refuse.
+    #[tokio::test(start_paused = true)]
+    async fn the_reasons_are_in_the_order_of_the_devices() -> TestResult {
+        let hub = Hub::new()?;
+        let slow = hub.add_silent("cover", "Attic", "open")?;
+        let fast = hub.add_mute("cover", "Bath", "open")?;
+        for id in [slow, fast] {
+            let says = json!({ "device_class": "blind" });
+            hub.home
+                .report(&id, "open", serde_json::from_value(says)?)?;
+        }
+        let answer = carry_out(&hub.home, None, Together::BlindsDown, &[]).await;
+        let reasons = "cover.attic: no answer within 40 seconds; \
+                       cover.bath: the device cannot do that";
+        let reason = answer.err().and_then(|refusal| refusal.reason);
+        assert_eq!(reason.as_deref(), Some(reasons));
         Ok(())
     }
 }
