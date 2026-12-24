@@ -215,3 +215,12 @@ ours         = "tests/home/log.rs"
 [[spec_test]]
 designed_for = "Rules from the text of a file"
 ours         = "tests/home/rules.rs"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[recording]]
+of       = "2PM Gen3 (relays and blind), Cury, Duo Bulb Gen3, a charging station, Power Strip Gen4, Presence Gen4, Pro 1 CB, Pro 3EM, Wall Display XL"
+upstream = "home-assistant/core 2026.12.3, tests/components/shelly/fixtures (Apache-2.0)"
+compared = "home-assistant/core 2026.12.3, tests/components/shelly/snapshots/test_devices.ambr: state and attributes of every entity of this home are those of the entity with the same unique id"
+ours     = "tests/home/recorded.rs, tests/recordings/home-assistant/README.md"
+note     = "Different on purpose: names, and what an update says about being installed, which the Shelly app does. What is shown only there is listed in the test (`NOT_HERE`) and under [[unmapped]]. No device of generation 1 and none that sleeps was recorded. A blind of generation 1 that does not know its position is still shown as open."

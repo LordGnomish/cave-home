@@ -1,0 +1,66 @@
+{
+ "binary_sensor.secuyou_smart_lock_actuator": {
+  "state": "on",
+  "attributes": {
+   "friendly_name": "Secuyou Smart Lock Actuator"
+  }
+ },
+ "button.secuyou_smart_lock_identify": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "identify",
+   "friendly_name": "Secuyou Smart Lock Identify"
+  }
+ },
+ "lock.secuyou_smart_lock": {
+  "state": "unlocked",
+  "attributes": {
+   "changed_by": "Unknown",
+   "friendly_name": "Secuyou Smart Lock",
+   "supported_features": 0
+  }
+ },
+ "number.secuyou_smart_lock_auto_relock_time": {
+  "state": "0",
+  "attributes": {
+   "friendly_name": "Secuyou Smart Lock Auto-relock time",
+   "max": 65534,
+   "min": 0,
+   "mode": "box",
+   "step": 1.0,
+   "unit_of_measurement": "s"
+  }
+ },
+ "number.secuyou_smart_lock_user_code_temporary_disable_time": {
+  "state": "10",
+  "attributes": {
+   "friendly_name": "Secuyou Smart Lock User code temporary disable time",
+   "max": 255,
+   "min": 1,
+   "mode": "box",
+   "step": 1,
+   "unit_of_measurement": "s"
+  }
+ },
+ "number.secuyou_smart_lock_wrong_code_limit": {
+  "state": "3",
+  "attributes": {
+   "friendly_name": "Secuyou Smart Lock Wrong code limit",
+   "max": 255,
+   "min": 1,
+   "mode": "box",
+   "step": 1
+  }
+ },
+ "select.secuyou_smart_lock_operating_mode": {
+  "state": "normal",
+  "attributes": {
+   "friendly_name": "Secuyou Smart Lock Operating mode",
+   "options": [
+    "normal",
+    "privacy",
+    "no_remote_lock_unlock"
+   ]
+  }
+ }
+}

@@ -130,6 +130,7 @@ own and is not compared here.
 | ESPHome: a device that drops each connection at once | is asked again without a pause | a connection counts as good after a minute only, so the pauses grow | `esphome/src/adapter/device.rs` |
 | ESPHome: `preset_mode` with `fan.turn_on`, a mode with the temperature of a water heater | dropped | told to the device: somebody has asked for it | `esphome/src/adapter/entities/{fan,commands}.rs` |
 | ESPHome: what the setup of a device disables at first | in the list, disabled | left out: the home cannot disable anything yet | `esphome/src/adapter/place.rs` |
+| A lock that nobody has tried with what a real one has said: ESPHome, free@home, devices that introduce themselves | is in the home | comes when somebody writes `locks: true`, and one from before stays until somebody says no: who relies on it has to know that (ADR-016) | `[[unrecorded]]` in the manifests |
 | ESPHome: a text that is a password | is the state | the state is `unknown`: a state is on the page and in the history | `esphome/src/adapter/entities/shown.rs` |
 | ESPHome: a lamp with two whites | its warmest and coldest white are not said | they are in its attributes: the home needs them to ask it for one | `esphome/src/adapter/entities/light.rs` |
 | Tasmota: two devices with one topic | neither is shown | the one that answered first is, and the log names the topic | `devices/src/tasmota/place.rs` |

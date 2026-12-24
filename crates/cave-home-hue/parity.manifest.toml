@@ -436,3 +436,12 @@ ours         = "src/home/tests/home_assistant.rs, src/home/tests/home_assistant/
 [[spec_test]]
 designed_for = "The home and a bridge over HTTPS on 127.0.0.1: pairing, 50 lamps in 8 rooms, changes from outside, commands and their errors, rates, sensors, buttons, rules from a file, a bridge that goes away, comes back, has another address, is slow, says nonsense or is another one; effects, scenes, motion areas; several bridges, one that is forgotten or paired once more; answers from the home network as a bridge writes them"
 ours         = "src/home/tests/*.rs"
+
+# ---- recordings of real devices ----------------------------------------------
+
+[[recording]]
+of       = "A Hue bridge (BSB002) with lamps, a room, a zone, switches, sensors and scenes"
+upstream = "home-assistant/core 2026.12.3, tests/components/hue/fixtures/v2_resources.json (Apache-2.0)"
+compared = "home-assistant/core 2026.12.3, tests/components/hue/test_{light_v2,sensor_v2,binary_sensor,scene}.py: what these tests expect of lamps, a room, a zone, sensors and scenes"
+ours     = "src/home/tests/recorded.rs, tests/recordings/home-assistant/README.md"
+note     = "Different on purpose: a sensor for light is called `Light level` and not `Illuminance`, and a scene says when it was chosen last if the bridge does. In Home Assistant and not here: the segments of a lamp with several colours, and the state of the radio."

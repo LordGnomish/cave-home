@@ -44,8 +44,8 @@ const RAIN: u32 = 0x44;
 pub enum Measure {
     /// Divided by this, with a point.
     Over(i32),
-    /// In thousandths of what is shown, with as many digits behind the point as
-    /// that gives: 3 or 6.
+    /// In thousandths of what is shown, with at most as many digits behind the
+    /// point as that gives: 3 or 6.
     Thousandths(usize),
     /// The same for the first number in a structure.
     FirstThousandths(usize),

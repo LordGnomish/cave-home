@@ -6,6 +6,7 @@ use crate::node::{Setup, Wire};
 use crate::support::{Hub, Log, Scratch, TestError, TestResult, at, with_key};
 use cave_home_esphome::adapter::{DeviceConfig, MAX_THINGS, Password};
 use cave_home_esphome::messages::*;
+use serde_json::json;
 use tokio::net::TcpListener;
 
 const KEY: [u8; 32] = [65; 32];
@@ -105,6 +106,52 @@ async fn a_device_with_another_password() -> TestResult {
     let hub = Hub::start(&scratch, vec![right])?;
     hub.until_it_is("switch.garage", "unknown").await?;
     hub.stop().await
+}
+
+/// No lock with `ESPHome` that somebody has was ever recorded, so it is in the
+/// home only when somebody asks for it. One from before stays until somebody says
+/// no, because rules go by it. The rest of the device is there.
+#[tokio::test]
+async fn a_lock_is_left_out_unless_somebody_asks_for_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let lock = |key, name: &str| ListEntitiesLockResponse {
+        key,
+        object_id: name.into(),
+        name: name.into(),
+        ..Default::default()
+    };
+    let setup = setup().with(&lock(2, "gate")).with(&lock(3, "vault"));
+    let node = setup.plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    hub.until_it_is("lock.garage_gate", "unknown").await?;
+    hub.stop().await?;
+
+    let old = "the device at `127.0.0.1` has a lock that was in your home before, so it stays: locks \
+               with ESPHome have not been tried with a real one yet; write `locks: true` next to \
+               the address of the device if you want it, and `locks: false` if not";
+    let new = "the device at `127.0.0.1` has a lock, and your home does not show it: locks with \
+               ESPHome have not been tried with a real one yet; if you want it all the same, write \
+               `locks: true` next to the address of the device";
+    let all = ["lock.garage_gate", "lock.garage_vault", "switch.garage"];
+    for (locks, ids, said) in [
+        (None, &all[..], vec![old]),
+        // Those from before are not there any more.
+        (Some(false), &all[2..], vec![]),
+        (None, &all[2..], vec![new]),
+    ] {
+        let (log, _listening) = Log::new();
+        let config = DeviceConfig { locks, ..at(&node) };
+        let hub = Hub::start(&scratch, vec![config])?;
+        hub.until_it_is("switch.garage", "unknown").await?;
+        assert_eq!(hub.ids(), ids, "{locks:?}");
+        assert_eq!(log.lines(), said, "{locks:?}");
+        if ids.len() == 1 {
+            hub.call("lock.unlock", "all", json!({})).await?;
+            assert_eq!(node.commands_left(), 0);
+        }
+        hub.stop().await?;
+    }
+    Ok(())
 }
 
 /// The address belongs to another device now.
