@@ -1,33 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! RED-phase integration test for the **Thermostat Mode Command Class (0x40)**.
-//!
-//! This drives a NEW feature that does not yet exist in `cave-home-zwave`:
-//! decode/encode support for `THERMOSTAT_MODE` (CC id `0x40`). It is written
-//! against the crate's *existing* public conventions so that Phase B can
-//! implement exactly the shapes asserted here.
-//!
-//! ## Public API this test expects Phase B to add
-//!
-//! - A new `CommandClass::ThermostatMode` variant mapping to/from id `0x40`
-//!   (i.e. `CommandClass::from_u8(0x40) == Some(CommandClass::ThermostatMode)`
-//!   and `CommandClass::ThermostatMode.to_u8() == 0x40`).
-//! - A new `ThermostatMode` enum (re-exported from the crate root, like
-//!   `LevelChange`) with the spec's named modes:
-//!     * `Off`                 = 0x00
-//!     * `Heat`                = 0x01
-//!     * `Cool`                = 0x02
-//!     * `Auto`                = 0x03
-//!     * `EnergySaveHeat`      = 0x0B
-//!     * `EnergySaveCool`      = 0x0C
-//!     * `ManufacturerSpecific`= 0x1F
-//!
-//!   with `ThermostatMode::from_u8(u8) -> Option<Self>` and
-//!   `ThermostatMode::to_u8(self) -> u8`, mirroring the `CommandClass` pattern.
-//! - Three new `Command` variants, tuple-style like `BasicSet`/`BasicReport`
-//!   because the mode is a single scalar field:
-//!     * `Command::ThermostatModeSet(ThermostatMode)`
-//!     * `Command::ThermostatModeGet`
-//!     * `Command::ThermostatModeReport(ThermostatMode)`
+//! The **Thermostat Mode Command Class (0x40)**.
 //!
 //! ## Wire layout (public Z-Wave CC spec, SDS13781 family)
 //!
@@ -42,23 +14,32 @@
 //! ## Unknown-mode convention (documented choice)
 //!
 //! The crate rejects *unmodelled discrete values* with
-//! `ZwaveError::OutOfRange { field, value }` (see Battery rejecting 101..=254
-//! and Multilevel Switch rejecting the reserved 100..=254 level range). A
+//! `ZwaveError::OutOfRange { field, value }` (see Battery rejecting
+//! 101..=254). A
 //! thermostat mode byte of `0x1E` is unassigned by the spec — it is neither one
 //! of the named modes nor the `0x1F` `ManufacturerSpecific` sentinel — so this
 //! test asserts the same `OutOfRange` rejection rather than fabricating a mode.
 //! `0x1F` IS modelled (`ManufacturerSpecific`) and must decode successfully.
 
+use cave_home_zwave::command_class::ThermostatModes;
 use cave_home_zwave::{Command, CommandClass, ThermostatMode, ZwaveError};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+fn set(mode: ThermostatMode) -> Command {
+    Command::ThermostatMode(ThermostatModes::Set(mode.into()))
+}
+
+fn report(mode: ThermostatMode) -> Command {
+    Command::ThermostatMode(ThermostatModes::Report(mode.into()))
+}
+
 /// Round-trip helper: encode then decode must return the original command.
-fn roundtrip(cmd: Command) -> TestResult {
+fn roundtrip(cmd: &Command) -> TestResult {
     let bytes = cmd.encode();
     let back = Command::decode(&bytes)?;
     assert_eq!(
-        back, cmd,
+        &back, cmd,
         "round-trip mismatch for {cmd:?} via {bytes:02x?}"
     );
     Ok(())
@@ -98,7 +79,7 @@ fn decode_report_heat() -> TestResult {
     // [0x40, 0x03, 0x01] : CC=THERMOSTAT_MODE, cmd=REPORT, mode byte 0x01 = Heat.
     assert_eq!(
         Command::decode(&[0x40, 0x03, 0x01])?,
-        Command::ThermostatModeReport(ThermostatMode::Heat)
+        report(ThermostatMode::Heat)
     );
     Ok(())
 }
@@ -108,7 +89,7 @@ fn decode_report_cool() -> TestResult {
     // mode byte 0x02 = Cool.
     assert_eq!(
         Command::decode(&[0x40, 0x03, 0x02])?,
-        Command::ThermostatModeReport(ThermostatMode::Cool)
+        report(ThermostatMode::Cool)
     );
     Ok(())
 }
@@ -118,7 +99,7 @@ fn decode_report_off() -> TestResult {
     // mode byte 0x00 = Off.
     assert_eq!(
         Command::decode(&[0x40, 0x03, 0x00])?,
-        Command::ThermostatModeReport(ThermostatMode::Off)
+        report(ThermostatMode::Off)
     );
     Ok(())
 }
@@ -128,7 +109,7 @@ fn decode_report_auto() -> TestResult {
     // mode byte 0x03 = Auto.
     assert_eq!(
         Command::decode(&[0x40, 0x03, 0x03])?,
-        Command::ThermostatModeReport(ThermostatMode::Auto)
+        report(ThermostatMode::Auto)
     );
     Ok(())
 }
@@ -136,37 +117,35 @@ fn decode_report_auto() -> TestResult {
 #[test]
 fn encode_set_heat_known_bytes() {
     // Set(Heat): CC 0x40, cmd SET 0x01, mode 0x01 => [0x40, 0x01, 0x01].
-    assert_eq!(
-        Command::ThermostatModeSet(ThermostatMode::Heat).encode(),
-        vec![0x40, 0x01, 0x01]
-    );
+    assert_eq!(set(ThermostatMode::Heat).encode(), vec![0x40, 0x01, 0x01]);
 }
 
 #[test]
 fn encode_get_known_bytes() {
     // Get carries no body: CC 0x40, cmd GET 0x02 => [0x40, 0x02].
-    assert_eq!(Command::ThermostatModeGet.encode(), vec![0x40, 0x02]);
+    assert_eq!(
+        Command::ThermostatMode(ThermostatModes::Get).encode(),
+        vec![0x40, 0x02]
+    );
 }
 
 #[test]
 fn set_and_report_roundtrip() -> TestResult {
     // Set round-trips: encode([0x40,0x01,mode]) decodes back to the same Set.
-    roundtrip(Command::ThermostatModeSet(ThermostatMode::Heat))?;
-    roundtrip(Command::ThermostatModeSet(ThermostatMode::Cool))?;
-    roundtrip(Command::ThermostatModeSet(ThermostatMode::Off))?;
-    roundtrip(Command::ThermostatModeSet(ThermostatMode::Auto))?;
-    roundtrip(Command::ThermostatModeSet(ThermostatMode::EnergySaveHeat))?;
-    roundtrip(Command::ThermostatModeSet(ThermostatMode::EnergySaveCool))?;
-    roundtrip(Command::ThermostatModeSet(
-        ThermostatMode::ManufacturerSpecific,
-    ))?;
+    roundtrip(&set(ThermostatMode::Heat))?;
+    roundtrip(&set(ThermostatMode::Cool))?;
+    roundtrip(&set(ThermostatMode::Off))?;
+    roundtrip(&set(ThermostatMode::Auto))?;
+    roundtrip(&set(ThermostatMode::EnergySaveHeat))?;
+    roundtrip(&set(ThermostatMode::EnergySaveCool))?;
+    roundtrip(&set(ThermostatMode::ManufacturerSpecific))?;
 
     // Report round-trips likewise.
-    roundtrip(Command::ThermostatModeReport(ThermostatMode::Heat))?;
-    roundtrip(Command::ThermostatModeReport(ThermostatMode::Auto))?;
+    roundtrip(&report(ThermostatMode::Heat))?;
+    roundtrip(&report(ThermostatMode::Auto))?;
 
     // Get round-trips (no body).
-    roundtrip(Command::ThermostatModeGet)?;
+    roundtrip(&Command::ThermostatMode(ThermostatModes::Get))?;
     Ok(())
 }
 
