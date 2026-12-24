@@ -64,15 +64,45 @@ async fn a_stick_says_what_it_is() -> TestResult {
     imitated.with(|world| {
         assert_eq!((world.restarts, world.connections), (1, 1));
         assert_eq!(world.octets, 1);
-        // It listens, is a controller, and has eight classes for every device.
-        assert_eq!(world.home[..4], [1, 1, 0, 8]);
-        assert_eq!(world.home.len(), 12);
-        // Reports with everything there is to say about them.
-        assert!(world.orders.contains(&(0x0B, vec![0x02, 0xFF])));
         // The one with which the home begins.
         assert_eq!(world.not_taken, 1);
         assert!(world.taken > 8, "{}", world.taken);
     });
+    Ok(())
+}
+
+/// node-zwave-js 15.34.1 has given the same stick the same orders, with these
+/// octets. It asked for the version of the library and the region as well.
+#[tokio::test]
+async fn a_new_network_begins_as_with_the_original() -> TestResult {
+    let imitated = Imitated::new(world()).await?;
+    let (stick, _news) = start(&imitated).await?;
+    let expected: [(u8, &[u8]); 13] = [
+        (0x07, &[]),
+        (0x02, &[]),
+        (0x09, &[]),
+        (
+            0x03,
+            &[1, 1, 0, 8, 0x5E, 0x98, 0x9F, 0x55, 0x6C, 0x56, 0x8F, 0x74],
+        ),
+        (0x08, &[]),
+        (0x0B, &[0x01]),
+        (0x0B, &[0x80, 0x01]),
+        (0x20, &[]),
+        (0x0B, &[0x02, 0xFF]),
+        (0x05, &[]),
+        (0x56, &[]),
+        // The last is the number of this order.
+        (0x54, &[1, 1, 0x25, 1, 1]),
+        (0x13, &[LAMP, 3, 0x25, 0x01, 0xFF, 0x25, 2]),
+    ];
+    stick.send(LAMP, &ON).await?;
+    let orders = imitated.with(|world| world.orders.clone());
+    let orders: Vec<(u8, &[u8])> = orders
+        .iter()
+        .map(|(function, payload)| (*function, payload.as_slice()))
+        .collect();
+    assert_eq!(orders, expected);
     Ok(())
 }
 
@@ -339,7 +369,8 @@ async fn devices_say_something_at_any_time() -> TestResult {
         })
     };
     imitated.with(|world| {
-        world.say(LAMP, &[0x25, 0x03, 0xFF]);
+        // On its way through other devices.
+        world.say_with(0x01, LAMP, &[0x25, 0x03, 0xFF]);
         world.say_with(0x04, LAMP, &[0x20, 0x01, 0x00]);
         world.say_with(0x08, 232, &[0x20, 0x01, 0xFF]);
         // For somebody else, of another home, and cut off.
