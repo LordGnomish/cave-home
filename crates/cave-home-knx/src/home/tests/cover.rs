@@ -295,6 +295,45 @@ fn a_way_back_that_has_to_wait() -> TestResult {
     Ok(())
 }
 
+/// All are on their way to a place, and somebody stops this one. If the hub has to say
+/// once more what it wanted of all, after a break of the connection for instance, this
+/// one stays. If all of them were stopped it goes along.
+#[test]
+fn stopped_alone_on_the_way_of_all() -> TestResult {
+    let fields = "move_long_address: [3/0/1, 3/0/0], move_short_address: [3/1/1, 3/1/0], \
+                  stop_address: [3/4/1, 3/4/0], position_state_address: 3/2/1, \
+                  travelling_time_down: 10, travelling_time_up: 10";
+    for (group, voice, stays) in [
+        ("3/4/1", Voice::Order, true),
+        ("3/4/1", Voice::Other, true),
+        (STEP, Voice::Other, true),
+        ("3/4/0", Voice::Other, false),
+        ("3/1/0", Voice::Other, false),
+        // The hub stops something else that has the same address.
+        ("3/4/1", Voice::Neighbour, false),
+    ] {
+        let going = || -> Result<Bench, Box<dyn std::error::Error>> {
+            let mut bench = Bench::with(fields)?;
+            bench.hears(AT, Payload::Bytes(vec![255]), Voice::Other)?;
+            bench.hears("3/0/0", UP, Voice::Neighbour)?;
+            bench.waits(2000);
+            bench.hears(group, UP, voice)?;
+            assert_eq!(bench.state(), ("open".to_owned(), 20), "{group}");
+            bench.waits(1000);
+            bench.hears("3/0/0", UP, Voice::Neighbour)?;
+            Ok(bench)
+        };
+        // It is stopped at once, or comes back if the bus is slow.
+        let said = [one("3/4/1", DOWN), one(LONG, DOWN)];
+        let said = said.map(|said| if stays { said } else { Vec::new() });
+        for (milliseconds, said) in [0, 1000].into_iter().zip(said) {
+            let mut bench = going()?;
+            assert_eq!(bench.waits(milliseconds), said, "{group}, {voice:?}");
+        }
+    }
+    Ok(())
+}
+
 /// The hub is about to send it on after a break, and somebody wants something else.
 /// If that is lost it goes on all the same.
 #[test]

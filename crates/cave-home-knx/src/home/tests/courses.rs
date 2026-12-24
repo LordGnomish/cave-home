@@ -445,7 +445,6 @@ impl<'h> Course<'h> {
     fn breaks(&mut self) -> TestResult {
         self.goes_by(Duration::ZERO)?;
         self.tell("the connection ends")?;
-        let stood = self.blinds.each_ref().map(|blind| blind.goes.is_none());
         self.is_up = false;
         let refused = |ticket| LineEvent::NotSent(ticket, NotSent::NoConnection);
         // The next one has its turn before the house hears why.
@@ -467,18 +466,11 @@ impl<'h> Course<'h> {
         self.wants()?;
         self.goes_by(ms(waits / 2))?;
         self.tell("the connection is there again")?;
-        for ((blind, wanted), stood) in self.blinds.iter().zip(&mut self.wanted).zip(stood) {
-            if blind.goes.is_some() || matches!(wanted.end, End::Together) {
-                continue;
+        for (blind, wanted) in self.blinds.iter().zip(&mut self.wanted) {
+            // One that was not stopped is at its end, and one that stood has not moved.
+            if blind.goes.is_none() && !matches!(wanted.end, End::Together) {
+                wanted.end = End::At(blind.at);
             }
-            // Nobody has stopped it, and it is at its end. If it stood the home does not
-            // know any more where that is, and it goes with the cover for both if that
-            // is still on its way.
-            wanted.end = if stood && self.kind.can_stop_all {
-                End::Together
-            } else {
-                End::At(blind.at)
-            };
         }
         self.is_connected()
     }
