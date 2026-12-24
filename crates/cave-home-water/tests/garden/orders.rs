@@ -223,9 +223,11 @@ async fn closing_is_said_again_and_opening_is_not() -> TestResult {
         .refused("valve.open_valve", "valve.lawn", json!({}))
         .await?;
     assert!(why.contains("does not answer"), "{why}");
-    // It was closed the first time already, and what is closed is closed.
-    hub.call("valve.close_valve", "valve.beds", json!({}))
+    // Nobody knows whether it has heard that.
+    let why = hub
+        .refused("valve.close_valve", "valve.beds", json!({}))
         .await?;
+    assert!(why.contains("does not answer"), "{why}");
     assert_eq!(
         garden.asked("/cm"),
         ["/cm?sid=0&en=1&t=600", "/cm?sid=1&en=0", "/cm?sid=1&en=0"]
@@ -347,5 +349,20 @@ async fn a_station_runs_also_when_it_has_just_ended() -> TestResult {
         .await?;
     hub.until_it_has("valve.beds", "minutes_left", json!(2))
         .await?;
+    hub.stop().await
+}
+
+/// The first answer gets lost, and the second one is that there is nothing to
+/// stop any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_valve_that_was_closed_the_first_time_is_closed() -> TestResult {
+    let garden = Controller::with(|garden| garden.runs(1, 99, 600)).await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.beds", "open").await?;
+    garden.change(|garden| garden.mood = Mood::ForgetfulOnce);
+    hub.call("valve.close_valve", "valve.beds", json!({}))
+        .await?;
+    assert_eq!(garden.asked("/cm").len(), 2);
+    hub.until_it_is("valve.beds", "closed").await?;
     hub.stop().await
 }

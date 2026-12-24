@@ -38,6 +38,8 @@ pub enum Mood {
     Gone,
     /// It does what it is told, and the answer to that gets lost.
     Forgetful,
+    /// The same, once.
+    ForgetfulOnce,
 }
 
 /// What is in it.
@@ -340,9 +342,12 @@ async fn talk(
         let mood = garden.mood;
         // One that says nothing useful does nothing either.
         let answer = match mood {
-            Mood::Good | Mood::Forgetful => garden.answer(path, &fields),
+            Mood::Good | Mood::Forgetful | Mood::ForgetfulOnce => garden.answer(path, &fields),
             _ => Value::Null,
         };
+        if mood == Mood::ForgetfulOnce && !path.starts_with("/j") {
+            garden.mood = Mood::Good;
+        }
         drop(garden);
         (mood, answer)
     };
@@ -351,8 +356,8 @@ async fn talk(
     // It takes the next question when this one is answered.
     now.fetch_sub(1, Ordering::SeqCst);
     match mood {
-        Mood::Forgetful if is_order => {}
-        Mood::Good | Mood::Forgetful => {
+        Mood::Forgetful | Mood::ForgetfulOnce if is_order => {}
+        Mood::Good | Mood::Forgetful | Mood::ForgetfulOnce => {
             stream
                 .write_all(format!("{start}{answer}").as_bytes())
                 .await?;
