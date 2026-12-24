@@ -2,15 +2,15 @@
 //! Thermostats.
 //!
 //! What a thermostat shows and is told is as in Home Assistant
-//! (`components/knx/climate.py` and `components/climate/__init__.py`, release
-//! 2026.5.2) and in xknx (`xknx/devices/climate.py` and `climate_mode.py`, MIT).
-//! What nobody has said yet is unknown here; there it is a guess.
+//! (`components/knx/climate.py` and `components/climate/entity.py`) and in xknx
+//! (`xknx/devices/climate.py` and `climate_mode.py`, MIT). What nobody has said yet
+//! is unknown here; there it is a guess.
 
 use super::point::{Heard, Point, Say, bit, byte, percent, say_bit, say_byte};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes};
 use crate::dpt::dpt20::{ControllerMode, OperationMode, Status};
 use crate::dpt::{dpt6, dpt9};
-use crate::installation::{Climate, Groups, Sync};
+use crate::installation::{Climate, Groups};
 use crate::telegram::Payload;
 use crate::{GroupAddress, GroupTelegram};
 use cave_home_hub::Attributes;
@@ -67,11 +67,12 @@ pub struct Thermostat {
     did: &'static str,
 }
 
+/// A temperature, or how far it is shifted. Nothing is colder than the absolute zero.
 fn degrees(payload: &Payload) -> Option<f64> {
-    match payload {
-        Payload::Bytes(bytes) => dpt9::decode(bytes).ok().filter(|value| *value < dpt9::MAX),
-        _ => None,
-    }
+    let Payload::Bytes(bytes) = payload else {
+        return None;
+    };
+    dpt9::decode(bytes).ok().filter(|value| *value >= -273.0)
 }
 
 fn shift(payload: &Payload) -> Option<Shift> {
@@ -501,7 +502,7 @@ impl Thing for Thermostat {
             .collect()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
+    fn questions(&self) -> Vec<GroupAddress> {
         let states = [
             self.temperature.state(),
             self.target.state(),
@@ -516,8 +517,7 @@ impl Thing for Thermostat {
             self.heat_cool.state(),
         ];
         let switches = self.switches.iter().map(|(_, switch)| switch.state());
-        let all = states.into_iter().chain(switches).flatten();
-        all.map(|group| (group, Sync::DEFAULT)).collect()
+        states.into_iter().chain(switches).flatten().collect()
     }
 
     fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, now: Instant) -> Heard {
@@ -533,10 +533,11 @@ impl Thing for Thermostat {
             self.is_target_new = set_at.is_some_and(|at| now - at <= TOGETHER);
             self.is_shift_new = false;
         }
+        let mut is_set = false;
         if target_before.is_some() && self.target.value != target_before {
             // This one may be the answer to a shift.
-            let is_answer = self.is_shift_new && !self.is_target_new;
-            self.set_at = (!is_answer).then_some(now);
+            is_set = !self.is_shift_new || self.is_target_new;
+            self.set_at = is_set.then_some(now);
         }
         self.is_shift_new |= shift.news();
         self.is_target_new |= target.news();
@@ -554,6 +555,10 @@ impl Thing for Thermostat {
         if is_shifted {
             heard.check.extend(self.target.state());
         }
+        if is_set {
+            // If it says so by itself, nobody asks. It may have got lost.
+            heard.check.extend(self.shift.state());
+        }
         let heard = heard.and(shift).and(self.hear_modes(telegram));
         if let Some(mode) = self.does.and_then(hvac_mode).filter(|mode| *mode != "off") {
             self.did = mode;
@@ -570,6 +575,8 @@ impl Thing for Thermostat {
         let step = Some(self.config.step).filter(|step| *step > 0.0);
         let attributes = attributes([
             ("hvac_modes", Some(json!(self.modes()))),
+            // On the bus a thermostat has no other one (datapoint type 9.001).
+            ("temperature_unit", Some(json!("°C"))),
             ("min_temp", Some(json!(tenths(least)))),
             ("max_temp", Some(json!(tenths(most)))),
             ("target_temp_step", step.map(Value::from)),

@@ -2,8 +2,7 @@
 //! The colors and whites of a lamp, in each of the ways KNX has for them.
 //!
 //! How a color is told and shown is as in Home Assistant
-//! (`components/knx/light.py`, release 2026.5.2) and in xknx
-//! (`xknx/devices/light.py`, MIT).
+//! (`components/knx/light.py`) and in xknx (`xknx/devices/light.py`, MIT).
 
 use super::point::{
     Content, Heard, Point, Say, bit, byte, percent, say_bit, say_byte, say_percent,

@@ -25,8 +25,8 @@
 //! # States
 //!
 //! Which entities there are, and which attributes they have, is as in Home
-//! Assistant, release 2026.5.2 (`components/knx`). The platform is `knx`, and the
-//! unique ids are those of Home Assistant.
+//! Assistant (`components/knx`), in the release that `parity.manifest.toml` names.
+//! The platform is `knx`, and the unique ids are those of Home Assistant.
 //!
 //! The home believes what is on the bus. A thing with an address for its state is
 //! as it says there: a command changes nothing until it does, and if it says
@@ -35,7 +35,8 @@
 //!
 //! With every new connection the states are asked, two at a time, and again when
 //! nobody has told them for an hour, or as `sync_state` says. Until a thing has
-//! answered it is `unknown`. Without a connection everything is `unavailable`.
+//! answered it is `unknown`; only a blind keeps its place, see below. Without a
+//! connection everything is `unavailable`.
 //!
 //! # Commands
 //!
@@ -60,7 +61,10 @@
 //!   there is one again, unless it is at its end by then. That is known, and in the
 //!   log.
 //!
-//! Nobody knows where it is until it has been at one of its ends.
+//! Nobody knows where it is until it has been at one of its ends. After a break of
+//! the connection it is where it was, as far as the home knows: `assumed_state`
+//! says so until the bus has told where it is or goes. A garage, a gate or a door that
+//! stood is `unknown` then: somebody may have opened it at the wall.
 //!
 //! # What only the log says
 //!
@@ -205,6 +209,7 @@ impl Knx {
                 own,
                 name: described.name,
                 line: described.line,
+                sync: described.sync,
                 thing: thing::thing(described.kind, home.clock()),
             });
         }

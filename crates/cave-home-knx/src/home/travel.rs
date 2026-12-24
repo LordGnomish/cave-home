@@ -143,14 +143,6 @@ impl Travel {
         self.shown = Some(place);
     }
 
-    /// Nothing is known any more.
-    pub const fn forget(&mut self) {
-        self.place = None;
-        self.shown = None;
-        self.way = None;
-        self.last = None;
-    }
-
     pub fn exactly(&self, now: Instant) -> Option<f64> {
         let Some(way) = self.way else {
             return self.place;

@@ -10,6 +10,7 @@ use crate::telegram::Payload;
 use crate::{GroupAddress, GroupService, GroupTelegram, IndividualAddress};
 use cave_home_hub::Home;
 use cave_home_hub::command::Color;
+use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -119,6 +120,49 @@ impl Bench {
         let state = self.home.states().get(id)?;
         state.attributes.get("current_position")?.as_u64()
     }
+}
+
+/// What the file says about that counts for everything that can be asked.
+#[test]
+fn asked_as_often_as_the_file_says() -> TestResult {
+    let mut bench = Bench::new(
+        "asked",
+        "
+light: {name: A, address: 1/0/1, state_address: 1/1/1, sync_state: every 5}
+switch: {name: B, address: 1/0/2, state_address: 1/1/2, sync_state: every 10}
+cover: {name: C, move_long_address: 1/0/3, position_state_address: 1/1/3, sync_state: every 20}
+climate:
+  name: D
+  temperature_address: 1/1/4
+  target_temperature_state_address: 1/1/5
+  operation_mode_state_address: 1/1/6
+  sync_state: every 7
+sensor: {name: E, state_address: 1/1/7, type: percent, sync_state: init}
+",
+    )?;
+    let mut asked = BTreeMap::new();
+    for _ in 0..21 * 60 {
+        for (group, _) in bench.says_all()? {
+            *asked.entry(group).or_insert(0) += 1;
+        }
+        bench.waits(1000)?;
+    }
+    let expected = [
+        ("1/1/1", 5),
+        ("1/1/2", 3),
+        ("1/1/3", 2),
+        ("1/1/4", 3),
+        ("1/1/5", 3),
+        ("1/1/6", 3),
+        ("1/1/7", 1),
+    ];
+    assert_eq!(
+        asked,
+        expected
+            .map(|(group, times)| (group.to_owned(), times))
+            .into()
+    );
+    Ok(())
 }
 
 fn said(all: &[(&str, &[u8])]) -> Said {
@@ -460,6 +504,87 @@ fn as_many_steps_as_there_may_be() -> TestResult {
         let mut answer = bench.wants(place, wish.clone());
         assert!(answer.try_recv().is_err(), "{wish:?} of {place}");
     }
+    Ok(())
+}
+
+/// Nobody guesses whether a way into the house is closed after a break of the
+/// connection, and it goes to a place when somebody knows from where. A shutter is where
+/// it was.
+#[test]
+fn a_way_into_the_house_after_a_break() -> TestResult {
+    for (class, expected) in [
+        ("garage", "unknown"),
+        ("gate", "unknown"),
+        ("door", "unknown"),
+        ("shutter", "closed"),
+    ] {
+        let text = format!(
+            "cover: {{name: Way, device_class: {class}, move_long_address: 3/0/1, stop_address: \
+             3/1/1, travelling_time_down: 10, travelling_time_up: 10}}"
+        );
+        let mut bench = Bench::new(&format!("into-the-house-{class}"), &text)?;
+        let state = |bench: &Bench| bench.home.states().get("cover.way").map(|way| way.state);
+        let is_gone_for = |bench: &mut Bench, milliseconds: u64| -> TestResult {
+            let down = LineEvent::Down(Trouble::Lost);
+            bench.house.event(down, bench.now)?;
+            bench.waits(milliseconds)?;
+            bench.is_connected()
+        };
+        bench.presses("3/0/1", 1)?;
+        bench.waits(10_000)?;
+        assert_eq!(state(&bench).as_deref(), Some("closed"), "{class}");
+        is_gone_for(&mut bench, 3_600_000)?;
+        assert_eq!(state(&bench).as_deref(), Some(expected), "{class}");
+        let mut half = bench.wants(0, Wish::Position(50));
+        let is_refused = matches!(half.try_recv(), Ok(Err(Failed::Refused(_))));
+        assert_eq!(is_refused, expected == "unknown", "{class}");
+        bench.says_all()?;
+        // Whatever it is, one that is just on its way comes to its place.
+        bench.presses("3/0/1", 1)?;
+        bench.waits(10_000)?;
+        let _half = bench.wants(0, Wish::Position(50));
+        assert_eq!(bench.says_all()?, said(&[("3/0/1", &[0])]), "{class}");
+        bench.waits(2000)?;
+        is_gone_for(&mut bench, 1000)?;
+        assert_eq!(state(&bench).as_deref(), Some("opening"), "{class}");
+        bench.waits(0)?;
+        assert_eq!(bench.says_all()?, said(&[("3/0/1", &[0])]), "{class}");
+        bench.waits(2000)?;
+        assert_eq!(bench.says_all()?, said(&[("3/1/1", &[1])]), "{class}");
+        assert_eq!(bench.position("cover.way"), Some(50), "{class}");
+    }
+    Ok(())
+}
+
+/// Many ask for the same value, or one of them all the time. What people want does not
+/// wait behind an answer to each question.
+#[test]
+fn one_answer_for_all_who_ask() -> TestResult {
+    let text = "switch:\n  - {name: Pump, address: 1/0/1, respond_to_read: true}\n  - {name: Lamp, \
+                address: 1/0/2}\n";
+    let mut bench = Bench::new("one-answer", text)?;
+    let asks = |bench: &mut Bench| -> TestResult {
+        let telegram = GroupTelegram::read(
+            IndividualAddress::from_raw(0x1101),
+            GroupAddress::parse("1/0/1")?,
+        );
+        let event = LineEvent::Telegram(telegram);
+        Ok(bench.house.event(event, bench.now)?)
+    };
+    bench.presses("1/0/1", 1)?;
+    asks(&mut bench)?;
+    let (first, telegram) = bench.next().ok_or("nothing to say")?;
+    assert_eq!(telegram.service, GroupService::Response);
+    for _ in 0..100 {
+        asks(&mut bench)?;
+    }
+    let _lamp = bench.wants(1, Wish::ON);
+    // The value is another one by the time of the answer.
+    bench.presses("1/0/1", 0)?;
+    asks(&mut bench)?;
+    bench.house.event(LineEvent::Sent(first), bench.now)?;
+    let expected: [(&str, &[u8]); 2] = [("1/0/1", &[0]), ("1/0/2", &[1])];
+    assert_eq!(bench.says_all()?, said(&expected));
     Ok(())
 }
 
