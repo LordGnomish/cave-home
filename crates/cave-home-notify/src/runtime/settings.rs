@@ -147,8 +147,7 @@ pub struct Way {
 }
 
 impl Way {
-    /// Whether its password leaves the home without encryption. For e-mail there is
-    /// no such way.
+    /// Whether messages leave the home by it without encryption. An e-mail never does.
     fn is_in_the_clear(&self) -> bool {
         let address = match &self.kind {
             Kind::Ntfy { server, .. } => server,
@@ -158,8 +157,7 @@ impl Way {
         let url = Url::parse(address)
             .ok()
             .filter(|url| url.scheme() == "http");
-        let is_outside = url.is_some_and(|url| url.host_str().is_some_and(|it| !is_at_home(it)));
-        self.secret.is_some() && is_outside
+        url.is_some_and(|url| url.host_str().is_some_and(|it| !is_at_home(it)))
     }
 }
 
@@ -250,9 +248,14 @@ impl Settings {
     pub fn remarks(&self) -> Vec<String> {
         let ways = self.ways.iter().filter(|way| way.is_in_the_clear());
         let remark = |way: &Way| {
+            let what = if way.secret.is_some() {
+                "the messages and the password of"
+            } else {
+                "the messages of"
+            };
             format!(
-                "the password of `{}` and the messages go out without encryption: whoever is on \
-                 the way can read them — write `https://` before its address if it has that",
+                "{what} `{}` leave your home without encryption: whoever is on the way can read \
+                 them — write `https://` before its address if it has that",
                 way.name
             )
         };

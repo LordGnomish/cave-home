@@ -106,8 +106,8 @@ async fn a_web_address_hears_of_a_message() -> TestResult {
     Ok(())
 }
 
-/// A password that leaves the home in the clear is worth a line in the log. In the
-/// home, and without a password, there is nothing to say.
+/// What leaves the home without encryption is worth a line in the log, and a password
+/// is named in it. In the home there is nothing to say.
 #[tokio::test]
 async fn a_way_without_encryption_is_named() -> TestResult {
     log();
@@ -122,7 +122,7 @@ async fn a_way_without_encryption_is_named() -> TestResult {
         ("clear_b", "ntfy", "http://198.51.100.7/cabin", true, true),
         ("clear_c", "webhook", "http://[2001:db8::7]/", true, true),
         ("clear_d", "webhook", "https://example.net/", true, false),
-        ("clear_e", "webhook", "http://example.net/", false, false),
+        ("clear_e", "webhook", "http://example.net/", false, true),
         ("clear_f", "webhook", "http://192.168.7.7/", true, false),
         ("clear_g", "ntfy", "http://10.7.7.7/cabin", true, false),
         ("clear_h", "webhook", "http://[fd00::7]/", true, false),
@@ -161,7 +161,7 @@ async fn a_way_without_encryption_is_named() -> TestResult {
     let hub = Hub::start(scratch, &settings, wide()).await?;
     let read = Settings::read(hub.scratch.path())?.ok_or("no settings")?;
     let remarks = read.remarks();
-    for (name, _, address, _, is_told) in cases {
+    for (name, _, address, has_secret, is_told) in cases {
         let name = format!("`{name}`");
         for (place, lines) in [
             ("log", log().about(&name)),
@@ -179,6 +179,8 @@ async fn a_way_without_encryption_is_named() -> TestResult {
                 usize::from(is_told),
                 "{place}: {address}: {lines:?}"
             );
+            let names_it = lines.iter().any(|line| line.contains("password"));
+            assert_eq!(names_it, is_told && has_secret, "{lines:?}");
             // Neither the password nor what an address may have of one.
             assert!(!lines.concat().contains("b7"), "{lines:?}");
         }
