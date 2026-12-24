@@ -9,6 +9,7 @@
 use crate::common::CommonModel;
 use crate::discovery::{SUNSPEC_END_MODEL_ID, SUNSPEC_MARKER};
 use crate::modbus::{Client, MOST_READ, ModbusError, Refusal};
+use crate::strings::StringReading;
 use crate::{SUNSPEC_BASE_REGISTERS, point};
 
 /// More models than any device has. A device that never comes to an end is not
@@ -52,6 +53,20 @@ pub struct Identity {
 pub struct Found {
     pub identity: Identity,
     pub blocks: Vec<Block>,
+}
+
+/// What goes into a battery, and what comes out of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flows {
+    pub taken: StringReading,
+    pub given: StringReading,
+}
+
+impl Flows {
+    /// Above 0 the battery gives.
+    pub fn power_w(&self) -> Option<f64> {
+        Some(self.given.power_w? - self.taken.power_w?)
+    }
 }
 
 /// Look for the models of `unit`.
@@ -169,6 +184,23 @@ impl Found {
 
     pub fn strings(&self) -> Option<Block> {
         self.one_of(&[160])
+    }
+
+    /// An inverter of Fronius with a battery has two more strings: the last but
+    /// one is what goes into the battery, and the last one what comes out
+    /// (<https://manuals.fronius.com/html/4204102649/en-US.html>, "Multiple MPPT
+    /// Inverter Extension Model"). The model 124 is there only with a battery.
+    ///
+    /// They are taken out of `strings`.
+    pub fn flows_among(&self, strings: &mut Vec<StringReading>) -> Option<Flows> {
+        let is_one = self.identity.maker.starts_with("Fronius")
+            && self.one_of(&[124]).is_some()
+            && strings.len() > 2;
+        if !is_one {
+            return None;
+        }
+        let (given, taken) = (strings.pop()?, strings.pop()?);
+        Some(Flows { taken, given })
     }
 
     /// Whether it has something the home can show.

@@ -5,7 +5,7 @@
 //! animal, a licence plate, a recognised face — and the newer models also raise
 //! safety alarms (smoke, CO). This module is the vendor-neutral shape of those
 //! detections: the [`SmartDetectType`] taxonomy and a [`DetectionEvent`] that
-//! the (deferred, Phase-1b) WebSocket transport fills in and the recording /
+//! the messages of a console fill in (`cave-home-unifi`) and the recording /
 //! zone / privacy / phrasing layers reason about.
 //!
 //! The crate reads no clock: a tick is a caller-supplied whole-second (or
@@ -23,7 +23,7 @@ pub type Tick = u64;
 ///
 /// This is the household-meaningful set the public Protect API exposes as
 /// `smartDetectTypes`. The string forms match the wire vocabulary so the
-/// deferred transport can map them directly; the household never sees these
+/// messages of a console can be mapped directly; the household never sees these
 /// strings (Charter §6.3 — see [`crate::label`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SmartDetectType {
@@ -69,8 +69,8 @@ impl SmartDetectType {
             Self::Animal => "animal",
             Self::LicensePlate => "licensePlate",
             Self::FaceKnown => "face",
-            Self::Smoke => "smoke",
-            Self::CoAlarm => "co",
+            Self::Smoke => "alrmSmoke",
+            Self::CoAlarm => "alrmCmonx",
         }
     }
 
@@ -84,8 +84,10 @@ impl SmartDetectType {
             "animal" => Self::Animal,
             "licensePlate" => Self::LicensePlate,
             "face" => Self::FaceKnown,
-            "smoke" => Self::Smoke,
-            "co" => Self::CoAlarm,
+            // Sounds have names of their own: `smartDetectAudioTypes` in the
+            // description of the Protect API, developer.ui.com/protect.
+            "alrmSmoke" => Self::Smoke,
+            "alrmCmonx" => Self::CoAlarm,
             _ => return None,
         })
     }
@@ -106,7 +108,7 @@ impl SmartDetectType {
 /// confidence, clamped to `0..=100` on construction so a downstream threshold
 /// never compares against garbage. `start`/`end` are caller ticks; `end` is
 /// `None` while the event is still firing. `thumbnail_id` is the opaque handle
-/// the deferred transport would use to fetch the snapshot.
+/// of the picture that belongs to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetectionEvent {
     /// Camera that raised the event.
@@ -197,6 +199,18 @@ impl DetectionEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sound_of_an_alarm_has_the_name_the_console_gives_it() {
+        assert_eq!(
+            SmartDetectType::parse("alrmSmoke"),
+            Some(SmartDetectType::Smoke)
+        );
+        assert_eq!(
+            SmartDetectType::parse("alrmCmonx"),
+            Some(SmartDetectType::CoAlarm)
+        );
+    }
 
     #[test]
     fn wire_round_trips_for_every_type() {

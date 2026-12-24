@@ -86,6 +86,8 @@ pub(super) struct Engine {
 /// What has answered to a search.
 struct Answer {
     sighting: Sighting,
+    /// Who has sent it. It can name other addresses as its own.
+    from: IpAddr,
     link: u32,
     ends: Instant,
 }
@@ -466,7 +468,7 @@ impl Engine {
         let before = self.answers.get(&key);
         let is_there = before.is_some();
         let is_as_before = before.is_some_and(|before| before.sighting.is_as(&sighting));
-        let from_there = |answer: &&Answer| answer.sighting.ips().any(|ip| ip == from);
+        let from_there = |answer: &&Answer| answer.from == from;
         let has_room = is_there
             || (self.answers.len() < all
                 && self.answers.values().filter(from_there).count() < of_one);
@@ -474,6 +476,7 @@ impl Engine {
             let ends = sighting.heard + ANSWER;
             let answer = Answer {
                 sighting,
+                from,
                 link,
                 ends,
             };
@@ -752,6 +755,26 @@ mod tests {
         assert!(says_more("Hall", 10));
         let ends = engine.answers.values().map(|answer| answer.ends).next();
         assert_eq!(ends, Some(now + SECOND * 10 + ANSWER));
+        Ok(())
+    }
+
+    /// One device has so many answers, and none of them is counted for another
+    /// device whose address it names.
+    #[test]
+    fn an_answer_is_counted_for_the_device_that_has_sent_it() -> TestResult {
+        let folder = Folder::new()?;
+        let mut engine = engine(&folder, Interfaces::Home);
+        let [one, other] = [at("192.0.2.9"), at("192.0.2.10")];
+        let mut takes = |id: &str, from: IpAddr| {
+            let both = [from, other].map(|ip| std::net::SocketAddr::new(ip, 443));
+            let sighting = Sighting::new(Kind::UnifiConsole, id, Instant::now());
+            engine.answered(LINK, from, sighting.at(both.to_vec()))
+        };
+        for number in 0..MOST_ANSWERS.1 {
+            assert!(takes(&format!("one-{number}"), one));
+        }
+        assert!(!takes("one more", one));
+        assert!(takes("other", other));
         Ok(())
     }
 

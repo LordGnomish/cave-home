@@ -16,6 +16,10 @@ pub const GROUP: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(233, 89, 188, 1)
 /// The questions in both versions: devices answer one or the other.
 pub const SEARCH: [[u8; 4]; 2] = [[1, 0, 0, 0], [2, 8, 0, 0]];
 
+/// The most addresses of one device, as many as over mDNS. A console has one in
+/// each network.
+const MOST_ADDRESSES: usize = 16;
+
 /// What a device has answered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
@@ -88,7 +92,8 @@ pub fn read(bytes: &[u8]) -> Option<Reply> {
     for (mac, ip) in announced {
         let ip = Ipv4Addr::from(ip);
         let is_own = own.is_some() && hex_of(&mac).get(..10) == own;
-        if is_own && !ip.is_unspecified() && !reply.addresses.contains(&ip) {
+        let has_room = reply.addresses.len() < MOST_ADDRESSES;
+        if has_room && is_own && !ip.is_unspecified() && !reply.addresses.contains(&ip) {
             reply.addresses.push(ip);
         }
     }
@@ -169,6 +174,16 @@ pub mod tests {
         assert_eq!(reply.name.as_deref(), Some("Living Room"));
         let expected = [[192, 0, 2, 1], [198, 51, 100, 1]].map(Ipv4Addr::from);
         assert_eq!(reply.addresses, expected);
+    }
+
+    #[test]
+    fn a_device_has_so_many_addresses() {
+        let at = |last: u8| [&MAC[..], &[192, 0, 2, last]].concat();
+        let all: Vec<_> = (1..=100).map(at).collect();
+        let fields: Vec<(u8, &[u8])> = all.iter().map(|one| (0x02, &**one)).collect();
+        let reply = read(&answer([2, 9], &fields)).unwrap_or_default();
+        assert_eq!(reply.addresses.len(), MOST_ADDRESSES);
+        assert_eq!(reply.addresses[0], Ipv4Addr::new(192, 0, 2, 1));
     }
 
     #[test]

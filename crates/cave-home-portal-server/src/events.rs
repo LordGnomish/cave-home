@@ -127,7 +127,7 @@ impl Events {
     }
 
     fn tile_changed(&self, pages: &Pages<'_>, id: &str) -> Option<String> {
-        let (device, state) = view::tile(&self.home.states().get(id)?)?;
+        let (device, state) = view::placed(&self.home, &self.home.states().get(id)?)?;
         Some(device_changed(pages, &device, Some(&state)))
     }
 
