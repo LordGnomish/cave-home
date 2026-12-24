@@ -119,12 +119,19 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
         ("lock", "unlocked", "lock", "lock"),
         ("lock", "locked", "unlock", "unlock"),
         ("scene", "unknown", "run", "turn_on"),
+        ("fan", "off", "turn_on", "turn_on"),
+        ("fan", "on", "turn_off", "turn_off"),
         ("media_player", "off", "turn_on", "turn_on"),
         ("media_player", "playing", "turn_off", "turn_off"),
+        ("media_player", "playing", "pause", "media_pause"),
+        ("media_player", "paused", "play", "media_play"),
     ];
-    // A player says that it can be switched. The others need not.
-    let says = |domain| match domain {
-        "media_player" => json!({ "supported_features": 384 }),
+    // A fan and a player say that they can be switched, or that it can play and
+    // wait. The others need not.
+    let says = |domain, action| match (domain, action) {
+        ("fan", _) => json!({ "supported_features": 48 }),
+        ("media_player", "play" | "pause") => json!({ "supported_features": 16385 }),
+        ("media_player", _) => json!({ "supported_features": 384 }),
         _ => json!({}),
     };
     let mut browser = hub.signed_in("en").await?;
@@ -141,7 +148,7 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
         let services = hub.home.services();
         services.register(domain, service, handler, None, SupportsResponse::None);
         let name = format!("Thing {number}");
-        let id = hub.add(domain, &name, Some((state, says(domain))))?;
+        let id = hub.add(domain, &name, Some((state, says(domain, action))))?;
         let answer = press(&mut browser, &id, action).await?;
         assert_eq!(answer.leads_to(), Some("/"), "{domain} {action}");
         let called = std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner));
