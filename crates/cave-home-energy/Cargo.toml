@@ -28,7 +28,7 @@ testing = ["dep:futures", "dep:parking_lot", "tokio/io-util", "tokio/macros"]
 cave-home-hub  = { path = "../cave-home-hub" }
 # Name and password for a device that asks for them (HTTP Basic). In the
 # workspace already.
-base64         = "0.22"
+base64         = "0.23"
 futures        = { version = "0.3", optional = true }
 # HTTP to one address in the house: no TLS, no proxy of the system and no
 # redirects, which a larger client brings along.

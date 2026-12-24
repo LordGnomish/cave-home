@@ -14,6 +14,7 @@ its name leads there.
 | [Zigbee](zigbee.md), with a stick | `zigbee:` |
 | [Robot vacuums with Valetudo](robot-vacuums.md) | `valetudo:`, or nothing if they sign in at your home |
 | KNX | `knx:` |
+| [Matter](matter.md) | nothing: `sudo cave-home matter add`, and the code on the box |
 | [Light strips with WLED](wled.md) | `wled:` |
 | [Heat pumps of Viessmann](heat-pump.md) | `vicare:`, and `sudo cave-home vicare sign-in` once |
 | [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |

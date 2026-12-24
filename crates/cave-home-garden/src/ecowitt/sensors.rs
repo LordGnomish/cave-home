@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aioecowitt (Apache-2.0): copyright the Home Assistant Team
 //! Every field of a message that is something in the home: `SENSOR_MAP` in
 //! `aioecowitt/sensor.py` for a home with metric units, and what the component
 //! `ecowitt` of Home Assistant makes of each kind (`sensor.py`, `binary_sensor.py`).

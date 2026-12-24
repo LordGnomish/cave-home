@@ -512,3 +512,134 @@ async fn a_device_that_is_back_is_told_that_it_is_removed() -> TestResult {
     assert!(!lamp.is_member());
     Ok(())
 }
+
+/// A subscription only tells what changes. What was not said is asked for.
+#[tokio::test]
+async fn what_a_device_was_too_busy_to_say_is_asked_for_again() -> TestResult {
+    let id = "sensor.example_lamp_temperature";
+    let warm = [(0x402, 0, Value::Signed(2100))];
+    let sensor = Memory::new(0xFFF1, 0x8000)?.with(1, &[0x0302], warm);
+    let (house, device) = House::with(sensor.talkative()).await?;
+    device.hide(at(1, 0x402, 0));
+    device.forget_sessions();
+    house.is(id, "unknown").await?;
+    let sessions = device.sessions();
+    // It is still busy when it is asked for the first time.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(house.state(id).as_deref(), Some("unknown"));
+    device.hide_nothing();
+    house.is(id, "21.0").await?;
+    assert_eq!(device.sessions(), sessions);
+    Ok(())
+}
+
+/// The features of a lock say whether there is a contact at its door.
+#[tokio::test]
+async fn a_busy_lock_keeps_the_contact_of_its_door() -> TestResult {
+    let id = "binary_sensor.example_lamp_door";
+    let lock = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x000A],
+        [
+            (0x101, 0, Value::from(1_u8)),
+            (0x101, 3, Value::from(1_u8)),
+            (0x101, 0xFFFC, Value::from(0x20_u32)),
+        ],
+    );
+    let (house, device) = House::with(lock.talkative()).await?;
+    house.home.entities().rename(id, Some("Front door"))?;
+    device.hide(at(1, 0x101, 0xFFFC));
+    let (full, _) = device.sessions();
+    device.forget_sessions();
+    until(|| device.sessions().0 > full).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(house.entities().iter().any(|one| one == id));
+    device.hide_nothing();
+    house.is(id, "off").await?;
+    assert_eq!(house.attribute(id, "friendly_name"), json!("Front door"));
+    Ok(())
+}
+
+/// Nobody has noticed that the lamp has started again when somebody removes it.
+#[tokio::test]
+async fn a_lamp_that_has_started_again_hears_that_it_is_removed() -> TestResult {
+    let (house, lamp) = House::with(Memory::lamp()?).await?;
+    let lamp = Device::start(lamp.stop().await?, &house.network).await?;
+    assert_eq!(house.matter.remove(LAMP).await?, Removed::Everywhere);
+    assert!(!lamp.is_member());
+    Ok(())
+}
+
+fn lock() -> TestResult<Memory> {
+    Ok(Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x000A],
+        [
+            (0x101, 0, Value::from(1_u8)),
+            (0x101, 0xFFFC, Value::from(0_u32)),
+        ],
+    ))
+}
+
+/// The lock opens, and its answer gets lost. Then somebody locks it by hand.
+/// Whoever has given the order is told that nobody knows, and it is over.
+#[tokio::test]
+async fn an_order_for_a_lock_is_for_now() -> TestResult {
+    let (house, device) = House::with(lock()?.talkative()).await?;
+    let id = "lock.example_lamp";
+    let unlock = json!({"entity_id": id});
+    device.refuse(0x101, 1, NO_ANSWER);
+    let begin = std::time::Instant::now();
+    let by_hand = async {
+        until(|| !device.heard().is_empty()).await?;
+        device.set(at(1, 0x101, 0), Value::from(2_u8)).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        device.set(at(1, 0x101, 0), Value::from(1_u8)).await;
+        device.refuse(0x101, 1, 0);
+        TestResult::Ok(())
+    };
+    let (told, locked) = tokio::join!(house.call("lock.unlock", unlock.clone()), by_hand);
+    let took = begin.elapsed();
+    locked?;
+    assert!(told.is_err());
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    device.end_sessions().await;
+    let before = device.sessions();
+    until(|| device.sessions() != before).await?;
+    house.is(id, "locked").await?;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(device.heard().len(), 1);
+    assert_eq!(house.state(id).as_deref(), Some("locked"));
+    // The next one is another one.
+    house.call("lock.unlock", unlock).await?;
+    house.is(id, "unlocked").await?;
+    assert_eq!(device.heard().len(), 2);
+    Ok(())
+}
+
+/// The lock cannot be reached, and says that it is slow, so that everything is
+/// tried again for half a minute. An order that could not be done is not done
+/// later.
+#[tokio::test]
+async fn an_order_for_a_lock_that_could_not_be_done_is_over() -> TestResult {
+    let relay = Relay::new().await?;
+    let mut memory = lock()?.patient();
+    memory.seen_at = Some(relay.address);
+    let house = House::new().await?;
+    let device = Device::start(memory, &house.network).await?;
+    relay.leads_to(device.address()?);
+    house.matter.add(DIGITS).await?;
+    let unlock = json!({"entity_id": "lock.example_lamp"});
+    relay.cut(true);
+    let begin = std::time::Instant::now();
+    let told = house.call("lock.unlock", unlock.clone()).await;
+    let took = begin.elapsed();
+    assert!(told.is_err());
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    relay.cut(false);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(device.heard(), []);
+    house.is("lock.example_lamp", "locked").await?;
+    house.call("lock.unlock", unlock).await?;
+    house.is("lock.example_lamp", "unlocked").await
+}

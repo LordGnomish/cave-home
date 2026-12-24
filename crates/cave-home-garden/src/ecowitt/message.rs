@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aioecowitt (Apache-2.0): copyright the Home Assistant Team
 //! What a station sends, and what of it can be read.
 
 use super::sensors::{self, What};
