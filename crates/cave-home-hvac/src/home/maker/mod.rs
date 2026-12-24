@@ -231,6 +231,8 @@ struct Device {
     looked: Option<Instant>,
     /// Whether the log says that the maker does not reach it.
     is_said_away: bool,
+    /// Whether the maker has refused to say how it is, the last time.
+    is_refused: bool,
 }
 
 impl Device {
@@ -416,7 +418,9 @@ impl Account {
                 let is_due = device.is_online && Instant::now() >= device.next;
                 if is_due && self.from.is_none_or(|from| now >= from) {
                     let looked = self.look(place, Who::Home).await?;
-                    self.note(looked)?;
+                    if !self.is_refused_again(place, looked) {
+                        self.note(looked)?;
+                    }
                 }
             }
         }
@@ -431,6 +435,16 @@ impl Account {
             device.pump.show()?;
         }
         Ok(())
+    }
+
+    /// Whether the maker refuses once more to say how the heat pump at `place` is, and
+    /// does not refuse that of another one. That is no news, and the other one does
+    /// not wait for it.
+    fn is_refused_again(&mut self, place: usize, looked: Result<(), Trouble>) -> bool {
+        let is_refused = looked == Err(Trouble::Refused);
+        let was_refused = std::mem::replace(&mut self.devices[place].is_refused, is_refused);
+        let mut others = self.devices.iter().filter(|one| one.is_online);
+        is_refused && was_refused && others.any(|one| !one.is_refused)
     }
 
     /// Ask which heat pumps there are.
@@ -476,6 +490,7 @@ impl Account {
                 look_at: None,
                 looked: None,
                 is_said_away: false,
+                is_refused: false,
             });
         }
         for device in self.devices.iter_mut().filter(|device| !device.is_online) {

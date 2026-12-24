@@ -454,8 +454,9 @@ impl Pump {
     /// Extra heat has half of all, so that the sun leaves something for people.
     /// People have what is left but the last tenth: that is for a circuit that
     /// somebody switches on again or makes warmer. Nobody stays in the cold because
-    /// it was made colder once too often. Of that tenth the last half is for
-    /// switching on alone, however many steps somebody takes to a warmer room.
+    /// it was made colder once too often. Of that tenth the last half is for a
+    /// circuit that is off or cold and is not any more, however many steps somebody
+    /// takes to a warmer room.
     ///
     /// # Errors
     /// It was told so much that its memory is to be spared.
@@ -1676,7 +1677,8 @@ mod tests {
 
     /// A circuit that heats, with its programmes and how warm they are.
     fn rooms() -> Readings {
-        let words = ["normal", "reduced"].map(str::to_owned);
+        // How warm it is with `eco` it does not say.
+        let words = ["normal", "reduced", "eco"].map(str::to_owned);
         let program = Reading {
             value: Some(Value::Text("normal".to_owned())),
             takes: Some(Takes::Words(words.to_vec())),
@@ -1704,6 +1706,7 @@ mod tests {
         for (name, colder, warmer) in [
             ("degrees", temperature(10.0), temperature(21.0)),
             ("preset", preset("sleep"), preset("home")),
+            ("preset without degrees", preset("eco"), preset("home")),
             ("mode", mode(HvacMode::Cool), mode(HvacMode::Auto)),
         ] {
             let (mut pump, folder) = pump(&format!("warmer-{name}"))?;
@@ -1761,6 +1764,43 @@ mod tests {
         now += minutes(4);
         let on = Command::Climate(Climate::On(None));
         assert_eq!(done(&mut pump, now, Thing::Heating(1), on)?.0, Ok(()));
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
+    /// Step by step, and then at once: that is possible after any number of steps.
+    #[tokio::test]
+    async fn after_small_steps_it_can_be_warm_at_once() -> Result<(), Box<dyn Error>> {
+        let (mut pump, folder) = pump("small-steps")?;
+        let mut now = Instant::now();
+        pump.learn(rooms())?;
+        let degrees = |to: f64| {
+            let to = Temperature::To(to);
+            Command::Climate(Climate::Temperature { to, mode: None })
+        };
+        let mut set = |thing: Thing, command: Command| {
+            now += minutes(4);
+            done(&mut pump, now, thing, command).map(|(answer, _)| answer.is_ok())
+        };
+        for step in 0..89 {
+            let to = if step % 2 == 0 { 48.0 } else { 49.0 };
+            assert!(set(Thing::One(water_point()), Command::Number(to))?);
+        }
+        let room = Thing::Heating(0);
+        for (to, is_done) in [
+            (10.0, true),
+            (11.0, true),
+            (12.0, true),
+            (13.0, true),
+            (14.0, true),
+            (15.0, true),
+            (16.0, false),
+            (21.0, true),
+            // Colder is for tomorrow.
+            (10.0, false),
+        ] {
+            assert_eq!(set(room, degrees(to))?, is_done, "{to}");
+        }
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }

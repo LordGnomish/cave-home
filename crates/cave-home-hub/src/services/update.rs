@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `update.install` with a `version`, and a `backup` that is `true` or `false`
-//! (`components/update/__init__.py`).
+//! (`components/update/services.py`).
 //!
 //! Home Assistant also remembers a version that somebody does not want (`skip`,
 //! `clear_skipped`), which asks nothing of the device. This home does not.
@@ -34,7 +34,7 @@ pub const UPDATE: Kind = Kind {
     }],
 };
 
-/// `async_install`: an error unless `device` can do what is `wanted` now.
+/// `_async_install`: an error unless `device` can do what is `wanted` now.
 fn possible(device: &Entity, wanted: &Install) -> Result<(), ControlError> {
     let said = |name| {
         let said = device.state.attributes.get(name);

@@ -57,7 +57,9 @@ impl From<ControlError> for NotDone {
     fn from(why: ControlError) -> Self {
         match why {
             ControlError::NotSupported => Self::CannotDoThat,
-            ControlError::Unsuitable(why) | ControlError::Unreachable(why) => Self::Unsuitable(why),
+            ControlError::Unsuitable(why)
+            | ControlError::Unreachable(why)
+            | ControlError::NotDone(why) => Self::Unsuitable(why),
         }
     }
 }

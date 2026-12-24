@@ -1335,6 +1335,34 @@ async fn a_maker_that_refuses_is_not_one_that_does_not_answer() -> TestResult {
     hub.stop().await
 }
 
+/// That is one line as well, and no reason to ask again and again which there are.
+#[tokio::test]
+async fn one_heat_pump_of_two_that_is_refused_is_told_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    portal.with(|model| model.another = Some("1"));
+    let mut config = config(&hub, &portal);
+    config.pace.maker.who_is_there = Duration::from_secs(3600);
+    sign_in(&hub, &portal).await?;
+    hub.start(config).await?;
+    let count = |model: &crate::portal::Model, what: &str| {
+        let questions = model.questions.iter();
+        questions.filter(|one| one.contains(what)).count()
+    };
+    portal
+        .until("ten looks at each", |model| {
+            count(model, "/devices/0/") >= 10 && count(model, "/devices/1/") >= 10
+        })
+        .await?;
+    assert_eq!(portal.with(|model| count(model, "/equipment/")), 2);
+    hub.until_it_is(HOT_WATER, "50").await?;
+    let lines = own(&log);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("does not let your home see"), "{lines:?}");
+    hub.stop().await
+}
+
 /// Nobody can set it back then, and somebody may burn their hands.
 #[tokio::test]
 async fn a_sign_in_that_ends_during_extra_heat_is_told_with_that() -> TestResult {

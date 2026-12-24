@@ -17,15 +17,19 @@ use jiff::tz::{TimeZone, TimeZoneDatabase};
 /// Outlook and Exchange. Each stands for the zone that the CLDR of Unicode
 /// lists for the whole world
 /// (<https://github.com/unicode-org/cldr/blob/main/common/supplemental/windowsZones.xml>).
-/// The `ical` package has the same table.
+/// The `ical` package has the same table. The licence is in
+/// `windows-LICENSE.txt`.
 const WINDOWS: &str = include_str!("windows.txt");
 
 /// The years in which a zone that is described turns its clocks. Before and
 /// after them it goes on as at the end.
 const YEARS: (i16, i16) = (1900, 2200);
 
-/// How often the clocks of such a zone can be turned.
+/// How often the clocks of such a zone can be turned, by all of its parts.
 const MOST_TURNS: usize = 2000;
+
+/// No name of a zone is longer.
+const LONGEST_NAME: usize = 255;
 
 /// A time zone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +50,9 @@ pub struct Described {
 
 /// The zone of the world called `name`.
 pub fn named(name: &str) -> Option<Zone> {
+    if name.len() > LONGEST_NAME {
+        return None;
+    }
     let known = |name: &str| {
         let zone = TimeZone::get(name);
         let zone = zone.or_else(|_| TimeZoneDatabase::bundled().get(name));
@@ -117,7 +124,7 @@ impl Part {
 
     /// The moments in which its time begins, each as the clocks show it that
     /// are turned then, and the offsets in front of it and from it on.
-    fn turns(&self) -> Result<(Vec<DateTime>, i64, i64), Problem> {
+    fn turns(&self, effort: &Effort) -> Result<(Vec<DateTime>, i64, i64), Problem> {
         let nothing = |line: &Line| Problem::new(line.at, What::NoDate(cut(&line.value)));
         let need = |name| {
             self.line(name).ok_or_else(|| {
@@ -153,9 +160,9 @@ impl Part {
                 }
                 None => {}
             }
-            let effort = Effort::new();
-            let starts = rule.starts(first, year(YEARS.0), last, &effort);
-            turns.extend(starts.take(MOST_TURNS));
+            let starts = rule.starts(first, year(YEARS.0), last, effort);
+            // One more than there can be, which is seen then.
+            turns.extend(starts.take(MOST_TURNS + 1));
         } else {
             turns.push(first);
         }
@@ -175,11 +182,12 @@ pub fn until(text: &str) -> Option<Until> {
 /// The zone that `parts` describe.
 ///
 /// # Errors
-/// A line of them makes no sense, or there is none.
-pub fn described(at: usize, parts: &[Part]) -> Result<Zone, Problem> {
+/// A line of them makes no sense, there is none, or they turn the clocks too
+/// often.
+pub fn described(at: usize, parts: &[Part], effort: &Effort) -> Result<Zone, Problem> {
     let mut turns = Vec::new();
     for part in parts {
-        let (moments, from, to) = part.turns()?;
+        let (moments, from, to) = part.turns(effort)?;
         // When the clocks are put forward, the times that they leave out
         // still count by the old offset.
         let left_out = jiff::SignedDuration::from_secs((to - from).max(0));
@@ -187,6 +195,9 @@ pub fn described(at: usize, parts: &[Part]) -> Result<Zone, Problem> {
             let begins = moment.checked_add(left_out).unwrap_or(moment);
             (begins, from, to)
         }));
+        if turns.len() > MOST_TURNS || effort.is_short() {
+            return Err(Problem::new(at, What::TooManyTurns));
+        }
     }
     turns.sort_by_key(|(begins, ..)| *begins);
     let Some((_, before, _)) = turns.first().copied() else {

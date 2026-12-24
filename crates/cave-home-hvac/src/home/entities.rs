@@ -474,11 +474,14 @@ fn in_order(words: &[String]) -> impl Iterator<Item = &str> {
 /// How a value makes a circuit warmer than it is set now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Warmer {
-    /// It is off, or cools, and goes on or heats.
+    /// It is off, or cools, and goes on or heats. Or it was cold, and is not any more.
     OnAgain,
     /// It gets more degrees, or a programme with more of them.
     MoreDegrees,
 }
+
+/// Nobody wants to live in a room that is colder than this, in degrees.
+const COLD: f64 = 18.0;
 
 /// Whether `value` for `point` makes a circuit warmer, and how. If it `is_doubtful`
 /// how it is now, because the last command got no answer, the same as now counts as
@@ -502,19 +505,28 @@ pub fn warmer(
         };
         return is_on_again.then_some(Warmer::OnAgain);
     }
-    let is_warmer = match point.what {
+    let (now, then) = match point.what {
         What::WantedTemperature
         | What::NormalTemperature
         | What::ReducedTemperature
         | What::ComfortTemperature
-        | What::EcoTemperature => is_more(number(readings, point)?, value.number()?),
+        | What::EcoTemperature => (number(readings, point), value.number()),
         What::Program => {
             let degrees = |program: Option<&str>| {
                 number(readings, program_temperature(program).of(point.part))
             };
-            is_more(degrees(text(readings, point))?, degrees(value.text())?)
+            (degrees(text(readings, point)), degrees(value.text()))
         }
-        _ => false,
+        _ => return None,
+    };
+    let is_warmer = match (now, then) {
+        (Some(now), Some(then)) if now < COLD && then >= COLD => return Some(Warmer::OnAgain),
+        (Some(now), Some(then)) => is_more(now, then),
+        // Not every programme says how warm it is.
+        _ => {
+            let cold = [What::ReducedTemperature, What::EcoTemperature];
+            point.what == What::Program && !cold.contains(&program_temperature(value.text()))
+        }
     };
     is_warmer.then_some(Warmer::MoreDegrees)
 }
