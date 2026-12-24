@@ -4,37 +4,41 @@
 # aioshelly, how it looks in a home from Home Assistant. Both are Apache-2.0
 # and were read and written anew; SOURCES.md lists every page and file. No real
 # device was there to try it with. What is missing is under [[unmapped]].
+#
+# Which releases these are stands in `upstream_release`; the recordings at the end
+# name their own. A new number needs `tests/tools/ask.py` to be run again: a test
+# fails until the answers are from the releases that are named.
 
 [crate]
 name             = "cave-home-shelly"
 upstream_repo    = "home-assistant/core, home-assistant-libs/aioshelly"
 upstream_license = "Apache-2.0"
-upstream_version = "2026.5.2, 13.25.0"
+upstream_release = "home-assistant/core 2026.12.3, home-assistant-libs/aioshelly 14.9.0"
 port_method      = "behavioural-reimplementation"
 spec_sources     = [
     "https://shelly-api-docs.shelly.cloud — generation 1 with CoIoT version 2, generation 2 and later",
-    "home-assistant-libs/aioshelly 13.25.0",
-    "home-assistant/core 2026.5.2, homeassistant/components/shelly",
+    "home-assistant-libs/aioshelly",
+    "home-assistant/core, homeassistant/components/shelly",
     "docs/adr/ADR-035-one-home-core.md — an adapter adds entities to the one home and creates no bus and no states of its own",
 ]
-ported_at        = "2026-12-23"
+ported_at        = "2026-12-24"
 
 [ratios]
-# Counted, not estimated: 20 entries under [[spec_section]], 15 under
+# Counted, not estimated: 23 entries under [[spec_section]], 21 under
 # [[unmapped]]. The scope is what these two lists say.
-fill_ratio          = 0.57
-fill_ratio_basis    = "20 [[spec_section]] of 35 [[spec_section]] + [[unmapped]] entries in this file"
+fill_ratio          = 0.52
+fill_ratio_basis    = "23 [[spec_section]] of 44 [[spec_section]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are our own, against devices written for them
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 
 # ---- what is here ------------------------------------------------------------
 
 [[spec_section]]
-spec = "Generation 2 and later: one WebSocket that stays open, questions and answers, what a device tells, an answer to a question for the password (SHA-256)"
+spec = "Generation 2 and later: one WebSocket that stays open, questions and answers, what a device tells, an answer to a question for the password (SHA-256), also with software 2.0"
 ours = "src/gen2/{line,auth}.rs"
 
 [[spec_section]]
-spec = "First questions: what the device is, its state, its settings, its components in pages; firmware 1.0 or later"
+spec = "First questions: what the device is, its state, its settings, its components in pages, of which only a whole list says what is gone; firmware 1.0 or later"
 ours = "src/keeper/later.rs, src/gen2/known.rs"
 
 [[spec_section]]
@@ -58,12 +62,24 @@ spec = "Relays as switch or light, several outputs as parts of one device"
 ours = "src/gen1/things.rs, src/gen2/things.rs"
 
 [[spec_section]]
-spec = "Lights: brightness, colour temperature, RGB, RGBW, RGBCCT, effects of generation 1, transitions"
+spec = "Lights: brightness, colour temperature, RGB, RGBW, RGBCCT, effects of generation 1 and of a panel of light, transitions"
 ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs"
 
 [[spec_section]]
 spec = "Blinds with position and slats, asked while they move"
 ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs, src/keeper/later.rs"
+
+[[spec_section]]
+spec = "Circuit breakers, with their safety switch, and what they say when they have tripped"
+ours = "src/gen2/{things,target}.rs, src/keeper/later.rs"
+
+[[spec_section]]
+spec = "Fans: speed, by hand or by themselves, boost, how damp and how light it is there"
+ours = "src/gen2/{things,target}.rs, src/orders.rs"
+
+[[spec_section]]
+spec = "The buttons of the remote controls a device has learned, at the device each of them is for"
+ours = "src/gen2/{things,target}.rs"
 
 [[spec_section]]
 spec = "Buttons and switches on the wall as events and states, and `shelly.click`"
@@ -74,7 +90,7 @@ spec = "Power, energy, voltage, current, power factor; one phase, three phases, 
 ours = "src/gen1/things.rs, src/gen2/things.rs"
 
 [[spec_section]]
-spec = "Temperature, humidity, light, battery, water, smoke, gas, door, movement, vibration, presence"
+spec = "Temperature, humidity, light, battery, water and its cable, smoke, gas, door, movement, also in what a camera sees, vibration, presence"
 ours = "src/gen1/things.rs, src/gen2/things.rs"
 
 [[spec_section]]
@@ -82,7 +98,7 @@ spec = "Warnings: too hot, too much power, voltage or current"
 ours = "src/gen1/things.rs, src/gen2/things.rs"
 
 [[spec_section]]
-spec = "Thermostats: the valve of a radiator (generation 1, and behind a gateway), a thermostat on the wall"
+spec = "Thermostats: the valve of a radiator (generation 1, and behind a gateway, until it is taken away from that), a thermostat on the wall"
 ours = "src/gen1/{things,target}.rs, src/gen2/{things,target}.rs"
 
 [[spec_section]]
@@ -127,14 +143,29 @@ priority = "P3"
 note     = "Home Assistant puts them with the settings of a device. The home has no such place yet, and among the lamps they would be in the way."
 
 [[unmapped]]
-area     = "Installing an update, and how far it is"
+area     = "Installing an update, and how far it is; updates of the valves behind a gateway and of a LoRa add-on"
 priority = "P2"
-note     = "The home has no service for it. The Shelly app does it."
+note     = "The Shelly app does it. The home has a service for it by now."
 
 [[unmapped]]
 area     = "Gas and water valves (`valve`), irrigation"
 priority = "P2"
 note     = "The home can turn valves by now. Not done here yet."
+
+[[unmapped]]
+area     = "Of a panel of light: its background, how fast and how strong an effect is, its palette, its direction, the next effect"
+priority = "P3"
+note     = "It is a light with its effects. The rest is in the Shelly app."
+
+[[unmapped]]
+area     = "The picture of a camera, its switch for privacy, and its storage"
+priority = "P2"
+note     = "What it notices is here. The picture belongs to the cameras of the home (cave-home-camera), and the switch would go on and off with all others of the room."
+
+[[unmapped]]
+area     = "Sending and learning any code with a remote control"
+priority = "P3"
+note     = "The buttons it has learned with the Shelly app are here."
 
 [[unmapped]]
 area     = "Bluetooth sensors behind a device, and a device as the ear of the home for Bluetooth"
@@ -157,9 +188,19 @@ priority = "P3"
 note     = "Five roles of numbers are known, the rest is not shown."
 
 [[unmapped]]
-area     = "Entities about the device itself: its own temperature, reception, time since the start, cloud, a restart that is needed, beta firmware"
+area     = "Entities about the device itself: its own temperature, reception, time since the start, cloud, a restart that is needed, beta firmware, who has switched it last, how often and for how long, when a sensor was heard last"
 priority = "P3"
-note     = "Hidden in Home Assistant until somebody asks for them; the home cannot hide any."
+note     = "Most of them are hidden in Home Assistant until somebody asks for them; the home cannot hide any. A sensor that is not heard any more is not available, or leaves the home."
+
+[[unmapped]]
+area     = "How a device is set up: what its light shows, how bright its display is, whether the switch on the wall does something, the temperature a valve is told"
+priority = "P3"
+note     = "The Shelly app does it."
+
+[[unmapped]]
+area     = "A device that is reached by HTTPS only"
+priority = "P2"
+note     = "Home Assistant can by now, at port 443. Here every line in the house is without TLS yet."
 
 [[unmapped]]
 area     = "Frequency, energy as the difference of both directions"
@@ -172,9 +213,14 @@ priority = "P3"
 note     = "Rare, or only settings."
 
 [[unmapped]]
-area     = "A cable that is not plugged in, inputs of an extension board of the XMOD kind"
+area     = "Inputs of an extension board of the XMOD kind"
 priority = "P3"
 note     = "Not shown."
+
+[[unmapped]]
+area     = "Position and slats of a blind in one command"
+priority = "P3"
+note     = "`shelly.set_cover_position_and_tilt`, new in this release. Two commands do the same, one after the other."
 
 [[unmapped]]
 area     = "Setting where a device of generation 1 sends its messages"
@@ -201,8 +247,12 @@ designed_for = "Generation 1, against a device over HTTP and UDP"
 ours         = "tests/home/older.rs"
 
 [[spec_test]]
-designed_for = "Sensors that sleep"
-ours         = "tests/home/sleepers.rs"
+designed_for = "Sensors that sleep, who gets in by a call, and what is left of one that does not call any more"
+ours         = "tests/home/{sleepers,guests}.rs"
+
+[[spec_test]]
+designed_for = "Circuit breakers, fans, remote controls"
+ours         = "tests/home/kinds.rs"
 
 [[spec_test]]
 designed_for = "Slow, broken and oversized answers, wrong passwords, exchanged and moved devices, twenty plugs without power"
@@ -216,11 +266,15 @@ ours         = "tests/home/log.rs"
 designed_for = "Rules from the text of a file"
 ours         = "tests/home/rules.rs"
 
-# ---- recordings of real devices ----------------------------------------------
+# ---- next to Home Assistant ---------------------------------------------------
+
+[[spec_test]]
+designed_for = "53 devices of ours, of all generations, and 59 wishes: every entity and every order as in the releases of `upstream_release`"
+ours         = "tests/home/asked.rs, tests/home/asked/{cases,answers}.json, tests/tools/ask.py"
 
 [[recording]]
 of       = "2PM Gen3 (relays and blind), Cury, Duo Bulb Gen3, a charging station, Power Strip Gen4, Presence Gen4, Pro 1 CB, Pro 3EM, Wall Display XL"
 upstream = "home-assistant/core 2026.12.3, tests/components/shelly/fixtures (Apache-2.0)"
 compared = "home-assistant/core 2026.12.3, tests/components/shelly/snapshots/test_devices.ambr: state and attributes of every entity of this home are those of the entity with the same unique id"
 ours     = "tests/home/recorded.rs, tests/recordings/home-assistant/README.md"
-note     = "Different on purpose: names, and what an update says about being installed, which the Shelly app does. What is shown only there is listed in the test (`NOT_HERE`) and under [[unmapped]]. No device of generation 1 and none that sleeps was recorded. A blind of generation 1 that does not know its position is still shown as open."
+note     = "Different on purpose: names, and what an update says about being installed, which the Shelly app does. What is shown only there is listed in the test (`NOT_HERE`) and under [[unmapped]]. No device of generation 1 and none that sleeps was recorded; those of ours are in `asked`."

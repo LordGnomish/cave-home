@@ -55,8 +55,8 @@ struct Owner {
     /// Whether somebody only waits for the device, and lets everybody have it
     /// who finds it.
     is_waiting: bool,
-    /// Whether the home has it.
-    is_in: bool,
+    /// What it is called, if the home has it.
+    name: Option<String>,
     news: mpsc::Sender<News>,
     is_to_leave: Arc<AtomicBool>,
 }
@@ -142,7 +142,7 @@ impl Places {
                 owner.is_waiting = false;
                 Ok(())
             }
-            Some(owner) if owner.has_it() => Err(match (owner.is_visitor, owner.is_in) {
+            Some(owner) if owner.has_it() => Err(match (owner.is_visitor, owner.name.is_some()) {
                 (false, _) => Taken::Twice,
                 (true, false) => Taken::Calls,
                 (true, true) => Taken::Visits,
@@ -193,16 +193,16 @@ impl Places {
             seat: seat.number,
             is_visitor: seat.is_visitor,
             is_waiting: false,
-            is_in: false,
+            name: None,
             news: seat.sender.clone(),
             is_to_leave: seat.is_to_leave.clone(),
         };
         owners.insert(mac.to_owned(), owner);
     }
 
-    /// The home has the device that `seat` looks after.
-    pub fn is_in(&self, seat: &Seat) {
-        self.change(seat, |owner| owner.is_in = true);
+    /// The home has the device that `seat` looks after, and it is called `name`.
+    pub fn is_in(&self, seat: &Seat, name: &str) {
+        self.change(seat, |owner| owner.name = Some(name.to_owned()));
     }
 
     fn change(&self, seat: &Seat, change: impl Fn(&mut Owner)) {
@@ -219,13 +219,14 @@ impl Places {
         owners.retain(|_, owner| owner.seat != seat.number);
     }
 
-    /// Whether the device `mac` has found the hub by itself, and is in the
-    /// home.
-    pub fn is_visitor(&self, mac: &str) -> bool {
+    /// What the device `mac` is called, if it has found the hub by itself and is
+    /// in the home.
+    pub fn visitor(&self, mac: &str) -> Option<String> {
         self.owners
             .lock()
             .get(mac)
-            .is_some_and(|owner| owner.has_it() && owner.is_visitor && owner.is_in)
+            .filter(|owner| owner.has_it() && owner.is_visitor)
+            .and_then(|owner| owner.name.clone())
     }
 
     /// Whoever looks after the device `mac`.
@@ -290,12 +291,13 @@ mod tests {
         let mac = "00005E005311";
         assert_eq!(places.take(mac, &one), Ok(()));
         assert_eq!(places.take(mac, &two), Err(Taken::Calls));
-        places.is_in(&one);
+        places.is_in(&one, "Bath");
         assert_eq!(places.take(mac, &two), Err(Taken::Visits));
-        assert!(places.is_visitor(mac) && places.owner(mac).is_some());
+        assert_eq!(places.visitor(mac).as_deref(), Some("Bath"));
+        assert!(places.owner(mac).is_some());
         // Without giving it up.
         drop(one);
-        assert!(!places.is_visitor(mac) && places.owner(mac).is_none());
+        assert!(places.visitor(mac).is_none() && places.owner(mac).is_none());
         assert_eq!(places.take(mac, &two), Ok(()));
     }
 

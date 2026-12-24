@@ -35,6 +35,10 @@ pub struct Model {
     /// The only nonce it takes, and how often it was used.
     nonce: u64,
     count: u64,
+    /// How many of the next calls with the right password come too late for the
+    /// nonce, and how many are too many for it, as with software 2.0.
+    pub late: u32,
+    pub hurried: u32,
 }
 
 /// What can be wrong with an answer.
@@ -48,6 +52,8 @@ pub enum Fault {
     Never,
     /// It says this, which is no answer.
     Raw(String),
+    /// This is its answer, whatever it knows.
+    Says(Value),
     /// It hangs up.
     HangUp,
 }
@@ -79,6 +85,8 @@ impl Model {
             answers: BTreeMap::new(),
             nonce: 1_700_000_000,
             count: 0,
+            late: 0,
+            hurried: 0,
         }
     }
 
@@ -241,6 +249,21 @@ impl Modern {
         calls.map(|(_, params)| params).collect()
     }
 
+    /// Everything it was told to do: the method, and what goes with it.
+    pub fn orders(&self) -> Vec<Value> {
+        let mut calls = self.inner.calls.lock().clone();
+        calls.retain(|(method, _)| {
+            let (part, verb) = method.split_once('.').unwrap_or_default();
+            !(part.is_empty()
+                || ["Shelly", "Ws"].contains(&part)
+                || ["Get", "List"]
+                    .iter()
+                    .any(|question| verb.starts_with(question)))
+        });
+        let orders = calls.into_iter();
+        orders.map(|order| json!([order.0, order.1])).collect()
+    }
+
     /// Wait until it was asked for `method` so many times.
     pub async fn is_asked(&self, method: &str, times: usize) -> TestResult {
         within(&format!("{times} times {method}"), async {
@@ -355,7 +378,10 @@ impl Inner {
                     .take(model.page)
                     .collect();
                 let total = model.components.len();
-                Ok(json!({"components": page, "cfg_rev": 11, "offset": offset, "total": total}))
+                let revision = &model.config["sys"]["cfg_rev"];
+                Ok(json!({
+                    "components": page, "cfg_rev": revision, "offset": offset, "total": total,
+                }))
             }
             ("Shelly", "Reboot") => Ok(Value::Null),
             ("Button", "Trigger") if is_there(&key) => Ok(Value::Null),
@@ -392,7 +418,12 @@ impl Inner {
             (_, "Set") if is_there(&key) => {
                 let mut news = Map::new();
                 for (name, value) in params.as_object().into_iter().flatten() {
-                    let name = if name == "on" { "output" } else { name };
+                    let is_fan = part == "Fan";
+                    let name = if name == "on" && !is_fan {
+                        "output"
+                    } else {
+                        name
+                    };
                     if name != "id" && name != "transition_duration" {
                         news.insert(name.to_owned(), value.clone());
                     }
@@ -433,6 +464,9 @@ impl Inner {
             tokio::time::sleep(*pause).await;
         }
         if method != "Shelly.GetDeviceInfo" {
+            if frame["auth"].is_object() && self.is_too_much() {
+                return refusal(429, "Too Many Requests");
+            }
             if let Some(challenge) = self.wants_password(&frame["auth"]) {
                 return refusal(401, &challenge);
             }
@@ -445,6 +479,10 @@ impl Inner {
             Some(Fault::Error(code, message)) => return refusal(code, message),
             Some(Fault::Never) => return None,
             Some(Fault::Raw(text)) => return Some(text),
+            Some(Fault::Says(result)) => {
+                let answer = json!({"id": frame["id"], "src": id, "dst": src, "result": result});
+                return Some(answer.to_string());
+            }
             Some(Fault::Slow(_) | Fault::HangUp) | None => {}
         }
         match self.does(method, &frame["params"]) {
@@ -470,18 +508,32 @@ impl Inner {
             "{secret}:{nonce}:{}:{own}:auth:{what}",
             text("nc")
         ));
+        let mut asked = json!({
+            "auth_type": "digest", "nonce": nonce, "nc": 1, "realm": realm,
+            "algorithm": "SHA-256",
+        });
         // It takes each number once.
         if auth["nonce"] == json!(nonce) && text("response") == right && count > model.count {
-            self.model.lock().count = count;
-            return None;
+            let mut model = self.model.lock();
+            if model.late == 0 {
+                model.count = count;
+                return None;
+            }
+            model.late -= 1;
+            model.forgets();
+            asked["nonce"] = json!(model.nonce);
+            drop(model);
+            asked["stale"] = json!(true);
         }
-        Some(
-            json!({
-                "auth_type": "digest", "nonce": nonce, "nc": 1, "realm": realm,
-                "algorithm": "SHA-256",
-            })
-            .to_string(),
-        )
+        Some(asked.to_string())
+    }
+
+    /// Whether this call is one too many.
+    fn is_too_much(&self) -> bool {
+        let mut model = self.model.lock();
+        let is_so = model.hurried > 0;
+        model.hurried = model.hurried.saturating_sub(1);
+        is_so
     }
 }
 

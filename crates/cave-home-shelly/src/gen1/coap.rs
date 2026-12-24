@@ -25,7 +25,7 @@ pub struct Said {
 }
 
 /// The question how a device is (`GET /cit/s`), in the form that aioshelly
-/// 13.25.0 sends it (`block_device/coap.py`).
+/// 14.9.0 sends it (`block_device/coap.py`).
 pub const QUESTION: &[u8] = b"\x50\x01\x00\x0a\xb3cit\x01s\xff\x00";
 
 /// What the message `bytes` says, `None` if it is none of a device.

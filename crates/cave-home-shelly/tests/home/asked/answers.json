@@ -1,0 +1,1002 @@
+{
+ "releases": {
+  "homeassistant": "2026.12.3",
+  "aioshelly": "14.9.0"
+ },
+ "devices": {
+  "a relay that measures": {
+   "shown": {
+    "binary_sensor 00005E005311-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Boiler Cloud"}, "hidden": true},
+    "binary_sensor 00005E005311-input:0-input": {"state": "off", "attributes": {"device_class": "power", "friendly_name": "Boiler Input 0"}},
+    "binary_sensor 00005E005311-switch:0-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Boiler Overcurrent"}},
+    "binary_sensor 00005E005311-switch:0-overpower": {"state": "on", "attributes": {"device_class": "problem", "friendly_name": "Boiler Overpowering"}},
+    "binary_sensor 00005E005311-switch:0-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Boiler Overheating"}},
+    "binary_sensor 00005E005311-switch:0-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Boiler Overvoltage"}},
+    "binary_sensor 00005E005311-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Boiler Restart required"}, "hidden": true},
+    "button 00005E005311-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Boiler Restart"}},
+    "sensor 00005E005311-switch:0-consumed_energy_switch": {"state": "1.224567", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Boiler Energy consumed"}, "hidden": true},
+    "sensor 00005E005311-switch:0-current": {"state": "0.06", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Boiler Current"}, "hidden": true},
+    "sensor 00005E005311-switch:0-energy": {"state": "1.234567", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Boiler Energy"}},
+    "sensor 00005E005311-switch:0-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Boiler Frequency"}, "hidden": true},
+    "sensor 00005E005311-switch:0-power": {"state": "12.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Boiler Power"}},
+    "sensor 00005E005311-switch:0-ret_energy": {"state": "0.01", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Boiler Energy returned"}},
+    "sensor 00005E005311-switch:0-switch_pf": {"state": "0.91", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Boiler Power factor"}},
+    "sensor 00005E005311-switch:0-switch_source": {"state": "ws_in", "attributes": {"device_class": "enum", "friendly_name": "Boiler Last command source"}, "hidden": true},
+    "sensor 00005E005311-switch:0-temperature": {"state": "41.2", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Boiler Temperature"}, "hidden": true},
+    "sensor 00005E005311-switch:0-voltage": {"state": "231.4", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Boiler Voltage"}, "hidden": true},
+    "sensor 00005E005311-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Boiler Uptime"}, "hidden": true},
+    "sensor 00005E005311-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Boiler Signal strength"}, "hidden": true},
+    "switch 00005E005311-switch:0": {"state": "off", "attributes": {"friendly_name": "Boiler"}},
+    "update 00005E005311-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Boiler Firmware", "supported_features": 21}},
+    "update 00005E005311-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Boiler Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["Switch.Set", {"id": 0, "on": true}]], [["Switch.Set", {"id": 0, "on": false}]]]
+  },
+  "two relays, a lamp and a fan": {
+   "shown": {
+    "binary_sensor 00005E005312-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Hall Cloud"}, "hidden": true},
+    "binary_sensor 00005E005312-switch:0-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Ceiling Overcurrent"}},
+    "binary_sensor 00005E005312-switch:0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Ceiling Overpowering"}},
+    "binary_sensor 00005E005312-switch:0-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Ceiling Overheating"}},
+    "binary_sensor 00005E005312-switch:0-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Ceiling Overvoltage"}},
+    "binary_sensor 00005E005312-switch:1-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Output 1 Overcurrent"}},
+    "binary_sensor 00005E005312-switch:1-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Output 1 Overpowering"}},
+    "binary_sensor 00005E005312-switch:1-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Output 1 Overheating"}},
+    "binary_sensor 00005E005312-switch:1-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Output 1 Overvoltage"}},
+    "binary_sensor 00005E005312-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Hall Restart required"}, "hidden": true},
+    "button 00005E005312-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Hall Restart"}},
+    "event 00005E005312-input:0": {"state": "unknown", "attributes": {"event_types": ["btn_down", "btn_up", "double_push", "long_push", "single_push", "triple_push"], "event_type": null, "device_class": "button", "friendly_name": "Hall Input 0"}},
+    "event 00005E005312-input:1": {"state": "unknown", "attributes": {"event_types": ["btn_down", "btn_up", "double_push", "long_push", "single_push", "triple_push"], "event_type": null, "device_class": "button", "friendly_name": "Hall Door"}},
+    "light 00005E005312-switch:0": {"state": "on", "attributes": {"supported_color_modes": ["onoff"], "color_mode": "onoff", "friendly_name": "Ceiling", "supported_features": 0}},
+    "sensor 00005E005312-switch:0-current": {"state": "0.06", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Ceiling Current"}, "hidden": true},
+    "sensor 00005E005312-switch:0-energy": {"state": "1.234567", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Ceiling Energy"}},
+    "sensor 00005E005312-switch:0-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Ceiling Frequency"}, "hidden": true},
+    "sensor 00005E005312-switch:0-power": {"state": "12.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Ceiling Power"}},
+    "sensor 00005E005312-switch:0-switch_pf": {"state": "0.91", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Ceiling Power factor"}},
+    "sensor 00005E005312-switch:0-switch_source": {"state": "ws_in", "attributes": {"device_class": "enum", "friendly_name": "Ceiling Last command source"}, "hidden": true},
+    "sensor 00005E005312-switch:0-temperature": {"state": "41.2", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Ceiling Temperature"}, "hidden": true},
+    "sensor 00005E005312-switch:0-voltage": {"state": "231.4", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Ceiling Voltage"}, "hidden": true},
+    "sensor 00005E005312-switch:1-current": {"state": "0.06", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Output 1 Current"}, "hidden": true},
+    "sensor 00005E005312-switch:1-energy": {"state": "1.234567", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Output 1 Energy"}},
+    "sensor 00005E005312-switch:1-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Output 1 Frequency"}, "hidden": true},
+    "sensor 00005E005312-switch:1-power": {"state": "12.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Output 1 Power"}},
+    "sensor 00005E005312-switch:1-switch_pf": {"state": "0.91", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Output 1 Power factor"}},
+    "sensor 00005E005312-switch:1-switch_source": {"state": "ws_in", "attributes": {"device_class": "enum", "friendly_name": "Output 1 Last command source"}, "hidden": true},
+    "sensor 00005E005312-switch:1-temperature": {"state": "41.2", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Output 1 Temperature"}, "hidden": true},
+    "sensor 00005E005312-switch:1-voltage": {"state": "231.4", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Output 1 Voltage"}, "hidden": true},
+    "sensor 00005E005312-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Hall Uptime"}, "hidden": true},
+    "sensor 00005E005312-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Hall Signal strength"}, "hidden": true},
+    "switch 00005E005312-switch:1": {"state": "off", "attributes": {"friendly_name": "Output 1"}},
+    "update 00005E005312-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Hall Firmware", "supported_features": 21}},
+    "update 00005E005312-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Hall Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["Switch.Set", {"id": 0, "on": true}]], [["Switch.Set", {"id": 1, "on": true}]]]
+  },
+  "a blind that says stopped at the bottom": {
+   "shown": {
+    "binary_sensor 00005E005313-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Bedroom Cloud"}, "hidden": true},
+    "binary_sensor 00005E005313-cover:0-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bedroom Overcurrent"}},
+    "binary_sensor 00005E005313-cover:0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bedroom Overpowering"}},
+    "binary_sensor 00005E005313-cover:0-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bedroom Overheating"}},
+    "binary_sensor 00005E005313-cover:0-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bedroom Overvoltage"}},
+    "binary_sensor 00005E005313-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bedroom Restart required"}, "hidden": true},
+    "button 00005E005313-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Bedroom Restart"}},
+    "cover 00005E005313-cover:0": {"state": "closed", "attributes": {"open_tilt_position": 100, "closed_tilt_positions": [0], "is_closed": true, "current_position": 0, "current_tilt_position": 50, "device_class": "shutter", "friendly_name": "Bedroom", "supported_features": 255}},
+    "sensor 00005E005313-cover:0-current": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Bedroom Current"}, "hidden": true},
+    "sensor 00005E005313-cover:0-energy": {"state": "0.012", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Bedroom Energy"}},
+    "sensor 00005E005313-cover:0-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Bedroom Frequency"}, "hidden": true},
+    "sensor 00005E005313-cover:0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Bedroom Power"}},
+    "sensor 00005E005313-cover:0-switch_pf": {"state": "0.0", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Bedroom Power factor"}},
+    "sensor 00005E005313-cover:0-switch_source": {"state": "limit_switch", "attributes": {"device_class": "enum", "friendly_name": "Bedroom Last command source"}, "hidden": true},
+    "sensor 00005E005313-cover:0-temperature": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bedroom Temperature"}, "hidden": true},
+    "sensor 00005E005313-cover:0-voltage": {"state": "230.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Bedroom Voltage"}, "hidden": true},
+    "sensor 00005E005313-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Bedroom Uptime"}, "hidden": true},
+    "sensor 00005E005313-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Bedroom Signal strength"}, "hidden": true},
+    "update 00005E005313-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bedroom Firmware", "supported_features": 21}},
+    "update 00005E005313-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bedroom Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["Cover.Open", {"id": 0}]], [["Cover.GoToPosition", {"id": 0, "pos": 40}]], [["Cover.GoToPosition", {"id": 0, "slat_pos": 20}]], [["Cover.Stop", {"id": 0}]], [["Cover.Close", {"id": 0}]], [["Cover.GoToPosition", {"id": 0, "slat_pos": 100}]], [["Cover.GoToPosition", {"id": 0, "slat_pos": 0}]], [["Cover.Stop", {"id": 0}]]]
+  },
+  "a blind that is half open": {
+   "shown": {
+    "binary_sensor 00005E005314-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Study Cloud"}, "hidden": true},
+    "binary_sensor 00005E005314-cover:0-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Study Left overcurrent"}},
+    "binary_sensor 00005E005314-cover:0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Study Left overpowering"}},
+    "binary_sensor 00005E005314-cover:0-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Study Left overheating"}},
+    "binary_sensor 00005E005314-cover:0-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Study Left overvoltage"}},
+    "binary_sensor 00005E005314-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Study Restart required"}, "hidden": true},
+    "button 00005E005314-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Study Restart"}},
+    "cover 00005E005314-cover:0": {"state": "open", "attributes": {"is_closed": false, "current_position": 45, "device_class": "shutter", "friendly_name": "Study Left", "supported_features": 15}},
+    "sensor 00005E005314-cover:0-current": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Study Left current"}, "hidden": true},
+    "sensor 00005E005314-cover:0-energy": {"state": "0.012", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Study Left energy"}},
+    "sensor 00005E005314-cover:0-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Study Left frequency"}, "hidden": true},
+    "sensor 00005E005314-cover:0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Study Left power"}},
+    "sensor 00005E005314-cover:0-switch_pf": {"state": "0.0", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Study Left power factor"}},
+    "sensor 00005E005314-cover:0-switch_source": {"state": "limit_switch", "attributes": {"device_class": "enum", "friendly_name": "Study Left last command source"}, "hidden": true},
+    "sensor 00005E005314-cover:0-temperature": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Study Left temperature"}, "hidden": true},
+    "sensor 00005E005314-cover:0-voltage": {"state": "230.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Study Left voltage"}, "hidden": true},
+    "sensor 00005E005314-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Study Uptime"}, "hidden": true},
+    "sensor 00005E005314-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Study Signal strength"}, "hidden": true},
+    "update 00005E005314-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Study Firmware", "supported_features": 21}},
+    "update 00005E005314-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Study Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "a blind without a position, closed": {
+   "shown": {
+    "binary_sensor 00005E005315-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic Cloud"}, "hidden": true},
+    "binary_sensor 00005E005315-cover:0-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overcurrent"}},
+    "binary_sensor 00005E005315-cover:0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overpowering"}},
+    "binary_sensor 00005E005315-cover:0-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overheating"}},
+    "binary_sensor 00005E005315-cover:0-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overvoltage"}},
+    "binary_sensor 00005E005315-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Restart required"}, "hidden": true},
+    "button 00005E005315-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic Restart"}},
+    "cover 00005E005315-cover:0": {"state": "closed", "attributes": {"is_closed": true, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic", "supported_features": 11}},
+    "sensor 00005E005315-cover:0-current": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Attic Current"}, "hidden": true},
+    "sensor 00005E005315-cover:0-energy": {"state": "0.012", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic Energy"}},
+    "sensor 00005E005315-cover:0-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Attic Frequency"}, "hidden": true},
+    "sensor 00005E005315-cover:0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic Power"}},
+    "sensor 00005E005315-cover:0-switch_pf": {"state": "0.0", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Attic Power factor"}},
+    "sensor 00005E005315-cover:0-switch_source": {"state": "limit_switch", "attributes": {"device_class": "enum", "friendly_name": "Attic Last command source"}, "hidden": true},
+    "sensor 00005E005315-cover:0-temperature": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic Temperature"}, "hidden": true},
+    "sensor 00005E005315-cover:0-voltage": {"state": "230.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Attic Voltage"}, "hidden": true},
+    "sensor 00005E005315-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Attic Uptime"}, "hidden": true},
+    "sensor 00005E005315-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Attic Signal strength"}, "hidden": true},
+    "update 00005E005315-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic Firmware", "supported_features": 21}},
+    "update 00005E005315-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "a blind without a position, open": {
+   "shown": {
+    "binary_sensor 00005E005316-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic Cloud"}, "hidden": true},
+    "binary_sensor 00005E005316-cover:0-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overcurrent"}},
+    "binary_sensor 00005E005316-cover:0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overpowering"}},
+    "binary_sensor 00005E005316-cover:0-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overheating"}},
+    "binary_sensor 00005E005316-cover:0-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overvoltage"}},
+    "binary_sensor 00005E005316-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Restart required"}, "hidden": true},
+    "button 00005E005316-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic Restart"}},
+    "cover 00005E005316-cover:0": {"state": "open", "attributes": {"is_closed": false, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic", "supported_features": 11}},
+    "sensor 00005E005316-cover:0-current": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Attic Current"}, "hidden": true},
+    "sensor 00005E005316-cover:0-energy": {"state": "0.012", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic Energy"}},
+    "sensor 00005E005316-cover:0-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Attic Frequency"}, "hidden": true},
+    "sensor 00005E005316-cover:0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic Power"}},
+    "sensor 00005E005316-cover:0-switch_pf": {"state": "0.0", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Attic Power factor"}},
+    "sensor 00005E005316-cover:0-switch_source": {"state": "limit_switch", "attributes": {"device_class": "enum", "friendly_name": "Attic Last command source"}, "hidden": true},
+    "sensor 00005E005316-cover:0-temperature": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic Temperature"}, "hidden": true},
+    "sensor 00005E005316-cover:0-voltage": {"state": "230.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Attic Voltage"}, "hidden": true},
+    "sensor 00005E005316-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Attic Uptime"}, "hidden": true},
+    "sensor 00005E005316-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Attic Signal strength"}, "hidden": true},
+    "update 00005E005316-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic Firmware", "supported_features": 21}},
+    "update 00005E005316-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "a blind without a position, lost": {
+   "shown": {
+    "binary_sensor 00005E005317-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic Cloud"}, "hidden": true},
+    "binary_sensor 00005E005317-cover:0-overcurrent": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overcurrent"}},
+    "binary_sensor 00005E005317-cover:0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overpowering"}},
+    "binary_sensor 00005E005317-cover:0-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overheating"}},
+    "binary_sensor 00005E005317-cover:0-overvoltage": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Overvoltage"}},
+    "binary_sensor 00005E005317-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic Restart required"}, "hidden": true},
+    "button 00005E005317-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic Restart"}},
+    "cover 00005E005317-cover:0": {"state": "unknown", "attributes": {"is_closed": null, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic", "supported_features": 11}},
+    "sensor 00005E005317-cover:0-current": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Attic Current"}, "hidden": true},
+    "sensor 00005E005317-cover:0-energy": {"state": "0.012", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic Energy"}},
+    "sensor 00005E005317-cover:0-freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Attic Frequency"}, "hidden": true},
+    "sensor 00005E005317-cover:0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic Power"}},
+    "sensor 00005E005317-cover:0-switch_pf": {"state": "0.0", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Attic Power factor"}},
+    "sensor 00005E005317-cover:0-switch_source": {"state": "limit_switch", "attributes": {"device_class": "enum", "friendly_name": "Attic Last command source"}, "hidden": true},
+    "sensor 00005E005317-cover:0-temperature": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic Temperature"}, "hidden": true},
+    "sensor 00005E005317-cover:0-voltage": {"state": "230.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Attic Voltage"}, "hidden": true},
+    "sensor 00005E005317-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Attic Uptime"}, "hidden": true},
+    "sensor 00005E005317-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Attic Signal strength"}, "hidden": true},
+    "update 00005E005317-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic Firmware", "supported_features": 21}},
+    "update 00005E005317-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "a dimmer": {
+   "shown": {
+    "binary_sensor 00005E005318-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Kitchen Cloud"}, "hidden": true},
+    "binary_sensor 00005E005318-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Kitchen Restart required"}, "hidden": true},
+    "button 00005E005318-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Kitchen Restart"}},
+    "light 00005E005318-light:0": {"state": "on", "attributes": {"supported_color_modes": ["brightness"], "color_mode": "brightness", "brightness": 102, "friendly_name": "Kitchen", "supported_features": 32}},
+    "sensor 00005E005318-light:0-current_light": {"state": "0.03", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Kitchen Current"}, "hidden": true},
+    "sensor 00005E005318-light:0-energy_light": {"state": "0.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Kitchen Energy"}},
+    "sensor 00005E005318-light:0-light_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Kitchen Last command source"}, "hidden": true},
+    "sensor 00005E005318-light:0-power_light": {"state": "6.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Kitchen Power"}},
+    "sensor 00005E005318-light:0-temperature_light": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Kitchen Temperature"}, "hidden": true},
+    "sensor 00005E005318-light:0-voltage_light": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Kitchen Voltage"}, "hidden": true},
+    "sensor 00005E005318-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Kitchen Uptime"}, "hidden": true},
+    "sensor 00005E005318-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Kitchen Signal strength"}, "hidden": true},
+    "update 00005E005318-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Kitchen Firmware", "supported_features": 21}},
+    "update 00005E005318-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Kitchen Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["Light.Set", {"id": 0, "on": true, "brightness": 50}]], [["Light.Set", {"id": 0, "on": false, "transition_duration": 2.0}]]]
+  },
+  "two whites": {
+   "shown": {
+    "binary_sensor 00005E005319-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Shelf Cloud"}, "hidden": true},
+    "binary_sensor 00005E005319-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Shelf Restart required"}, "hidden": true},
+    "button 00005E005319-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Shelf Restart"}},
+    "light 00005E005319-cct:0": {"state": "on", "attributes": {"min_color_temp_kelvin": 2700, "max_color_temp_kelvin": 6000, "supported_color_modes": ["color_temp"], "color_mode": "color_temp", "brightness": 102, "color_temp_kelvin": 3000, "hs_color": [27.825, 56.895], "rgb_color": [255, 177, 110], "xy_color": [0.496, 0.383], "friendly_name": "Top", "supported_features": 32}},
+    "light 00005E005319-cct:1": {"state": "off", "attributes": {"min_color_temp_kelvin": 2700, "max_color_temp_kelvin": 6500, "supported_color_modes": ["color_temp"], "color_mode": null, "brightness": null, "color_temp_kelvin": null, "hs_color": null, "rgb_color": null, "xy_color": null, "friendly_name": "CCT light 1", "supported_features": 32}},
+    "sensor 00005E005319-cct:0-cct_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Top Last command source"}, "hidden": true},
+    "sensor 00005E005319-cct:0-current_cct": {"state": "0.03", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Top Current"}, "hidden": true},
+    "sensor 00005E005319-cct:0-energy_cct": {"state": "0.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Top Energy"}},
+    "sensor 00005E005319-cct:0-power_cct": {"state": "6.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Top Power"}},
+    "sensor 00005E005319-cct:0-temperature_cct": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Top Temperature"}, "hidden": true},
+    "sensor 00005E005319-cct:0-voltage_cct": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Top Voltage"}, "hidden": true},
+    "sensor 00005E005319-cct:1-cct_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "CCT light 1 Last command source"}, "hidden": true},
+    "sensor 00005E005319-cct:1-current_cct": {"state": "0.03", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "CCT light 1 Current"}, "hidden": true},
+    "sensor 00005E005319-cct:1-energy_cct": {"state": "0.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "CCT light 1 Energy"}},
+    "sensor 00005E005319-cct:1-power_cct": {"state": "6.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "CCT light 1 Power"}},
+    "sensor 00005E005319-cct:1-temperature_cct": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "CCT light 1 Temperature"}, "hidden": true},
+    "sensor 00005E005319-cct:1-voltage_cct": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "CCT light 1 Voltage"}, "hidden": true},
+    "sensor 00005E005319-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Shelf Uptime"}, "hidden": true},
+    "sensor 00005E005319-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Shelf Signal strength"}, "hidden": true},
+    "update 00005E005319-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Shelf Firmware", "supported_features": 21}},
+    "update 00005E005319-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Shelf Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["CCT.Set", {"id": 0, "on": true, "ct": 5000}]]]
+  },
+  "colours": {
+   "shown": {
+    "binary_sensor 00005E00531A-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Desk Cloud"}, "hidden": true},
+    "binary_sensor 00005E00531A-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Desk Restart required"}, "hidden": true},
+    "button 00005E00531A-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Desk Restart"}},
+    "light 00005E00531A-rgb:0": {"state": "on", "attributes": {"supported_color_modes": ["rgb"], "color_mode": "rgb", "brightness": 102, "hs_color": [357.551, 96.078], "rgb_color": [255, 10, 20], "xy_color": [0.694, 0.298], "friendly_name": "Desk", "supported_features": 32}},
+    "sensor 00005E00531A-rgb:0-current_rgb": {"state": "0.03", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Desk Current"}, "hidden": true},
+    "sensor 00005E00531A-rgb:0-energy_rgb": {"state": "0.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Desk Energy"}},
+    "sensor 00005E00531A-rgb:0-power_rgb": {"state": "6.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Desk Power"}},
+    "sensor 00005E00531A-rgb:0-rgb_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Desk Last command source"}, "hidden": true},
+    "sensor 00005E00531A-rgb:0-temperature_rgb": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Desk Temperature"}, "hidden": true},
+    "sensor 00005E00531A-rgb:0-voltage_rgb": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Desk Voltage"}, "hidden": true},
+    "sensor 00005E00531A-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Desk Uptime"}, "hidden": true},
+    "sensor 00005E00531A-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Desk Signal strength"}, "hidden": true},
+    "update 00005E00531A-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Desk Firmware", "supported_features": 21}},
+    "update 00005E00531A-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Desk Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["RGB.Set", {"id": 0, "on": true, "transition_duration": 1.0, "rgb": [1, 2, 3]}]]]
+  },
+  "colours and a white": {
+   "shown": {
+    "binary_sensor 00005E00531B-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Sofa Cloud"}, "hidden": true},
+    "binary_sensor 00005E00531B-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Sofa Restart required"}, "hidden": true},
+    "button 00005E00531B-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Sofa Restart"}},
+    "light 00005E00531B-rgbw:0": {"state": "on", "attributes": {"supported_color_modes": ["rgbw"], "color_mode": "rgbw", "brightness": 102, "hs_color": [357.534, 85.882], "rgb_color": [255, 36, 45], "xy_color": [0.674, 0.298], "rgbw_color": [255, 10, 20, 30], "friendly_name": "Sofa", "supported_features": 32}},
+    "sensor 00005E00531B-rgbw:0-current_rgbw": {"state": "0.03", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Sofa Current"}, "hidden": true},
+    "sensor 00005E00531B-rgbw:0-energy_rgbw": {"state": "0.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Sofa Energy"}},
+    "sensor 00005E00531B-rgbw:0-power_rgbw": {"state": "6.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Sofa Power"}},
+    "sensor 00005E00531B-rgbw:0-rgbw_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Sofa Last command source"}, "hidden": true},
+    "sensor 00005E00531B-rgbw:0-temperature_rgbw": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Sofa Temperature"}, "hidden": true},
+    "sensor 00005E00531B-rgbw:0-voltage_rgbw": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Sofa Voltage"}, "hidden": true},
+    "sensor 00005E00531B-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Sofa Uptime"}, "hidden": true},
+    "sensor 00005E00531B-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Sofa Signal strength"}, "hidden": true},
+    "update 00005E00531B-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Sofa Firmware", "supported_features": 21}},
+    "update 00005E00531B-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Sofa Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["RGBW.Set", {"id": 0, "on": true, "rgb": [1, 2, 3], "white": 4}]]]
+  },
+  "a bulb with colours and whites": {
+   "shown": {
+    "binary_sensor 00005E00531C-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Lamp Cloud"}, "hidden": true},
+    "binary_sensor 00005E00531C-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Lamp Restart required"}, "hidden": true},
+    "button 00005E00531C-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Lamp Restart"}},
+    "light 00005E00531C-rgbcct:0": {"state": "on", "attributes": {"min_color_temp_kelvin": 2700, "max_color_temp_kelvin": 6500, "supported_color_modes": ["color_temp", "rgb"], "color_mode": "color_temp", "brightness": 102, "color_temp_kelvin": 3200, "hs_color": [27.525, 51.718], "rgb_color": [255, 184, 123], "xy_color": [0.477, 0.38], "friendly_name": "Lamp", "supported_features": 32}},
+    "sensor 00005E00531C-rgbcct:0-energy_rgbcct": {"state": "0.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Lamp Energy"}},
+    "sensor 00005E00531C-rgbcct:0-power_rgbcct": {"state": "6.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Lamp Power"}},
+    "sensor 00005E00531C-rgbcct:0-rgbcct_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Lamp Last command source"}, "hidden": true},
+    "sensor 00005E00531C-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Lamp Uptime"}, "hidden": true},
+    "sensor 00005E00531C-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Lamp Signal strength"}, "hidden": true},
+    "update 00005E00531C-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Lamp Firmware", "supported_features": 21}},
+    "update 00005E00531C-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Lamp Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["RGBCCT.Set", {"id": 0, "on": true, "rgb": [1, 2, 3], "mode": "rgb"}]], [["RGBCCT.Set", {"id": 0, "on": true, "ct": 5000, "mode": "cct"}]]]
+  },
+  "a panel of light": {
+   "shown": {
+    "binary_sensor 00005E00531D-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Bars Cloud"}, "hidden": true},
+    "binary_sensor 00005E00531D-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bars Restart required"}, "hidden": true},
+    "button 00005E00531D-ledstrip:0-ledstrip_next_effect": {"state": "unknown", "attributes": {"friendly_name": "Bars Next effect"}},
+    "button 00005E00531D-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Bars Restart"}},
+    "light 00005E00531D-ledstrip:0": {"state": "on", "attributes": {"effect_list": ["solid", "fade", "rainbow"], "supported_color_modes": ["rgb"], "effect": "fade", "color_mode": "rgb", "brightness": 153, "hs_color": [23.529, 100.0], "rgb_color": [255, 100, 0], "xy_color": [0.644, 0.347], "friendly_name": "Bars", "supported_features": 4}},
+    "light 00005E00531D-ledstrip:0-ledstrip_background": {"state": "on", "attributes": {"supported_color_modes": ["rgb"], "color_mode": "rgb", "brightness": 20, "hs_color": [240.0, 100.0], "rgb_color": [0, 0, 255], "xy_color": [0.136, 0.04], "friendly_name": "Bars Effect background", "supported_features": 0}},
+    "number 00005E00531D-ledstrip:0-ledstrip_intensity": {"state": "unavailable", "attributes": {"min": 0, "max": 100, "step": 1, "mode": "slider", "unit_of_measurement": "%", "friendly_name": "Bars Effect intensity"}},
+    "number 00005E00531D-ledstrip:0-ledstrip_speed": {"state": "30", "attributes": {"min": 0, "max": 100, "step": 1, "mode": "slider", "unit_of_measurement": "%", "friendly_name": "Bars Effect speed"}},
+    "select 00005E00531D-ledstrip:0-ledstrip_palette": {"state": "unavailable", "attributes": {"options": ["ocean", "fire"], "friendly_name": "Bars Effect palette"}},
+    "sensor 00005E00531D-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Bars Uptime"}, "hidden": true},
+    "sensor 00005E00531D-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Bars Signal strength"}, "hidden": true},
+    "switch 00005E00531D-ledstrip:0-ledstrip_reverse": {"state": "unavailable", "attributes": {"friendly_name": "Bars Reverse effect"}},
+    "update 00005E00531D-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bars Firmware", "supported_features": 21}},
+    "update 00005E00531D-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bars Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["LedStrip.Set", {"id": 0, "on": true, "brightness": 100, "effect": "rainbow"}]], [["LedStrip.Set", {"id": 0, "on": true, "rgb": [1, 2, 3]}]], [["LedStrip.Set", {"id": 0, "on": false}]]]
+  },
+  "a clamp": {
+   "shown": {
+    "binary_sensor 00005E00531E-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Fridge Cloud"}, "hidden": true},
+    "binary_sensor 00005E00531E-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Fridge Restart required"}, "hidden": true},
+    "button 00005E00531E-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Fridge Restart"}},
+    "sensor 00005E00531E-pm1:0-consumed_energy_pm1": {"state": "3.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Fridge Energy consumed"}, "hidden": true},
+    "sensor 00005E00531E-pm1:0-current_pm1": {"state": "0.4", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Fridge Current"}, "hidden": true},
+    "sensor 00005E00531E-pm1:0-energy_pm1": {"state": "3.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Fridge Energy"}},
+    "sensor 00005E00531E-pm1:0-freq_pm1": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Fridge Frequency"}, "hidden": true},
+    "sensor 00005E00531E-pm1:0-power_pm1": {"state": "80.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Fridge Power"}},
+    "sensor 00005E00531E-pm1:0-ret_energy_pm1": {"state": "0.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Fridge Energy returned"}},
+    "sensor 00005E00531E-pm1:0-voltage_pm1": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Fridge Voltage"}, "hidden": true},
+    "sensor 00005E00531E-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Fridge Uptime"}, "hidden": true},
+    "sensor 00005E00531E-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Fridge Signal strength"}, "hidden": true},
+    "update 00005E00531E-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Fridge Firmware", "supported_features": 21}},
+    "update 00005E00531E-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Fridge Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "two single meters": {
+   "shown": {
+    "binary_sensor 00005E00531F-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Meters Cloud"}, "hidden": true},
+    "binary_sensor 00005E00531F-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Meters Restart required"}, "hidden": true},
+    "button 00005E00531F-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Meters Restart"}},
+    "sensor 00005E00531F-em1:0-aprt_power_em1": {"state": "276.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "VA", "device_class": "apparent_power", "friendly_name": "Oven Apparent power"}},
+    "sensor 00005E00531F-em1:0-current_em1": {"state": "1.2", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Oven Current"}, "hidden": true},
+    "sensor 00005E00531F-em1:0-freq_em1": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Oven Frequency"}, "hidden": true},
+    "sensor 00005E00531F-em1:0-pf_em1": {"state": "0.98", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Oven Power factor"}},
+    "sensor 00005E00531F-em1:0-power_em1": {"state": "270.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Oven Power"}},
+    "sensor 00005E00531F-em1:0-voltage_em1": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Oven Voltage"}, "hidden": true},
+    "sensor 00005E00531F-em1:1-aprt_power_em1": {"state": "276.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "VA", "device_class": "apparent_power", "friendly_name": "Energy Meter 1 Apparent power"}},
+    "sensor 00005E00531F-em1:1-current_em1": {"state": "1.2", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Energy Meter 1 Current"}, "hidden": true},
+    "sensor 00005E00531F-em1:1-freq_em1": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Energy Meter 1 Frequency"}, "hidden": true},
+    "sensor 00005E00531F-em1:1-pf_em1": {"state": "0.98", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Energy Meter 1 Power factor"}},
+    "sensor 00005E00531F-em1:1-power_em1": {"state": "270.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Energy Meter 1 Power"}},
+    "sensor 00005E00531F-em1:1-voltage_em1": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Energy Meter 1 Voltage"}, "hidden": true},
+    "sensor 00005E00531F-em1data:0-total_act_energy": {"state": "5.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Oven Energy"}, "hidden": true},
+    "sensor 00005E00531F-em1data:0-total_act_ret_energy": {"state": "0.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Oven Energy returned"}, "hidden": true},
+    "sensor 00005E00531F-em1data:1-total_act_energy": {"state": "0.7", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Energy Meter 1 Energy"}, "hidden": true},
+    "sensor 00005E00531F-em1data:1-total_act_ret_energy": {"state": "0.001", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Energy Meter 1 Energy returned"}, "hidden": true},
+    "sensor 00005E00531F-switch:0-switch_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Meters Last command source"}, "hidden": true},
+    "sensor 00005E00531F-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Meters Uptime"}, "hidden": true},
+    "sensor 00005E00531F-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Meters Signal strength"}, "hidden": true},
+    "switch 00005E00531F-switch:0": {"state": "off", "attributes": {"friendly_name": "Meters"}},
+    "update 00005E00531F-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Meters Firmware", "supported_features": 21}},
+    "update 00005E00531F-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Meters Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "three phases": {
+   "shown": {
+    "binary_sensor 00005E005320-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "House Cloud"}, "hidden": true},
+    "binary_sensor 00005E005320-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "House Restart required"}, "hidden": true},
+    "button 00005E005320-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "House Restart"}},
+    "sensor 00005E005320-em:0-a_act_power": {"state": "200.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Phase A Power"}},
+    "sensor 00005E005320-em:0-a_aprt_power": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "VA", "device_class": "apparent_power", "friendly_name": "Phase A Apparent power"}},
+    "sensor 00005E005320-em:0-a_current": {"state": "1.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Phase A Current"}, "hidden": true},
+    "sensor 00005E005320-em:0-a_freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Phase A Frequency"}, "hidden": true},
+    "sensor 00005E005320-em:0-a_pf": {"state": "0.87", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Phase A Power factor"}},
+    "sensor 00005E005320-em:0-a_voltage": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Phase A Voltage"}, "hidden": true},
+    "sensor 00005E005320-em:0-b_act_power": {"state": "200.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Phase B Power"}},
+    "sensor 00005E005320-em:0-b_aprt_power": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "VA", "device_class": "apparent_power", "friendly_name": "Phase B Apparent power"}},
+    "sensor 00005E005320-em:0-b_current": {"state": "1.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Phase B Current"}, "hidden": true},
+    "sensor 00005E005320-em:0-b_freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Phase B Frequency"}, "hidden": true},
+    "sensor 00005E005320-em:0-b_pf": {"state": "0.87", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Phase B Power factor"}},
+    "sensor 00005E005320-em:0-b_voltage": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Phase B Voltage"}, "hidden": true},
+    "sensor 00005E005320-em:0-c_act_power": {"state": "200.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Phase C Power"}},
+    "sensor 00005E005320-em:0-c_aprt_power": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "VA", "device_class": "apparent_power", "friendly_name": "Phase C Apparent power"}},
+    "sensor 00005E005320-em:0-c_current": {"state": "1.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Phase C Current"}, "hidden": true},
+    "sensor 00005E005320-em:0-c_freq": {"state": "50.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "device_class": "frequency", "friendly_name": "Phase C Frequency"}, "hidden": true},
+    "sensor 00005E005320-em:0-c_pf": {"state": "0.87", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "Phase C Power factor"}},
+    "sensor 00005E005320-em:0-c_voltage": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Phase C Voltage"}, "hidden": true},
+    "sensor 00005E005320-em:0-n_current": {"state": "0.2", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "House Neutral current"}, "hidden": true},
+    "sensor 00005E005320-em:0-total_act_power": {"state": "600.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "House Power"}},
+    "sensor 00005E005320-em:0-total_aprt_power": {"state": "690.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "VA", "device_class": "apparent_power", "friendly_name": "House Apparent power"}},
+    "sensor 00005E005320-em:0-total_current": {"state": "3.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "House Current"}, "hidden": true},
+    "sensor 00005E005320-emdata:0-a_total_act_energy": {"state": "1.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Phase A Energy"}, "hidden": true},
+    "sensor 00005E005320-emdata:0-a_total_act_ret_energy": {"state": "0.002", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Phase A Energy returned"}, "hidden": true},
+    "sensor 00005E005320-emdata:0-b_total_act_energy": {"state": "1.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Phase B Energy"}, "hidden": true},
+    "sensor 00005E005320-emdata:0-b_total_act_ret_energy": {"state": "0.002", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Phase B Energy returned"}, "hidden": true},
+    "sensor 00005E005320-emdata:0-c_total_act_energy": {"state": "1.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Phase C Energy"}, "hidden": true},
+    "sensor 00005E005320-emdata:0-c_total_act_ret_energy": {"state": "0.002", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Phase C Energy returned"}, "hidden": true},
+    "sensor 00005E005320-emdata:0-total_act": {"state": "3.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House Energy"}},
+    "sensor 00005E005320-emdata:0-total_act_ret": {"state": "0.006", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House Energy returned"}},
+    "sensor 00005E005320-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "House Uptime"}, "hidden": true},
+    "sensor 00005E005320-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "House Signal strength"}, "hidden": true},
+    "update 00005E005320-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "House Firmware", "supported_features": 21}},
+    "update 00005E005320-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "House Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "probes at an add-on": {
+   "shown": {
+    "binary_sensor 00005E005321-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Tank Cloud"}, "hidden": true},
+    "binary_sensor 00005E005321-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Tank Restart required"}, "hidden": true},
+    "button 00005E005321-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Tank Restart"}},
+    "sensor 00005E005321-humidity:100-humidity_rh": {"state": "47.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "humidity", "friendly_name": "Tank Humidity"}},
+    "sensor 00005E005321-input:100-counter_frequency": {"state": "2.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "Hz", "friendly_name": "Tank Input 100 pulse counter frequency"}},
+    "sensor 00005E005321-input:100-counter_frequency_value": {"state": "7.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "l/h", "friendly_name": "Tank Input 100 pulse counter frequency value"}},
+    "sensor 00005E005321-input:100-counter_value": {"state": "5.0", "attributes": {"unit_of_measurement": "l", "friendly_name": "Tank Input 100 pulse counter value"}},
+    "sensor 00005E005321-input:100-pulse_counter": {"state": "100", "attributes": {"state_class": "total", "unit_of_measurement": "pulse", "friendly_name": "Tank Input 100 pulse counter"}},
+    "sensor 00005E005321-input:101-analoginput": {"state": "12.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "friendly_name": "Tank Level analog"}},
+    "sensor 00005E005321-input:101-analoginput_xpercent": {"state": "1.25", "attributes": {"state_class": "measurement", "unit_of_measurement": "cm", "friendly_name": "Tank Level analog value"}},
+    "sensor 00005E005321-switch:0-switch_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Tank Last command source"}, "hidden": true},
+    "sensor 00005E005321-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Tank Uptime"}, "hidden": true},
+    "sensor 00005E005321-temperature:100-temperature_tc": {"state": "61.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Tank Temperature"}},
+    "sensor 00005E005321-temperature:101-temperature_tc": {"state": "38.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Tank Temperature"}},
+    "sensor 00005E005321-voltmeter:100-voltmeter": {"state": "4.32", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Tank Voltmeter"}},
+    "sensor 00005E005321-voltmeter:100-voltmeter_value": {"state": "8.64", "attributes": {"state_class": "measurement", "unit_of_measurement": "bar", "friendly_name": "Tank Voltmeter value"}},
+    "sensor 00005E005321-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Tank Signal strength"}, "hidden": true},
+    "switch 00005E005321-switch:0": {"state": "on", "attributes": {"friendly_name": "Tank"}},
+    "update 00005E005321-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Tank Firmware", "supported_features": 21}},
+    "update 00005E005321-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Tank Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "a sensor for people": {
+   "shown": {
+    "binary_sensor 00005E005322-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Study Cloud"}, "hidden": true},
+    "binary_sensor 00005E005322-presence-presence_num_objects": {"state": "on", "attributes": {"device_class": "occupancy", "friendly_name": "Study Occupancy"}},
+    "binary_sensor 00005E005322-presencezone:200-presencezone_state": {"state": "on", "attributes": {"device_class": "occupancy", "friendly_name": "Study Desk occupancy"}},
+    "binary_sensor 00005E005322-presencezone:201-presencezone_state": {"state": "off", "attributes": {"device_class": "occupancy", "friendly_name": "Study Occupancy"}},
+    "binary_sensor 00005E005322-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Study Restart required"}, "hidden": true},
+    "button 00005E005322-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Study Restart"}},
+    "sensor 00005E005322-illuminance:0-illuminance": {"state": "140", "attributes": {"state_class": "measurement", "unit_of_measurement": "lx", "device_class": "illuminance", "friendly_name": "Study Illuminance"}},
+    "sensor 00005E005322-illuminance:0-illuminance_illumination": {"state": "twilight", "attributes": {"options": ["dark", "twilight", "bright"], "device_class": "enum", "friendly_name": "Study Illuminance level"}},
+    "sensor 00005E005322-presence-presence_num_objects": {"state": "1", "attributes": {"state_class": "measurement", "unit_of_measurement": "objects", "friendly_name": "Study Detected objects"}},
+    "sensor 00005E005322-presencezone:200-presencezone_num_objects": {"state": "1", "attributes": {"state_class": "measurement", "unit_of_measurement": "objects", "friendly_name": "Study Desk detected objects"}},
+    "sensor 00005E005322-presencezone:201-presencezone_num_objects": {"state": "0", "attributes": {"state_class": "measurement", "unit_of_measurement": "objects", "friendly_name": "Study Detected objects"}},
+    "sensor 00005E005322-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Study Uptime"}, "hidden": true},
+    "sensor 00005E005322-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Study Signal strength"}, "hidden": true},
+    "update 00005E005322-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Study Firmware", "supported_features": 21}},
+    "update 00005E005322-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Study Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "movement, and one that is switched off": {
+   "shown": {
+    "binary_sensor 00005E005323-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Stairs Cloud"}, "hidden": true},
+    "binary_sensor 00005E005323-motion:0-motion": {"state": "on", "attributes": {"device_class": "motion", "friendly_name": "Stairs Motion"}},
+    "binary_sensor 00005E005323-occupancy:0-occupancy": {"state": "on", "attributes": {"device_class": "occupancy", "friendly_name": "Stairs Occupancy"}},
+    "binary_sensor 00005E005323-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Stairs Restart required"}, "hidden": true},
+    "button 00005E005323-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Stairs Restart"}},
+    "sensor 00005E005323-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Stairs Uptime"}, "hidden": true},
+    "sensor 00005E005323-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Stairs Signal strength"}, "hidden": true},
+    "update 00005E005323-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Stairs Firmware", "supported_features": 21}},
+    "update 00005E005323-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Stairs Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "a camera": {
+   "shown": {
+    "binary_sensor 00005E005324-camera:0-camera_motion": {"state": "on", "attributes": {"device_class": "motion", "friendly_name": "Drive Motion"}},
+    "binary_sensor 00005E005324-camerazone:200-camerazone_motion": {"state": "off", "attributes": {"device_class": "motion", "friendly_name": "Drive Gate motion"}},
+    "binary_sensor 00005E005324-camerazone:201-camerazone_motion": {"state": "on", "attributes": {"device_class": "motion", "friendly_name": "Drive Zone 201 motion"}},
+    "binary_sensor 00005E005324-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Drive Cloud"}, "hidden": true},
+    "binary_sensor 00005E005324-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Drive Restart required"}, "hidden": true},
+    "button 00005E005324-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Drive Restart"}},
+    "sensor 00005E005324-storage:0-storage_fs_free": {"state": "1.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "GB", "device_class": "data_size", "friendly_name": "Drive Free storage space"}},
+    "sensor 00005E005324-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Drive Uptime"}, "hidden": true},
+    "sensor 00005E005324-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Drive Signal strength"}, "hidden": true},
+    "switch 00005E005324-camera:0-camera_privacy": {"state": "off", "attributes": {"friendly_name": "Drive Privacy"}},
+    "update 00005E005324-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Drive Firmware", "supported_features": 21}},
+    "update 00005E005324-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Drive Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "two circuit breakers": {
+   "shown": {
+    "binary_sensor 00005E005325-cb:0-cb_output": {"state": "on", "attributes": {"device_class": "power", "friendly_name": "Board Output"}},
+    "binary_sensor 00005E005325-cb:0-cb_safety": {"state": "on", "attributes": {"device_class": "lock", "friendly_name": "Board Safety switch"}},
+    "binary_sensor 00005E005325-cb:1-cb_output": {"state": "off", "attributes": {"device_class": "power", "friendly_name": "Board Output"}},
+    "binary_sensor 00005E005325-cb:1-cb_safety": {"state": "off", "attributes": {"device_class": "lock", "friendly_name": "Board Safety switch"}},
+    "binary_sensor 00005E005325-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Board Cloud"}, "hidden": true},
+    "binary_sensor 00005E005325-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Board Restart required"}, "hidden": true},
+    "button 00005E005325-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Board Restart"}},
+    "sensor 00005E005325-cb:0-cb_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Board Last command source"}, "hidden": true},
+    "sensor 00005E005325-cb:1-cb_source": {"state": "safety_switch", "attributes": {"device_class": "enum", "friendly_name": "Board Last command source"}, "hidden": true},
+    "sensor 00005E005325-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Board Uptime"}, "hidden": true},
+    "sensor 00005E005325-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Board Signal strength"}, "hidden": true},
+    "switch 00005E005325-cb:0-cb": {"state": "on", "attributes": {"friendly_name": "Board"}},
+    "switch 00005E005325-cb:1-cb": {"state": "unavailable", "attributes": {"friendly_name": "Board"}},
+    "update 00005E005325-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Board Firmware", "supported_features": 21}},
+    "update 00005E005325-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Board Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["CB.Set", {"id": 0, "output": false}]]]
+  },
+  "a fan": {
+   "shown": {
+    "binary_sensor 00005E005326-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Shower Cloud"}, "hidden": true},
+    "binary_sensor 00005E005326-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Shower Restart required"}, "hidden": true},
+    "button 00005E005326-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Shower Restart"}},
+    "fan 00005E005326-fan:0": {"state": "on", "attributes": {"preset_modes": ["auto", "manual"], "percentage": 40, "percentage_step": 1.0, "preset_mode": "auto", "friendly_name": "Shower", "supported_features": 57}},
+    "sensor 00005E005326-fan:0-energy": {"state": "0.9", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Shower Energy"}},
+    "sensor 00005E005326-fan:0-fan_hum": {"state": "high", "attributes": {"options": ["low", "medium", "high", "very_high"], "device_class": "enum", "friendly_name": "Shower Humidity level"}},
+    "sensor 00005E005326-fan:0-fan_light": {"state": "dark", "attributes": {"options": ["dark", "twilight", "bright"], "device_class": "enum", "friendly_name": "Shower Illuminance level"}},
+    "sensor 00005E005326-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Shower Uptime"}, "hidden": true},
+    "sensor 00005E005326-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Shower Signal strength"}, "hidden": true},
+    "switch 00005E005326-fan:0-fan_boost": {"state": "off", "attributes": {"friendly_name": "Shower Boost"}},
+    "update 00005E005326-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Shower Firmware", "supported_features": 21}},
+    "update 00005E005326-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Shower Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["Fan.Set", {"id": 0, "mode": "manual", "on": true}]], [["Fan.Set", {"id": 0, "mode": "manual", "on": false}]], [["Fan.Set", {"id": 0, "mode": "manual", "on": true, "speed": 70}]], [["Fan.Set", {"id": 0, "mode": "auto"}]], [["Fan.Set", {"id": 0, "mode": "manual", "on": true, "speed": 40}]], [["Fan.Boost", {"id": 0}]], [["Fan.StopBoost", {"id": 0}]]]
+  },
+  "a remote control": {
+   "shown": {
+    "binary_sensor 00005E005327-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Remote Cloud"}, "hidden": true},
+    "binary_sensor 00005E005327-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Remote Restart required"}, "hidden": true},
+    "button 00005E005327-ircode:0-ircode-a1b2": {"state": "unknown", "attributes": {"friendly_name": "Television On"}},
+    "button 00005E005327-ircode:1-ircode": {"state": "unknown", "attributes": {"friendly_name": "IR Device 1 IR code 1"}},
+    "button 00005E005327-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Remote Restart"}},
+    "infrared 00005E005327-ir-infrared_emitter": {"state": "unknown", "attributes": {"device_class": "emitter", "friendly_name": "Remote Infrared emitter"}},
+    "sensor 00005E005327-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Remote Uptime"}, "hidden": true},
+    "sensor 00005E005327-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Remote Signal strength"}, "hidden": true},
+    "update 00005E005327-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "2.2.2", "in_progress": false, "latest_version": "2.2.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Remote Firmware", "supported_features": 21}},
+    "update 00005E005327-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "2.2.2", "in_progress": false, "latest_version": "2.2.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Remote Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["IRCode.Emit", {"id": 0, "repeats": 1, "after": 0}]]]
+  },
+  "what a household has made": {
+   "shown": {
+    "binary_sensor 00005E005328-boolean:201-boolean_generic": {"state": "on", "attributes": {"friendly_name": "Garden Raining"}},
+    "binary_sensor 00005E005328-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Garden Cloud"}, "hidden": true},
+    "binary_sensor 00005E005328-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Garden Restart required"}, "hidden": true},
+    "button 00005E005328-button:200-button_generic": {"state": "unknown", "attributes": {"friendly_name": "Garden Water now"}},
+    "button 00005E005328-button:201-button_generic": {"state": "unknown", "attributes": {"friendly_name": "Garden Button 201"}},
+    "button 00005E005328-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Garden Restart"}},
+    "number 00005E005328-number:200-number_generic": {"state": "15.0", "attributes": {"min": 0, "max": 60, "step": 5, "mode": "slider", "unit_of_measurement": "min", "friendly_name": "Garden Minutes"}},
+    "number 00005E005328-number:202-number_generic": {"state": "7.0", "attributes": {"min": 0, "max": 100, "step": 1, "mode": "box", "unit_of_measurement": "%", "friendly_name": "Garden Share"}},
+    "select 00005E005328-enum:200-enum_generic": {"state": "A little", "attributes": {"options": ["A little", "long"], "friendly_name": "Garden Program"}},
+    "sensor 00005E005328-enum:201-enum_generic": {"state": "Wet", "attributes": {"options": ["Wet", "Dry"], "device_class": "enum", "friendly_name": "Garden Weather"}},
+    "sensor 00005E005328-number:201-number_generic": {"state": "0.4", "attributes": {"unit_of_measurement": "m³/min", "friendly_name": "Garden Flow"}},
+    "sensor 00005E005328-switch:0-switch_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Garden Last command source"}, "hidden": true},
+    "sensor 00005E005328-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Garden Uptime"}, "hidden": true},
+    "sensor 00005E005328-text:201-text_generic": {"state": "tulips", "attributes": {"friendly_name": "Garden Reads"}},
+    "sensor 00005E005328-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Garden Signal strength"}, "hidden": true},
+    "switch 00005E005328-boolean:200-boolean_generic": {"state": "off", "attributes": {"friendly_name": "Garden Automatic"}},
+    "switch 00005E005328-switch:0": {"state": "off", "attributes": {"friendly_name": "Garden"}},
+    "text 00005E005328-text:200-text_generic": {"state": "roses", "attributes": {"mode": "text", "min": 0, "max": 255, "pattern": null, "friendly_name": "Garden Note"}},
+    "update 00005E005328-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Garden Firmware", "supported_features": 21}},
+    "update 00005E005328-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Garden Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["Boolean.Set", {"id": 200, "value": true}]], [["Number.Set", {"id": 200, "value": 20.0}]], [["Enum.Set", {"id": 200, "value": "short"}]], [["Text.Set", {"id": 200, "value": "tulips"}]], [["Button.Trigger", {"id": 200, "event": "single_push"}]]]
+  },
+  "a thermostat that heats": {
+   "shown": {
+    "binary_sensor 00005E005329-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Living room Cloud"}, "hidden": true},
+    "binary_sensor 00005E005329-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Living room Restart required"}, "hidden": true},
+    "button 00005E005329-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Living room Restart"}},
+    "button 00005E005329-turn_off_screen": {"state": "unknown", "attributes": {"friendly_name": "Living room Turn off the screen"}},
+    "button 00005E005329-turn_on_screen": {"state": "unknown", "attributes": {"friendly_name": "Living room Turn on the screen"}},
+    "climate 00005E005329-thermostat:0": {"state": "heat", "attributes": {"hvac_modes": ["off", "heat"], "temperature_unit": "°C", "min_temp": 5, "max_temp": 35, "target_temp_step": 0.5, "current_temperature": 20.0, "temperature": 21.5, "current_humidity": 44.0, "hvac_action": "heating", "friendly_name": "Living room", "supported_features": 385}},
+    "sensor 00005E005329-humidity:0-humidity_rh": {"state": "44.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "humidity", "friendly_name": "Living room Humidity"}},
+    "sensor 00005E005329-switch:0-switch_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Living room Last command source"}, "hidden": true},
+    "sensor 00005E005329-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Living room Uptime"}, "hidden": true},
+    "sensor 00005E005329-temperature:0-temperature_tc": {"state": "20.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Living room Temperature"}},
+    "sensor 00005E005329-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Living room Signal strength"}, "hidden": true},
+    "update 00005E005329-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://github.com/ShellyGroup/Wall-Display-Changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Living room Firmware", "supported_features": 21}},
+    "update 00005E005329-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://github.com/ShellyGroup/Wall-Display-Changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Living room Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["Thermostat.SetConfig", {"config": {"id": 0, "target_C": 23.0}}]], [["Thermostat.SetConfig", {"config": {"id": 0, "enable": false}}]]]
+  },
+  "a thermostat whose relay is turned round": {
+   "shown": {
+    "binary_sensor 00005E00532A-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Gallery Cloud"}, "hidden": true},
+    "binary_sensor 00005E00532A-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Gallery Restart required"}, "hidden": true},
+    "button 00005E00532A-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Gallery Restart"}},
+    "button 00005E00532A-turn_off_screen": {"state": "unknown", "attributes": {"friendly_name": "Gallery Turn off the screen"}},
+    "button 00005E00532A-turn_on_screen": {"state": "unknown", "attributes": {"friendly_name": "Gallery Turn on the screen"}},
+    "climate 00005E00532A-thermostat:0": {"state": "cool", "attributes": {"hvac_modes": ["off", "cool"], "temperature_unit": "°C", "min_temp": 5, "max_temp": 35, "target_temp_step": 0.5, "current_temperature": 20.0, "temperature": 21.5, "hvac_action": "idle", "friendly_name": "Gallery", "supported_features": 385}},
+    "sensor 00005E00532A-switch:0-switch_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Gallery Last command source"}, "hidden": true},
+    "sensor 00005E00532A-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Gallery Uptime"}, "hidden": true},
+    "sensor 00005E00532A-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Gallery Signal strength"}, "hidden": true},
+    "update 00005E00532A-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://github.com/ShellyGroup/Wall-Display-Changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Gallery Firmware", "supported_features": 21}},
+    "update 00005E00532A-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://github.com/ShellyGroup/Wall-Display-Changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Gallery Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "a gateway with valves": {
+   "shown": {
+    "binary_sensor 00005E00532B-blutrv:200-calibration": {"state": "on", "attributes": {"device_class": "problem", "friendly_name": "Bath radiator Calibration"}},
+    "binary_sensor 00005E00532B-blutrv:201-calibration": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "shellyblutrv-00005e0053e2 Calibration"}},
+    "binary_sensor 00005E00532B-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Gateway Cloud"}, "hidden": true},
+    "binary_sensor 00005E00532B-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Gateway Restart required"}, "hidden": true},
+    "button 00005E00532B-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Gateway Restart"}},
+    "button 00005E0053E1-blutrv:200-calibrate": {"state": "unknown", "attributes": {"friendly_name": "Bath radiator Calibrate"}},
+    "button 00005E0053E2-blutrv:201-calibrate": {"state": "unknown", "attributes": {"friendly_name": "shellyblutrv-00005e0053e2 Calibrate"}},
+    "climate 00:00:5e:00:53:e1-blutrv:200": {"state": "heat", "attributes": {"hvac_modes": ["heat"], "temperature_unit": "°C", "min_temp": 4, "max_temp": 30, "target_temp_step": 0.1, "current_temperature": 18.2, "temperature": 19.0, "hvac_action": "heating", "friendly_name": "Bath radiator", "supported_features": 257}},
+    "climate 00:00:5e:00:53:e2-blutrv:201": {"state": "heat", "attributes": {"hvac_modes": ["heat"], "temperature_unit": "°C", "min_temp": 4, "max_temp": 30, "target_temp_step": 0.1, "current_temperature": 21.4, "temperature": 21.0, "hvac_action": "idle", "friendly_name": "shellyblutrv-00005e0053e2", "supported_features": 257}},
+    "number 00005E00532B-blutrv:200-external_temperature": {"state": "unknown", "attributes": {"min": -50, "max": 50, "step": 0.1, "mode": "box", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bath radiator External temperature"}},
+    "number 00005E00532B-blutrv:201-external_temperature": {"state": "unknown", "attributes": {"min": -50, "max": 50, "step": 0.1, "mode": "box", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "shellyblutrv-00005e0053e2 External temperature"}},
+    "sensor 00005E00532B-blutrv:200-blutrv_battery": {"state": "88", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "Bath radiator Battery"}},
+    "sensor 00005E00532B-blutrv:200-blutrv_rssi": {"state": "-70", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Bath radiator Signal strength"}},
+    "sensor 00005E00532B-blutrv:200-valve_position": {"state": "40", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "friendly_name": "Bath radiator Valve position"}},
+    "sensor 00005E00532B-blutrv:201-blutrv_battery": {"state": "40", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "shellyblutrv-00005e0053e2 Battery"}},
+    "sensor 00005E00532B-blutrv:201-blutrv_rssi": {"state": "-80", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "shellyblutrv-00005e0053e2 Signal strength"}},
+    "sensor 00005E00532B-blutrv:201-valve_position": {"state": "0", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "friendly_name": "shellyblutrv-00005e0053e2 Valve position"}},
+    "sensor 00005E00532B-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Gateway Uptime"}, "hidden": true},
+    "sensor 00005E00532B-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Gateway Signal strength"}, "hidden": true},
+    "update 00005E00532B-blutrv:200-blutrv_fwupdate": {"state": "on", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "v1.2.10", "in_progress": false, "latest_version": "v1.3.0", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bath radiator Firmware", "supported_features": 5}},
+    "update 00005E00532B-blutrv:201-blutrv_fwupdate": {"state": "on", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "v1.2.10", "in_progress": false, "latest_version": "v1.3.0", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "shellyblutrv-00005e0053e2 Firmware", "supported_features": 5}},
+    "update 00005E00532B-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Gateway Firmware", "supported_features": 21}},
+    "update 00005E00532B-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Gateway Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["BluTRV.Call", {"id": 200, "method": "Trv.SetTarget", "params": {"id": 0, "target_C": 22.5}}]]]
+  },
+  "a sensor for the climate, which sleeps": {
+   "shown": {
+    "binary_sensor 00005E00532C-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "00005E00532C Cloud"}, "hidden": true},
+    "binary_sensor 00005E00532C-devicepower:0-external_power": {"state": "off", "attributes": {"device_class": "power", "friendly_name": "00005E00532C External power"}},
+    "binary_sensor 00005E00532C-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "00005E00532C Restart required"}, "hidden": true},
+    "sensor 00005E00532C-devicepower:0-battery": {"state": "81", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E00532C Battery"}},
+    "sensor 00005E00532C-humidity:0-humidity_rh": {"state": "55.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "humidity", "friendly_name": "00005E00532C Humidity"}},
+    "sensor 00005E00532C-sys-last_seen": {"state": "a time", "attributes": {"device_class": "timestamp", "friendly_name": "00005E00532C Last seen"}},
+    "sensor 00005E00532C-temperature:0-temperature_tc": {"state": "21.4", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "00005E00532C Temperature"}},
+    "update 00005E00532C-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "00005E00532C Firmware", "supported_features": 0}},
+    "update 00005E00532C-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "00005E00532C Beta firmware", "supported_features": 0}, "hidden": true}
+   }
+  },
+  "a sensor for smoke, which sleeps": {
+   "shown": {
+    "binary_sensor 00005E00532D-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "00005E00532D Cloud"}, "hidden": true},
+    "binary_sensor 00005E00532D-smoke:0-smoke": {"state": "off", "attributes": {"device_class": "smoke", "friendly_name": "00005E00532D Smoke"}},
+    "binary_sensor 00005E00532D-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "00005E00532D Restart required"}, "hidden": true},
+    "button 00005E00532D-smoke:0-smoke_mute": {"state": "unavailable", "attributes": {"friendly_name": "00005E00532D Mute alarm"}},
+    "sensor 00005E00532D-devicepower:0-battery": {"state": "66", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E00532D Battery"}},
+    "sensor 00005E00532D-sys-last_seen": {"state": "a time", "attributes": {"device_class": "timestamp", "friendly_name": "00005E00532D Last seen"}},
+    "update 00005E00532D-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "00005E00532D Firmware", "supported_features": 0}},
+    "update 00005E00532D-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "00005E00532D Beta firmware", "supported_features": 0}, "hidden": true}
+   }
+  },
+  "a sensor for water, which sleeps": {
+   "shown": {
+    "binary_sensor 00005E00532E-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "00005E00532E Cloud"}, "hidden": true},
+    "binary_sensor 00005E00532E-flood:0-flood": {"state": "on", "attributes": {"device_class": "moisture", "friendly_name": "00005E00532E Flood"}},
+    "binary_sensor 00005E00532E-flood:0-flood_cable_unplugged": {"state": "on", "attributes": {"device_class": "problem", "friendly_name": "00005E00532E Cable unplugged"}},
+    "binary_sensor 00005E00532E-flood:0-mute": {"state": "off", "attributes": {"friendly_name": "00005E00532E Mute"}},
+    "binary_sensor 00005E00532E-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "00005E00532E Restart required"}, "hidden": true},
+    "sensor 00005E00532E-devicepower:0-battery": {"state": "66", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E00532E Battery"}},
+    "sensor 00005E00532E-sys-last_seen": {"state": "a time", "attributes": {"device_class": "timestamp", "friendly_name": "00005E00532E Last seen"}},
+    "update 00005E00532E-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "00005E00532E Firmware", "supported_features": 0}},
+    "update 00005E00532E-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "00005E00532E Beta firmware", "supported_features": 0}, "hidden": true}
+   }
+  },
+  "one whose sensor is not built in": {
+   "shown": {
+    "binary_sensor 00005E00532F-cloud-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Porch Cloud"}, "hidden": true},
+    "binary_sensor 00005E00532F-sys-restart": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Porch Restart required"}, "hidden": true},
+    "button 00005E00532F-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Porch Restart"}},
+    "light 00005E00532F-light:0": {"state": "on", "attributes": {"supported_color_modes": ["brightness"], "color_mode": "brightness", "brightness": 102, "friendly_name": "Porch", "supported_features": 32}},
+    "sensor 00005E00532F-light:0-current_light": {"state": "0.03", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "Porch Current"}, "hidden": true},
+    "sensor 00005E00532F-light:0-energy_light": {"state": "0.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Porch Energy"}},
+    "sensor 00005E00532F-light:0-light_source": {"state": "init", "attributes": {"device_class": "enum", "friendly_name": "Porch Last command source"}, "hidden": true},
+    "sensor 00005E00532F-light:0-power_light": {"state": "6.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Porch Power"}},
+    "sensor 00005E00532F-light:0-temperature_light": {"state": "40.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Porch Temperature"}, "hidden": true},
+    "sensor 00005E00532F-light:0-voltage_light": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Porch Voltage"}, "hidden": true},
+    "sensor 00005E00532F-sys-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Porch Uptime"}, "hidden": true},
+    "sensor 00005E00532F-wifi-rssi": {"state": "-61", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Porch Signal strength"}, "hidden": true},
+    "update 00005E00532F-sys-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Porch Firmware", "supported_features": 21}},
+    "update 00005E00532F-sys-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "1.8.2", "in_progress": false, "latest_version": "1.8.2", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Porch Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older plug": {
+   "shown": {
+    "binary_sensor 00005E005330-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Washer Cloud"}, "hidden": true},
+    "binary_sensor 00005E005330-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Washer Overheating"}},
+    "binary_sensor 00005E005330-relay_0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Washer Overpowering"}},
+    "button 00005E005330-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Washer Restart"}},
+    "sensor 00005E005330-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Washer Device temperature"}, "hidden": true},
+    "sensor 00005E005330-relay_0-energy": {"state": "1.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Washer Energy"}},
+    "sensor 00005E005330-relay_0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Washer Power"}},
+    "sensor 00005E005330-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Washer Signal strength"}, "hidden": true},
+    "sensor 00005E005330-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Washer Uptime"}, "hidden": true},
+    "switch 00005E005330-relay_0": {"state": "off", "attributes": {"friendly_name": "Washer"}},
+    "update 00005E005330-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Washer Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005330-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Washer Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["relay/0", {"turn": "on"}]], [["relay/0", {"turn": "off"}]]]
+  },
+  "two older relays": {
+   "shown": {
+    "binary_sensor 00005E005331-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Hall 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005331-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Hall 1 Overheating"}},
+    "binary_sensor 00005E005331-input_0-input": {"state": "on", "attributes": {"device_class": "power", "friendly_name": "Hall 1 Input"}},
+    "binary_sensor 00005E005331-relay_0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Hall 1 Overpowering"}},
+    "binary_sensor 00005E005331-relay_1-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Hall 1 Overpowering"}},
+    "button 00005E005331-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Hall 1 Restart"}},
+    "event 00005E005331-input_1-2": {"state": "unknown", "attributes": {"event_types": ["long", "single"], "event_type": null, "device_class": "button", "friendly_name": "Hall 1 Input "}},
+    "light 00005E005331-relay_0": {"state": "on", "attributes": {"supported_color_modes": ["onoff"], "color_mode": "onoff", "friendly_name": "Hall 1", "supported_features": 0}},
+    "sensor 00005E005331-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Hall 1 Device temperature"}, "hidden": true},
+    "sensor 00005E005331-device-voltage": {"state": "231.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "Hall 1 Voltage"}, "hidden": true},
+    "sensor 00005E005331-relay_0-energy": {"state": "1.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Hall 1 Energy"}},
+    "sensor 00005E005331-relay_0-power": {"state": "20.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Hall 1 Power"}},
+    "sensor 00005E005331-relay_1-energy": {"state": "1.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Hall 1 Energy"}},
+    "sensor 00005E005331-relay_1-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Hall 1 Power"}},
+    "sensor 00005E005331-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Hall 1 Signal strength"}, "hidden": true},
+    "sensor 00005E005331-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Hall 1 Uptime"}, "hidden": true},
+    "switch 00005E005331-relay_1": {"state": "off", "attributes": {"friendly_name": "Hall 1"}},
+    "update 00005E005331-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Hall 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005331-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Hall 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["relay/0", {"turn": "off"}]], [["relay/1", {"turn": "on"}]]]
+  },
+  "an older blind": {
+   "shown": {
+    "binary_sensor 00005E005332-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Bedroom 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005332-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bedroom 1 Overheating"}},
+    "button 00005E005332-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Bedroom 1 Restart"}},
+    "cover 00005E005332-roller_0": {"state": "open", "attributes": {"is_closed": false, "current_position": 30, "device_class": "shutter", "friendly_name": "Bedroom 1", "supported_features": 15}},
+    "sensor 00005E005332-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bedroom 1 Device temperature"}, "hidden": true},
+    "sensor 00005E005332-roller_0-rollerEnergy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Bedroom 1 Energy"}},
+    "sensor 00005E005332-roller_0-rollerPower": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Bedroom 1 Power"}},
+    "sensor 00005E005332-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Bedroom 1 Signal strength"}, "hidden": true},
+    "sensor 00005E005332-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Bedroom 1 Uptime"}, "hidden": true},
+    "update 00005E005332-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bedroom 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005332-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bedroom 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["roller/0", {"go": "open"}]], [["roller/0", {"go": "to_pos", "roller_pos": "40"}]], [["roller/0", {"go": "stop"}]], [["roller/0", {"go": "close"}]]]
+  },
+  "an older blind that is closed": {
+   "shown": {
+    "binary_sensor 00005E005333-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Bedroom 2 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005333-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bedroom 2 Overheating"}},
+    "button 00005E005333-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Bedroom 2 Restart"}},
+    "cover 00005E005333-roller_0": {"state": "closed", "attributes": {"is_closed": true, "current_position": 0, "device_class": "shutter", "friendly_name": "Bedroom 2", "supported_features": 15}},
+    "sensor 00005E005333-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bedroom 2 Device temperature"}, "hidden": true},
+    "sensor 00005E005333-roller_0-rollerEnergy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Bedroom 2 Energy"}},
+    "sensor 00005E005333-roller_0-rollerPower": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Bedroom 2 Power"}},
+    "sensor 00005E005333-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Bedroom 2 Signal strength"}, "hidden": true},
+    "sensor 00005E005333-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Bedroom 2 Uptime"}, "hidden": true},
+    "update 00005E005333-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bedroom 2 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005333-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bedroom 2 Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older blind without a position, closed": {
+   "shown": {
+    "binary_sensor 00005E005334-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005334-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic 1 Overheating"}},
+    "button 00005E005334-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic 1 Restart"}},
+    "cover 00005E005334-roller_0": {"state": "closed", "attributes": {"is_closed": true, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic 1", "supported_features": 11}},
+    "sensor 00005E005334-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic 1 Device temperature"}, "hidden": true},
+    "sensor 00005E005334-roller_0-rollerEnergy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic 1 Energy"}},
+    "sensor 00005E005334-roller_0-rollerPower": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic 1 Power"}},
+    "sensor 00005E005334-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Attic 1 Signal strength"}, "hidden": true},
+    "sensor 00005E005334-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Attic 1 Uptime"}, "hidden": true},
+    "update 00005E005334-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005334-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older blind without a position, open": {
+   "shown": {
+    "binary_sensor 00005E005335-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005335-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic 1 Overheating"}},
+    "button 00005E005335-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic 1 Restart"}},
+    "cover 00005E005335-roller_0": {"state": "open", "attributes": {"is_closed": false, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic 1", "supported_features": 11}},
+    "sensor 00005E005335-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic 1 Device temperature"}, "hidden": true},
+    "sensor 00005E005335-roller_0-rollerEnergy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic 1 Energy"}},
+    "sensor 00005E005335-roller_0-rollerPower": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic 1 Power"}},
+    "sensor 00005E005335-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Attic 1 Signal strength"}, "hidden": true},
+    "sensor 00005E005335-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Attic 1 Uptime"}, "hidden": true},
+    "update 00005E005335-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005335-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older blind without a position, lost": {
+   "shown": {
+    "binary_sensor 00005E005336-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005336-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic 1 Overheating"}},
+    "button 00005E005336-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic 1 Restart"}},
+    "cover 00005E005336-roller_0": {"state": "unknown", "attributes": {"is_closed": null, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic 1", "supported_features": 11}},
+    "sensor 00005E005336-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic 1 Device temperature"}, "hidden": true},
+    "sensor 00005E005336-roller_0-rollerEnergy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic 1 Energy"}},
+    "sensor 00005E005336-roller_0-rollerPower": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic 1 Power"}},
+    "sensor 00005E005336-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Attic 1 Signal strength"}, "hidden": true},
+    "sensor 00005E005336-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Attic 1 Uptime"}, "hidden": true},
+    "update 00005E005336-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005336-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older blind without a position that opens": {
+   "shown": {
+    "binary_sensor 00005E005337-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Attic 2 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005337-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Attic 2 Overheating"}},
+    "button 00005E005337-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Attic 2 Restart"}},
+    "cover 00005E005337-roller_0": {"state": "opening", "attributes": {"is_closed": false, "assumed_state": true, "device_class": "shutter", "friendly_name": "Attic 2", "supported_features": 11}},
+    "sensor 00005E005337-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Attic 2 Device temperature"}, "hidden": true},
+    "sensor 00005E005337-roller_0-rollerEnergy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Attic 2 Energy"}},
+    "sensor 00005E005337-roller_0-rollerPower": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Attic 2 Power"}},
+    "sensor 00005E005337-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Attic 2 Signal strength"}, "hidden": true},
+    "sensor 00005E005337-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Attic 2 Uptime"}, "hidden": true},
+    "update 00005E005337-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 2 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005337-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Attic 2 Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older dimmer": {
+   "shown": {
+    "binary_sensor 00005E005338-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Kitchen 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005338-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Kitchen 1 Overheating"}},
+    "binary_sensor 00005E005338-input_0-input": {"state": "off", "attributes": {"device_class": "power", "friendly_name": "Kitchen 1 Input"}},
+    "binary_sensor 00005E005338-input_1-input": {"state": "off", "attributes": {"device_class": "power", "friendly_name": "Kitchen 1 Input"}},
+    "binary_sensor 00005E005338-light_0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Kitchen 1 Overpowering"}},
+    "button 00005E005338-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Kitchen 1 Restart"}},
+    "light 00005E005338-light_0": {"state": "on", "attributes": {"supported_color_modes": ["brightness"], "color_mode": "brightness", "brightness": 102, "friendly_name": "Kitchen 1", "supported_features": 32}},
+    "sensor 00005E005338-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Kitchen 1 Device temperature"}, "hidden": true},
+    "sensor 00005E005338-light_0-energy": {"state": "0.1", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Kitchen 1 Energy"}, "hidden": true},
+    "sensor 00005E005338-light_0-power": {"state": "10.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Kitchen 1 Power"}, "hidden": true},
+    "sensor 00005E005338-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Kitchen 1 Signal strength"}, "hidden": true},
+    "sensor 00005E005338-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Kitchen 1 Uptime"}, "hidden": true},
+    "update 00005E005338-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Kitchen 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005338-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Kitchen 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["light/0", {"turn": "on", "brightness": "50"}]], [["light/0", {"turn": "on", "transition": "2000"}]], [["light/0", {"turn": "off"}]]]
+  },
+  "an older bulb that shines in a colour": {
+   "shown": {
+    "binary_sensor 00005E005339-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Bulb 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E005339-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bulb 1 Overheating"}},
+    "button 00005E005339-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Bulb 1 Restart"}},
+    "light 00005E005339-light_0": {"state": "on", "attributes": {"min_color_temp_kelvin": 3000, "max_color_temp_kelvin": 6500, "effect_list": ["Off", "Meteor Shower", "Gradual Change", "Flash"], "supported_color_modes": ["color_temp", "rgb"], "effect": "Off", "color_mode": "rgb", "brightness": 204, "color_temp_kelvin": null, "hs_color": [210.0, 66.667], "rgb_color": [10, 20, 30], "xy_color": [0.211, 0.25], "friendly_name": "Bulb 1", "supported_features": 36}},
+    "sensor 00005E005339-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bulb 1 Device temperature"}, "hidden": true},
+    "sensor 00005E005339-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Bulb 1 Signal strength"}, "hidden": true},
+    "sensor 00005E005339-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Bulb 1 Uptime"}, "hidden": true},
+    "update 00005E005339-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bulb 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005339-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bulb 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["light/0", {"turn": "on", "red": "1", "green": "2", "blue": "3"}]], [["light/0", {"turn": "on", "effect": "3"}]], [["light/0", {"turn": "on", "temp": "5000", "mode": "white"}]], [["light/0", {"turn": "off"}]]]
+  },
+  "an older bulb that shines white": {
+   "shown": {
+    "binary_sensor 00005E00533A-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Bulb 2 Cloud"}, "hidden": true},
+    "binary_sensor 00005E00533A-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Bulb 2 Overheating"}},
+    "button 00005E00533A-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Bulb 2 Restart"}},
+    "light 00005E00533A-light_0": {"state": "on", "attributes": {"min_color_temp_kelvin": 3000, "max_color_temp_kelvin": 6500, "effect_list": ["Off", "Meteor Shower", "Gradual Change", "Flash"], "supported_color_modes": ["color_temp", "rgb"], "effect": "Off", "color_mode": "color_temp", "brightness": 128, "color_temp_kelvin": 3500, "hs_color": [27.173, 44.774], "rgb_color": [255, 193, 141], "xy_color": [0.453, 0.374], "friendly_name": "Bulb 2", "supported_features": 36}},
+    "sensor 00005E00533A-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Bulb 2 Device temperature"}, "hidden": true},
+    "sensor 00005E00533A-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Bulb 2 Signal strength"}, "hidden": true},
+    "sensor 00005E00533A-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Bulb 2 Uptime"}, "hidden": true},
+    "update 00005E00533A-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bulb 2 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E00533A-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Bulb 2 Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older strip with colours": {
+   "shown": {
+    "binary_sensor 00005E00533B-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Strip 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E00533B-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Strip 1 Overheating"}},
+    "binary_sensor 00005E00533B-input_0-input": {"state": "off", "attributes": {"device_class": "power", "friendly_name": "Strip 1 Input"}},
+    "binary_sensor 00005E00533B-light_0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Strip 1 Overpowering"}},
+    "button 00005E00533B-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Strip 1 Restart"}},
+    "light 00005E00533B-light_0": {"state": "on", "attributes": {"effect_list": ["Off", "Meteor Shower", "Gradual Change", "Flash"], "supported_color_modes": ["rgbw"], "effect": "Off", "color_mode": "rgbw", "brightness": 204, "hs_color": [212.727, 27.5], "rgb_color": [29, 34, 40], "xy_color": [0.274, 0.296], "rgbw_color": [10, 20, 30, 40], "friendly_name": "Strip 1", "supported_features": 36}},
+    "sensor 00005E00533B-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Strip 1 Device temperature"}, "hidden": true},
+    "sensor 00005E00533B-light_0-energy": {"state": "0.01", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Strip 1 Energy"}, "hidden": true},
+    "sensor 00005E00533B-light_0-power": {"state": "5.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Strip 1 Power"}, "hidden": true},
+    "sensor 00005E00533B-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Strip 1 Signal strength"}, "hidden": true},
+    "sensor 00005E00533B-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Strip 1 Uptime"}, "hidden": true},
+    "update 00005E00533B-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Strip 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E00533B-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Strip 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["color/0", {"turn": "on", "red": "1", "green": "2", "blue": "3", "white": "4"}]]]
+  },
+  "an older bulb with two whites": {
+   "shown": {
+    "binary_sensor 00005E00533C-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Duo Cloud"}, "hidden": true},
+    "binary_sensor 00005E00533C-device-overtemp": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "Duo Overheating"}},
+    "button 00005E00533C-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Duo Restart"}},
+    "light 00005E00533C-light_0": {"state": "off", "attributes": {"min_color_temp_kelvin": 2700, "max_color_temp_kelvin": 6500, "supported_color_modes": ["color_temp"], "color_mode": null, "brightness": null, "color_temp_kelvin": null, "hs_color": null, "rgb_color": null, "xy_color": null, "friendly_name": "Duo", "supported_features": 32}},
+    "sensor 00005E00533C-device-deviceTemp": {"state": "27.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "Duo Device temperature"}, "hidden": true},
+    "sensor 00005E00533C-light_0-energy": {"state": "0.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "Duo Energy"}, "hidden": true},
+    "sensor 00005E00533C-light_0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "Duo Power"}, "hidden": true},
+    "sensor 00005E00533C-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Duo Signal strength"}, "hidden": true},
+    "sensor 00005E00533C-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Duo Uptime"}, "hidden": true},
+    "update 00005E00533C-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Duo Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E00533C-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Duo Beta firmware", "supported_features": 21}, "hidden": true}
+   },
+   "asked": [[["light/0", {"turn": "on", "brightness": "100", "temp": "5000"}]]]
+  },
+  "an older meter for three phases": {
+   "shown": {
+    "binary_sensor 00005E00533D-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "House 1 Cloud"}, "hidden": true},
+    "binary_sensor 00005E00533D-relay_0-overpower": {"state": "off", "attributes": {"device_class": "problem", "friendly_name": "House 1 Overpowering"}},
+    "button 00005E00533D-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "House 1 Restart"}},
+    "sensor 00005E00533D-device-neutralCurrent": {"state": "0.1", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "House 1 Neutral current"}, "hidden": true},
+    "sensor 00005E00533D-emeter_0-current": {"state": "0.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "House 1 Current"}},
+    "sensor 00005E00533D-emeter_0-energy": {"state": "1.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House 1 Energy"}},
+    "sensor 00005E00533D-emeter_0-energyReturned": {"state": "0.002", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House 1 Energy returned"}},
+    "sensor 00005E00533D-emeter_0-power": {"state": "100.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "House 1 Power"}},
+    "sensor 00005E00533D-emeter_0-powerFactor": {"state": "0.9", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "House 1 Power factor"}},
+    "sensor 00005E00533D-emeter_0-voltage": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "House 1 Voltage"}},
+    "sensor 00005E00533D-emeter_1-current": {"state": "0.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "House 1 Current"}},
+    "sensor 00005E00533D-emeter_1-energy": {"state": "1.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House 1 Energy"}},
+    "sensor 00005E00533D-emeter_1-energyReturned": {"state": "0.002", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House 1 Energy returned"}},
+    "sensor 00005E00533D-emeter_1-power": {"state": "100.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "House 1 Power"}},
+    "sensor 00005E00533D-emeter_1-powerFactor": {"state": "0.9", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "House 1 Power factor"}},
+    "sensor 00005E00533D-emeter_1-voltage": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "House 1 Voltage"}},
+    "sensor 00005E00533D-emeter_2-current": {"state": "0.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "A", "device_class": "current", "friendly_name": "House 1 Current"}},
+    "sensor 00005E00533D-emeter_2-energy": {"state": "1.0", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House 1 Energy"}},
+    "sensor 00005E00533D-emeter_2-energyReturned": {"state": "0.002", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House 1 Energy returned"}},
+    "sensor 00005E00533D-emeter_2-power": {"state": "100.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "House 1 Power"}},
+    "sensor 00005E00533D-emeter_2-powerFactor": {"state": "0.9", "attributes": {"state_class": "measurement", "device_class": "power_factor", "friendly_name": "House 1 Power factor"}},
+    "sensor 00005E00533D-emeter_2-voltage": {"state": "230.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "V", "device_class": "voltage", "friendly_name": "House 1 Voltage"}},
+    "sensor 00005E00533D-relay_0-energy": {"state": "1.5", "attributes": {"state_class": "total_increasing", "unit_of_measurement": "kWh", "device_class": "energy", "friendly_name": "House 1 Energy"}},
+    "sensor 00005E00533D-relay_0-power": {"state": "0.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "W", "device_class": "power", "friendly_name": "House 1 Power"}},
+    "sensor 00005E00533D-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "House 1 Signal strength"}, "hidden": true},
+    "sensor 00005E00533D-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "House 1 Uptime"}, "hidden": true},
+    "switch 00005E00533D-relay_0": {"state": "off", "attributes": {"friendly_name": "House 1"}},
+    "update 00005E00533D-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "House 1 Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E00533D-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "House 1 Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older sensor for the climate, which sleeps": {
+   "shown": {
+    "sensor 00005E00533E-device-battery": {"state": "87", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E00533E Battery"}},
+    "sensor 00005E00533E-sensor_0-extTemp": {"state": "23.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "00005E00533E Temperature"}},
+    "sensor 00005E00533E-sensor_0-humidity": {"state": "51.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "humidity", "friendly_name": "00005E00533E Humidity"}}
+   }
+  },
+  "an older sensor at a door, which sleeps": {
+   "shown": {
+    "binary_sensor 00005E00533F-sensor_0-dwIsOpened": {"state": "on", "attributes": {"device_class": "opening", "friendly_name": "00005E00533F Door"}},
+    "binary_sensor 00005E00533F-sensor_0-vibration": {"state": "off", "attributes": {"device_class": "vibration", "friendly_name": "00005E00533F Vibration"}},
+    "sensor 00005E00533F-device-battery": {"state": "60", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E00533F Battery"}},
+    "sensor 00005E00533F-sensor_0-extTemp": {"state": "21.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "00005E00533F Temperature"}},
+    "sensor 00005E00533F-sensor_0-luminosity": {"state": "32", "attributes": {"state_class": "measurement", "unit_of_measurement": "lx", "device_class": "illuminance", "friendly_name": "00005E00533F Illuminance"}},
+    "sensor 00005E00533F-sensor_0-tilt": {"state": "5", "attributes": {"state_class": "measurement", "unit_of_measurement": "°", "friendly_name": "00005E00533F Tilt"}}
+   }
+  },
+  "an older sensor for water, which sleeps": {
+   "shown": {
+    "binary_sensor 00005E005340-sensor_0-flood": {"state": "on", "attributes": {"device_class": "moisture", "friendly_name": "00005E005340 Flood"}},
+    "sensor 00005E005340-device-battery": {"state": "60", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E005340 Battery"}},
+    "sensor 00005E005340-sensor_0-extTemp": {"state": "12.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "00005E005340 Temperature"}}
+   }
+  },
+  "an older sensor for smoke, which sleeps": {
+   "shown": {
+    "binary_sensor 00005E005341-sensor_0-smoke": {"state": "off", "attributes": {"device_class": "smoke", "friendly_name": "00005E005341 Smoke"}},
+    "sensor 00005E005341-device-battery": {"state": "90", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E005341 Battery"}},
+    "sensor 00005E005341-sensor_0-extTemp": {"state": "19.0", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "00005E005341 Temperature"}}
+   }
+  },
+  "an older sensor for gas": {
+   "shown": {
+    "binary_sensor 00005E005342-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Stove Cloud"}, "hidden": true},
+    "binary_sensor 00005E005342-sensor_0-gas": {"state": "off", "attributes": {"device_class": "gas", "friendly_name": "Stove Gas"}},
+    "button 00005E005342-mute": {"state": "unknown", "attributes": {"friendly_name": "Stove Mute alarm"}},
+    "button 00005E005342-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Stove Restart"}},
+    "button 00005E005342-self_test": {"state": "unknown", "attributes": {"friendly_name": "Stove Self-test"}},
+    "button 00005E005342-unmute": {"state": "unknown", "attributes": {"friendly_name": "Stove Unmute alarm"}},
+    "sensor 00005E005342-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Stove Signal strength"}, "hidden": true},
+    "sensor 00005E005342-sensor_0-concentration": {"state": "12", "attributes": {"state_class": "measurement", "unit_of_measurement": "ppm", "friendly_name": "Stove Gas concentration"}},
+    "sensor 00005E005342-sensor_0-gas": {"state": "none", "attributes": {"options": ["none", "mild", "heavy", "test"], "device_class": "enum", "friendly_name": "Stove Gas detected"}},
+    "sensor 00005E005342-sensor_0-selfTest": {"state": "completed", "attributes": {"options": ["not_completed", "completed", "running", "pending"], "device_class": "enum", "friendly_name": "Stove Self-test"}},
+    "sensor 00005E005342-sensor_0-sensorOp": {"state": "normal", "attributes": {"options": ["warmup", "normal", "fault"], "device_class": "enum", "friendly_name": "Stove Operation"}},
+    "sensor 00005E005342-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Stove Uptime"}, "hidden": true},
+    "sensor 00005E005342-valve_0-valve": {"state": "opened", "attributes": {"options": ["checking", "closed", "closing", "failure", "opened", "opening"], "device_class": "enum", "friendly_name": "Stove Valve status"}},
+    "update 00005E005342-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Stove Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005342-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Stove Beta firmware", "supported_features": 21}, "hidden": true},
+    "valve 00005E005342-valve_0-valve": {"state": "open", "attributes": {"is_closed": false, "device_class": "gas", "friendly_name": "Stove Valve", "supported_features": 3}}
+   }
+  },
+  "an older sensor for movement": {
+   "shown": {
+    "binary_sensor 00005E005343-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Corridor Cloud"}, "hidden": true},
+    "binary_sensor 00005E005343-sensor_0-motion": {"state": "on", "attributes": {"device_class": "motion", "friendly_name": "Corridor Motion"}},
+    "binary_sensor 00005E005343-sensor_0-vibration": {"state": "off", "attributes": {"device_class": "vibration", "friendly_name": "Corridor Vibration"}},
+    "button 00005E005343-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Corridor Restart"}},
+    "sensor 00005E005343-device-battery": {"state": "75", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "Corridor Battery"}},
+    "sensor 00005E005343-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Corridor Signal strength"}, "hidden": true},
+    "sensor 00005E005343-sensor_0-luminosity": {"state": "100", "attributes": {"state_class": "measurement", "unit_of_measurement": "lx", "device_class": "illuminance", "friendly_name": "Corridor Illuminance"}},
+    "sensor 00005E005343-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Corridor Uptime"}, "hidden": true},
+    "switch 00005E005343-sensor_0-motionActive": {"state": "on", "attributes": {"friendly_name": "Corridor Motion detection"}},
+    "update 00005E005343-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Corridor Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005343-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Corridor Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  },
+  "an older valve": {
+   "shown": {
+    "climate 00005E005344-sensor_0": {"state": "heat", "attributes": {"hvac_modes": ["off", "heat"], "temperature_unit": "°C", "min_temp": 4, "max_temp": 31, "target_temp_step": 0.5, "preset_modes": ["none", "Weekday", "Holiday"], "current_temperature": 19.5, "temperature": 21.0, "hvac_action": "heating", "preset_mode": "Weekday", "friendly_name": "00005E005344", "supported_features": 401}},
+    "number 00005E005344-device-valvePos": {"state": "35.0", "attributes": {"min": 0, "max": 100, "step": 1, "mode": "slider", "unit_of_measurement": "%", "friendly_name": "00005E005344 Valve position"}},
+    "sensor 00005E005344-device-battery": {"state": "77", "attributes": {"state_class": "measurement", "unit_of_measurement": "%", "device_class": "battery", "friendly_name": "00005E005344 Battery"}},
+    "sensor 00005E005344-sensor_0-temp": {"state": "19.5", "attributes": {"state_class": "measurement", "unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "00005E005344 Temperature"}}
+   },
+   "asked": [[["thermostat/0", {"target_t_enabled": "1", "target_t": "23.0"}]], [["thermostat/0", {"schedule": "1", "schedule_profile": "2"}]], [["thermostat/0", {"target_t_enabled": "1", "target_t": "4"}]]]
+  },
+  "older inputs": {
+   "shown": {
+    "binary_sensor 00005E005345-cloud": {"state": "off", "attributes": {"device_class": "connectivity", "friendly_name": "Panel Cloud"}, "hidden": true},
+    "binary_sensor 00005E005345-input_1-input": {"state": "on", "attributes": {"device_class": "power", "friendly_name": "Panel Input"}},
+    "button 00005E005345-reboot": {"state": "unknown", "attributes": {"device_class": "restart", "friendly_name": "Panel Restart"}},
+    "event 00005E005345-input_0-1": {"state": "unknown", "attributes": {"event_types": ["double", "long", "long_single", "single", "single_long", "triple"], "event_type": null, "device_class": "button", "friendly_name": "Panel Left"}},
+    "event 00005E005345-input_2-3": {"state": "unknown", "attributes": {"event_types": ["double", "long", "long_single", "single", "single_long", "triple"], "event_type": null, "device_class": "button", "friendly_name": "Panel Input "}},
+    "sensor 00005E005345-rssi": {"state": "-60", "attributes": {"state_class": "measurement", "unit_of_measurement": "dBm", "device_class": "signal_strength", "friendly_name": "Panel Signal strength"}, "hidden": true},
+    "sensor 00005E005345-uptime": {"state": "a time", "attributes": {"device_class": "uptime", "friendly_name": "Panel Uptime"}, "hidden": true},
+    "update 00005E005345-fwupdate": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": "https://shelly-api-docs.shelly.cloud/gen1/#changelog", "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Panel Firmware", "supported_features": 21}, "hidden": true},
+    "update 00005E005345-fwupdate_beta": {"state": "off", "attributes": {"auto_update": false, "display_precision": 0, "installed_version": "20230913-112003/v1.14.0-gcb84623", "in_progress": false, "latest_version": "20230913-112003/v1.14.0-gcb84623", "release_summary": null, "release_url": null, "skipped_version": null, "title": null, "update_percentage": null, "device_class": "firmware", "entity_picture": "/api/brands/integration/shelly/icon.png", "friendly_name": "Panel Beta firmware", "supported_features": 21}, "hidden": true}
+   }
+  }
+ }
+}

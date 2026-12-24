@@ -129,7 +129,7 @@ impl fmt::Debug for Password {
 /// How long the adapter waits for what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {
-    /// For an answer.
+    /// For an answer (`DEVICE_IO_TIMEOUT` of aioshelly).
     pub answer: Duration,
     /// From one look at a device that tells of changes by itself to the next.
     /// It shows that the device is there, and what it does not tell.
@@ -153,7 +153,7 @@ pub struct Pace {
 impl Default for Pace {
     fn default() -> Self {
         Self {
-            answer: Duration::from_secs(10),
+            answer: Duration::from_secs(15),
             look: Duration::from_secs(30),
             ask: Duration::from_secs(5),
             moving: Duration::from_secs(1),
