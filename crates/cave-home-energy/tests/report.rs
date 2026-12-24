@@ -261,7 +261,7 @@ fn a_part_that_is_not_known_is_named() {
         let report = Report::of(&house(), &hours(&rest));
         assert_eq!(report.missing, [part]);
         assert_eq!((report.used, report.own()), (None, None));
-        assert!(report.slots.is_empty());
+        assert_eq!(report.slots, [] as [Slot; 0]);
         let is_known = |part| report.has(part);
         assert_eq!(is_known(Part::Grid), part != Part::Grid);
         assert_eq!(is_known(Part::Roof), part != Part::Roof);
@@ -364,7 +364,8 @@ fn a_house_that_would_take_less_than_nothing_is_not_known() {
     let report = Report::of(&house(), &hours(&all));
     assert_eq!((report.used, report.own()), (None, None));
     assert_eq!(report.missing, [Part::Grid]);
-    assert!(report.slots.is_empty() && !report.has(Part::Grid));
+    assert_eq!(report.slots, [] as [Slot; 0]);
+    assert!(!report.has(Part::Grid));
     // The meters are not read in the same second.
     all[2].1 = &[0.95];
     let report = Report::of(&house(), &hours(&all));
