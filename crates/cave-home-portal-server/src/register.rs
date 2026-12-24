@@ -2,8 +2,8 @@
 //! Who is signed in, together with the file that says so after the next start
 //! ([`crate::kept`]).
 //!
-//! Whoever signs out is out when that is written down, and not before: the next
-//! start would bring them back.
+//! Whoever signs out is out. Only when that is written down it is for good: the
+//! next start would bring them back.
 
 use crate::kept::KeptFile;
 use crate::sessions::{Id, Sessions};
@@ -44,8 +44,8 @@ impl Register {
     }
 
     /// Sign out the session `one`, or with `None` everybody, and end their
-    /// pages. Returns whether they are out: when it cannot be written down
-    /// nothing has changed.
+    /// pages. Returns whether that is for good: when it cannot be written down
+    /// they are out until the next start, or for good if it can be before that.
     pub async fn sign_out(self: &Arc<Self>, one: Option<Id>, today: SystemTime) -> bool {
         let register = self.clone();
         let signed_out = spawn_blocking(move || {
@@ -56,14 +56,14 @@ impl Register {
                 Some(id) => kept.remove(&id).map(|_| id).into_iter().collect(),
                 None => std::mem::take(&mut kept).into_keys().collect(),
             };
-            let is_done = file.save(kept);
-            for id in ended.into_iter().filter(|_| is_done) {
+            let is_for_good = file.save(kept);
+            for id in ended {
                 register.sessions.end(id);
                 register.streams.end_of(id);
             }
             // Until now nobody could write down that they are still in.
             drop(file);
-            is_done
+            is_for_good
         });
         signed_out.await.unwrap_or(false)
     }

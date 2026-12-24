@@ -1,0 +1,345 @@
+{
+ "cloud-cloud": {
+  "state": "off",
+  "attributes": {
+   "device_class": "connectivity",
+   "friendly_name": "Test name Cloud"
+  }
+ },
+ "input:0-input": {
+  "state": "off",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Input 0"
+  }
+ },
+ "input:1-input": {
+  "state": "off",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Test name Input 1"
+  }
+ },
+ "reboot": {
+  "state": "unknown",
+  "attributes": {
+   "device_class": "restart",
+   "friendly_name": "Test name Restart"
+  }
+ },
+ "switch:0": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Output 0"
+  }
+ },
+ "switch:0-consumed_energy_switch": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Output 0 Energy consumed",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "switch:0-current": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "current",
+   "friendly_name": "Output 0 Current",
+   "state_class": "measurement",
+   "unit_of_measurement": "A"
+  }
+ },
+ "switch:0-energy": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Output 0 Energy",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "switch:0-freq": {
+  "state": "50.0",
+  "attributes": {
+   "device_class": "frequency",
+   "friendly_name": "Output 0 Frequency",
+   "state_class": "measurement",
+   "unit_of_measurement": "Hz"
+  }
+ },
+ "switch:0-overcurrent": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 0 Overcurrent"
+  }
+ },
+ "switch:0-overpower": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 0 Overpowering"
+  }
+ },
+ "switch:0-overtemp": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 0 Overheating"
+  }
+ },
+ "switch:0-overvoltage": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 0 Overvoltage"
+  }
+ },
+ "switch:0-power": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Output 0 Power",
+   "state_class": "measurement",
+   "unit_of_measurement": "W"
+  }
+ },
+ "switch:0-ret_energy": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Output 0 Energy returned",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "switch:0-switch_in_locked": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Output 0 Input lock"
+  }
+ },
+ "switch:0-switch_pf": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power_factor",
+   "friendly_name": "Output 0 Power factor",
+   "state_class": "measurement"
+  }
+ },
+ "switch:0-switch_source": {
+  "state": "init",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Output 0 Last command source"
+  }
+ },
+ "switch:0-temperature": {
+  "state": "40.6",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "Output 0 Temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "switch:0-voltage": {
+  "state": "216.2",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Output 0 Voltage",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "switch:1": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Output 1"
+  }
+ },
+ "switch:1-consumed_energy_switch": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Output 1 Energy consumed",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "switch:1-current": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "current",
+   "friendly_name": "Output 1 Current",
+   "state_class": "measurement",
+   "unit_of_measurement": "A"
+  }
+ },
+ "switch:1-energy": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Output 1 Energy",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "switch:1-freq": {
+  "state": "50.0",
+  "attributes": {
+   "device_class": "frequency",
+   "friendly_name": "Output 1 Frequency",
+   "state_class": "measurement",
+   "unit_of_measurement": "Hz"
+  }
+ },
+ "switch:1-overcurrent": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 1 Overcurrent"
+  }
+ },
+ "switch:1-overpower": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 1 Overpowering"
+  }
+ },
+ "switch:1-overtemp": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 1 Overheating"
+  }
+ },
+ "switch:1-overvoltage": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Output 1 Overvoltage"
+  }
+ },
+ "switch:1-power": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power",
+   "friendly_name": "Output 1 Power",
+   "state_class": "measurement",
+   "unit_of_measurement": "W"
+  }
+ },
+ "switch:1-ret_energy": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "energy",
+   "friendly_name": "Output 1 Energy returned",
+   "state_class": "total_increasing",
+   "unit_of_measurement": "kWh"
+  }
+ },
+ "switch:1-switch_in_locked": {
+  "state": "off",
+  "attributes": {
+   "friendly_name": "Output 1 Input lock"
+  }
+ },
+ "switch:1-switch_pf": {
+  "state": "0.0",
+  "attributes": {
+   "device_class": "power_factor",
+   "friendly_name": "Output 1 Power factor",
+   "state_class": "measurement"
+  }
+ },
+ "switch:1-switch_source": {
+  "state": "init",
+  "attributes": {
+   "device_class": "enum",
+   "friendly_name": "Output 1 Last command source"
+  }
+ },
+ "switch:1-temperature": {
+  "state": "40.6",
+  "attributes": {
+   "device_class": "temperature",
+   "friendly_name": "Output 1 Temperature",
+   "state_class": "measurement",
+   "unit_of_measurement": "°C"
+  }
+ },
+ "switch:1-voltage": {
+  "state": "216.3",
+  "attributes": {
+   "device_class": "voltage",
+   "friendly_name": "Output 1 Voltage",
+   "state_class": "measurement",
+   "unit_of_measurement": "V"
+  }
+ },
+ "sys-fwupdate": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Firmware",
+   "in_progress": false,
+   "installed_version": "1.6.1",
+   "latest_version": "1.6.1",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-fwupdate_beta": {
+  "state": "off",
+  "attributes": {
+   "auto_update": false,
+   "device_class": "firmware",
+   "display_precision": 0,
+   "entity_picture": "/api/brands/integration/shelly/icon.png",
+   "friendly_name": "Test name Beta firmware",
+   "in_progress": false,
+   "installed_version": "1.6.1",
+   "latest_version": "1.6.1",
+   "release_summary": null,
+   "release_url": "https://shelly-api-docs.shelly.cloud/gen2/changelog/#unreleased",
+   "skipped_version": null,
+   "supported_features": 21,
+   "title": null,
+   "update_percentage": null
+  }
+ },
+ "sys-restart": {
+  "state": "off",
+  "attributes": {
+   "device_class": "problem",
+   "friendly_name": "Test name Restart required"
+  }
+ },
+ "sys-uptime": {
+  "state": "2025-05-26T16:02:17+00:00",
+  "attributes": {
+   "device_class": "uptime",
+   "friendly_name": "Test name Uptime"
+  }
+ },
+ "wifi-rssi": {
+  "state": "-52",
+  "attributes": {
+   "device_class": "signal_strength",
+   "friendly_name": "Test name Signal strength",
+   "state_class": "measurement",
+   "unit_of_measurement": "dBm"
+  }
+ }
+}
