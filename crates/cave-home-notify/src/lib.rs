@@ -158,7 +158,7 @@
 //! What goes out by other ways is kept on the disk for twelve hours, 200
 //! messages for each way, and tried again after 5 seconds, then 10, up to ten
 //! minutes. The log says when it does not work, when it works again, and which
-//! message was given up. A message can arrive twice when the hub stops while it
+//! message was given up. A message can arrive more than once when the hub stops while it
 //! is on its way, or when a receiver takes long to say that it has it. The others
 //! wait for that for up to 25 seconds.
 //!

@@ -189,7 +189,7 @@ here.
 - Changes in the file without a restart: `reload` of each section.
 - The page of your home does not show any of them, and nobody can make one
   there. Rules and scripts use them.
-- `template:` and `group:`.
+- `template:`. For `group:` there is [a page](groups.md).
 
 [The whole list](../../crates/cave-home-helpers/parity.manifest.toml) is under
 `[[unmapped]]`.

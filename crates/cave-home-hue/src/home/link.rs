@@ -174,6 +174,28 @@ pub struct Target {
     pub devices: Vec<String>,
 }
 
+/// The switch that turns a sensor on and off.
+pub struct Enabling {
+    pub link: Arc<Link>,
+    /// The type and the id of the sensor.
+    pub kind: &'static str,
+    pub id: String,
+}
+
+impl Control for Enabling {
+    fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
+        Box::pin(async move {
+            let is_enabled = match command {
+                Command::TurnOn(_) => true,
+                Command::TurnOff(_) => false,
+                _ => return Err(ControlError::NotSupported),
+            };
+            let body = json!({ "enabled": is_enabled });
+            self.link.send(self.kind, &self.id, body).await
+        })
+    }
+}
+
 /// The way from the home to a [`Target`].
 pub struct Way {
     pub link: Arc<Link>,

@@ -817,6 +817,34 @@ pub const CHOOSE: Words = Words {
     tr: "Lütfen seç",
 };
 
+/// Before a garage, a gate or a door opens. The name and the room are in it.
+pub const ASK_OPEN: Words = Words {
+    en: "Open {}?",
+    de: "{} öffnen?",
+    tr: "{} açılsın mı?",
+};
+
+/// The answer.
+pub const YES_OPEN: Words = Words {
+    en: "Yes, open",
+    de: "Ja, öffnen",
+    tr: "Evet, aç",
+};
+
+/// The same for a lock.
+pub const ASK_UNLOCK: Words = Words {
+    en: "Unlock {}?",
+    de: "{} entriegeln?",
+    tr: "{} kilidi açılsın mı?",
+};
+
+/// The answer.
+pub const YES_UNLOCK: Words = Words {
+    en: "Yes, unlock",
+    de: "Ja, entriegeln",
+    tr: "Evet, kilidi aç",
+};
+
 /// The field for the code that a lock wants.
 pub const CODE: Words = Words {
     en: "Code",
@@ -1083,6 +1111,27 @@ pub const WRONG_CODE_NEXT: Words = Words {
     tr: "Kontrol et ve yeniden dene.",
 };
 
+/// A page of before has sent a form that lets people in, without the question.
+pub const ASK_FIRST: Words = Words {
+    en: "Nothing has opened yet",
+    de: "Es ist noch nichts offen",
+    tr: "Henüz bir şey açılmadı",
+};
+
+/// What to do then.
+pub const ASK_FIRST_NEXT: Words = Words {
+    en: "Press the button once more and answer the question.",
+    de: "Drücke den Knopf noch einmal und beantworte die Frage.",
+    tr: "Düğmeye bir kez daha bas ve soruyu yanıtla.",
+};
+
+/// The same for somebody who sees the question.
+pub const ANSWER_FIRST: Words = Words {
+    en: "Answer the question first.",
+    de: "Beantworte zuerst die Frage.",
+    tr: "Önce soruyu yanıtla.",
+};
+
 /// A room that somebody has removed.
 pub const GONE_ROOM: Words = Words {
     en: "This room is no longer in your home",
@@ -1246,6 +1295,10 @@ pub const ALL: &[Words] = &[
     MEDIUM,
     HIGH,
     CHOOSE,
+    ASK_OPEN,
+    YES_OPEN,
+    ASK_UNLOCK,
+    YES_UNLOCK,
     CODE,
     SET,
     SAME_DEVICE,
@@ -1282,6 +1335,9 @@ pub const ALL: &[Words] = &[
     NOT_POSSIBLE_NEXT,
     WRONG_CODE,
     WRONG_CODE_NEXT,
+    ASK_FIRST,
+    ASK_FIRST_NEXT,
+    ANSWER_FIRST,
     GONE_ROOM,
     OTHER_ROOM_NEXT,
     ROOM_EXISTS,

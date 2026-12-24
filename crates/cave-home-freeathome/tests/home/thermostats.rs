@@ -12,6 +12,7 @@ async fn a_thermostat_looks_as_in_home_assistant() -> TestResult {
         "min_temp",
         "max_temp",
         "target_temp_step",
+        "temperature_unit",
         "preset_modes",
         "supported_features",
         "current_temperature",
@@ -26,8 +27,8 @@ async fn a_thermostat_looks_as_in_home_assistant() -> TestResult {
         shown("climate.living_room_heating"),
         json!({
             "hvac_modes": ["heat_cool", "off"], "min_temp": 7.0, "max_temp": 35.0,
-            "target_temp_step": 0.5, "preset_modes": ["none", "eco"], "supported_features": 401,
-            "current_temperature": 20.98, "temperature": 21.5, "preset_mode": "none",
+            "target_temp_step": 0.5, "temperature_unit": "°C", "preset_modes": ["none", "eco"], "supported_features": 401,
+            "current_temperature": 21.0, "temperature": 21.5, "preset_mode": "none",
             "hvac_action": "heating", "heating": 35.0, "cooling": 0.0,
         })
     );

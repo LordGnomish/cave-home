@@ -916,3 +916,154 @@ async fn a_word_from_the_old_address_does_not_keep_the_new_one_out() -> TestResu
     hub.until_it_is("sensor.bath_humidity", "55.0").await?;
     hub.stop().await
 }
+
+#[tokio::test]
+async fn a_sensor_that_is_back_is_shown_when_everything_is_read() -> TestResult {
+    let mut model = bath();
+    model.status["sys"]["wakeup_period"] = json!(1);
+    let mut bath = Modern::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![bath.told()?])?
+    })?;
+    let id = "sensor.bath_humidity";
+    hub.until_it_is(id, "55.0").await?;
+    bath.unplug().await;
+    hub.until_it_is(id, "unavailable").await?;
+    // It says something while it is asked, and is asleep before it has said
+    // everything.
+    let asked = bath.asked_for("Shelly.GetConfig").len();
+    let never = |model: &mut Model| {
+        let config = "Shelly.GetConfig".to_owned();
+        model.answers.insert(config, Fault::Never);
+    };
+    bath.with(never);
+    bath.plug_in_again().await?;
+    bath.is_asked("Shelly.GetConfig", asked + 1).await?;
+    bath.changes("humidity:0", json!({"rh": 60.0}));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    bath.unplug().await;
+    assert_eq!(hub.state(id).as_deref(), Some("unavailable"));
+    bath.with(|model| model.answers.clear());
+    bath.plug_in_again().await?;
+    hub.until_it_is(id, "60.0").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_device_that_is_named_twice_and_has_called_keeps_both_addresses() -> TestResult {
+    let mut places = [
+        Modern::plug_in(crate::relays::boiler()).await?,
+        Modern::plug_in(crate::relays::boiler()).await?,
+    ];
+    let mut told = Vec::new();
+    for place in &mut places {
+        told.push(place.told()?);
+        place.unplug().await;
+        // Both have time to find out that somebody has it.
+        let slow = Fault::Slow(Duration::from_millis(250));
+        place.with(|model| model.answers.insert("Shelly.GetStatus".to_owned(), slow));
+    }
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(told)?
+    })?;
+    hub.until_there_is_trouble().await?;
+    let mut model = Model::new("shellyplus1pm", "SNSW-001P16EU", "00005E005301")
+        .called("Guest")
+        .having("humidity:0", json!({"name": null}), json!({"rh": 55.0}));
+    model.status["sys"]["wakeup_period"] = json!(7200);
+    let guest = Modern::plug_in(model).await?;
+    let is_there = async { hub.until_it_is("sensor.guest_humidity", "55.0").await };
+    guest.wakes_up(hub.visitors()?, is_there).await?;
+    for place in &mut places {
+        place.plug_in_again().await?;
+    }
+    hub.until_it_is("switch.boiler", "off").await?;
+    // One of the two has it, and the other says so.
+    let troubles = || -> Vec<_> {
+        let devices = hub.adapter.as_ref().map(cave_home_shelly::Shelly::devices);
+        let devices = devices.into_iter().flatten();
+        devices.map(|device| device.trouble).collect()
+    };
+    let twice = Some(cave_home_shelly::Trouble::Twice);
+    within("the other says so", async {
+        while !troubles().contains(&twice) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    // It takes over when the first one is gone.
+    let first = usize::from(troubles()[0] == twice);
+    places[first].unplug().await;
+    places[1 - first].changes("switch:0", json!({"output": true}));
+    hub.until_it_is("switch.boiler", "on").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_relay_is_asked_at_its_address() -> TestResult {
+    let mut boiler = Modern::plug_in(crate::relays::boiler()).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![boiler.told()?])?
+    })?;
+    let id = "switch.boiler";
+    hub.until_it_is(id, "off").await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // It starts again, and says nothing yet.
+    boiler.unplug().await;
+    boiler.with(|model| model.answers.insert("GET /shelly".to_owned(), Fault::Never));
+    boiler.plug_in_again().await?;
+    let caller = Modern::plug_in(crate::relays::boiler()).await?;
+    caller.with(|model| model.status["switch:0"]["output"] = json!(true));
+    let a_while = async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        Ok(())
+    };
+    assert!(caller.wakes_up(hub.visitors()?, a_while).await.is_err());
+    assert_ne!(hub.state(id).as_deref(), Some("on"));
+    boiler.with(|model| model.answers.clear());
+    hub.until_it_is(id, "off").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_relay_does_not_wait_for_somebody_who_is_slow() -> TestResult {
+    let mut boiler = Modern::plug_in(crate::relays::boiler()).await?;
+    let told = boiler.told()?;
+    boiler.unplug().await;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![told])?
+    })?;
+    hub.until_there_is_trouble().await?;
+    let mut model = crate::relays::boiler();
+    let slow = Fault::Slow(Duration::from_millis(400));
+    model
+        .answers
+        .insert("BluTrv.GetRemoteConfig".to_owned(), slow);
+    model.page = 100;
+    model.components = (200..300)
+        .map(|id| {
+            json!({
+                "key": format!("blutrv:{id}"), "status": {},
+                "config": {"addr": format!("00:00:5e:00:53:{:02x}", id - 200)},
+            })
+        })
+        .collect();
+    let caller = Modern::plug_in(model).await?;
+    let steps = async {
+        caller.is_asked("BluTrv.GetRemoteConfig", 1).await?;
+        boiler.plug_in_again().await?;
+        hub.until_it_is("switch.boiler", "off").await
+    };
+    // It is asked no more as soon as the relay is found.
+    let answer = caller.wakes_up(hub.visitors()?, steps).await;
+    assert!(caller.asked_for("BluTrv.GetRemoteConfig").len() < 50);
+    if answer.is_err() {
+        hub.until_it_is("switch.boiler", "off").await?;
+    }
+    assert_eq!(hub.trouble(), None);
+    hub.stop().await
+}

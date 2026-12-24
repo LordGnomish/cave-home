@@ -20,9 +20,7 @@ async fn the_others_go_away_and_come_back_with_the_bridge() -> TestResult {
     house.is("light.lamp_2", "unavailable").await?;
     house.is("light.lamp_3", "unavailable").await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     house.bridge.comes_back().await?;
     house.is("light.lamp_2", "off").await?;

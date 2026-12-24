@@ -1,48 +1,38 @@
 # cave-home-cover — parity manifest.
 #
-# Phase 1 ships the cover *decision engine*: the validated 0..=100 position
-# value object, the five-state motion lifecycle, the nine device classes with
-# their capability/feature model, the position state machine (direction
-# inference, independent tilt axis, always-honoured Stop, obstruction safety
-# override), and grandma-friendly EN/DE/TR status sentences. This is the brain
-# every cover automation, Portal tile and voice reply consumes. The vendor I/O
-# adapters (OpenGarage / ESPHome cover bindings / Somfy RTS, and the
-# Zigbee / Z-Wave / Matter / MQTT cover paths), real motor travel-time
-# calibration, and the cave-home-core entity integration are network/RF/
-# hardware-bound and deferred to Phase 1b — each is enumerated below with an
-# ADR-015 disposition.
+# The crate has two parts. The plain logic of one cover (position, state, device
+# classes, rules, sentences) came first and has no network code. Two adapters
+# bring real devices into the running home (ADR-035): what is behind a Somfy box,
+# and a garage door with an OpenGarage.
 #
-# Port method: hybrid. The engine models the Home Assistant `cover` entity-
-# domain *semantics* (Apache-2.0) from first principles — no GPL source read.
-# OpenGarage (Apache-2.0) and ESPHome cover bindings (MIT) are line-by-line in
-# the deferred adapters; the Somfy RTS sub-module is clean-room from the public
-# RF spec (no third-party reverse-engineering repo read).
+# Nothing is transcribed line by line but the tables that name their source. The
+# firmware of OpenGarage is GPL and was not opened. No real device has been
+# connected yet: the box and the garage of the tests are written for them.
 
 [crate]
 name             = "cave-home-cover"
-upstream_repo    = "OpenGarage (Apache-2.0) + ESPHome cover bindings (MIT) + Somfy RTS public RF spec (clean-room)"
-port_method      = "hybrid (spec-based engine + line-by-line/clean-room adapters)"
+upstream_repo    = "home-assistant/core 2026.5.2, components overkiz and opengarage (Apache-2.0) + iMicknl/python-overkiz-api 1.20.3 (MIT)"
+port_method      = "behavioural-reimplementation"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "Home Assistant cover entity domain semantics (Apache-2.0): states open/closed/opening/closing/stopped; services open/close/stop/set_position/set_tilt_position; supported-features flags",
     "Home Assistant cover device classes (garage, blind, shade, awning, curtain, shutter, gate, door, window)",
-    "OpenGarage public controller behaviour (open/close/stop, obstruction reporting)",
-    "Somfy RTS: public RF spec + Wireshark dissections + public reverse-engineering write-ups (no specific repo read)",
+    "Somfy TaHoma developer mode, description of the local API: https://github.com/Somfy-Developer/Somfy-TaHoma-Developer-Mode",
+    "OpenGarage, public documentation of the API 1.2.7: https://opengarage.github.io/OpenGarage-Firmware/1.2.7/api/",
 ]
 ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (engine + OpenGarage/ESPHome/Somfy
-# adapters + the protocol-pillar cover paths + motor travel-time calibration +
-# core-state integration). The engine is implemented and tested in full; the
-# I/O adapters, motor timing and core glue remain and are all ADR-justified
-# Phase 1b.
-fill_ratio              = 0.30
-fill_ratio_basis        = "Position model + motion-state lifecycle + device-class/feature model + position state machine (direction, tilt, stop, obstruction) + EN/DE/TR UX, fully implemented & tested; vendor I/O adapters, motor timing and core glue deferred"
+# Of what ADR-015 names, counted by hand: the plain logic, the Somfy box, and
+# OpenGarage are here. Missing are the radio of Somfy RTS without a box, the
+# travel time of covers that do not say where they are, and what stands below as
+# unmapped. ESPHome, Zigbee, Z-Wave, Matter, MQTT and KNX have crates of their own.
+fill_ratio              = 0.65
+fill_ratio_basis        = "Plain logic, Somfy box (local API) and OpenGarage in the running home, tested against devices written for the tests; no real device yet"
 test_port_ratio         = 0.0   # tests designed from spec, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-015 phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
+honest_ratio            = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -94,37 +84,71 @@ ours = "src/machine.rs::Cover::apply (CoverCommand::SetTiltPosition)"
 spec = "Grandma-friendly localised status sentence per class/state in EN/DE/TR (ADR-007, no percentages or jargon)"
 ours = "src/label.rs::status_sentence"
 
-# ---- unmapped (NOT in this crate; ADR-015 Phase 1b+ disposition) -----------
+[[mapped]]
+spec = "Somfy box: HTTPS with the token of the developer mode, the certificate remembered at the first connection, limits for size and time"
+ours = "src/somfy/line.rs, src/somfy/stored.rs, src/http.rs"
+
+[[mapped]]
+spec = "Somfy box: setup, events (register, fetch, a listener that is forgotten), a box that restarts, a token that is refused, a box that is busy"
+ours = "src/somfy/connection.rs"
+
+[[mapped]]
+spec = "Somfy box: orders with their execution and its end, failures in words for a family"
+ours = "src/somfy/orders.rs, src/somfy/failures.rs"
+
+[[mapped]]
+spec = "overkiz cover.py COVER_DESCRIPTIONS: awnings, blinds, shutters, slats, curtains, gates, garage doors, pergolas, windows"
+ours = "src/somfy/kinds.rs, src/somfy/things.rs"
+
+[[mapped]]
+spec = "overkiz button.py (my position), sensor.py and binary_sensor.py: wind, sun, rain, light, temperature, humidity, contacts, smoke, water, battery, signal, defects"
+ours = "src/somfy/things.rs"
+
+[[mapped]]
+spec = "OpenGarage: door, car, distance, signal, temperature, humidity; open and close; a door that did not arrive"
+ours = "src/garage/"
+
+# ---- unmapped (not in this crate) -------------------------------------------
 
 [[unmapped]]
-area     = "OpenGarage HTTP controller adapter"
-priority = "phase-1b"
-note     = "ADR-015: OpenGarage exposes a local HTTP API (open/close/stop + obstruction/distance sensor). Network-bound; maps onto the Cover engine then reuses it unchanged. Line-by-line port (Apache-2.0)."
+area     = "Somfy RTS and io-homecontrol by radio, without a box"
+priority = "later"
+note     = "ADR-015 names RTS by radio with a transceiver at the hub. RTS motors behind a Somfy box are in the home; io-homecontrol has no public specification."
 
 [[unmapped]]
-area     = "ESPHome cover bindings adapter"
-priority = "phase-1b"
-note     = "ADR-015: ESPHome cover components reach cave-home via the existing ESPHome adapter; this glue routes their position/tilt/state onto the Cover engine. Line-by-line (MIT). I/O adapter only."
+area     = "The box found by itself (mDNS, _kizboxdev._tcp)"
+priority = "later"
+note     = "The household writes the address. A home that finds the box could say the address and the PIN."
 
 [[unmapped]]
-area     = "Somfy RTS RF adapter (clean-room)"
-priority = "phase-1b"
-note     = "ADR-015: Somfy RTS is one-way RF over an RFXtrx-class transceiver dongle (hardware-floor add). Clean-room from the public RF spec; contributor recusal applies. RF/hardware-bound transport, no new cover logic."
+area     = "Checking the certificate against the authority of Overkiz"
+priority = "later"
+note     = "Somfy names an authority. Which name stands in the certificate of a box is not in its documentation and could not be seen without one; the certificate is remembered at the first connection instead."
 
 [[unmapped]]
-area     = "Zigbee / Z-Wave / Matter / MQTT cover transports"
-priority = "phase-1b"
-note     = "ADR-015: these covers reach cave-home via the existing protocol pillars (and KNX via ADR-011 cave-home-knx). This crate handles only the upstreams not covered there; the pillar glue maps their position/tilt onto the Cover engine."
+area     = "What else can be behind a Somfy box: lights, plugs, locks, sirens, alarms, heating, hot water, scenarios"
+priority = "later"
+note     = "overkiz has light, switch, lock, siren, alarm_control_panel, climate, water_heater, number, select and scene. Only what opens and closes and its sensors are here."
 
 [[unmapped]]
-area     = "Real motor travel-time calibration & live position estimation"
-priority = "phase-1b"
-note     = "ADR-015: position-only covers (no feedback) estimate openness from a calibrated full-travel time. The engine already models begin()/settle_at() for an in-flight motor; the timing/calibration loop is hardware-bound and lands with the adapters."
+area     = "overkiz: the slow way of a shutter (setClosureAndLinearSpeed), identify, sensors for energy, air and gas"
+priority = "later"
+note     = "Home Assistant has a second cover for the slow way and buttons to find a device."
 
 [[unmapped]]
-area     = "cave-home-core entity/state integration"
-priority = "phase-1b"
-note     = "ADR-015: surfacing covers as core State entities + automation triggers (sun-tracking blinds, presence-based garage close) lands once cave-home-core's entity API stabilises. The engine is already core-agnostic."
+area     = "OpenGarage: restart button, light and remote lock of doors with Security+, its own log"
+priority = "later"
+note     = "The device has them; the home shows the door, the car and what is measured."
+
+[[unmapped]]
+area     = "Becker, Warema, elero, Hunter Douglas, Velux, Gogogate, Tailwind, Meross"
+priority = "later"
+note     = "Other makers of motors for covers and garage doors, each an adapter of its own. Those with a relay, KNX, Zigbee, Z-Wave, Matter or MQTT are in the home through those crates."
+
+[[unmapped]]
+area     = "Travel time and position of covers that do not say where they are"
+priority = "later"
+note     = "ADR-015: a position calculated from the time a motor runs. Until then a cover without a position is unknown and says so (assumed_state)."
 
 [[unmapped]]
 area     = "Legacy open/close-only compatibility shim for position-capable covers"
@@ -168,3 +192,15 @@ ours         = "src/machine.rs::tests::tilt_is_independent_of_openness"
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon and no percentages (Charter §6.3)"
 ours         = "src/label.rs::tests::ui_strings_carry_no_implementation_jargon"
+
+[[spec_test]]
+designed_for = "A Somfy box in the home: devices, orders, a box that is away, trust, the rule against wind, the log"
+ours         = "tests/home/{devices,orders,away,trust,rules,log}.rs"
+
+[[spec_test]]
+designed_for = "A garage door with an OpenGarage"
+ours         = "tests/home/garage.rs"
+
+[[spec_test]]
+designed_for = "The program with an awning, from configuration.yaml to a rule that brings it in"
+ours         = "crates/cave-home-binary/tests/somfy/"

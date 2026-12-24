@@ -32,7 +32,7 @@ mod writer;
 #[cfg(test)]
 mod tests;
 
-pub use choice::Choice;
+pub use choice::{Choice, is_private};
 
 use crate::store::{Description, FOLDER_NAME, History, HistoryError, Settings, Value};
 use cave_home_hub::{Event, Home, ListenerHandle};
@@ -62,6 +62,9 @@ pub struct RecorderSettings {
     /// none. With neither it is all of them. The two decide together as in Home
     /// Assistant: an id that is named here decides before a pattern, and a
     /// pattern before a kind.
+    ///
+    /// Nothing here has an entity recorded that [is private](is_private), or
+    /// one with the `mode` `password`, the state of which is the password.
     pub include: Choice,
     pub exclude: Choice,
     /// How often what has happened is brought to the disk: a power cut costs
@@ -166,15 +169,12 @@ impl Recorder {
             }),
         );
         for state in home.states().all(None) {
-            let is_restored = state.attributes.contains_key(ATTR_RESTORED);
-            if !is_restored && is_wanted(&state.entity_id) {
-                inbox.put(Report {
-                    steady: steady(),
-                    description: described(|name| state.attributes.get(name)),
-                    parts: parts(&state.entity_id, |name| state.attributes.get(name)),
-                    state: Some(state.state.into()),
-                    entity_id: state.entity_id.into(),
-                });
+            let attribute = |name: &str| state.attributes.get(name);
+            let is_restored = attribute(ATTR_RESTORED).is_some();
+            let is_wanted = !is_restored && is_wanted(&state.entity_id);
+            let said = Some(state.state.as_str().into());
+            if let Some(report) = report(&state.entity_id, said, attribute, is_wanted) {
+                inbox.put(report);
             }
         }
 
@@ -275,19 +275,34 @@ const ATTR_RESTORED: &str = "restored";
 /// What a `state_changed` says, `None` if it is of no interest.
 fn read(event: &Event, is_wanted: impl Fn(&str) -> bool) -> Option<Report> {
     let entity_id = event.data.get("entity_id")?.as_str()?;
-    if !is_wanted(entity_id) {
-        return None;
-    }
     let new = event.data.get("new_state").filter(|new| !new.is_null());
     let attribute = |name: &str| new?.get("attributes")?.get(name);
     let state = match new {
         Some(new) => Some(new.get("state")?.as_str()?.into()),
         None => None,
     };
+    report(entity_id, state, attribute, is_wanted(entity_id))
+}
+
+/// What there is to write down about an entity that has the state `state`. Of a
+/// password it is only that it is one, also if it is not wanted: it may have
+/// been written down before.
+fn report<'a>(
+    entity_id: &str,
+    state: Option<Arc<str>>,
+    attribute: impl Fn(&str) -> Option<&'a Json> + Copy,
+    is_wanted: bool,
+) -> Option<Report> {
+    let is_password = attribute("mode").map(|mode| mode.as_str() == Some("password"));
+    let is_shown = is_password != Some(true);
+    if is_shown && !is_wanted {
+        return None;
+    }
     Some(Report {
         entity_id: entity_id.into(),
         steady: steady(),
-        state,
+        state: state.filter(|_| is_shown),
+        is_password,
         description: described(attribute),
         parts: parts(entity_id, attribute),
     })

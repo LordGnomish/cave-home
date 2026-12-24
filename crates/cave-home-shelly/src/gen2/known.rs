@@ -432,6 +432,21 @@ mod tests {
         now.keep_extra(&before);
         assert_eq!(now.extra.len(), PARTS);
         assert_eq!(now.parts("number").count(), PARTS);
+        // The same for how much it is.
+        let texts = |from: usize| -> Vec<Value> {
+            let value = "x".repeat(20_000);
+            let ids = from..from + 15;
+            ids.map(|id| json!({"key": format!("text:{id}"), "status": {"value": value}}))
+                .collect()
+        };
+        let info = Info::read(&self::info()).ok_or("no device")?;
+        let mut large = Known::new(info.clone(), Fields::new(), Fields::new());
+        large.learn(&texts(0));
+        let mut other = Known::new(info, Fields::new(), Fields::new());
+        other.learn(&texts(100));
+        other.keep_extra(&large);
+        assert!(other.extra.len() > 15 && other.extra.len() < 30);
+        assert!(other.size() <= MOST, "{}", other.size());
         // Too much at once changes nothing.
         let known = now.clone();
         let mut more = Fields::from_iter([("number:1000".to_owned(), json!({}))]);

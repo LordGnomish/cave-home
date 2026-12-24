@@ -45,7 +45,12 @@ async fn with_valves() -> Result<House, crate::support::TestError> {
 #[tokio::test]
 async fn a_valve_says_how_far_it_is_open_and_is_set() -> TestResult {
     let house = with_valves().await?;
-    let names = ["device_class", "current_position", "supported_features"];
+    let names = [
+        "device_class",
+        "current_position",
+        "is_closed",
+        "supported_features",
+    ];
     for (id, state, position) in [
         ("valve.bath_floor", "open", json!(35)),
         ("valve.bedroom_ceiling_water", "closed", json!(0)),
@@ -54,7 +59,8 @@ async fn a_valve_says_how_far_it_is_open_and_is_set() -> TestResult {
     ] {
         assert_eq!(house.state(id), state, "{id}");
         let expected = json!({
-            "device_class": "water", "current_position": position, "supported_features": 7,
+            "device_class": "water", "current_position": position,
+            "is_closed": position.as_u64().map(|position| position == 0), "supported_features": 7,
         });
         assert_eq!(house.attributes(id, &names), expected, "{id}");
     }

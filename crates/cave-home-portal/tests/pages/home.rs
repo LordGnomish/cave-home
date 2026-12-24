@@ -162,7 +162,7 @@ fn every_button_is_a_form_of_its_own() -> TestResult {
                 .and_then(|action| action.split_once('#'))
                 .ok_or("a form without the place it comes back to")?;
             assert_eq!(address, serving::ACTION);
-            let fields: Vec<(&str, &str)> = form
+            let mut fields: Vec<(&str, &str)> = form
                 .all("input")
                 .iter()
                 .map(|input| {
@@ -173,6 +173,9 @@ fn every_button_is_a_form_of_its_own() -> TestResult {
                     )
                 })
                 .collect();
+            let all = fields.len();
+            fields.retain(|field| *field != (serving::field::SURE, serving::YES));
+            let asks_first = fields.len() < all;
             let [entity, action, token] = fields.as_slice() else {
                 return Err(format!("{fields:?}").into());
             };
@@ -185,6 +188,11 @@ fn every_button_is_a_form_of_its_own() -> TestResult {
             // buttons ten of them would be called "Turn on" otherwise.
             let button = form.only("button")?;
             assert_eq!(button.get("type"), Some("submit"));
+            assert_eq!(asks_first, kind == ActionKind::Unlock);
+            if asks_first {
+                // It answers a question that has the name in it (entrances.rs).
+                continue;
+            }
             let name = &home
                 .entities()
                 .iter()

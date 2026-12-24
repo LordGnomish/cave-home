@@ -590,7 +590,7 @@ mod tests {
             (15, 0, 1000, 15, true),
             (56, 0, 1000, 20, false),
             (56, 1, 1000, 40, false),
-            // So three copies are the most.
+            // So three copies are the most, unless something new comes.
             (56, 2, 1000, 56, true),
             (90, 2, 1000, 80, false),
             (90, 9, 1000, 80, false),

@@ -66,19 +66,27 @@
     scrollTo(scrollX, scrollY);
   };
 
+  // Whether a place has this tile already. Its question may be open.
+  const has = (place, html) => place.innerHTML.replace(` open=""`, "") === html;
+
   // Puts a new tile into its place. Whoever was on a button of the old one is
   // on the same button of the new one, or on the tile if that has none.
   const put = (place, tile) => {
-    const buttons = () => [...place.querySelectorAll("a, button")];
+    const buttons = () => [...place.querySelectorAll("a, button, summary")];
     const captions = () => buttons().map((button) => button.textContent).join();
     const before = captions();
     const focused = buttons().indexOf(document.activeElement);
+    const question = place.querySelector("details");
+    const isRead = question && question.open;
     place.textContent = "";
     place.appendChild(tile);
     if (captions() !== before) {
       // The device has done what it was asked for, or somebody was faster.
       settle(place);
       touch(place);
+    } else if (isRead) {
+      // It is the same question.
+      place.querySelector("details").open = true;
     }
     if (focused < 0) return;
     const button = buttons()[focused];
@@ -109,7 +117,8 @@
       }
     }
     for (const name of old.getAttributeNames()) {
-      if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+      // A question stays open while somebody reads it.
+      if (name !== "open" && !fresh.hasAttribute(name)) old.removeAttribute(name);
     }
     for (const name of fresh.getAttributeNames()) {
       const value = fresh.getAttribute(name);
@@ -188,7 +197,7 @@
       }
       // Something has changed that the tile does not show. A new one would
       // take the press of a finger that is on its button.
-      if (!place.dataset.panel && place.innerHTML === template.innerHTML) continue;
+      if (!place.dataset.panel && has(place, template.innerHTML)) continue;
       const before = saysOf(place);
       fill(place, template.content.cloneNode(true).firstElementChild);
       const after = saysOf(place);
@@ -285,7 +294,7 @@
       const tiles = places(fresh);
       for (const [number, place] of places(main).entries()) {
         const tile = tiles[number];
-        if (place.dataset.panel || place.innerHTML !== tile.innerHTML) {
+        if (place.dataset.panel || !has(place, tile.innerHTML)) {
           fill(place, tile.firstElementChild);
         }
       }
@@ -376,6 +385,8 @@
       const what = page.querySelector("h1");
       const next = page.querySelector(".next");
       tell(what && next ? `${what.textContent}. ${next.textContent}` : body.dataset.failed);
+      // The button here has not asked first. The one of the page does.
+      if (answer.status === 409) load();
     } catch {
       tell(body.dataset.failed);
       lose();
@@ -410,6 +421,45 @@
     if (event.repeat && event.key === "Enter" && target.closest("[data-entity], .together")) {
       event.preventDefault();
     }
+  });
+
+  // Nobody has answered a question for a minute. On a wall one press by mistake
+  // would be the answer from then on.
+  let unanswered;
+  const closeQuestions = () => {
+    for (const part of document.querySelectorAll(".question")) {
+      const question = part.closest("details");
+      const wasHere = part.contains(document.activeElement);
+      question.open = false;
+      if (wasHere) focus(question.querySelector("summary"));
+    }
+  };
+
+  // The button of a question. The second tap of a double tap does not close it
+  // again. A question that opens below the edge of the screen comes into sight,
+  // so far that its answer is above the finger: whoever taps on does not say yes.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("summary");
+    const place = button && button.closest("[data-entity], .together");
+    if (!place) return;
+    if (!rests(button)) {
+      event.preventDefault();
+      return;
+    }
+    touch(button);
+    clearTimeout(unanswered);
+    unanswered = setTimeout(closeQuestions, 60000);
+    const question = button.closest("details");
+    const { clientY } = event;
+    setTimeout(() => {
+      const { top, bottom } = question.getBoundingClientRect();
+      const below = bottom + 16 - innerHeight;
+      if (!question.open || below <= 0) return;
+      const answers = question.querySelectorAll("button");
+      const last = answers[answers.length - 1].getBoundingClientRect();
+      touch(spotOf(button, place));
+      scrollBy(0, Math.min(Math.max(below, last.bottom + 24 - clientY), top));
+    });
   });
 
   document.addEventListener("submit", async (event) => {

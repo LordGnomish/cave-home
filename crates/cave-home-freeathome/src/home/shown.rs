@@ -5,6 +5,7 @@
 use super::things::{PLATFORM, Spot, Thing, View};
 use super::way::{Link, Way};
 use super::{LOG, time};
+use ::time::OffsetDateTime;
 use cave_home_core::AreaRegistry;
 use cave_home_free_home::DeviceSerial;
 use cave_home_hub::{
@@ -44,7 +45,7 @@ struct Entity {
     /// What was reported last, `None` while it is not available.
     reported: Option<(String, Attributes)>,
     /// When a wall switch was pressed last, and how.
-    pressed: Option<(String, Attributes)>,
+    pressed: Option<(OffsetDateTime, Attributes)>,
 }
 
 impl Shown {
@@ -123,7 +124,8 @@ impl Shown {
             return Ok(());
         };
         let details = Attributes::from([("event_type".to_owned(), json!(event_type))]);
-        entity.pressed = Some((time::now(), details));
+        let last = entity.pressed.as_ref().map(|(time, _)| *time);
+        entity.pressed = Some((time::after(last), details));
         still(entity.show(thing))
     }
 
@@ -402,7 +404,7 @@ impl Entity {
                 attributes.insert("event_type".to_owned(), Value::Null);
                 let (time, details) = self.pressed.clone().unzip();
                 attributes.extend(details.unwrap_or_default());
-                time.unwrap_or_else(|| "unknown".to_owned())
+                time.map_or_else(|| "unknown".to_owned(), time::written)
             }
         };
         let new = (state, attributes);

@@ -29,9 +29,7 @@ impl View {
         }
         let mut states = HashMap::new();
         for state in home.states().all(None) {
-            if let Some((mut device, reported)) = tile(&state) {
-                let room = home.entities().area_of(&device.id);
-                device.area = room.map(|room| room.id);
+            if let Some((device, reported)) = placed(home, &state) {
                 states.insert(device.id.clone(), reported);
                 shown.add_entity(device);
             }
@@ -73,6 +71,16 @@ pub fn places(home: &Home) -> Places {
             })
             .collect(),
     }
+}
+
+/// [`tile`] with the room of the device, for a page.
+pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
+    let (mut device, reported) = tile(state)?;
+    if let Some(room) = home.entities().area_of(&device.id) {
+        device.area = Some(room.id);
+        device.area_name = Some(room.name);
+    }
+    Some((device, reported))
 }
 
 /// The device behind `state` and what it has reported, `None` if there is no

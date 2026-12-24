@@ -110,15 +110,21 @@ impl Hot {
 
     /// Have an entity under another id, or not at all.
     pub fn move_entity(&mut self, it: &Move) {
-        for (id, entity) in std::mem::take(&mut self.entities) {
-            let Some(id) = it.now(&id) else {
+        for (earlier, entity) in std::mem::take(&mut self.entities) {
+            let Some(id) = it.now(&earlier) else {
                 self.len -= entity.states.len();
                 continue;
             };
-            let known = self.entities.entry(id).or_default();
-            known.states.extend(entity.states);
+            let known = self.entities.entry(id.clone()).or_default();
+            // Of two in one moment the later one in the list counts: that of
+            // the entity that had the id already, and never that nothing is
+            // known.
+            let place = if id == earlier { known.states.len() } else { 0 };
+            known.states.splice(place..place, entity.states);
             known.descriptions.extend(entity.descriptions);
-            known.states.sort_by_key(|state| state.at);
+            known
+                .states
+                .sort_by_key(|state| (state.at, state.what != Value::Nothing));
             known.descriptions.sort_by_key(|it| it.at);
             known.spread();
         }

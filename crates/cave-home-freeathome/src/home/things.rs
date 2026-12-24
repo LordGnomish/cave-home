@@ -6,12 +6,14 @@
 //! Home Assistant has no free@home of its own. Which entities a device has,
 //! their domains, classes and units are those of `local-abbfreeathome-hass`
 //! (MIT, <https://github.com/kingsleyadam/local-abbfreeathome-hass>), read on
-//! 2026-12-23; how such an entity looks, those of Home Assistant 2026.5.2
-//! (`components/{cover,climate,light,lock,event}/__init__.py`).
+//! 2026-12-23; how such an entity looks, those of Home Assistant
+//! (`components/{cover,climate,light,lock,event,valve}/entity.py`), in the
+//! release that `parity.manifest.toml` names.
 
 use super::way::Target;
 use super::words::Part;
 use cave_home_free_home::{Channel, Device, Function, Lang, Pairing, SysAp};
+use cave_home_hub::color;
 use cave_home_hub::feature::cover as feature;
 use cave_home_hub::feature::valve;
 use cave_home_hub::{Attributes, DeviceInfo};
@@ -47,7 +49,8 @@ pub struct View {
     /// What the rooms of the home are called.
     pub rooms: BTreeMap<Spot, String>,
     pub things: Vec<Thing>,
-    /// How many things nobody has put into a room or on a floor.
+    /// How many channels nobody has put into a room or on a floor that would be
+    /// something in the home.
     pub unplaced: usize,
 }
 
@@ -78,10 +81,11 @@ impl View {
         };
         for device in &house.devices {
             for channel in &device.channels {
-                if channel.floor().is_none() && channel.room().is_none() {
+                let things = things(device, channel, language);
+                if channel.floor().is_some() || channel.room().is_some() {
+                    view.things.extend(things);
+                } else if !things.is_empty() {
                     view.unplaced += 1;
-                } else {
-                    view.things.extend(things(device, channel, language));
                 }
             }
         }
@@ -170,6 +174,17 @@ fn percent(channel: &Channel, pairing: Pairing) -> Option<f64> {
     number(channel, pairing).filter(|part| (0.0..=100.0).contains(part))
 }
 
+/// `value` with so many `digits` behind the point.
+fn rounded(value: f64, digits: usize) -> f64 {
+    format!("{value:.digits$}").parse().unwrap_or(value)
+}
+
+/// A temperature. A thermostat shows tenths of a degree (`display_temp`,
+/// `helpers/temperature.py`).
+fn degrees(channel: &Channel, pairing: Pairing) -> Option<f64> {
+    number(channel, pairing).map(|degrees| rounded(degrees, 1))
+}
+
 /// `value` as a whole number. It is a small one, wherever this is used.
 fn whole(value: f64) -> i64 {
     format!("{value:.0}").parse().unwrap_or_default()
@@ -220,7 +235,9 @@ pub fn things(device: &Device, channel: &Channel, language: Lang) -> Vec<Thing> 
         Function::DoorOpener => {
             let state = flag(channel, Pairing::InfoOnOff);
             let state = state.map(|is_open| if is_open { "unlocked" } else { "locked" });
-            return maker.main("lock", look(state.map(str::to_owned), json!({})));
+            // It has no latch to pull.
+            let shown = json!({ "supported_features": 0 });
+            return maker.main("lock", look(state.map(str::to_owned), shown));
         }
         Function::Trigger => return maker.main("button", (None, json!({}))),
         Function::SwitchSensor | Function::StaircaseLightSensor => {
@@ -406,6 +423,7 @@ impl Maker<'_> {
         let state = position.map(|position| if position == 0 { "closed" } else { "open" });
         let shown = json!({
             "device_class": "water", "current_position": position,
+            "is_closed": position.map(|position| position == 0),
             "supported_features": VALVE,
         });
         let look = look(state.map(str::to_owned), shown);
@@ -490,6 +508,16 @@ pub fn whites(channel: &Channel) -> Option<(f64, f64)> {
     whites.filter(|(warmest, coldest)| 0.0 < *warmest && warmest < coldest)
 }
 
+/// A hue and a saturation, and the same as red, green and blue and as a place in
+/// the colour space.
+fn of_white((hue, saturation): (f64, f64)) -> [Value; 3] {
+    [
+        json!([rounded(hue, 3), rounded(saturation, 3)]),
+        json!(color::hs_to_rgb(hue, saturation)),
+        json!(color::hs_to_xy(hue, saturation)),
+    ]
+}
+
 fn light(channel: &Channel) -> Look {
     let is_on = flag(channel, Pairing::InfoOnOff);
     let whites = whites(channel);
@@ -505,6 +533,7 @@ fn light(channel: &Channel) -> Look {
     let mut shown = json!({
         "supported_color_modes": [mode],
         "color_mode": (is_on == Some(true)).then_some(mode),
+        "supported_features": 0,
     });
     if mode != "onoff" {
         let brightness = percent(channel, Pairing::InfoBrightness).map(of_255);
@@ -514,6 +543,15 @@ fn light(channel: &Channel) -> Look {
         let white = percent(channel, Pairing::InfoColorTemperature)
             .map(|part| whole((coldest - warmest).mul_add(part / 100.0, warmest).round()));
         shown["color_temp_kelvin"] = when_on(white);
+        // The white as a colour, as Home Assistant has it.
+        let kelvin = white.filter(|_| is_on == Some(true));
+        let hs = kelvin
+            .and_then(|kelvin| u32::try_from(kelvin).ok())
+            .map(color::kelvin_to_hs);
+        let [hs_color, rgb_color, xy_color] = hs.map_or_else(Default::default, of_white);
+        shown["hs_color"] = hs_color;
+        shown["rgb_color"] = rgb_color;
+        shown["xy_color"] = xy_color;
         shown["min_color_temp_kelvin"] = json!(whole(warmest));
         shown["max_color_temp_kelvin"] = json!(whole(coldest));
     }
@@ -555,6 +593,11 @@ fn cover(channel: &Channel) -> Look {
     if slats.is_some() {
         shown["current_tilt_position"] = json!(slats);
     }
+    if features & feature::SET_TILT_POSITION != 0 {
+        // What `open_cover_tilt` and `close_cover_tilt` do with them.
+        shown["open_tilt_position"] = json!(100);
+        shown["closed_tilt_positions"] = json!([0]);
+    }
     look(state.map(str::to_owned), shown)
 }
 
@@ -582,10 +625,11 @@ fn thermostat(channel: &Channel) -> Look {
         "min_temp": LOWEST,
         "max_temp": HIGHEST,
         "target_temp_step": STEP,
+        "temperature_unit": "°C",
         "preset_modes": ["none", "eco"],
         "supported_features": THERMOSTAT,
-        "current_temperature": number(channel, Pairing::InfoCurrentTemperature),
-        "temperature": number(channel, Pairing::TargetTemperature).filter(|_| is_on == Some(true)),
+        "current_temperature": degrees(channel, Pairing::InfoCurrentTemperature),
+        "temperature": degrees(channel, Pairing::TargetTemperature).filter(|_| is_on == Some(true)),
         "preset_mode": has(SAVES_ENERGY).map(|saves| if saves { "eco" } else { "none" }),
     });
     let action = if channel.function() == Function::RadiatorThermostat {
@@ -622,4 +666,28 @@ fn thermostat(channel: &Channel) -> Look {
     shown["hvac_action"] = json!(action);
     let state = is_on.map(|is_on| if is_on { mode } else { "off" }.to_owned());
     look(state, shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever gives a spare output a room finds it in the home. A scene is not
+    /// there with a room either.
+    #[test]
+    fn only_what_a_room_brings_into_the_home_is_missing_one() -> serde_json::Result<()> {
+        for (function, expected) in [("7", 1), ("4800", 0), ("7777", 0)] {
+            let channel = json!({ "functionID": function, "inputs": {}, "outputs": {} });
+            let device = json!({ "displayName": "One", "channels": { "ch0000": channel } });
+            let known = json!({ "00000000-0000-0000-0000-000000000000": {
+                "sysapName": "Example house", "devices": { "ABB7F5000001": device },
+            } });
+            let house = SysAp::parse_get_all(&known.to_string());
+            let house = house.map_err(serde::de::Error::custom)?;
+            let view = View::of(&house, Lang::En);
+            assert_eq!(view.unplaced, expected, "{function}");
+            assert!(view.things.is_empty(), "{function}");
+        }
+        Ok(())
+    }
 }

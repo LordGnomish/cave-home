@@ -106,12 +106,13 @@ It has not been tried with a real access point yet.
 
 - The documentation of the local API:
   <https://developer.eu.mybuildings.abb.com/fah_local>
-- `local-abbfreeathome` 3.14.1 and `local-abbfreeathome-hass` (both MIT,
+- `local-abbfreeathome` and `local-abbfreeathome-hass` (both MIT,
   <https://github.com/kingsleyadam>), read for the numbers of functions and
   datapoints and for how a device looks in Home Assistant
 - `freeathome-local-api-client` (MIT, <https://github.com/lion-and-bear>), read
   for the shape of the answers
-- Home Assistant 2026.5.2 (Apache-2.0): `components/cover`, `climate`, `light`,
-  `lock`, `event`, `button`
+- Home Assistant (Apache-2.0): `components/cover`, `climate`, `light`, `lock`,
+  `event`, `button`, `valve`
 
+Which releases these are is in [`parity.manifest.toml`](parity.manifest.toml).
 Nothing is transcribed from them.

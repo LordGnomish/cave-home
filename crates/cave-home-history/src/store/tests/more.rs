@@ -14,9 +14,9 @@ use crate::store::zone::{Period, Zone};
 use crate::store::{Settings, Statistics};
 use std::sync::Arc;
 
-type Opened = Result<History, Box<dyn std::error::Error>>;
+pub type Opened = Result<History, Box<dyn std::error::Error>>;
 
-fn home(disk: &TestDisk, zone: &str) -> Opened {
+pub fn home(disk: &TestDisk, zone: &str) -> Opened {
     let settings = Settings {
         zone: Zone::named(zone).ok_or("no such zone")?,
         ..settings()
@@ -24,7 +24,7 @@ fn home(disk: &TestDisk, zone: &str) -> Opened {
     Ok(History::on(Arc::new(disk.clone()), &settings, SMALL)?)
 }
 
-fn of_class(class: &str, change: Change) -> Change {
+pub fn of_class(class: &str, change: Change) -> Change {
     let description = Description {
         state_class: Some(class.into()),
         ..Description::default()
@@ -35,7 +35,7 @@ fn of_class(class: &str, change: Change) -> Change {
     }
 }
 
-fn days(history: &History, id: &str, to: i64) -> Vec<Statistics> {
+pub fn days(history: &History, id: &str, to: i64) -> Vec<Statistics> {
     let days = history.statistics(&[id], START, to, Period::Day, &Zone::utc());
     days.into_iter().flat_map(|(_, days)| days).collect()
 }

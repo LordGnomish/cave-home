@@ -38,6 +38,9 @@ pub enum Part {
     /// One of several, by its number.
     Button(u64),
     Dial,
+    /// The switch that turns a sensor on and off.
+    MotionEnabled,
+    LightEnabled,
 }
 
 impl Part {
@@ -53,6 +56,16 @@ impl Part {
             Self::Doorbell => ["Doorbell", "Türklingel", "Kapı zili"],
             Self::Button(_) => ["Button", "Taste", "Düğme"],
             Self::Dial => ["Dial", "Drehregler", "Döner düğme"],
+            Self::MotionEnabled => [
+                "Motion sensor enabled",
+                "Bewegungssensor aktiviert",
+                "Hareket sensörü etkin",
+            ],
+            Self::LightEnabled => [
+                "Light sensor enabled",
+                "Lichtsensor aktiviert",
+                "Işık sensörü etkin",
+            ],
         });
         let name = format!("{device} {part}");
         match self {

@@ -54,7 +54,7 @@ async fn zones_are_in_the_home() -> TestResult {
         ("zone.old_town", "Old Town", 3000.0, true),
         ("zone.near_the_tower", "Near the tower", 400.0, false),
     ] {
-        assert_eq!(rig.state(id), "0");
+        assert_eq!(rig.state(id), "unknown");
         assert_eq!(rig.attribute(id, "friendly_name"), name);
         assert_eq!(rig.attribute(id, "radius"), radius);
         assert_eq!(rig.attribute(id, "passive"), passive);
@@ -73,6 +73,7 @@ async fn zones_are_in_the_home() -> TestResult {
     rig.presence.report(PHONE, at(41.0110, 28.9700))?;
     assert_eq!(rig.state(PHONE), "not_home");
     assert_eq!(rig.attribute(PHONE, "in_zones"), json!(["zone.old_town"]));
+    rig.presence.report("person.deniz", TOWER)?;
     assert_eq!(rig.state("zone.old_town"), "0");
     rig.stop().await
 }

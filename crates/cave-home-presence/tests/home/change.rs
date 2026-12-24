@@ -59,7 +59,7 @@ async fn new_settings_send_nobody_away() -> TestResult {
     assert_eq!(rig.state("zone.home"), "1");
     assert_eq!(rig.attribute("person.ayse", "latitude"), 41.05);
     assert_eq!(rig.attribute("zone.home", "latitude"), 41.05);
-    assert_eq!(rig.state("zone.office"), "0");
+    assert_eq!(rig.state("zone.office"), "unknown", "Cem may be there");
     let place = rig.home.clock().place().map(|place| place.latitude());
     assert_eq!(place, Some(41.05));
     rig.presence
@@ -90,7 +90,7 @@ async fn new_settings_with_less_in_them() -> TestResult {
     assert_eq!(rig.state(PHONE), "unavailable");
     assert_eq!(rig.state("person.deniz"), "none");
     assert_eq!(rig.state("zone.tower"), "none");
-    assert_eq!(rig.state("zone.home"), "0");
+    assert_eq!(rig.state("zone.home"), "unknown");
     assert_eq!(rig.state("sun.sun"), "unavailable");
     assert!(rig.home.clock().place().is_none());
 
@@ -98,7 +98,51 @@ async fn new_settings_with_less_in_them() -> TestResult {
     assert_eq!(rig.state("person.ayse"), "unknown", "they were forgotten");
     assert_eq!(rig.state(PHONE), "unknown");
     assert_eq!(rig.state("sun.sun"), "above_horizon");
-    assert_eq!(rig.state("zone.tower"), "0");
+    assert_eq!(rig.state("zone.tower"), "unknown");
+    rig.stop().await
+}
+
+/// Everybody is away, and somebody moves in who is not followed. The house was
+/// empty before, and has not become it once more.
+#[tokio::test]
+async fn somebody_new_who_is_not_followed() -> TestResult {
+    let mut rig = Rig::new(ISTANBUL, settings()?, RULES)?;
+    rig.presence.report(PHONE, TOWER)?;
+    rig.presence.report("person.deniz", TOWER)?;
+    assert!(within(rig.asked.recv()).await?.is_some());
+    has_run(&rig.home, "empty", 1).await?;
+    let mut config = settings()?;
+    config.people.push(Person {
+        id: "cem".to_owned(),
+        name: "Cem".to_owned(),
+        devices: Vec::new(),
+        is_followed: false,
+    });
+    rig.presence.change(config)?;
+    assert_eq!(rig.state("zone.home"), "0");
+    assert_eq!(rig.attribute("zone.home", "persons_unknown"), 1);
+    has_run(&rig.home, "empty", 1).await?;
+    rig.stop().await
+}
+
+/// Ayşe is away, and Deniz, who was not seen yet, has another id from now on.
+/// Nobody knows at any moment of it that the house is empty.
+#[tokio::test]
+async fn another_id_for_somebody_who_was_not_seen() -> TestResult {
+    let mut rig = Rig::new(ISTANBUL, settings()?, RULES)?;
+    rig.presence.report(PHONE, TOWER)?;
+    assert_eq!(rig.state("zone.home"), "unknown");
+    let mut config = settings()?;
+    config.people[1].id = "deniz_2".to_owned();
+    rig.presence.change(config)?;
+    assert_eq!(rig.state("person.deniz"), "none");
+    assert_eq!(rig.state("zone.home"), "unknown");
+    has_run(&rig.home, "empty", 0).await?;
+    // It is counted again after that.
+    rig.presence.report("person.deniz_2", TOWER)?;
+    assert_eq!(rig.state("zone.home"), "0");
+    assert!(within(rig.asked.recv()).await?.is_some());
+    has_run(&rig.home, "empty", 1).await?;
     rig.stop().await
 }
 
@@ -129,7 +173,7 @@ async fn nobody_comes_back_with_another_time_to_sleep() -> TestResult {
     config.phones[0].consider_home = crate::support::minutes(60);
     rig.presence.change(config)?;
     assert_eq!(rig.state("person.ayse"), "not_home");
-    assert_eq!(rig.state("zone.home"), "0");
+    assert_eq!(rig.state("zone.home"), "unknown", "Deniz was not seen yet");
     rig.presence.report(PHONE, Seen::OnNetwork)?;
     rig.presence.report("person.deniz", Seen::OnNetwork)?;
     rig.hands.pass(crate::support::minutes(50));

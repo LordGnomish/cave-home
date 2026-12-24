@@ -347,7 +347,8 @@ fn asked(home: &Inner, offer: &Offer, call: &ServiceCall) -> HassResult<Vec<Wait
     let _turn = home.turn().map_err(HassError::msg)?;
     let mut found = target.found(home);
     let wanted = found.entities.take();
-    let wanted = wanted.unwrap_or_else(|| home.everything());
+    let mut wanted = wanted.unwrap_or_else(|| home.everything());
+    home.each_once(&mut wanted);
     let (mut there, mut of_others) = (Vec::new(), Vec::new());
     for (id, is_named) in wanted {
         let known = home.known.read().entities.get(&id);

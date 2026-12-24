@@ -12,7 +12,7 @@
 //!
 //! Several IDs can mean one function: a dimmer in a rail-mounted unit has
 //! another one than a dimmer in the wall. Which IDs belong together was read in
-//! `local-abbfreeathome` 3.14.1 (MIT, `src/abbfreeathome/const.py` and
+//! `local-abbfreeathome` (MIT, `src/abbfreeathome/const.py` and
 //! `bin/function.py`, <https://github.com/kingsleyadam/local-abbfreeathome>).
 //! The others (colours, media, energy, access control, …) are not known here.
 

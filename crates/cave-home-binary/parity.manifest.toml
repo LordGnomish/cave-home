@@ -36,12 +36,12 @@ linux_min_kernel = "7.1"
 
 [ratios]
 # First-party crate: there is no upstream to count against. Counted, not
-# estimated: 52 entries under [[mapped]], 14 under [[unmapped]].
-fill_ratio              = 0.79
-fill_ratio_basis        = "52 [[mapped]] of 66 [[mapped]] + [[unmapped]] entries in this file"
+# estimated: 55 entries under [[mapped]], 16 under [[unmapped]].
+fill_ratio              = 0.77
+fill_ratio_basis        = "55 [[mapped]] of 71 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from Charter/ADR, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries a phase disposition
-honest_ratio            = 1.00  # 0.79 / (0.79 + (1-0.79)*(1-1.0)) = 1.00
+honest_ratio            = 1.00  # 0.77 / (0.77 + (1-0.77)*(1-1.0)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -62,7 +62,7 @@ spec = "Config validation → typed errors, no panic"
 ours = "src/config.rs::{Config::validate,ConfigError}"
 
 [[mapped]]
-spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair, matter add/devices/remove, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
+spec = "Hand-rolled argv → typed Command (run, run --plan, devices, check-automations, check-config, hue pair/find/forget, matter add/devices/remove, zigbee join/devices/remove/new-network, server/serve, agent, etcd, config check/show, version, help; status, node join/list and backup/restore are parsed and not ready yet, see below)"
 ours = "src/cli.rs::{parse,Command}"
 
 [[mapped]]
@@ -176,7 +176,7 @@ spec = "The home core (Component::Core) in the hub's own process (ADR-035): Home
 ours = "src/server.rs::{RuntimeConfig::for_role,run_until_on_listeners_with_home}, src/household.rs::{PreparedHousehold,Household}"
 
 [[mapped]]
-spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridge that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json), a KNX installation (cave-home-knx; section `knx`), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), a Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json), devices with Matter (cave-home-matter; <data folder>/matter-home.json or the section `matter`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), inverters and meters with SunSpec, evcc and inverters behind an OpenDTU (cave-home-solar-sunspec, -evcc, -hoymiles; sections `sunspec`, `evcc`, `opendtu`), the forecast for the roofs (cave-home-solar-forecast; section `solar_forecast`, <data folder>/solar-forecast.json), the energy of the home (cave-home-energy; section `energy`, <data folder>/energy.json), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
+spec = "Connected devices (Component::Integrations) in the home core of the running program: those with Tasmota that sign in to device messaging (cave-home-devices, a client inside the process), what belongs to the Hue bridges that somebody has paired (cave-home-hue; <data folder>/hue-bridge.json, and hue-bridge-<id>.json for each further one), a KNX installation (cave-home-knx; section `knx`), a free@home system (cave-home-freeathome; section `freeathome`, <data folder>/free-at-home.json), a Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json), devices with Matter (cave-home-matter; <data folder>/matter-home.json or the section `matter`), robot vacuums with Valetudo (cave-home-vacuum; those at device messaging by themselves, others in the section `valetudo`), the controller of a garden (cave-home-water; section `opensprinkler`), inverters and meters with SunSpec, evcc and inverters behind an OpenDTU (cave-home-solar-sunspec, -evcc, -hoymiles; sections `sunspec`, `evcc`, `opendtu`), the forecast for the roofs (cave-home-solar-forecast; section `solar_forecast`, <data folder>/solar-forecast.json), the energy of the home (cave-home-energy; section `energy`, <data folder>/energy.json), and the messages to the phones (cave-home-notify; <data folder>/notifications.yaml)"
 ours = "src/adapters/{tasmota,hue,knx,freeathome,zigbee,matter,opensprinkler,vacuums,sunspec,evcc,opendtu,forecast,energy,messages}.rs, src/messaging.rs::Clients"
 
 [[mapped]]
@@ -200,7 +200,7 @@ spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the se
 ours = "src/configuration/mod.rs::check, src/automations.rs::look"
 
 [[mapped]]
-spec = "`hue pair <address> [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. The words of the bridge for a person are in the log whenever that changes"
+spec = "`hue pair [address] [--ask-hue] [--data-dir <path>]` makes a Hue bridge a part of the home, with somebody at its button for up to 90 seconds; a home that runs finds it within a minute. Without an address it looks in the network of the home, takes the only bridge that is new or asks for the number of one; Hue on the internet is asked only with `--ask-hue`. Another bridge stays. `hue find` lists the bridges and changes nothing, `hue forget <digits>` removes one when somebody has said yes; without that the lamps of a bridge whose file is missing stay. The words of the bridge for a person are in the log whenever that changes"
 ours = "src/pairing.rs, src/adapters/hue.rs::watch"
 
 [[mapped]]
@@ -209,7 +209,7 @@ ours = "src/orders.rs::{Orders,Counter,give}"
 
 [[mapped]]
 spec = "`matter add` adds a Matter device that is in the network with the code from its box, which it asks for unless it stands in the command, and says what it is called in the home, also in a home that has none yet; `matter devices` shows them, with those that cannot be reached; `matter remove <entity>` says what goes with the device, asks, and removes it, without a question with `--yes`"
-ours = "src/adapters/matter.rs, src/cli.rs::{parse_matter,agrees}, src/main.rs::{ask,order_after_asking}"
+ours = "src/adapters/matter.rs, src/cli.rs::{parse_matter,agrees}, src/main.rs::{line_after,order_after_asking,order_after_typing}"
 
 [[mapped]]
 spec = "A Zigbee stick (cave-home-zigbee; section `zigbee`; <data folder>/zigbee-network.json and zigbee-devices.json) and its devices in the home. `zigbee join [--code <code> --address <address>]` lets devices join for four minutes and says what each is called in the home, `zigbee devices` shows them, `zigbee remove <entity>` removes one with everything that belongs to it, and `zigbee new-network --forget-devices` begins a new network where another one is lost with that, once and never as a setting"
@@ -406,8 +406,8 @@ designed_for = "`devices` as a process, with a file the home core has written: n
 ours         = "tests/program.rs (what the devices are called in a rule)"
 
 [[spec_test]]
-designed_for = "A Hue bridge in the program as a process: one that does not answer holds up nothing, a damaged file is a line. With a bridge that answers it is tested in cave-home-hue"
-ours         = "tests/program.rs (a Hue bridge)"
+designed_for = "A Hue bridge in the program as a process: one that does not answer holds up nothing, a damaged file is a line. `hue find`, `hue pair` without an address and `hue forget` with bridges that answer in the network of the computer; skipped with a line where that carries no multicast"
+ours         = "tests/program.rs (a Hue bridge), tests/hue.rs"
 
 [[spec_test]]
 designed_for = "A robot vacuum in the program as a process: it stands in configuration.yaml with a secret password, a rule sends it off, and one that does not answer is a line with what to do. What else such a robot does is tested in cave-home-vacuum"

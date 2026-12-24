@@ -32,6 +32,25 @@ async fn a_lamp_looks_as_in_home_assistant() -> TestResult {
             "color_temp_kelvin": 3000, "min_color_temp_kelvin": 2000, "max_color_temp_kelvin": 6000,
         })
     );
+    // The white as a colour. The numbers are those that Home Assistant has for
+    // 3000 kelvin.
+    let color = ["hs_color", "rgb_color", "xy_color", "supported_features"];
+    assert_eq!(
+        house.attributes("light.reading_lamp", &color),
+        json!({
+            "hs_color": [27.825, 56.895], "rgb_color": [255, 177, 110],
+            "xy_color": [0.496, 0.383], "supported_features": 0,
+        })
+    );
+    house.point.says("Reading lamp", 256, "0")?;
+    house.until_state("light.reading_lamp", "off").await?;
+    assert_eq!(
+        house.attributes("light.reading_lamp", &color[..3]),
+        json!({ "hs_color": null, "rgb_color": null, "xy_color": null })
+    );
+    for id in ["light.kitchen_ceiling", "lock.front_door"] {
+        assert_eq!(house.attribute(id, "supported_features"), json!(0), "{id}");
+    }
     assert_eq!(
         house.attribute("switch.coffee_machine", "device_class"),
         json!("switch")

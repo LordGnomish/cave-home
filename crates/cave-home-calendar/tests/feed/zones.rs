@@ -142,6 +142,22 @@ fn other_descriptions() -> TestResult {
     Ok(())
 }
 
+/// The name of a zone is a text, in which a comma has a mark in front of it.
+/// Between the quotes of a parameter it has none.
+#[test]
+fn a_name_with_a_comma() -> TestResult {
+    let zone = DESCRIBED.replace("Our place", "(UTC+01:00) Amsterdam\\, Berlin");
+    assert_eq!(
+        start(
+            &zone,
+            "\"(UTC+01:00) Amsterdam, Berlin\"",
+            "20270701T090000"
+        )?,
+        "2027-07-01T07:00:00+00:00"
+    );
+    Ok(())
+}
+
 /// A description that makes no sense is told, and its times are those of the
 /// home.
 #[test]

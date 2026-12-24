@@ -2,7 +2,9 @@
 //! The services of the home that write to phones, and the answers.
 
 use crate::others::log;
-use crate::support::{HOUSEHOLD, Hub, TestError, TestResult, refused, send, texts, wide, within};
+use crate::support::{
+    HOUSEHOLD, Hub, TestError, TestResult, at_most, refused, send, texts, wide, within,
+};
 use cave_home_automation::rules;
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Context, Control, ControlError, Event, EventOrigin, HassError,
@@ -591,7 +593,8 @@ async fn what_is_held_back_costs_nothing() -> TestResult {
         assert!(told < 100);
     };
     assert!(told >= 59, "{told}");
-    within(async {
+    let limit = std::time::Duration::from_secs(6);
+    at_most(limit, async {
         while hub.call("anna", smoke.clone()).await.is_err() {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }

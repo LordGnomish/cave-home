@@ -12,4 +12,5 @@ mod pairing;
 mod removed;
 mod scenes;
 mod sensors;
+mod several;
 mod support;

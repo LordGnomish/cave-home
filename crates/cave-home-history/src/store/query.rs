@@ -91,7 +91,7 @@ pub struct Entity {
 }
 
 /// All that there is about one entity at one moment.
-struct One {
+pub struct One {
     id: Arc<str>,
     segments: Vec<Arc<Segment>>,
     /// What is in memory, the older part first.
@@ -116,7 +116,7 @@ enum Way {
 }
 
 impl History {
-    fn one(&self, id: &str) -> One {
+    pub(super) fn one(&self, id: &str) -> One {
         let reset = part(id, LAST_RESET);
         let has_reset = self.view.read().entities.contains_key(&*reset);
         let last_reset = has_reset.then(|| Box::new(self.one(&reset)));
@@ -452,13 +452,33 @@ impl One {
         Meter::of(at_time(&self.descriptions(), at).map(|known| &**known))
     }
 
-    /// When the meter began again from `from` on and before `to`.
-    fn resets(&self, meter: Meter, from: i64, to: i64) -> Vec<i64> {
-        let (Some(one), Meter::Total | Meter::Increasing) = (&self.last_reset, meter) else {
+    /// When the meter began again before `to`, as the numbers from `from` on
+    /// see it: what was said after the last number before that counts as said
+    /// at `from`.
+    pub(super) fn resets(&self, meter: Meter, from: i64, to: i64) -> Vec<i64> {
+        let (Some(one), Meter::Total) = (&self.last_reset, meter) else {
             return Vec::new();
         };
-        let before = one.standing(from - 1).map(|(standing, _)| standing.value);
-        resets(before.as_ref(), &one.states(from, to))
+        let first = self.last_number(from).map_or(from, |at| at + 1);
+        let before = one.standing(first - 1).map(|(standing, _)| standing.value);
+        let mut resets = resets(before.as_ref(), &one.states(first, to));
+        for at in &mut resets {
+            *at = (*at).max(from);
+        }
+        resets
+    }
+
+    /// When the last number before `before` was said, if that is known.
+    fn last_number(&self, mut before: i64) -> Option<i64> {
+        loop {
+            let (standing, is_exact) = self.standing(before - 1)?;
+            if standing.value.number().is_some() {
+                return is_exact.then_some(standing.since);
+            }
+            // There is one, further back.
+            standing.number?;
+            before = standing.since;
+        }
     }
 
     /// The states from `from` on and before `to`.
@@ -526,7 +546,11 @@ impl One {
         }
         let states = in_order(states);
         // Something that came late may be older than that.
-        let is_later = |state: &Entry| opening.as_ref().is_none_or(|o| state.at > o.since);
+        let is_later = |state: &Entry| {
+            let is_new = |o: &Standing| o.value == Value::Nothing && state.value != Value::Nothing;
+            let is_later = |o: &Standing| state.at > o.since || (state.at == o.since && is_new(o));
+            opening.as_ref().is_none_or(is_later)
+        };
         let later: Vec<Entry> = states.into_iter().filter(is_later).collect();
         if let Some(last) = later.last() {
             (is_exact, known_day) = (true, known_day.max(day_of(last.at)));

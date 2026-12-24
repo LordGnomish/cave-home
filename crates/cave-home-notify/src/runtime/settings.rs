@@ -814,12 +814,12 @@ impl Reader {
 /// the file.
 fn shown(text: &str) -> String {
     const ENDS: [char; 4] = ['/', '\\', '?', '#'];
-    // Without any of these it may be a word that is no address at all.
-    if text.contains('@') || !text.contains(ENDS) && !text.contains('.') {
-        return "…".to_owned();
-    }
     let scheme = text.find("://").filter(|at| !text[..*at].contains(ENDS));
-    let start = scheme.map_or(0, |at| at + 3);
+    // Without one it may be something that is no address at all.
+    let Some(scheme) = scheme.filter(|_| !text.contains('@')) else {
+        return "…".to_owned();
+    };
+    let start = scheme + 3;
     let end = text[start..].find(ENDS);
     end.map_or_else(
         || text.to_owned(),
@@ -1006,39 +1006,27 @@ no_repeats_within: 1m
     /// An address is named up to the name of its server.
     #[test]
     fn an_address_is_named_by_its_server() {
+        let nothing = "`…`";
         let ways = [
-            ("webhook", "hooks.example.com/a/b", "`hooks.example.com/…`"),
-            ("webhook", "hooks.example.com?a=b", "`hooks.example.com/…`"),
-            (
-                "webhook",
-                "hooks.example.com/a/b?to=http://x/a",
-                "`hooks.example.com/…`",
-            ),
-            (
-                "webhook",
-                "hooks.example.com?to=http://a/b",
-                "`hooks.example.com/…`",
-            ),
-            (
-                "webhook",
-                "hooks.example.com#://a/b",
-                "`hooks.example.com/…`",
-            ),
-            ("webhook", r"hooks.example.com\a\b", "`hooks.example.com/…`"),
-            (
-                "webhook",
-                r"hooks.example.com\://a/b",
-                "`hooks.example.com/…`",
-            ),
-            ("webhook", r"ftp://example.com\a\b", "`ftp://example.com/…`"),
             ("webhook", "ftp://example.com/a/b", "`ftp://example.com/…`"),
-            ("webhook", "example.com", "`example.com`"),
-            // Not every word is a server.
-            ("webhook", "abc", "`…`"),
-            ("webhook", "abc:1", "`…`"),
-            ("webhook", "/a/b", "`/…`"),
-            ("webhook", "a:b/c@example.com/d", "`…`"),
+            ("webhook", r"ftp://example.com\a\b", "`ftp://example.com/…`"),
+            ("webhook", "ftp://example.com?a=b", "`ftp://example.com/…`"),
             ("ntfy", "https://example.com/a/b", "`https://example.com/…`"),
+            // Whatever has no scheme may be something else than an address.
+            ("webhook", "hooks.example.com/a/b", nothing),
+            ("webhook", "hooks.example.com?a=b", nothing),
+            ("webhook", "hooks.example.com/a/b?to=http://x/a", nothing),
+            ("webhook", "hooks.example.com?to=http://a/b", nothing),
+            ("webhook", "hooks.example.com#://a/b", nothing),
+            ("webhook", r"hooks.example.com\a\b", nothing),
+            ("webhook", r"hooks.example.com\://a/b", nothing),
+            ("webhook", "example.com", nothing),
+            ("webhook", "abc.abc.abc", nothing),
+            ("webhook", "abc", nothing),
+            ("webhook", "abc:1", nothing),
+            ("webhook", "/a/b", nothing),
+            ("webhook", "a:b/c@example.com/d", nothing),
+            ("webhook", "ftp://a:abc@example.com/d", nothing),
         ];
         for (kind, address, expected) in ways {
             let file = format!(

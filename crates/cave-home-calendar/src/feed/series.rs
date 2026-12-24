@@ -140,7 +140,8 @@ pub struct Series {
     pub more: Vec<(When, Option<Lasts>)>,
     /// Those that are left out (`EXDATE`).
     pub except: Vec<When>,
-    pub changed: Vec<Change>,
+    /// All of one name for the program have the same.
+    pub changed: Arc<Vec<Change>>,
 }
 
 /// One event in the calendar of a home, with the times on the clocks there.
@@ -274,7 +275,7 @@ impl Series {
         let gone = self.except.iter().chain(single.map(|one| &one.which));
         let gone = Moments::of(gone, clock);
         let mut behind = Vec::new();
-        for change in &self.changed {
+        for change in self.changed.iter() {
             let instead = match &change.then {
                 Then::GoOn => continue,
                 Then::Move(series) => Some(&**series),

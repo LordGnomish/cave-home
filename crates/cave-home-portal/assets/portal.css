@@ -414,8 +414,22 @@ h2 a::after {
   content: "";
 }
 
-.tile button {
+.tile button,
+.tile summary {
   z-index: 1;
+}
+
+/* What people come in by has its button in a line of its own. The question
+   opens below that, and a second tap finds the same button again. */
+.tile[data-door] form,
+.tile .ask {
+  flex: 1 0 100%;
+}
+
+.tile .question {
+  position: relative;
+  z-index: 1;
+  background: var(--page);
 }
 
 .tile a:focus-visible {

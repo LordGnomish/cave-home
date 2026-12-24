@@ -63,6 +63,8 @@ struct Inner {
     written: Mutex<Vec<(String, String)>>,
     /// How many requests had the right name and password.
     signed: Mutex<usize>,
+    /// How many of the next connections it ends at once.
+    hangs_up: Mutex<usize>,
     says: broadcast::Sender<String>,
 }
 
@@ -99,6 +101,11 @@ fn certificate() -> Result<TlsAcceptor, TestError> {
 async fn serve(listener: TcpListener, acceptor: TlsAcceptor, inner: Arc<Inner>) {
     let mut open = JoinSet::new();
     while let Ok((socket, _)) = listener.accept().await {
+        let still = locked(&inner.hangs_up).checked_sub(1);
+        if let Some(still) = still {
+            *locked(&inner.hangs_up) = still;
+            continue;
+        }
         let (acceptor, inner) = (acceptor.clone(), inner.clone());
         open.spawn(async move { inner.connection(acceptor.accept(socket).await.ok()?).await });
     }
@@ -112,6 +119,7 @@ impl System {
             outputs: Mutex::new(HashMap::from(outputs)),
             written: Mutex::default(),
             signed: Mutex::default(),
+            hangs_up: Mutex::default(),
             says: broadcast::channel(64).0,
         });
         let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -124,17 +132,10 @@ impl System {
         })
     }
 
-    /// Nobody answers at its address.
-    async fn is_away(&mut self) {
-        self.running.abort();
-        if !self.running.is_finished() {
-            let _ = (&mut self.running).await;
-        }
-    }
-
     /// Another one is at the same address from now on.
     async fn is_replaced(&mut self) -> TestResult {
-        self.is_away().await;
+        self.running.abort();
+        let _ = (&mut self.running).await;
         let listener = TcpListener::bind(self.address).await?;
         self.running = tokio::spawn(serve(listener, certificate()?, self.inner.clone()));
         Ok(())
@@ -436,8 +437,10 @@ async fn everything_in_the_house_is_in_the_home_and_a_rule_switches_a_lamp() -> 
     system.inner.says("PUMP00000002.ch0000.odp0000", "1");
     system.is_told("LAMP00000001.ch0000.idp0001", "40").await?;
     // Whoever misses the bell reads why it is not in the home.
-    home.says("one thing of free@home is in no room and not shown")
-        .await?;
+    home.says(
+        "one thing of free@home is in no room and not shown — what you want in your home needs",
+    )
+    .await?;
     assert!(!devices.contains("bell"), "{devices}");
     home.stop().await?;
     system.is_left().await
@@ -559,20 +562,19 @@ async fn the_log_is_in_one_language() -> TestResult {
 /// The first try comes too early, and the second one a second later is right.
 #[tokio::test]
 async fn a_system_that_is_there_a_moment_later_is_no_trouble() -> TestResult {
-    let mut system = System::start().await?;
+    let system = System::start().await?;
     let folder = home_with(&system)?;
-    system.is_away().await;
+    *locked(&system.inner.hangs_up) = 1;
     let mut home = Program::run(folder.path()).await?;
     home.says("your home connects to your free@home system")
         .await?;
-    sleep(Duration::from_millis(300)).await;
-    system.is_replaced().await?;
     within("the connection", async {
         while system.inner.says.receiver_count() == 0 {
             sleep(Duration::from_millis(5)).await;
         }
     })
     .await?;
+    assert_eq!(*locked(&system.inner.hangs_up), 0);
     // Somebody looks every two seconds how it is.
     sleep(Duration::from_millis(2500)).await;
     let printed = home.stop().await?;

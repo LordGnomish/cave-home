@@ -62,7 +62,7 @@ async fn two_people_with_three_devices() -> TestResult {
     for entity in [AYSE, DENIZ, PHONE, WATCH, OTHER_PHONE] {
         assert_eq!(rig.state(entity), "unknown", "{entity}");
     }
-    assert_eq!(rig.state("zone.home"), "0");
+    assert_eq!(rig.state("zone.home"), "unknown");
 
     presence.report(PHONE, Seen::OnNetwork)?;
     presence.report(WATCH, Seen::OnNetwork)?;
@@ -142,6 +142,7 @@ async fn a_rule_finds_everything_as_it_is_now() -> TestResult {
   actions: { action: light.turn_on, target: { entity_id: light.lamp } }
 "#;
     let mut rig = Rig::new(ISTANBUL, at_the_square()?, text)?;
+    rig.presence.report(PHONE, TOWER)?;
     rig.presence.report(OTHER_PHONE, Seen::OnNetwork)?;
     let (command, _) = within(rig.asked.recv())
         .await?
@@ -152,6 +153,183 @@ async fn a_rule_finds_everything_as_it_is_now() -> TestResult {
         .await?
         .ok_or("the home has ended")?;
     assert!(matches!(command, Command::TurnOff { .. }));
+    rig.stop().await
+}
+
+/// A rule for an empty house, one that asks whether it is empty, and one that
+/// also asks whether there is nobody whom the home does not know of.
+const EMPTY: &str = r"
+- id: left
+  triggers: { trigger: numeric_state, entity_id: zone.home, below: 1 }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: asks
+  triggers: { trigger: state, entity_id: person.ayse }
+  conditions: { condition: numeric_state, entity_id: zone.home, below: 1 }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: nobody_else
+  triggers: { trigger: numeric_state, entity_id: zone.home, below: 1 }
+  conditions:
+    condition: numeric_state
+    entity_id: zone.home
+    attribute: persons_unknown
+    below: 1
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+";
+
+/// Nobody was seen yet, or not everybody: that is no empty house. It is one
+/// once everybody who is followed is known to be somewhere else.
+#[tokio::test]
+async fn a_house_is_empty_when_everybody_is_known_to_be_away() -> TestResult {
+    let mut rig = Rig::new(ISTANBUL, at_the_square()?, EMPTY)?;
+    let presence = rig.presence.clone();
+    for zone in ["zone.home", "zone.tower"] {
+        assert_eq!(rig.state(zone), "unknown", "{zone}");
+        assert_eq!(rig.attribute(zone, "persons"), json!([]));
+        assert_eq!(rig.attribute(zone, "persons_unknown"), 2);
+    }
+
+    presence.report(PHONE, TOWER)?;
+    assert_eq!(rig.state(AYSE), "Tower");
+    assert_eq!(rig.state("zone.tower"), "1", "one at least");
+    assert_eq!(rig.state("zone.home"), "unknown", "Deniz may be there");
+    assert_eq!(rig.attribute("zone.home", "persons_unknown"), 1);
+    has_run(&rig.home, "left", 0).await?;
+    has_run(&rig.home, "asks", 0).await?;
+
+    presence.report(OTHER_PHONE, HERE)?;
+    assert_eq!(rig.state("zone.home"), "1");
+    assert_eq!(rig.attribute("zone.home", "persons_unknown"), 0);
+    has_run(&rig.home, "left", 0).await?;
+
+    presence.report(OTHER_PHONE, TOWER)?;
+    assert_eq!(rig.state("zone.home"), "0");
+    assert_eq!(rig.state("zone.tower"), "2");
+    has_run(&rig.home, "left", 1).await?;
+    has_run(&rig.home, "nobody_else", 1).await?;
+    for _ in ["left", "nobody_else"] {
+        assert!(within(rig.asked.recv()).await?.is_some());
+    }
+    presence.report(PHONE, Seen::OnNetwork)?;
+    assert_eq!(rig.state("zone.home"), "1");
+    has_run(&rig.home, "asks", 0).await?;
+    rig.stop().await
+}
+
+/// Everybody is away, and the router cannot be reached now and then. The number
+/// is `unknown` in between, and a rule by the number starts each time it is 0
+/// again. One that says from what to what starts once.
+#[tokio::test]
+async fn a_router_that_comes_and_goes() -> TestResult {
+    let rules = r#"
+- id: each_time
+  triggers: { trigger: numeric_state, entity_id: zone.home, below: 1 }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: once
+  triggers: { trigger: state, entity_id: zone.home, from: "1", to: "0" }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+"#;
+    let mut config = at_the_square()?;
+    config.people[1].devices = vec!["device_tracker.tablet".to_owned()];
+    let mut rig = Rig::new(ISTANBUL, config, rules)?;
+    let tablet = NewEntity {
+        platform: "unifi".to_owned(),
+        unique_id: "tablet".to_owned(),
+        domain: "device_tracker".to_owned(),
+        name: "Tablet".to_owned(),
+        device: None,
+    };
+    let tablet = rig.home.add_entity(tablet, None)?;
+    let router = Attributes::from([("source_type".to_owned(), "router".into())]);
+    rig.presence.report(PHONE, TOWER)?;
+    rig.home.report(&tablet, "home", router.clone())?;
+    assert_eq!(rig.state("zone.home"), "1");
+    rig.home.report(&tablet, "not_home", router.clone())?;
+    has_run(&rig.home, "each_time", 1).await?;
+    has_run(&rig.home, "once", 1).await?;
+    for again in 1..=3 {
+        rig.home.set_available(&tablet, false)?;
+        assert_eq!(rig.state("zone.home"), "unknown");
+        rig.home.report(&tablet, "not_home", router.clone())?;
+        assert_eq!(rig.state("zone.home"), "0");
+        has_run(&rig.home, "each_time", 1 + again).await?;
+        has_run(&rig.home, "once", 1).await?;
+    }
+    for _ in 0..5 {
+        assert!(within(rig.asked.recv()).await?.is_some());
+    }
+    rig.stop().await
+}
+
+/// Who is not followed is never known, and the others can still have left. The
+/// zone says that there is somebody else.
+#[tokio::test]
+async fn who_is_not_followed_does_not_keep_the_house_full() -> TestResult {
+    let mut config = at_the_square()?;
+    config.people[1].is_followed = false;
+    let mut rig = Rig::new(ISTANBUL, config, EMPTY)?;
+    assert_eq!(rig.state("zone.home"), "unknown");
+    rig.presence.report(PHONE, HERE)?;
+    assert_eq!(rig.state("zone.home"), "1");
+    rig.presence.report(PHONE, TOWER)?;
+    assert_eq!(rig.state("zone.home"), "0");
+    assert_eq!(rig.attribute("zone.home", "persons_unknown"), 1);
+    has_run(&rig.home, "left", 1).await?;
+    has_run(&rig.home, "asks", 1).await?;
+    has_run(&rig.home, "nobody_else", 0).await?;
+    for _ in ["left", "asks"] {
+        assert!(within(rig.asked.recv()).await?.is_some());
+    }
+
+    // Deniz agrees, and was not seen yet.
+    rig.presence.follow(DENIZ, true)?;
+    assert_eq!(rig.state("zone.home"), "unknown");
+    rig.presence.follow(DENIZ, false)?;
+    assert_eq!(rig.state("zone.home"), "0");
+    // The house has become empty once more for the rule.
+    has_run(&rig.home, "left", 2).await?;
+    assert!(within(rig.asked.recv()).await?.is_some());
+    // Now nobody is followed any more.
+    rig.presence.follow(AYSE, false)?;
+    assert_eq!(rig.state("zone.home"), "unknown");
+    assert_eq!(rig.attribute("zone.home", "persons_unknown"), 2);
+    rig.stop().await
+}
+
+/// A home that was told of no people cannot say that nobody is there. A
+/// template that takes `unknown` for a number says so all the same, and the
+/// page about people warns of it.
+#[tokio::test]
+async fn a_home_without_people() -> TestResult {
+    let rules = r#"
+- id: right
+  triggers: { trigger: event, event_type: bell }
+  conditions: "{{ is_state('zone.home', '0') }}"
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+- id: with_a_default
+  triggers: { trigger: event, event_type: bell }
+  conditions: "{{ states('zone.home') | int(0) == 0 }}"
+  actions: { event: rang }
+- id: by_the_list
+  triggers: { trigger: event, event_type: bell }
+  conditions: "{{ state_attr('zone.home', 'persons') | count == 0 }}"
+  actions: { event: rang }
+"#;
+    let mut config = at_the_square()?;
+    config.people.clear();
+    config.phones.clear();
+    let rig = Rig::new(ISTANBUL, config, rules)?;
+    let (origin, context) = (
+        cave_home_hub::EventOrigin::Local,
+        cave_home_hub::Context::new(),
+    );
+    rig.home
+        .bus()
+        .fire_parts("bell", Value::Null, origin, context);
+    has_run(&rig.home, "with_a_default", 1).await?;
+    has_run(&rig.home, "by_the_list", 1).await?;
+    has_run(&rig.home, "right", 0).await?;
+    assert_eq!(rig.state("zone.home"), "unknown");
+    assert_eq!(rig.attribute("zone.home", "persons_unknown"), 0);
     rig.stop().await
 }
 
@@ -462,7 +640,7 @@ async fn nobody_is_followed_without_being_asked() -> TestResult {
     assert_eq!(rig.attribute(AYSE, "source"), Value::Null);
     assert_eq!(rig.state(PHONE), "unavailable");
     assert_eq!(rig.attribute(PHONE, "latitude"), Value::Null);
-    assert_eq!(rig.state("zone.home"), "0");
+    assert_eq!(rig.state("zone.home"), "unknown", "nobody else was seen");
     presence.follow(AYSE, true)?;
     assert_eq!(rig.state(AYSE), "unknown", "where they were is forgotten");
     // The same for what was said about them without a device.
@@ -493,7 +671,8 @@ async fn a_switch_is_off_for_all_devices() -> TestResult {
         assert_eq!(rig.state(WATCH), "unavailable");
         assert_eq!(rig.attribute(WATCH, "latitude"), Value::Null);
         assert_eq!(rig.state(AYSE), "unknown");
-        assert_eq!(rig.state("zone.tower"), "0");
+        assert_eq!(rig.state("zone.tower"), "unknown", "nobody was seen");
+        assert_eq!(rig.attribute("zone.tower", "persons"), json!([]));
         rig.presence.follow(AYSE, true)?;
         assert_eq!(rig.state(PHONE), "unknown", "it is back");
         rig.stop().await?;

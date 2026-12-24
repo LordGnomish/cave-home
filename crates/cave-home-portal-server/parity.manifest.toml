@@ -87,7 +87,7 @@ spec = "Where a device finds the hub: at the address at which the reader has ope
 ours = "src/site.rs::found_at"
 
 [[mapped]]
-spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. What can go wrong: a device that is gone, a device that does not respond, one that cannot do that, an old page, a problem of the hub. The log has the reason, the same one once a minute"
+spec = "A button calls the service of the home for it, if the page offers it at this moment, and waits eight seconds for the device. A device that is as wanted, or on its way there, is left alone. What people come in by opens only with the answer to the question of the page: whoever sends a form without it comes to that question. What can go wrong: a device that is gone, a device that does not respond, one that cannot do that, an old page, a problem of the hub. The log has the reason, the same one once a minute"
 ours = "src/action.rs::carry_out, src/refusal.rs::{Refusal,Refusals}"
 
 [[mapped]]

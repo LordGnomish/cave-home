@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 cave-home contributors
 // Source: home-assistant/core@2026.5.2 homeassistant/components/hue/v2/{entity,device,group,sensor,binary_sensor,hue_event}.py
+// Source: home-assistant/core@2026.5.2 homeassistant/components/hue/switch.py
 // Source: home-assistant/core@2026.5.2 homeassistant/components/hue/{event,const}.py
 //! What a bridge knows, as things of the home: which lamps, sensors and
 //! buttons there are, how they are called, where they are and how they are.
@@ -39,6 +40,8 @@ pub struct Thing {
     pub room: Option<String>,
     /// Where commands for it go.
     pub target: Option<Target>,
+    /// For a switch that turns a sensor on and off, the type of the sensor.
+    pub enables: Option<&'static str>,
     /// Whether it is a scene that changes with the time of the day by itself.
     pub is_smart: bool,
     /// How it is, for a lamp or several together.
@@ -122,6 +125,11 @@ impl View {
             let sensors = known.of_type(kind);
             things.extend(sensors.filter_map(|(id, sensor)| index.sensor(kind, id, sensor)));
         }
+        for (kind, part) in ENABLED {
+            let sensors = known.of_type(kind);
+            things
+                .extend(sensors.filter_map(|(id, sensor)| index.enabling(kind, part, id, sensor)));
+        }
         for kind in ["scene", "smart_scene"] {
             let scenes = known.of_type(kind);
             things.extend(scenes.filter_map(|(id, scene)| index.scene(id, scene)));
@@ -152,6 +160,12 @@ const SENSORS: [&str; 14] = [
     "device_power",
     "button",
     "relative_rotary",
+];
+
+/// The sensors that a person can switch off, and what the switch is called.
+const ENABLED: [(&str, Part); 2] = [
+    ("motion", Part::MotionEnabled),
+    ("light_level", Part::LightEnabled),
 ];
 
 /// What the buttons of most switches tell (`DEFAULT_BUTTON_EVENT_TYPES`).
@@ -235,6 +249,7 @@ impl<'a> Index<'a> {
             },
             room: room.map(|(id, _)| (*id).to_owned()),
             target: None,
+            enables: None,
             is_smart: false,
             look: None,
             is_available: radio.is_none_or(|radio| radio["status"] == json!("connected")),
@@ -294,6 +309,7 @@ impl<'a> Index<'a> {
             },
             room: is_room.then(|| whole_id.to_owned()),
             target: None,
+            enables: None,
             is_smart: false,
             look: None,
             is_available: true,
@@ -464,6 +480,7 @@ impl<'a> Index<'a> {
                     },
                     room: None,
                     target: None,
+                    enables: None,
                     is_smart: false,
                     look: None,
                     is_available: true,
@@ -497,6 +514,26 @@ impl<'a> Index<'a> {
         }
         thing.attributes = attributes(&told.shown);
         Some(thing)
+    }
+
+    /// The switch `part` of `sensor`, which turns that on and off.
+    fn enabling(
+        &self,
+        kind: &'static str,
+        part: Part,
+        id: &str,
+        sensor: &'a Value,
+    ) -> Option<Thing> {
+        let is_enabled = sensor["enabled"].as_bool()?;
+        let of_device = self.part(id, sensor)?;
+        Some(Thing {
+            domain: "switch",
+            name: part.name(&of_device.name, self.language),
+            enables: Some(kind),
+            state: Some(on_off(is_enabled)),
+            attributes: attributes(&json!({"device_class": "switch"})),
+            ..of_device
+        })
     }
 }
 

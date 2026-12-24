@@ -79,6 +79,8 @@ pub struct Entity {
     pub domain: Domain,
     /// The id of the [`Area`] this entity belongs to, if assigned.
     pub area: Option<String>,
+    /// What people call that room, for a question that names it.
+    pub area_name: Option<String>,
 }
 
 impl Entity {
@@ -96,6 +98,7 @@ impl Entity {
             name: name.into(),
             domain,
             area: area.map(Into::into),
+            area_name: None,
         }
     }
 }

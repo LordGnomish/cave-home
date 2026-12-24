@@ -96,11 +96,6 @@ ours     = "src/value.rs, src/reader.rs"
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "group: the old style and the platforms for light, switch, cover, binary_sensor and sensor"
-priority = "phase-1b"
-note     = "The next part of this crate."
-
-[[unmapped]]
 area     = "template: sensor, binary_sensor, switch, number, select, button"
 priority = "phase-1b"
 note     = "The next part. A template that is asked again only when something it looks at changes needs to know what it has looked at, which the state machine does not tell yet."

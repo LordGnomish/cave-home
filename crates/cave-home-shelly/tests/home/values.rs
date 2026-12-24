@@ -164,6 +164,29 @@ async fn a_value_that_somebody_deletes_is_gone() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_value_with_the_number_of_a_deleted_one_is_a_new_one() -> TestResult {
+    let garden = Modern::plug_in(watering()).await?;
+    let hub = Hub::with(vec![garden.told()?])?;
+    let old = "switch.garden_automatic";
+    hub.until_it_is(old, "off").await?;
+    hub.home.entities().rename(old, Some("Watering"))?;
+    garden.is_set_up(|model| {
+        model.components.remove(0);
+    });
+    hub.until("the value is gone", |hub| hub.state(old).is_none())
+        .await?;
+    // The device gives the next one the first number that is free.
+    let view = json!({"view": "toggle"});
+    let pump = made("boolean:200", "Pump", &view, &json!({}), &json!(true));
+    garden.is_set_up(|model| model.components.insert(0, pump));
+    hub.until_it_is("switch.garden_pump", "on").await?;
+    let state = hub.home.states().get("switch.garden_pump").ok_or("none")?;
+    assert_eq!(state.name(), "Garden Pump");
+    assert_eq!(hub.state(old), None);
+    hub.stop().await
+}
+
+#[tokio::test]
 async fn a_value_that_changes_in_silence_is_noticed() -> TestResult {
     let garden = Modern::plug_in(watering()).await?;
     let mut config = settings(vec![garden.told()?])?;

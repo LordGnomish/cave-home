@@ -139,13 +139,17 @@ async fn a_bridge_in_the_home_network_is_found() -> TestResult {
         bridge_id: None,
         model: None,
     };
-    let other = TestBridge::start(Vec::new()).await?;
-    other.behave(|manners| {
+    let mut three = Vec::new();
+    for _ in 0..3 {
+        three.push(TestBridge::start(Vec::new()).await?);
+    }
+    // The other one is between the two addresses, in the order they come in.
+    three.sort_by_key(TestBridge::host);
+    three[1].behave(|manners| {
         manners.config = Some(json!({"bridgeid": "00005EFFFE005304"}).to_string());
     });
-    let second = TestBridge::start(Vec::new()).await?;
     let mut ports = Vec::new();
-    for bridge in [&bridge, &other, &second] {
+    for bridge in &three {
         ports.push(bridge.host().parse::<SocketAddr>()?.port());
     }
     let several = within(among(ports.into_iter().map(twice).collect())).await??;
@@ -155,6 +159,56 @@ async fn a_bridge_in_the_home_network_is_found() -> TestResult {
     assert!(bridge.seen().iter().all(|request| request.method == "GET"));
     assert!(bridge.seen().iter().all(|request| request.key.is_none()));
     Ok(())
+}
+
+#[tokio::test]
+async fn no_more_than_sixteen_places_are_looked_at() -> TestResult {
+    let mut bridges = Vec::new();
+    let mut heard = Vec::new();
+    for number in 0..18 {
+        let bridge = TestBridge::start(Vec::new()).await?;
+        let id = format!("00005EFFFE0053{number:02X}");
+        bridge.behave(|manners| manners.config = Some(json!({ "bridgeid": id }).to_string()));
+        let address: SocketAddr = bridge.host().parse()?;
+        heard.push(Heard {
+            ip: address.ip(),
+            port: address.port(),
+            bridge_id: None,
+            model: None,
+        });
+        bridges.push(bridge);
+    }
+    assert_eq!(within(among(heard)).await??.len(), 16);
+    let asked = bridges.iter().filter(|bridge| !bridge.seen().is_empty());
+    assert_eq!(asked.count(), 16);
+    Ok(())
+}
+
+/// It is there and in trouble. That is no other address.
+#[tokio::test]
+async fn a_bridge_is_not_looked_for_where_it_is() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    within(house.devices.stop()).await?;
+    let address = house.bridge.host().parse()?;
+    let network = Network::of(vec![announcement(address, "00005EFFFE005301", "BSB002")]).await?;
+    let pace = Pace {
+        network: network.address,
+        listen: LISTEN,
+        search_gap: Duration::from_millis(100),
+        ..quick()
+    };
+    house
+        .bridge
+        .behave(|manners| manners.resources = Some("nonsense".to_owned()));
+    house.devices = connect(&house.folder, &house.home, pace)?;
+    house
+        .until("the home knows", || house.status() == HueStatus::Away)
+        .await?;
+    tokio::time::sleep(LISTEN * 4).await;
+    let seen = house.bridge.seen();
+    let asked = seen.iter().filter(|one| one.path.ends_with("/bridge"));
+    assert_eq!(asked.count(), 0);
+    house.stop().await
 }
 
 #[tokio::test]
@@ -237,9 +291,7 @@ async fn a_bridge_is_found_again_at_its_new_address() -> TestResult {
     let before = house.bridge.host();
     house.bridge.moves().await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     // Another bridge says that it is this one.
     let other = TestBridge::start(Vec::new()).await?;
@@ -249,7 +301,7 @@ async fn a_bridge_is_found_again_at_its_new_address() -> TestResult {
     };
     network.answers.lock().push(answer(&other)?);
     tokio::time::sleep(LISTEN * 3).await;
-    assert_eq!(house.devices.status(), HueStatus::Away);
+    assert_eq!(house.status(), HueStatus::Away);
     assert!(other.seen().is_empty(), "{:?}", other.seen());
 
     network.answers.lock().push(answer(&house.bridge)?);
@@ -314,8 +366,7 @@ fn a_person_reads_what_the_matter_is() {
     }
 }
 
-/// The one that was paired last counts, also while the home still speaks to
-/// the one before.
+/// Another bridge that was paired meanwhile keeps what is known of it.
 #[tokio::test]
 async fn a_bridge_that_was_paired_meanwhile_stays() -> TestResult {
     let mut house = House::start(house(1, &["Kitchen"])).await?;
@@ -343,7 +394,10 @@ async fn a_bridge_that_was_paired_meanwhile_stays() -> TestResult {
     let answer = announcement(address, "00005EFFFE005301", "BSB002");
     network.answers.lock().push(answer);
     house.is("light.lamp_1", "off").await?;
-    assert_eq!(PairedBridge::load(house.folder.path())?, paired);
+    let all: Result<Vec<_>, _> = PairedBridge::all(house.folder.path()).into_iter().collect();
+    let all = all?;
+    assert_eq!(all[0].host(), house.bridge.host());
+    assert_eq!(all[1], paired);
     house.stop().await
 }
 

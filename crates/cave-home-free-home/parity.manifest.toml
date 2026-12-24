@@ -20,7 +20,8 @@
 [crate]
 name             = "cave-home-free-home"
 upstream_repo    = "first-party (free@home public local System Access Point API + HA free@home integration semantics)"
-port_method      = "spec-based (public documentation of the local API; numbers the documentation does not name from local-abbfreeathome 3.14.1, MIT)"
+port_method      = "spec-based (public documentation of the local API; numbers the documentation does not name from local-abbfreeathome, MIT)"
+upstream_release = "local-abbfreeathome 3.14.1"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "Busch-Jaeger free@home System Access Point local API — public device-tree / get-all configuration shape (sysAP -> devices -> channels -> inputs/outputs)",

@@ -117,6 +117,8 @@ fn people(section: &Section<'_>) -> Vec<Person> {
         let devices: Vec<String> = devices.collect();
         let followed = block.take("followed", Node::to_bool);
         let has_no_word = block.field("followed").is_none();
+        let list = block.field("device_trackers");
+        let has_no_device = list.is_none_or(|list| list.value.items().is_empty());
         block.unused(&["picture", "user_id"]);
         let place = block.place().clone();
         block.finish();
@@ -129,6 +131,13 @@ fn people(section: &Section<'_>) -> Vec<Person> {
         if has_no_word {
             let what = format!(
                 "your home does not follow {name}: whoever agrees to that has `followed: true` here"
+            );
+            section.found.note(&place, what);
+        }
+        if followed == Some(true) && has_no_device {
+            let what = format!(
+                "there are no `device_trackers` that say where {name} is, so your home never \
+                 knows that nobody is there"
             );
             section.found.note(&place, what);
         }
@@ -242,6 +251,8 @@ person:
         assert_eq!(
             told,
             [
+                "line 2: there are no `device_trackers` that say where Ada is, so your home never \
+                 knows that nobody is there",
                 "line 3: there is somebody with the name `ada` above already",
                 "line 4: `name` needs a name with a letter or a digit in it, not `!`",
                 "line 4: `device_trackers` needs names such as `device_tracker.phone`, not \

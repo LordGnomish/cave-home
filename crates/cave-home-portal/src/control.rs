@@ -318,10 +318,12 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
         let slider = has_position.then(|| Control::Position(part, now.map(nearest)));
         buttons.into_iter().chain(slider)
     };
+    // The slider of a door would open it without a question.
+    let has_slider = features & 4 != 0 && !viewmodel::is_an_entrance(Domain::Cover, state);
     part(
         Part::Cover,
         moves([1, 2, 8], opens, closes),
-        features & 4 != 0,
+        has_slider,
         position,
     )
     .chain(part(Part::Slats, slats, features & 128 != 0, tilt))
@@ -541,7 +543,7 @@ pub(crate) fn name(colour: Colour) -> Words {
 }
 
 /// The number from 0 to 100 that is next to `value`.
-fn nearest(value: f64) -> u8 {
+pub(crate) fn nearest(value: f64) -> u8 {
     let far = |number: &u8| (f64::from(*number) - value).abs();
     let numbers = 0..=100;
     numbers

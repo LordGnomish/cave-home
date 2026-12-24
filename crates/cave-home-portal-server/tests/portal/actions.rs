@@ -33,13 +33,20 @@ async fn press(browser: &mut Browser, entity: &str, action: &str) -> Result<Answ
     press_with(browser, entity, action, &token).await
 }
 
+/// The same with the `token` of a page of before. Whoever is asked first has
+/// said yes.
 async fn press_with(
     browser: &mut Browser,
     entity: &str,
     action: &str,
     token: &str,
 ) -> Result<Answer, TestError> {
-    let fields = [("entity", entity), ("action", action), ("token", token)];
+    let fields = [
+        ("entity", entity),
+        ("action", action),
+        ("sure", "yes"),
+        ("token", token),
+    ];
     browser.post("/action", &fields).await
 }
 
@@ -53,6 +60,7 @@ pub const fn what(problem: Problem) -> Words {
         Problem::NotAll => words::NOT_ALL,
         Problem::NotPossible => words::NOT_POSSIBLE,
         Problem::WrongCode => words::WRONG_CODE,
+        Problem::AskFirst => words::ASK_FIRST,
         Problem::NoRoom => words::GONE_ROOM,
         Problem::RoomExists => words::ROOM_EXISTS,
         Problem::RoomWithoutName => words::ROOM_NEEDS_A_NAME,
@@ -209,7 +217,12 @@ async fn a_device_that_has_not_said_how_it_is_is_asked() -> TestResult {
         for page in ["/action", &format!("/device/{id}")] {
             hub.report(&id, "unknown", json!({}))?;
             let token = browser.get("/").await?.token()?;
-            let fields = [("entity", &*id), ("action", action), ("token", &*token)];
+            let fields = [
+                ("entity", &*id),
+                ("action", action),
+                ("sure", "yes"),
+                ("token", &*token),
+            ];
             let answer = browser.post(page, &fields).await?;
             assert_eq!(answer.status, 303, "{page} {id} {action}: {answer:?}");
             assert_eq!(asked.try_recv().as_ref(), Ok(&command), "{page} {id}");

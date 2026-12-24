@@ -7,6 +7,7 @@ mod actions;
 mod client;
 mod connections;
 mod device_page;
+mod entrances;
 mod events;
 mod home_page;
 mod locks;
