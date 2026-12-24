@@ -287,8 +287,7 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
             }),
             &[
                 "light.turn_on is not for cover.blind",
-                "light.turn_on: the room `attic`, the device `x1`, light.ghost, light.shelf \
-                 missing or not available",
+                "light.turn_on: your home cannot reach the room `attic`, the device `x1`, light.ghost, light.shelf — check how it is written, and that it has power",
             ],
         ),
         ("light.turn_on", json!({ "area_id": "kitchen" }), &[]),
@@ -316,7 +315,9 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
         (
             "homeassistant.turn_on",
             json!({ "area_id": "attic" }),
-            &["homeassistant.turn_on: the room `attic` missing or not available"],
+            &[
+                "homeassistant.turn_on: your home cannot reach the room `attic` — check how it is written, and that it has power",
+            ],
         ),
         // More goes on than somebody wants, as in Home Assistant, which says nothing.
         (
@@ -326,7 +327,7 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
                 "exclude": { "area_id": ["attic", "Kitchen"], "entity_id": "light.none" },
             }),
             &[
-                "light.turn_off: the room `Kitchen` is `kitchen` in a call",
+                "light.turn_off: write `kitchen` for the room `Kitchen` — that stays when the room gets another name",
                 "light.turn_off is to leave out the room `attic`, light.none: your home does not \
                  have that",
             ],
@@ -349,7 +350,9 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
         (
             "homeassistant.toggle",
             json!({ "area_id": ["attic", "kitchen"], "device_id": "x1" }),
-            &["homeassistant.toggle: the room `attic`, the device `x1` missing or not available"],
+            &[
+                "homeassistant.toggle: your home cannot reach the room `attic`, the device `x1` — check how it is written, and that it has power",
+            ],
         ),
         (
             "homeassistant.turn_on",
@@ -461,12 +464,16 @@ fn a_call_that_reaches_nobody_says_so() -> TestResult {
         (
             "light.turn_off",
             json!({ "area_id": "kitchen", "entity_id": "light.desk" }),
-            &["light.turn_off: light.desk missing or not available"],
+            &[
+                "light.turn_off: your home cannot reach light.desk — check how it is written, and that it has power",
+            ],
         ),
         (
             "homeassistant.turn_off",
             json!({ "area_id": ["kitchen", "cellar"] }),
-            &["homeassistant.turn_off: the room `cellar` missing or not available"],
+            &[
+                "homeassistant.turn_off: your home cannot reach the room `cellar` — check how it is written, and that it has power",
+            ],
         ),
     ];
     expect(&home, &lines, calls)?;
@@ -546,23 +553,72 @@ fn what_is_there_is_not_said_to_be_missing() -> TestResult {
         (
             "light.turn_off",
             json!({ "area_id": "Kitchen" }),
-            &["light.turn_off: the room `Kitchen` is `kitchen` in a call"],
+            &[
+                "light.turn_off: write `kitchen` for the room `Kitchen` — that stays when the room gets another name",
+            ],
         ),
         (
             "light.turn_off",
             json!({ "area_id": ["KITCHEN", "attic", "kitchen"] }),
             &[
-                "light.turn_off: the room `KITCHEN` is `kitchen` in a call",
-                "light.turn_off: the room `attic` missing or not available",
+                "light.turn_off: write `kitchen` for the room `KITCHEN` — that stays when the room gets another name",
+                "light.turn_off: your home cannot reach the room `attic` — check how it is written, and that it has power",
             ],
         ),
         (
             "homeassistant.turn_off",
             json!({ "area_id": "Kitchen" }),
-            &["homeassistant.turn_off: the room `Kitchen` is `kitchen` in a call"],
+            &[
+                "homeassistant.turn_off: write `kitchen` for the room `Kitchen` — that stays when the room gets another name",
+            ],
         ),
     ];
     expect(&home, &lines, calls)?;
+    drop(home);
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// Several rules switch the same lamp, so the line says which one it is.
+#[test]
+fn a_call_of_a_rule_names_the_rule() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("rule");
+    let home = kitchen(scratch.clone())?;
+    let rules = "
+- alias: Good night
+  triggers: {trigger: event, event_type: bed}
+  actions:
+    - {action: light.turn_off, target: {area_id: attic}}
+    - {action: homeassistant.turn_off, target: {entity_id: light.ghost}}
+    - {action: cover.stop_cover, target: {entity_id: light.desk}}
+";
+    let rules = cave_home_automation::rules::from_text(rules);
+    for rule in rules.map_err(|problems| format!("{problems:?}"))?.rules {
+        home.automations().add(rule.config)?;
+    }
+    let runtime = tokio::runtime::Runtime::new()?;
+    let data = json!({ "entity_id": "automation.good_night" });
+    let services = home.services();
+    runtime.block_on(services.call("automation", "trigger", Some(data), None, false))?;
+    let check = "check how it is written, and that it has power";
+    for expected in [
+        format!(
+            "light.turn_off in the rule `Good night`: your home cannot reach the room `attic` — {check}"
+        ),
+        format!(
+            "homeassistant.turn_off in the rule `Good night`: your home cannot reach light.ghost — {check}"
+        ),
+        "cover.stop_cover in the rule `Good night` is not for light.desk".to_owned(),
+    ] {
+        assert_eq!(lines.recv_timeout(WAIT)?, expected);
+    }
+    // Somebody at the page is no rule.
+    let data = json!({ "entity_id": "light.desk" });
+    runtime.block_on(services.call("cover", "stop_cover", Some(data), None, false))?;
+    let said = lines.recv_timeout(WAIT)?;
+    assert_eq!(said, "cover.stop_cover is not for light.desk");
     drop(home);
     drop(lines);
     fs::remove_dir_all(&scratch)?;

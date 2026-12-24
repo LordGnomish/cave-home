@@ -267,6 +267,21 @@ mod tests {
         Ok(())
     }
 
+    /// What the home says about a thing later on names the place in the file of
+    /// the household, and not in what the other reader has got.
+    #[test]
+    fn a_thing_knows_its_place_in_the_file() -> TestResult {
+        let mut reading = home_with(
+            "# My home\n\nknx:\n  tunneling: {host: 192.0.2.20}\n\n  light:\n    # Upstairs\n    \
+             - name: Hall\n      address: 1/0/1\n",
+        )?;
+        let settings = Knx::read(&mut reading, &HomeSettings::default());
+        let installation = settings.ok_or("no house")?.installation;
+        let places: Vec<String> = installation.things().map(|thing| thing.place).collect();
+        assert_eq!(places, ["configuration.yaml, line 8"]);
+        Ok(())
+    }
+
     /// There is one way to the bus, so nobody has to add another interface.
     #[test]
     fn the_interface_in_the_settings_is_nothing_new() -> TestResult {

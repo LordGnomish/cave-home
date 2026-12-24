@@ -197,6 +197,24 @@ async fn an_address_nobody_answers_for_is_told_once() -> TestResult {
     hub.stop().await
 }
 
+/// Whoever has the text from another file says where in it a thing stands.
+#[tokio::test]
+async fn a_thing_is_named_with_its_place() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "\nswitch:\n  - {name: Garden, address: 1/1/1, state_address: 1/2/1}\n";
+    let mut config = config(interface.way(), text)?;
+    config
+        .installation
+        .is_from(|line| format!("house.yaml, line {}", line + 10));
+    let hub = Hub::start_with(config)?;
+    assert_eq!(
+        log.line("nothing in the house").await?,
+        "nothing in the house tells the state of \"Garden\" (address 1/2/1, house.yaml, line 13)"
+    );
+    hub.stop().await
+}
+
 /// Not even the interface gets rid of the questions. Each one makes room for
 /// the next all the same.
 #[tokio::test]
