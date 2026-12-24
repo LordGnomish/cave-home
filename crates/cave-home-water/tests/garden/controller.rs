@@ -38,6 +38,8 @@ pub enum Mood {
     Gone,
     /// It does what it is told, and the answer to that gets lost.
     Forgetful,
+    /// The same, once.
+    ForgetfulOnce,
 }
 
 /// What is in it.
@@ -49,6 +51,12 @@ pub struct Garden {
     pub programs: Vec<Value>,
     pub settings: Value,
     pub log: Value,
+    /// What it says to a stop for a station that neither runs nor waits.
+    pub refuses_with: i64,
+    /// Stations that open others with them, all from 0 on.
+    pub bundles: BTreeMap<usize, Vec<usize>>,
+    /// A station that was stopped is in the queue for a moment longer.
+    pub is_slow: bool,
     /// Every question but its password, in the order in which they came.
     pub asked: Vec<String>,
 }
@@ -95,6 +103,9 @@ impl Garden {
                 "pq": 0, "pt": 0, "nq": 0, "flwrt": 30, "flcrt": 0, "dname": "Garden",
             }),
             log: json!([]),
+            refuses_with: 17,
+            bundles: BTreeMap::new(),
+            is_slow: false,
             asked: Vec::new(),
         }
     }
@@ -116,6 +127,27 @@ impl Garden {
         self.settings["ps"][sid] = json!([0, 0, 0, 0]);
         let byte = self.settings["sbits"][sid / 8].as_i64().unwrap_or_default();
         self.settings["sbits"][sid / 8] = json!(byte & !(1 << (sid % 8)));
+    }
+
+    /// The station `leader` opens `members` with it, and runs.
+    pub fn leads(&mut self, leader: usize, members: &[usize]) {
+        self.bundles.insert(leader, members.to_vec());
+        self.stations["stn_bnd"] = json!([1 << leader]);
+        self.runs(leader, 99, 600);
+        self.shows_bundles();
+    }
+
+    /// Have the bits show what the leaders that run hold open.
+    fn shows_bundles(&mut self) {
+        let before = self.settings["bap"][0].as_i64().unwrap_or_default();
+        let runs = |sid: &usize| self.settings["ps"][*sid][0] != json!(0);
+        let held = self.bundles.iter().filter(|(leader, _)| runs(leader));
+        let held = held.flat_map(|(_, members)| members);
+        let held = held.fold(0, |held, member| held | 1_i64 << member);
+        let direct = (0..8).filter(runs).fold(0, |bits, sid| bits | 1_i64 << sid);
+        let open = self.settings["sbits"][0].as_i64().unwrap_or_default();
+        self.settings["bap"] = json!([held]);
+        self.settings["sbits"][0] = json!(open & !(before & !direct) | held);
     }
 
     /// `seconds` go by in the garden.
@@ -161,6 +193,14 @@ impl Garden {
                 "nprogs": self.programs.len(), "nboards": 1, "mnp": 40, "pd": self.programs,
             }),
             "/jl" => self.log.clone(),
+            "/je" => {
+                let bundles = self.bundles.iter().map(|(leader, members)| {
+                    let bits = members.iter().fold(0, |bits, member| bits | 1 << member);
+                    let station = json!({ "st": 7, "sd": format!("{bits:02X}") });
+                    (leader.to_string(), station)
+                });
+                Value::Object(bundles.collect())
+            }
             "/cm" => self.station(index("sid"), number("en"), number("t")),
             "/cv" => {
                 if fields.contains_key("rsn") {
@@ -206,11 +246,24 @@ impl Garden {
         let Some(sid) = sid.filter(|sid| *sid < self.count()) else {
             return json!({ "result": 17 });
         };
+        let is_there = self.settings["ps"][sid][0] != json!(0);
         if en == Some(0) {
+            // Nothing is stopped that neither runs nor waits.
+            if !is_there {
+                return json!({ "result": self.refuses_with });
+            }
+            let run = self.settings["ps"][sid].clone();
             self.rests(sid);
+            self.shows_bundles();
+            if self.is_slow {
+                self.settings["ps"][sid] = run;
+            }
             return json!({ "result": 1 });
         }
-        let is_there = self.settings["ps"][sid][0] != json!(0);
+        if is_there && !self.is_open(sid) && self.is_slow {
+            self.rests(sid);
+            return json!({ "result": 48 });
+        }
         if is_there || self.options["mas"] == json!(sid + 1) {
             return json!({ "result": 48 });
         }
@@ -273,6 +326,21 @@ impl Controller {
         }));
     }
 
+    /// It loses its power: nobody listens there any more.
+    pub async fn unplug(&mut self) {
+        if let Some(power) = self.power.take() {
+            power.abort();
+            // It says that it was aborted, which is no news.
+            let _ = power.await;
+        }
+    }
+
+    /// It has power again, at the same address.
+    pub async fn plug_in(&mut self) -> Result<(), TestError> {
+        self.serve(TcpListener::bind(("127.0.0.1", self.port)).await?);
+        Ok(())
+    }
+
     pub fn address(&self) -> Result<Address, TestError> {
         Ok(Address::new("127.0.0.1", self.port)?)
     }
@@ -322,9 +390,12 @@ async fn talk(
         let mood = garden.mood;
         // One that says nothing useful does nothing either.
         let answer = match mood {
-            Mood::Good | Mood::Forgetful => garden.answer(path, &fields),
+            Mood::Good | Mood::Forgetful | Mood::ForgetfulOnce => garden.answer(path, &fields),
             _ => Value::Null,
         };
+        if mood == Mood::ForgetfulOnce && !path.starts_with("/j") {
+            garden.mood = Mood::Good;
+        }
         drop(garden);
         (mood, answer)
     };
@@ -333,8 +404,8 @@ async fn talk(
     // It takes the next question when this one is answered.
     now.fetch_sub(1, Ordering::SeqCst);
     match mood {
-        Mood::Forgetful if is_order => {}
-        Mood::Good | Mood::Forgetful => {
+        Mood::Forgetful | Mood::ForgetfulOnce if is_order => {}
+        Mood::Good | Mood::Forgetful | Mood::ForgetfulOnce => {
             stream
                 .write_all(format!("{start}{answer}").as_bytes())
                 .await?;

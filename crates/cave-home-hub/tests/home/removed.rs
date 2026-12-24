@@ -131,6 +131,34 @@ fn what_an_adapter_has_the_home_forget_is_gone_for_good() -> TestResult {
     Ok(())
 }
 
+/// An adapter that has rooms of its own for its things asks for that: where a
+/// person has put something in the home, it stays.
+#[tokio::test]
+async fn an_adapter_can_ask_what_is_remembered() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut home = scratch.home()?;
+    let is_remembered = |home: &Home| {
+        let of = |platform, domain, unique_id| home.remembers(platform, domain, unique_id);
+        assert!(!of("other", "light", "lamp-1"));
+        assert!(!of("test", "switch", "lamp-1"));
+        assert!(!of("test", "light", "lamp-2"));
+        of("test", "light", "lamp-1")
+    };
+    assert!(!is_remembered(&home));
+    let light = home.add(lamp("Lamp"), None)?;
+    assert!(!is_remembered(&home), "it is there");
+    light.remove()?;
+    assert!(is_remembered(&home));
+    home.stop().await?;
+    home = scratch.home()?;
+    assert!(is_remembered(&home));
+    let light = home.add(lamp("Lamp"), None)?;
+    assert!(!is_remembered(&home), "it is there again");
+    light.forget()?;
+    assert!(!is_remembered(&home));
+    Ok(())
+}
+
 /// Something else has its entity id by then, and keeps it.
 #[test]
 fn an_id_that_is_taken_is_not_given_back() -> TestResult {
@@ -184,8 +212,8 @@ fn what_another_adapter_adds_is_not_taken_for_what_is_remembered() -> TestResult
     Ok(())
 }
 
-/// As in Home Assistant (`async_clear_area_id` of both registries, release
-/// 2026.5.2): a room of the same name later is another room.
+/// As in Home Assistant (`async_clear_area_id` of both registries): a
+/// room of the same name later is another room.
 #[tokio::test]
 async fn a_room_that_was_removed_meanwhile_does_not_come_back() -> TestResult {
     let scratch = Scratch::new()?;
@@ -209,7 +237,7 @@ async fn a_room_that_was_removed_meanwhile_does_not_come_back() -> TestResult {
 }
 
 /// A person has taken the device out of the room its adapter suggests, and it
-/// stays out of it.
+/// stays out of it. A room that is gone is not made for it again.
 #[test]
 fn a_device_that_is_back_is_not_put_where_its_adapter_suggests() -> TestResult {
     let scratch = Scratch::new()?;
@@ -223,8 +251,10 @@ fn a_device_that_is_back_is_not_put_where_its_adapter_suggests() -> TestResult {
     assert_eq!(device.area_id.as_deref(), Some("hall"));
     home.devices().set_area(&device.id, None)?;
     light.remove()?;
+    home.areas().remove("hall")?;
     let light = home.add(suggesting, None)?;
     assert_eq!(known(&home, &light)?.1.area_id, None);
+    assert_eq!(home.areas().list(), []);
     Ok(())
 }
 

@@ -70,7 +70,7 @@ async fn a_sensor_is_in_the_home_under_its_name() -> TestResult {
     assert_eq!(device.name.as_deref(), Some("Weather Station"));
     assert_eq!(device.manufacturer.as_deref(), Some("Example"));
     assert_eq!(device.model.as_deref(), Some("example board"));
-    assert_eq!(device.sw_version.as_deref(), Some("2026.4.1 (Dec 1 2026)"));
+    assert_eq!(device.sw_version.as_deref(), Some("2026.12.2 (Dec 1 2026)"));
     let area = hub.home.entities().area_of(id).map(|area| area.name);
     assert_eq!(area.as_deref(), Some("Garden"));
 
@@ -132,6 +132,18 @@ async fn points_in_time_are_written_as_the_home_writes_them() -> TestResult {
             device_class: "timestamp".into(),
             ..ListEntitiesSensorResponse::default()
         })
+        .with(&ListEntitiesSensorResponse {
+            key: 5,
+            object_id: "up".into(),
+            name: "Up".into(),
+            device_class: "uptime".into(),
+            ..ListEntitiesSensorResponse::default()
+        })
+        .being(&SensorStateResponse {
+            key: 5,
+            state: 2048.0,
+            ..SensorStateResponse::default()
+        })
         .being(&said(1, "all well"))
         .being(&said(2, "2026-12-23T10:30:00+01:00"))
         .being(&said(3, "2027-03-01"))
@@ -150,6 +162,8 @@ async fn points_in_time_are_written_as_the_home_writes_them() -> TestResult {
     hub.until_it_is("sensor.weather_station_service", "2027-03-01")
         .await?;
     hub.until_it_is("sensor.weather_station_start", "1970-01-01T00:17:04+00:00")
+        .await?;
+    hub.until_it_is("sensor.weather_station_up", "1970-01-01T00:34:08+00:00")
         .await?;
     let text = hub.home.entities().get("sensor.weather_station_note");
     let text = text.ok_or("no entity")?.unique_id;
@@ -260,7 +274,7 @@ async fn names_that_are_missing_come_from_the_device() -> TestResult {
     assert_eq!(device.name.as_deref(), Some("Hall Plug-2"));
     assert_eq!(device.manufacturer.as_deref(), Some("example"));
     assert_eq!(device.model.as_deref(), Some("plug"));
-    assert_eq!(device.sw_version.as_deref(), Some("3 (ESPHome 2026.4.1)"));
+    assert_eq!(device.sw_version.as_deref(), Some("3 (ESPHome 2026.12.2)"));
     hub.stop().await
 }
 
@@ -365,11 +379,13 @@ async fn what_is_hidden_or_unknown_is_left_out() -> TestResult {
             key: 99,
             state: true,
             device_id: 0,
+            missing_state: false,
         })
         .being(&SwitchStateResponse {
             key: 1,
             state: true,
             device_id: 0,
+            missing_state: false,
         })
         .plug_in()
         .await?;
@@ -417,6 +433,7 @@ async fn what_a_person_removes_comes_back_with_the_device() -> TestResult {
         key,
         state,
         device_id: 0,
+        missing_state: false,
     };
     let node = station()
         .with(&switch(1, "Pump"))
@@ -457,6 +474,7 @@ async fn a_device_that_sleeps_is_not_there() -> TestResult {
             key: 1,
             state: true,
             device_id: 0,
+            missing_state: false,
         })
         .with(&ListEntitiesBinarySensorResponse {
             key: 2,
@@ -526,6 +544,7 @@ async fn an_id_that_belongs_to_another_device_now() -> TestResult {
         key,
         state,
         device_id: 0,
+        missing_state: false,
     };
     let relay = ListEntitiesSwitchResponse {
         key: 1,
@@ -566,4 +585,127 @@ async fn an_id_that_belongs_to_another_device_now() -> TestResult {
     hub.until_it_is(id, "off").await?;
     other.stop().await;
     hub.stop().await
+}
+
+/// It has just started, and does not know yet whether the pump runs.
+#[tokio::test]
+async fn a_switch_that_does_not_know_how_it_is() -> TestResult {
+    let scratch = Scratch::new()?;
+    let is = |missing_state| SwitchStateResponse {
+        key: 1,
+        missing_state,
+        ..SwitchStateResponse::default()
+    };
+    let pump = ListEntitiesSwitchResponse {
+        key: 1,
+        name: "Pump".into(),
+        ..ListEntitiesSwitchResponse::default()
+    };
+    let node = station().with(&pump).being(&is(false)).plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    let id = "switch.weather_station_pump";
+    hub.until_it_is(id, "off").await?;
+    node.says(&is(true));
+    hub.until_it_is(id, "unknown").await?;
+    hub.stop().await
+}
+
+/// `Çatı` and `Şatı` are the same when only the letters from a to z count. The
+/// second one gets an id with its whole name, and keeps it.
+#[tokio::test]
+async fn names_with_other_letters_are_told_apart() -> TestResult {
+    let scratch = Scratch::new()?;
+    let light = |key, name: &str| ListEntitiesSwitchResponse {
+        key,
+        name: name.into(),
+        ..ListEntitiesSwitchResponse::default()
+    };
+    let is = |key, state| SwitchStateResponse {
+        key,
+        state,
+        ..SwitchStateResponse::default()
+    };
+    let (roof, castle) = ("switch.weather_station_cati", "switch.weather_station_sati");
+    let both = station()
+        .with(&light(1, "Çatı"))
+        .with(&light(2, "Şatı"))
+        .being(&is(1, true))
+        .being(&is(2, false));
+    let node = both.plug_in().await?;
+    let hub = Hub::start(&scratch, vec![at(&node)])?;
+    hub.until_it_is(roof, "on").await?;
+    hub.until_it_is(castle, "off").await?;
+    let unique_id = |id| hub.home.entities().get(id).map(|entity| entity.unique_id);
+    let mac = "00:00:5E:00:53:21";
+    assert_eq!(unique_id(roof), Some(format!("{mac}-switch-_at_")));
+    assert_eq!(unique_id(castle), Some(format!("{mac}/0/switch/Şatı")));
+
+    // The roof is not there any more, and the other one is who it was.
+    let (_, address) = node.unplug().await?;
+    let alone = station().with(&light(2, "Şatı")).being(&is(2, true));
+    let node = alone.plug_in_at(address).await?;
+    hub.until_it_is(castle, "on").await?;
+    assert_eq!(unique_id(roof), None);
+    assert_eq!(unique_id(castle), Some(format!("{mac}/0/switch/Şatı")));
+
+    // That one goes in its turn.
+    let (_, address) = node.unplug().await?;
+    let roof_alone = station().with(&light(1, "Çatı")).being(&is(1, true));
+    let _node = roof_alone.plug_in_at(address).await?;
+    hub.until_it_is(roof, "on").await?;
+    assert_eq!(unique_id(castle), None);
+    hub.stop().await
+}
+
+/// The device gets another light with such a name, and lists it first. The roof is
+/// the one it was all the same, whatever a person calls it, also after a start.
+#[tokio::test]
+async fn a_new_thing_does_not_get_the_id_of_an_old_one() -> TestResult {
+    let light = |key, name: &str| ListEntitiesSwitchResponse {
+        key,
+        name: name.into(),
+        ..ListEntitiesSwitchResponse::default()
+    };
+    let is = |key, state| SwitchStateResponse {
+        key,
+        state,
+        ..SwitchStateResponse::default()
+    };
+    let (roof, castle) = ("switch.weather_station_cati", "switch.station_sati");
+    for starts_again in [false, true] {
+        let scratch = Scratch::new()?;
+        let node = station().with(&light(1, "Çatı")).plug_in().await?;
+        let entries = vec![at(&node)];
+        let hub = Hub::start(&scratch, entries.clone())?;
+        hub.until_it_is(roof, "unknown").await?;
+        hub.home.entities().rename(roof, Some("Attic"))?;
+        let (_, address) = node.unplug().await?;
+        hub.until_it_is(roof, "unavailable").await?;
+        let hub = if starts_again {
+            hub.stop().await?;
+            None
+        } else {
+            Some(hub)
+        };
+
+        // The device itself has another name now as well.
+        let mut both = station().with(&light(2, "Şatı")).with(&light(1, "Çatı"));
+        both.info.friendly_name = "Station".into();
+        let _node = both
+            .being(&is(1, true))
+            .being(&is(2, false))
+            .plug_in_at(address)
+            .await?;
+        let hub = match hub {
+            Some(hub) => hub,
+            None => Hub::start(&scratch, entries)?,
+        };
+        hub.until_it_is(roof, "on").await?;
+        hub.until_it_is(castle, "off").await?;
+        let name = hub.home.entities().get(roof).and_then(|entity| entity.name);
+        assert_eq!(name.as_deref(), Some("Attic"));
+        assert_eq!(hub.ids().len(), 2);
+        hub.stop().await?;
+    }
+    Ok(())
 }

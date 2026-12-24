@@ -1195,7 +1195,7 @@ sign-in of the home's own instead of the one above.
    client names (see **Network connections**); assigning one from the
    server side (CONNACK property Server Keep Alive, §3.2.2.3.14) is
    open, and so is the server-side AUTH exchange (§4.12).
-4. **cavehomectl / portal / automation wiring** — the hub program
+4. **portal / automation wiring** — the hub program
    (`cave-home server`, crate `cave-home-binary`) runs the broker on plain
    TCP and stops it. Nothing inside the hub listens to it yet.
    `Server::local_client` is there for that (see **Clients inside the

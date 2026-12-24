@@ -18,7 +18,8 @@ opensprinkler:
 garden_password: what you have chosen
 ```
 
-The password is the one you type in the app of the controller.
+The password is the one you type in the app of the controller. Choose one that
+you use nowhere else.
 
 | Field | What it is |
 | ----- | ---------- |
@@ -68,6 +69,13 @@ Morning:
 | `binary_sensor.garden_paused` | whether it is held for a while |
 | `binary_sensor.garden_rain`, `binary_sensor.garden_soil` | on when it is wet |
 | `sensor.garden_water_flow`, `sensor.garden_water_used_today` | with a water meter |
+
+A station may have to wait for its turn while others run. Its valve is closed
+then, `waiting` is true, and it opens later by itself. Close the valve or stop
+everything if you do not want that any more.
+
+If the controller opens several stations together through one of them, closing any
+that is open closes that one, and with it all that it holds open.
 
 A station that is switched off in the controller is not there. One for a pump
 only shows how it is: the controller starts the pump with the others. If you give
@@ -133,7 +141,7 @@ automation:
 ```
 
 `opensprinkler.pause` holds the garden for some `minutes`, and 0 lets it go on.
-It needs firmware 2.2.0.
+It needs firmware 2.2.1(1) or a newer one.
 
 ### Water on the floor
 

@@ -296,7 +296,14 @@ impl Speaker {
         }
         if let Some(exclude) = data.get("exclude") {
             let left_out = self.left_out_by(exclude)?;
+            let was_for_somebody = !people.is_empty();
             people.retain(|person| !left_out.contains(person));
+            if was_for_somebody && people.is_empty() {
+                tracing::warn!(
+                    target: "cave_home_notify",
+                    "a message went to nobody: `exclude` leaves out everybody it was for"
+                );
+            }
         }
         Ok(once(people))
     }

@@ -668,8 +668,9 @@ struct ValueParser<'a> {
 }
 
 impl<'a> ValueParser<'a> {
-    /// Maximum container nesting depth — bounds recursion on hostile input.
-    const MAX_DEPTH: usize = 128;
+    /// Maximum container nesting depth. Others stop at 128 (`serde_json`), and
+    /// there are some more around an object in a list, a table or an event.
+    const MAX_DEPTH: usize = 100;
 
     const fn new(input: &'a str, room: usize) -> Self {
         Self {
@@ -1290,7 +1291,7 @@ mod tests {
     #[test]
     fn the_second_reader_goes_as_deep_as_the_first() {
         let nested = |depth: usize| "[".repeat(depth) + &"]".repeat(depth);
-        for (depth, is_read) in [(128, true), (129, false), (100_000, false)] {
+        for (depth, is_read) in [(100, true), (101, false), (100_000, false)] {
             assert_eq!(Value::parse(&nested(depth)).is_ok(), is_read, "{depth}");
             assert_eq!(parse(&nested(depth)).is_ok(), is_read, "{depth}");
         }

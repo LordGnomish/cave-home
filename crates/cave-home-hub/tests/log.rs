@@ -148,14 +148,73 @@ fn that_nobody_knows_what_the_devices_can_do_is_said_once() -> TestResult {
         lamp.report("on", effects.into())
     };
     says("Candle")?;
-    let said = lines.recv_timeout(WAIT)?;
-    let start = "what your devices can do is not saved (";
-    assert!(said.starts_with(start), "{said}");
-    says("Sea")?;
     // The names are in their file, and so the stop is one without an error.
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(home.stop())?;
-    assert_eq!(lines.try_iter().collect::<Vec<_>>(), [] as [String; 0]);
+    let said: Vec<String> = lines.try_iter().collect();
+    let start = "what your devices can do is not saved (";
+    assert!(said.len() == 1 && said[0].starts_with(start), "{said:?}");
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// Somebody writes a name into the file while the home runs, which reads it when it
+/// starts and never again. Then something else changes, and the home writes the file
+/// anew. The name is not lost: what somebody has written is in a file next to it.
+#[test]
+fn a_file_that_somebody_has_changed_meanwhile_is_kept() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("by-hand");
+    let home = Home::start(HomeConfig {
+        data_dir: scratch.clone(),
+    })?;
+    let path = scratch.join(FILE_NAME);
+    let aside = scratch.join("names-and-rooms.changed-by-hand.json");
+    let until_it_has = |name: &str| -> TestResult {
+        let begun = Instant::now();
+        while !fs::read_to_string(&path).is_ok_and(|text| text.contains(name)) {
+            assert!(begun.elapsed() < WAIT, "`{name}` is not in the file");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    };
+    home.areas().create("Kitchen")?;
+    until_it_has("Kitchen")?;
+    // What the home has written itself is no news.
+    home.areas().create("Hall")?;
+    until_it_has("Hall")?;
+    assert!(!aside.exists());
+
+    let by_hand = fs::read_to_string(&path)?.replace("Kitchen", "Cooking");
+    fs::write(&path, &by_hand)?;
+    home.areas().create("Attic")?;
+    let expected = format!(
+        "somebody has changed `{}` while your home was running, and it goes by what it knew \
+         before: that file is `{}` now — change names and rooms on the page of your home, or stop \
+         your home first",
+        path.display(),
+        aside.display()
+    );
+    assert_eq!(lines.recv_timeout(WAIT)?, expected);
+    until_it_has("Attic")?;
+    assert!(fs::read_to_string(&path)?.contains("Kitchen"));
+    assert_eq!(fs::read_to_string(&aside)?, by_hand);
+
+    // It is gone, which nobody has to keep, and then there is one that somebody else
+    // has written. A stop looks as well.
+    fs::remove_file(&path)?;
+    fs::remove_file(&aside)?;
+    home.areas().create("Cellar")?;
+    until_it_has("Cellar")?;
+    assert!(!aside.exists());
+    fs::write(&path, "rooms")?;
+    home.areas().create("Bath")?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(home.stop())?;
+    assert_eq!(fs::read_to_string(&aside)?, "rooms");
+    assert!(fs::read_to_string(&path)?.contains("Bath"));
+    assert_eq!(lines.try_iter().collect::<Vec<_>>(), [expected]);
     drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())
@@ -194,9 +253,9 @@ fn kitchen(data_dir: PathBuf) -> Result<Home, Box<dyn std::error::Error + Send +
 }
 
 /// A call, and the lines in the log about it.
-type Heard = (&'static str, Value, &'static [&'static str]);
+type Heard<'a> = (&'static str, Value, &'a [&'a str]);
 
-fn expect(home: &Home, lines: &Receiver<String>, calls: Vec<Heard>) -> TestResult {
+fn expect(home: &Home, lines: &Receiver<String>, calls: Vec<Heard<'_>>) -> TestResult {
     let runtime = tokio::runtime::Runtime::new()?;
     for (service, data, expected) in calls {
         let services = home.services();
@@ -259,6 +318,33 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
             json!({ "area_id": "attic" }),
             &["homeassistant.turn_on: the room `attic` missing or not available"],
         ),
+        // More goes on than somebody wants, as in Home Assistant, which says nothing.
+        (
+            "light.turn_off",
+            json!({
+                "area_id": "kitchen",
+                "exclude": { "area_id": ["attic", "Kitchen"], "entity_id": "light.none" },
+            }),
+            &[
+                "light.turn_off: the room `Kitchen` is `kitchen` in a call",
+                "light.turn_off is to leave out the room `attic`, light.none: your home does not \
+                 have that",
+            ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "device_id": "x1" } }),
+            &[
+                "homeassistant.turn_off is to leave out the device `x1`: your home does not have \
+               that",
+            ],
+        ),
+        // It cannot be reached at the moment, and is left out all the same.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.shelf" } }),
+            &[],
+        ),
         // Once, and not for each kind of device in the kitchen.
         (
             "homeassistant.toggle",
@@ -285,6 +371,146 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
     expect(&home, &lines, calls)?;
     drop(home);
     // The home of the next test may say something now.
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// A rule for a room, or for everything there is, that does nothing: whoever
+/// looks for the reason finds a line. What is only found and cannot do it is
+/// left out without a word all the same.
+#[test]
+fn a_call_that_reaches_nobody_says_so() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("nobody");
+    let home = kitchen(scratch.clone())?;
+    home.areas().create("Attic")?;
+    let opens = [("supported_features".to_owned(), json!(1))];
+    home.report("cover.blind", "open", opens.into())?;
+    let blind = home.entities().get("cover.blind");
+    let blind = blind.and_then(|blind| blind.device_id).ok_or("no device")?;
+    let calls: Vec<Heard> = vec![
+        // There is no switch in the kitchen, and nothing at all in the attic.
+        (
+            "switch.turn_on",
+            json!({ "area_id": "kitchen" }),
+            &["switch.turn_on for the room `kitchen`: there is no `switch` that can be reached"],
+        ),
+        (
+            "light.turn_on",
+            json!({ "area_id": ["attic", "kitchen"] }),
+            &[],
+        ),
+        (
+            "homeassistant.turn_on",
+            json!({ "area_id": "attic" }),
+            &["homeassistant.turn_on for the room `attic`: there is nothing that can be switched"],
+        ),
+        // Who is named is said already.
+        (
+            "homeassistant.turn_on",
+            json!({ "entity_id": "cover.blind", "area_id": "attic" }),
+            &["homeassistant.turn_on is not possible for cover.blind"],
+        ),
+        (
+            "switch.turn_on",
+            json!({ "entity_id": "light.desk", "area_id": "kitchen" }),
+            &["switch.turn_on is not for light.desk"],
+        ),
+        // It is there, and cannot do that.
+        ("cover.stop_cover", json!({ "area_id": "kitchen" }), &[]),
+        ("light.turn_on", json!({ "entity_id": "none" }), &[]),
+        ("light.turn_on", json!({ "area_id": "none" }), &[]),
+    ];
+    expect(&home, &lines, calls)?;
+    // A blind is no light, and cannot be switched, only moved.
+    let there = "there is no `light` that can be reached";
+    let line = format!("light.turn_on for the room `attic`, the device `{blind}`: {there}");
+    let data = json!({ "area_id": "attic", "device_id": blind });
+    expect(&home, &lines, vec![("light.turn_on", data, &[&line])])?;
+    let there = "there is nothing that can be switched";
+    let line = format!("homeassistant.turn_on for the device `{blind}`: {there}");
+    let data = json!({ "device_id": blind });
+    expect(
+        &home,
+        &lines,
+        vec![("homeassistant.turn_on", data, &[&line])],
+    )?;
+    // Now no lamp of the kitchen has power.
+    home.set_available("light.desk", false)?;
+    let calls: Vec<Heard> = vec![
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen" }),
+            &["light.turn_off for the room `kitchen`: there is no `light` that can be reached"],
+        ),
+        (
+            "light.turn_off",
+            json!({ "entity_id": "all" }),
+            &["light.turn_off for `all`: there is no `light` that can be reached"],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen" }),
+            &[
+                "homeassistant.turn_off for the room `kitchen`: there is nothing that can be \
+               switched",
+            ],
+        ),
+        // One line is enough.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "entity_id": "light.desk" }),
+            &["light.turn_off: light.desk missing or not available"],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": ["kitchen", "cellar"] }),
+            &["homeassistant.turn_off: the room `cellar` missing or not available"],
+        ),
+    ];
+    expect(&home, &lines, calls)?;
+    drop(home);
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// Whoever leaves all of them out knows that nobody is left. If that is not the
+/// reason, the line is there, whoever is left out.
+#[test]
+fn a_call_that_leaves_everybody_out_is_not_worth_a_word() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("left-out");
+    let home = kitchen(scratch.clone())?;
+    let but = |id: &str| json!({ "area_id": "kitchen", "exclude": { "entity_id": id } });
+    let whole = json!({ "area_id": "kitchen", "exclude": { "area_id": "kitchen" } });
+    let nobody = |service, kind| {
+        format!("{service} for the room `kitchen`: there is no `{kind}` that can be reached")
+    };
+    let no_switch = nobody("switch.turn_on", "switch");
+    let no_switch = [no_switch.as_str()];
+    let calls: Vec<Heard> = vec![
+        ("light.turn_on", but("light.desk"), &[]),
+        ("homeassistant.turn_on", whole, &[]),
+        ("switch.turn_on", but("light.desk"), &no_switch),
+    ];
+    expect(&home, &lines, calls)?;
+    // Without power the lamp could not be reached anyway, and a blind is no lamp.
+    home.set_available("light.desk", false)?;
+    let no_lamp = nobody("light.turn_off", "light");
+    let no_lamp = [no_lamp.as_str()];
+    let there = "there is nothing that can be switched";
+    let nothing = format!("homeassistant.turn_off for the room `kitchen`: {there}");
+    let nothing = [nothing.as_str()];
+    let calls: Vec<Heard> = vec![
+        ("light.turn_off", but("light.desk"), &no_lamp),
+        ("light.turn_off", but("cover.blind"), &no_lamp),
+        ("homeassistant.turn_off", but("light.desk"), &nothing),
+        ("homeassistant.turn_off", but("cover.blind"), &nothing),
+    ];
+    expect(&home, &lines, calls)?;
+    drop(home);
     drop(lines);
     fs::remove_dir_all(&scratch)?;
     Ok(())

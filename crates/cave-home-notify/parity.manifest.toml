@@ -137,7 +137,7 @@ ours     = "src/runtime/services.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/notify/__init__.py — notify.send_message, to entities and to the rooms they are in, without those in `exclude`; entities whose state is the time of the last message"
-ours     = "src/runtime/services.rs"
+ours     = "src/runtime/services.rs. Other than there, `notify.family` stands for its people, also next to `exclude` and in it. There it is one more entity, which tells all of its own: somebody in `exclude` has the message from it, and with it in `exclude` everybody still has the one of their own"
 
 [[mapped]]
 upstream = "homeassistant/components/group/notify.py — a service that writes to several (notify.family)"

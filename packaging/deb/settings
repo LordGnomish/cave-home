@@ -7,8 +7,9 @@
 #
 # These are the ones you may want:
 #
-#   --name <name>        a name for your home: the letters a to z, numbers and
-#                        dashes
+#   --name <name>        a name for this computer: the letters a to z, numbers
+#                        and dashes (the page has the one of your home from
+#                        /var/lib/cave-home/configuration.yaml)
 #   --log-level info     write more into the log
 #   --portal-port <number>
 #                        another port for the page of your home, from 1024 to
@@ -20,6 +21,12 @@
 #   --device-port <number>
 #                        another port for your devices, from 1024 to 65535 (1883
 #                        otherwise)
+#
+# Other computers in your network reach your home on the ports 8123 (its page), 1883
+# (devices) and 8883 (devices that encrypt their connection). If this computer has a
+# firewall, let these three in from your own network, and nothing from the internet.
+#
+# How your phones get an encrypted page: sudo cave-home certificate
 #
 # This says whether there is a slip in them: sudo cave-home check-config
 # All of them: cave-home help run
