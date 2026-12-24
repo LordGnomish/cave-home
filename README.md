@@ -26,10 +26,11 @@ devices — and wants them on a sovereign, OSS, cloud-free box.
 **Pre-alpha.** Charter is draft, ADR-001 is draft, ADR-002 (Apache-2.0)
 is accepted. There is a first program, `cave-home`: one process with an
 MQTT broker, a home core that knows the devices of a household and follows
-its rules, support for lamps, plugs and switches with Tasmota, a page for
-the phones of the family, and a small K3s-class control plane, which runs
+its rules, support for [many kinds of devices](docs/devices/README.md), a page
+for the phones of the family, and a small K3s-class control plane, which runs
 its workloads in a simulated container runtime. It is tested with simulated
-devices; no real one has been connected to it yet. Half of the crates in this
+devices, some of them with what real ones have said; no real one has been
+connected to it yet. Half of the crates in this
 workspace are libraries with tests of their own that the program does not use
 yet. The next part says which.
 
@@ -285,7 +286,8 @@ so instead of leaving something out.
 
 ### Say what is in your home
 
-Lamps with Tasmota and the rules need nothing more. Everything else stands in
+Lamps with Tasmota, devices that introduce themselves, a Hue bridge, Matter
+devices and the rules need nothing there. Everything else stands in
 `configuration.yaml` in the data folder, as in Home Assistant, and all of it
 can be left out:
 
@@ -323,8 +325,10 @@ recorder:
 
 The `name` is above every page of your home, also above the one for signing in,
 so whoever opens that can read it. Nobody is followed who has not agreed to it,
-so `followed` is for Ada to say. No part that the program starts shows phones
-yet, so nobody is seen for now. `device_class` says what the kitchen has:
+so `followed` is for Ada to say. Ada's phone is seen by
+[a UniFi console](docs/devices/unifi.md), or by a device that
+[introduces itself](docs/devices/mqtt.md) and says who is there; without one of
+them nobody is seen. `device_class` says what the kitchen has:
 `shutter` and `blind` go down with *All blinds down*. Before anything else
 closes, a `garage` or something that does not say what it is, the page asks. A
 `garage`, a `gate`, a `door` and every lock ask before they open.
@@ -392,7 +396,7 @@ which address of the computer:
   its number (`-p 6443:6443`), or say another one with `--port`, and ask for
   `localhost` or for one of the other names.
 
-There are no cameras and no voice control yet, and some commands are not
+There are no pictures of cameras and no voice control yet, and some commands are not
 ready, `status` and `node list` among them: `cargo run --bin cave-home -- help`
 marks them.
 
