@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The services of `siren` and `alarm_control_panel` (`components/{siren,
-//! alarm_control_panel}/__init__.py` of Home Assistant 2026.5.2).
+//! alarm_control_panel}/services.py` of Home Assistant).
 
 use crate::support::{OneDevice, TestResult};
 use cave_home_hub::command::{Alarm, Code, Command, Siren};

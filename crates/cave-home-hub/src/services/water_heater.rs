@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `water_heater` (`components/water_heater/__init__.py`): `turn_on`,
+//! `water_heater` (`components/water_heater/services.py`): `turn_on`,
 //! `turn_off`, `set_temperature` with a `temperature` and an `operation_mode`,
 //! `set_operation_mode`, and `set_away_mode` with an `away_mode` that is `true`
 //! or `false`.

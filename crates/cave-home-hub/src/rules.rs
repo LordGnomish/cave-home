@@ -23,7 +23,7 @@ const SETTLING: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_millis(5);
 
 /// The two events of a start, one after the other, and that of a stop
-/// (`const.py`, release 2026.5.2).
+/// (`const.py`).
 const START: [&str; 2] = ["homeassistant_start", "homeassistant_started"];
 const STOP: &str = "homeassistant_stop";
 

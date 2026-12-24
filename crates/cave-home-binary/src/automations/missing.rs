@@ -22,8 +22,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// The kinds of entities whose actions are for themselves alone, as in Home
-/// Assistant (`Platform` in `const.py` and the helpers, release 2026.5.2). A
-/// group is for everything in it.
+/// Assistant (`Platform` in `const.py` and the helpers). A group is for
+/// everything in it.
 const KINDS: [&str; 38] = [
     "alarm_control_panel",
     "automation",
@@ -416,6 +416,12 @@ impl Look<'_> {
                  it is for"
             ));
         }
+        // Of the rooms and devices a kind is told only if it has something there, and a
+        // rule, which does not take them, never has.
+        let mut told = data.clone();
+        if let Some(told) = told.as_object_mut() {
+            told.retain(|name, _| name == "entity_id" || !TARGET.contains(&name.as_str()));
+        }
         let mut asked = BTreeSet::new();
         for id in ids_in(data) {
             let kind = id.split_once('.').map_or(id, |(kind, _)| kind);
@@ -425,7 +431,7 @@ impl Look<'_> {
             }
             if let Some(action) = home.action(kind, service) {
                 if asked.insert(kind) {
-                    self.is_taken(action, data);
+                    self.is_taken(action, &told);
                 }
             } else if home.entities.contains(id) {
                 self.miss(format!(

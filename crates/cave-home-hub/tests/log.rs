@@ -257,6 +257,33 @@ fn a_call_says_whom_it_does_not_reach() -> TestResult {
             json!({ "area_id": "attic" }),
             &["homeassistant.turn_on: the room `attic` missing or not available"],
         ),
+        // More goes on than somebody wants, as in Home Assistant, which says nothing.
+        (
+            "light.turn_off",
+            json!({
+                "area_id": "kitchen",
+                "exclude": { "area_id": ["attic", "Kitchen"], "entity_id": "light.none" },
+            }),
+            &[
+                "light.turn_off: the room `Kitchen` is `kitchen` in a call",
+                "light.turn_off is to leave out the room `attic`, light.none: your home does not \
+                 have that",
+            ],
+        ),
+        (
+            "homeassistant.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "device_id": "x1" } }),
+            &[
+                "homeassistant.turn_off is to leave out the device `x1`: your home does not have \
+               that",
+            ],
+        ),
+        // It cannot be reached at the moment, and is left out all the same.
+        (
+            "light.turn_off",
+            json!({ "area_id": "kitchen", "exclude": { "entity_id": "light.shelf" } }),
+            &[],
+        ),
         // Once, and not for each kind of device in the kitchen.
         (
             "homeassistant.toggle",
@@ -380,6 +407,46 @@ fn a_call_that_reaches_nobody_says_so() -> TestResult {
             json!({ "area_id": ["kitchen", "cellar"] }),
             &["homeassistant.turn_off: the room `cellar` missing or not available"],
         ),
+    ];
+    expect(&home, &lines, calls)?;
+    drop(home);
+    drop(lines);
+    fs::remove_dir_all(&scratch)?;
+    Ok(())
+}
+
+/// Whoever leaves all of them out knows that nobody is left. If that is not the
+/// reason, the line is there, whoever is left out.
+#[test]
+fn a_call_that_leaves_everybody_out_is_not_worth_a_word() -> TestResult {
+    let lines = listen();
+    let scratch = scratch("left-out");
+    let home = kitchen(scratch.clone())?;
+    let but = |id: &str| json!({ "area_id": "kitchen", "exclude": { "entity_id": id } });
+    let whole = json!({ "area_id": "kitchen", "exclude": { "area_id": "kitchen" } });
+    let nobody = |service, kind| {
+        format!("{service} for the room `kitchen`: there is no `{kind}` that can be reached")
+    };
+    let no_switch = nobody("switch.turn_on", "switch");
+    let no_switch = [no_switch.as_str()];
+    let calls: Vec<Heard> = vec![
+        ("light.turn_on", but("light.desk"), &[]),
+        ("homeassistant.turn_on", whole, &[]),
+        ("switch.turn_on", but("light.desk"), &no_switch),
+    ];
+    expect(&home, &lines, calls)?;
+    // Without power the lamp could not be reached anyway, and a blind is no lamp.
+    home.set_available("light.desk", false)?;
+    let no_lamp = nobody("light.turn_off", "light");
+    let no_lamp = [no_lamp.as_str()];
+    let there = "there is nothing that can be switched";
+    let nothing = format!("homeassistant.turn_off for the room `kitchen`: {there}");
+    let nothing = [nothing.as_str()];
+    let calls: Vec<Heard> = vec![
+        ("light.turn_off", but("light.desk"), &no_lamp),
+        ("light.turn_off", but("cover.blind"), &no_lamp),
+        ("homeassistant.turn_off", but("light.desk"), &nothing),
+        ("homeassistant.turn_off", but("cover.blind"), &nothing),
     ];
     expect(&home, &lines, calls)?;
     drop(home);
