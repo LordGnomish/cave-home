@@ -305,11 +305,17 @@ impl Keeper {
     fn is_called(&mut self, line: Box<Line>, said: Said) {
         if self.address.is_none() || self.sleeps().is_some() {
             self.call = Some((line, said));
-        } else if self.told != Some(Trouble::WrongPassword) {
+        } else if !self.is_refused() {
             // Only what sleeps is let in by its call. Everything else is asked
             // at its address, and not before its time if the password is wrong.
             self.try_soon();
         }
+    }
+
+    /// Whether the device does not let the hub in. It is no better for each
+    /// word it says.
+    const fn is_refused(&self) -> bool {
+        matches!(self.told, Some(Trouble::WrongPassword | Trouble::Locked))
     }
 
     /// The device has said how it is: it is awake.
@@ -412,8 +418,7 @@ impl Keeper {
         let Some(address) = &self.address else {
             return;
         };
-        if self.told == Some(Trouble::WrongPassword) {
-            // It tells how it is all the time, and the password is no better.
+        if self.is_refused() {
             return;
         }
         let mac = self
@@ -641,7 +646,7 @@ impl Keeper {
             self.try_at = Some(now);
             return Ok(());
         }
-        let pause = if trouble == Trouble::WrongPassword {
+        let pause = if [Trouble::WrongPassword, Trouble::Locked].contains(&trouble) {
             pace.wrong_password
         } else {
             let pause = self.pause;
@@ -656,6 +661,7 @@ impl Keeper {
     fn goes(&mut self, trouble: Trouble) -> Result<(), Refused> {
         self.orders.close(match trouble {
             Trouble::WrongPassword | Trouble::NoPassword => NotDone::Password,
+            Trouble::Locked => NotDone::Busy,
             _ => NotDone::NoAnswer,
         });
         self.says(Some(trouble));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
-// Source: home-assistant/core@2026.5.2 homeassistant/components/shelly/{sensor,binary_sensor,switch,light,cover,climate,event,number,select,text,update,entity,utils}.py
+// Source: home-assistant/core@2026.12.3 homeassistant/components/shelly/{sensor,binary_sensor,switch,light,cover,climate,event,fan,button,number,select,text,update,entity,utils}.py
 //! What a device of the second generation or later has, as things of the home:
 //! which entities, with which unique ids, names, classes and units.
 //!
@@ -10,7 +10,7 @@
 //! there, and what is only about the device itself (its own temperature, how
 //! well it receives the network, how long it has been on) is left out.
 
-use super::known::Known;
+use super::known::{Effect, Known};
 use super::target::{Kind, Target, VALVE, WALL};
 use crate::models;
 use crate::thing::{
@@ -38,8 +38,8 @@ pub const PRESSES: [&str; 6] = [
 /// The whites of a light that does not say which it has.
 const WHITES: (u32, u32) = (2700, 6500);
 
-/// The components that are lights (`All_LIGHT_TYPES`), with the name of their
-/// method and what they are called.
+/// The components that are lights and shine in one colour (`All_LIGHT_TYPES`),
+/// with the name of their method and what they are called.
 const LIGHTS: [(&str, &str, Words); 5] = [
     ("light", "Light.Set", words::LIGHT),
     ("cct", "CCT.Set", words::WHITE_LIGHT),
@@ -55,14 +55,18 @@ type Row = (&'static str, &'static [&'static str], Measure);
 const RETURNED: Measure = measure::ENERGY.called(words::ENERGY_RETURNED);
 
 /// Of everything that switches power. The end of the unique id has the kind of
-/// the component behind it, but for a relay and a blind.
+/// the component behind it, but for a relay, a blind and a fan.
 const POWER: [Row; 5] = [
     ("power", &["apower"], measure::POWER),
+    ENERGY,
     ("voltage", &["voltage"], measure::VOLTAGE),
     ("current", &["current"], measure::CURRENT),
-    ("energy", &["aenergy", "total"], measure::ENERGY),
     ("ret_energy", &["ret_aenergy", "total"], RETURNED),
 ];
+const ENERGY: Row = ("energy", &["aenergy", "total"], measure::ENERGY);
+
+/// Of a relay and a blind.
+const FACTOR: Row = ("switch_pf", &["pf"], measure::POWER_FACTOR);
 
 /// Of one phase, and of a meter for one phase.
 const METER: [Row; 5] = [
@@ -167,6 +171,30 @@ const ROLES: [(&str, &str, Measure); 5] = [
     ),
 ];
 
+/// How damp and how light it is where a fan is, in its own words.
+const LEVELS: [(&str, &str, Words, &[&str]); 2] = [
+    (
+        "hum",
+        "fan_hum",
+        words::HUMIDITY_LEVEL,
+        &["low", "medium", "high", "very_high"],
+    ),
+    (
+        "light",
+        "fan_light",
+        words::BRIGHTNESS,
+        &["dark", "twilight", "bright"],
+    ),
+];
+
+/// How a fan runs: by what it measures, or as somebody has set it.
+pub const BY_ITSELF: &str = "auto";
+pub const BY_HAND: &str = "manual";
+
+/// The sensor for water that notices whether its cable is plugged in
+/// (`MODEL_FLOOD_G4`).
+const WITH_CABLE: &str = "S4SN-0071A";
+
 /// What can be wrong with something that switches power.
 const TROUBLES: [(&str, Words); 4] = [
     ("overtemp", words::OVERHEATING),
@@ -186,12 +214,16 @@ pub fn things(known: &Known, address: Option<&str>, language: Language) -> Vec<T
     };
     view.update();
     view.relays();
+    view.breakers();
     view.lights();
+    view.strips();
+    view.fans();
     view.covers();
     view.meters();
     view.sensors();
     view.alarms();
     view.inputs();
+    view.codes();
     view.values();
     view.thermostats();
     view.valves();
@@ -233,7 +265,7 @@ impl View<'_> {
             device: DeviceInfo {
                 identifiers: vec![(PLATFORM.to_owned(), info.mac.clone())],
                 connections: vec![("mac".to_owned(), with_colons(&info.mac))],
-                manufacturer: Some("Shelly".to_owned()),
+                manufacturer: info.maker.clone().or_else(|| Some("Shelly".to_owned())),
                 model: model.or(Some(&info.model)).map(str::to_owned),
                 name: Some(name.clone()),
                 sw_version: Some(info.version.clone()),
@@ -351,13 +383,29 @@ impl View<'_> {
         self.add(thing::UPDATE, &place, name, "sys-fwupdate", shown);
     }
 
-    /// What it uses and what can be wrong with it.
+    /// What it uses.
     fn powers(&mut self, place: &Place, key: &str, suffix: &str) {
         for row in POWER {
             self.measured(place, key, suffix, row);
         }
     }
 
+    /// Something that is one of `options`.
+    fn chosen(
+        &mut self,
+        place: &Place,
+        word: Words,
+        unique_id: &str,
+        options: &[&str],
+        chosen: Option<&str>,
+    ) {
+        let name = format!("{} {}", place.name, self.word(word));
+        let shown = attributes(json!({"device_class": "enum", "options": options}));
+        let shown = (Reading::of(chosen.map(str::to_owned)), shown);
+        self.add(thing::SENSOR, place, name, unique_id, shown);
+    }
+
+    /// What can be wrong with it.
     fn troubles(&mut self, place: &Place, key: &str) {
         let status = &self.known.status[key];
         if at(status, &["apower"]).is_none() {
@@ -401,7 +449,35 @@ impl View<'_> {
                 }
             }
             self.powers(&place, key, "");
+            self.measured(&place, key, "", FACTOR);
             self.troubles(&place, key);
+        }
+    }
+
+    /// Circuit breakers. One whose safety switch is on takes no command.
+    fn breakers(&mut self) {
+        let known = self.known;
+        let breakers: Vec<(u64, &str)> = known.parts("cb").collect();
+        for (id, key) in &breakers {
+            let place = self.channel(key, *id, words::BREAKER, breakers.len());
+            let said = |name: &str| at(&known.status, &[key, name]).and_then(Value::as_bool);
+            let (is_on, is_safe) = (said("output"), said("safety"));
+            let reading = if is_safe == Some(true) {
+                Reading::Away
+            } else {
+                Reading::on_off(is_on)
+            };
+            let (name, unique_id) = (place.name.clone(), format!("{key}-cb"));
+            let shown = (reading, Attributes::new());
+            if let Some(breaker) = self.add(thing::SWITCH, &place, name, &unique_id, shown) {
+                breaker.target = Some(target(key, *id, Kind::Breaker));
+            }
+            let unique_id = format!("{key}-cb_output");
+            self.is_so(&place, words::OUTPUT, &unique_id, Some("power"), is_on);
+            // On is open there, and open is not safe.
+            let is_open = is_safe.map(|is_safe| !is_safe);
+            let (word, unique_id) = (words::SAFETY_SWITCH, format!("{key}-cb_safety"));
+            self.is_so(&place, word, &unique_id, Some("lock"), is_open);
         }
     }
 
@@ -423,8 +499,103 @@ impl View<'_> {
                     let has_modes = at(status, &["mode"]).is_some();
                     light.target = Some(target(key, id, Kind::Light { method, has_modes }));
                 }
-                self.powers(&place, key, &format!("_{kind}"));
+                let suffix = format!("_{kind}");
+                if kind == "rgbcct" {
+                    // Of a bulb, Home Assistant shows no more.
+                    let [power, energy, ..] = POWER;
+                    self.measured(&place, key, &suffix, power);
+                    self.measured(&place, key, &suffix, energy);
+                } else {
+                    self.powers(&place, key, &suffix);
+                }
             }
+        }
+    }
+
+    /// Lights of many small ones, which can show something by themselves.
+    fn strips(&mut self) {
+        let known = self.known;
+        let strips: Vec<(u64, &str)> = known.parts("ledstrip").collect();
+        for (id, key) in &strips {
+            let place = self.channel(key, *id, words::LIGHT, strips.len());
+            let status = &known.status[*key];
+            let effect = text(status, &["effect"]);
+            let is_now = |one: &&Effect| Some(one.name.as_str()) == effect;
+            // The colour somebody has chosen is not the one it shines in if
+            // the effect has its own.
+            let has_color = known
+                .effects
+                .iter()
+                .find(is_now)
+                .is_some_and(|one| one.has_color);
+            let is_on = is_yes(status, &["on"]);
+            let names = known.effects.iter().map(|one| one.name.clone());
+            let shine = Shine {
+                is_on,
+                modes: vec!["rgb"],
+                mode: "rgb",
+                features: thing::EFFECT,
+                brightness: number(status, &["brightness"]).map(thing::from_percent),
+                rgb: thing::three(status, &["rgb"]).filter(|_| has_color),
+                effects: Some(names.collect()),
+                effect: effect.map(str::to_owned),
+                ..Shine::default()
+            };
+            let shown = (Reading::on_off(Some(is_on)), shine.attributes());
+            let name = place.name.clone();
+            if let Some(light) = self.add(thing::LIGHT, &place, name, key, shown) {
+                let kind = Kind::Strip {
+                    effects: known.effects.clone(),
+                    has_color,
+                };
+                light.target = Some(target(key, *id, kind));
+            }
+        }
+    }
+
+    fn fans(&mut self) {
+        let known = self.known;
+        let fans: Vec<(u64, &str)> = known.parts("fan").collect();
+        for (id, key) in &fans {
+            let place = self.channel(key, *id, words::FAN, fans.len());
+            let status = &known.status[*key];
+            let is_on = at(status, &["on"]).and_then(Value::as_bool);
+            // It says how fast it was when it is off.
+            let speed = number(status, &["speed"]).map(whole);
+            let speed = speed.filter(|_| is_on == Some(true));
+            let mode = text(status, &["mode"]);
+            let shown = attributes(json!({
+                "supported_features": thing::FAN_ALL,
+                "percentage": speed.unwrap_or(0),
+                "percentage_step": 1.0,
+                "preset_modes": [BY_ITSELF, BY_HAND],
+                "preset_mode": mode,
+            }));
+            let (name, shown) = (place.name.clone(), (Reading::on_off(is_on), shown));
+            if let Some(fan) = self.add(thing::FAN, &place, name, key, shown) {
+                fan.target = Some(target(key, *id, Kind::Fan { speed }));
+            }
+            if let Some(is_fastest) = at(status, &["boost", "active"]).and_then(Value::as_bool) {
+                let name = format!("{} {}", place.name, self.word(words::BOOST));
+                // It does so only while it runs by itself.
+                let reading = if mode == Some(BY_ITSELF) {
+                    Reading::on_off(Some(is_fastest))
+                } else {
+                    Reading::Away
+                };
+                let unique_id = format!("{key}-fan_boost");
+                let shown = (reading, Attributes::new());
+                if let Some(boost) = self.add(thing::SWITCH, &place, name, &unique_id, shown) {
+                    boost.target = Some(target(key, *id, Kind::Boost));
+                }
+            }
+            for (field, unique_id, word, options) in LEVELS {
+                if let Some(level) = at(status, &[field]) {
+                    let level = text(level, &["level"]);
+                    self.chosen(&place, word, &format!("{key}-{unique_id}"), options, level);
+                }
+            }
+            self.measured(&place, key, "", ENERGY);
         }
     }
 
@@ -478,6 +649,7 @@ impl View<'_> {
                 cover.target = Some(target(key, *id, kind));
             }
             self.powers(&place, key, "");
+            self.measured(&place, key, "", FACTOR);
             self.troubles(&place, key);
         }
     }
@@ -580,41 +752,39 @@ impl View<'_> {
         for (_, key) in known.parts("illuminance") {
             if let Some(level) = text(&known.status, &[key, "illumination"]) {
                 let options = ["dark", "twilight", "bright"];
-                let place = self.whole();
-                let name = format!("{} {}", place.name, self.word(words::BRIGHTNESS));
-                let shown = attributes(json!({"device_class": "enum", "options": options}));
-                let shown = (Reading::Is(level.to_owned()), shown);
                 let unique_id = format!("{key}-illuminance_illumination");
-                self.add(thing::SENSOR, &place, name, &unique_id, shown);
+                let (place, word) = (self.whole(), words::BRIGHTNESS);
+                self.chosen(&place, word, &unique_id, &options, Some(level));
             }
         }
         for (_, key) in known.parts("voltmeter") {
             let unit = text(known.settings(key), &["xvoltage", "unit"]);
-            self.converted(
-                key,
-                "xvoltage",
-                "voltmeter_value",
-                words::VOLTMETER_VALUE,
-                unit,
-            );
+            let measure = Measure::plain(words::VOLTMETER_VALUE, None);
+            self.converted(key, "xvoltage", "voltmeter_value", measure, unit);
         }
     }
 
     /// A value the household has the device work out, in a unit of its own.
-    fn converted(&mut self, key: &str, field: &str, id: &str, word: Words, unit: Option<&str>) {
+    fn converted(
+        &mut self,
+        key: &str,
+        field: &str,
+        id: &str,
+        measure: Measure,
+        unit: Option<&str>,
+    ) {
         let path = field.split('.').collect::<Vec<_>>();
         let status = &self.known.status[key];
         let Some(value) = at(status, &path) else {
             return;
         };
-        let measure = Measure::plain(word, None);
         let mut shown = measure.attributes();
         if let Some(unit) = unit {
             shown.insert("unit_of_measurement".to_owned(), json!(unit));
         }
         let kind = key.split_once(':').map_or(key, |(kind, _)| kind);
         let (place, number) = self.one_of(key, kind);
-        let name = format!("{} {}{number}", place.name, self.word(word));
+        let name = format!("{} {}{number}", place.name, self.word(measure.name));
         let shown = (measure.state(Some(value)), shown);
         self.add(thing::SENSOR, &place, name, &format!("{key}-{id}"), shown);
     }
@@ -630,6 +800,15 @@ impl View<'_> {
                 let (place, _) = self.one_of(key, kind);
                 let is_on = at(status, &["alarm"]).and_then(Value::as_bool);
                 self.is_so(&place, word, &format!("{key}-{kind}"), Some(class), is_on);
+                if kind == LEAK && known.info.model == WITH_CABLE && is_on.is_some() {
+                    let errors = at(status, &["errors"]).and_then(Value::as_array);
+                    let is_loose = errors.is_some_and(|errors| {
+                        errors.iter().any(|error| error == "cable_unplugged")
+                    });
+                    let unique_id = format!("{key}-{LEAK}_cable_unplugged");
+                    let (word, class) = (words::CABLE, Some("problem"));
+                    self.is_so(&place, word, &unique_id, class, Some(is_loose));
+                }
                 if kind == LEAK && status.get("mute").is_some() {
                     let is_mute = is_yes(status, &["mute"]);
                     self.is_so(
@@ -642,16 +821,12 @@ impl View<'_> {
                 }
             }
         }
-        for (_, key) in known.parts("motion") {
-            if known.settings(key)["enable"] == json!(false) {
-                continue;
-            }
-            if let Some(motion) = at(&known.status, &[key, "motion"]) {
-                let (place, _) = self.one_of(key, "motion");
-                let unique_id = format!("{key}-motion");
-                let is_on = motion.as_bool();
-                self.is_so(&place, words::MOTION, &unique_id, Some("motion"), is_on);
-            }
+        self.movements();
+        for (_, key) in known.parts("occupancy") {
+            let (place, _) = self.one_of(key, "occupancy");
+            let is_there = at(&known.status, &[key, "value"]).and_then(Value::as_bool);
+            let (word, unique_id) = (words::OCCUPANCY, format!("{key}-occupancy"));
+            self.is_so(&place, word, &unique_id, Some("occupancy"), is_there);
         }
         let presence = &known.status["presence"];
         if presence.get("num_objects").is_some()
@@ -683,6 +858,65 @@ impl View<'_> {
                     Some("occupancy"),
                     is_there,
                 );
+            }
+        }
+    }
+
+    /// What a sensor or a camera notices, in all it sees and in a part of it.
+    fn movements(&mut self) {
+        let known = self.known;
+        for (kind, end) in [
+            ("motion", "motion"),
+            ("camera", "camera_motion"),
+            ("camerazone", "camerazone_motion"),
+        ] {
+            for (id, key) in known.parts(kind) {
+                if known.settings(key)["enable"] == json!(false) {
+                    continue;
+                }
+                let Some(motion) = at(&known.status, &[key, "motion"]) else {
+                    continue;
+                };
+                let (mut place, _) = self.one_of(key, kind);
+                if kind == "camerazone" && own_name(known.settings(key)).is_none() {
+                    place.name = format!("{} {} {id}", place.name, self.word(words::ZONE));
+                }
+                let (word, unique_id) = (words::MOTION, format!("{key}-{end}"));
+                self.is_so(&place, word, &unique_id, Some("motion"), motion.as_bool());
+            }
+        }
+    }
+
+    /// The buttons of the remote controls a device has learned. They belong to
+    /// what each of them is for: a television, say.
+    fn codes(&mut self) {
+        let known = self.known;
+        for (id, key) in known.parts("ircode") {
+            let settings = known.settings(key);
+            let of = at(settings, &["device_id"]).and_then(Value::as_u64);
+            let place = of.map_or_else(
+                || self.whole(),
+                |of| {
+                    let part = format!("irdevice:{of}");
+                    let name = own_name(known.settings(&part)).map_or_else(
+                        || format!("{} {of}", self.word(words::REMOTE_DEVICE)),
+                        str::to_owned,
+                    );
+                    self.part(&part, name)
+                },
+            );
+            let name = own_name(settings).map_or_else(
+                || format!("{} {id}", self.word(words::REMOTE_BUTTON)),
+                str::to_owned,
+            );
+            let name = format!("{} {name}", place.name);
+            // The number is given again, and this is not.
+            let own = text(&known.status, &[key, "uid"]);
+            let own = own.map_or_else(String::new, |own| format!("-{own}"));
+            let unique_id = format!("{key}-ircode{own}");
+            let shown = (Reading::of(None), Attributes::new());
+            if let Some(button) = self.add(thing::BUTTON, &place, name, &unique_id, shown) {
+                button.target = Some(target(key, id, Kind::Code));
             }
         }
     }
@@ -729,40 +963,25 @@ impl View<'_> {
                 }
                 Some("analog") => {
                     let unit = text(settings, &["xpercent", "unit"]);
-                    self.converted(key, "percent", "analoginput", words::LEVEL, Some("%"));
-                    self.converted(
-                        key,
-                        "xpercent",
-                        "analoginput_xpercent",
-                        words::LEVEL_VALUE,
-                        unit,
-                    );
+                    let [level, value] =
+                        [words::LEVEL, words::LEVEL_VALUE].map(|word| Measure::plain(word, None));
+                    self.converted(key, "percent", "analoginput", level, Some("%"));
+                    self.converted(key, "xpercent", "analoginput_xpercent", value, unit);
                 }
                 Some("count") => {
                     let unit = |name: &str| text(settings, &[name, "unit"]);
                     let (total, frequency) = (unit("xcounts"), unit("xfreq"));
-                    for (field, id, word, unit) in [
-                        (
-                            "counts.total",
-                            "pulse_counter",
-                            words::PULSE_COUNTER,
-                            Some("pulse"),
-                        ),
-                        (
-                            "counts.xtotal",
-                            "counter_value",
-                            words::PULSE_COUNTER_VALUE,
-                            total,
-                        ),
-                        ("freq", "counter_frequency", words::FREQUENCY, Some("Hz")),
-                        (
-                            "xfreq",
-                            "counter_frequency_value",
-                            words::FREQUENCY_VALUE,
-                            frequency,
-                        ),
+                    let plain = |word: Words| Measure::plain(word, None);
+                    let count = plain(words::PULSE_COUNTER).counted(Some("total"));
+                    let value = plain(words::PULSE_COUNTER_VALUE).counted(None);
+                    let [often, worked_out] = [words::FREQUENCY, words::FREQUENCY_VALUE].map(plain);
+                    for (field, id, measure, unit) in [
+                        ("counts.total", "pulse_counter", count, Some("pulse")),
+                        ("counts.xtotal", "counter_value", value, total),
+                        ("freq", "counter_frequency", often, Some("Hz")),
+                        ("xfreq", "counter_frequency_value", worked_out, frequency),
                     ] {
-                        self.converted(key, field, id, word, unit);
+                        self.converted(key, field, id, measure, unit);
                     }
                 }
                 _ => {}
@@ -785,8 +1004,11 @@ impl View<'_> {
                 let value = at(&known.status, &[key, "value"]);
                 let place = self.whole();
                 let role = text(settings, &["role"]).unwrap_or("generic");
-                let view = text(settings, &["meta", "ui", "view"]);
-                if kind == "button" && view != Some("button") {
+                // One that does not say how it wants to be shown is a button, or
+                // not shown at all.
+                let view = text(settings, &["meta", "ui", "view"]).unwrap_or("button");
+                let is_button = view == "button";
+                if role == "generic" && is_button != (kind == "button") {
                     continue;
                 }
                 if role != "generic" {
@@ -832,6 +1054,9 @@ impl View<'_> {
                 ("heat", "heating")
             };
             let is_on = is_yes(status, &["enable"]);
+            // Its relay can be the other way round.
+            let is_busy =
+                is_yes(status, &["output"]) != is_yes(known.settings(key), &["invert_output"]);
             let warmth = Warmth {
                 modes: vec!["off", mode],
                 range: (*WALL.start(), *WALL.end()),
@@ -840,11 +1065,7 @@ impl View<'_> {
                 now: number(status, &["current_C"]),
                 target: number(status, &["target_C"]),
                 humidity: number(&known.status[format!("humidity:{id}")], &["rh"]),
-                action: if is_yes(status, &["output"]) {
-                    busy
-                } else {
-                    "idle"
-                },
+                action: if is_busy { busy } else { "idle" },
                 presets: None,
             };
             let state = if is_on { mode } else { "off" };

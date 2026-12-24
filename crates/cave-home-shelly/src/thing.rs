@@ -6,7 +6,7 @@ use crate::value::{Fields, at, byte, plain, text, thousandth, whole};
 use crate::words::Words;
 use crate::{gen1, gen2};
 use cave_home_hub::color;
-use cave_home_hub::feature::{climate, cover, light};
+use cave_home_hub::feature::{climate, cover, fan, light};
 use cave_home_hub::{Attributes, DeviceInfo};
 use serde_json::{Value, json};
 
@@ -22,6 +22,7 @@ pub const BUTTON: &str = "button";
 pub const CLIMATE: &str = "climate";
 pub const COVER: &str = "cover";
 pub const EVENT: &str = "event";
+pub const FAN: &str = "fan";
 pub const LIGHT: &str = "light";
 pub const NUMBER: &str = "number";
 pub const SELECT: &str = "select";
@@ -75,7 +76,7 @@ pub enum Target {
 }
 
 /// What a sensor measures: the name of it, its class, its unit, and whether it
-/// adds up (`components/sensor/const.py`, release 2026.5.2).
+/// adds up (`components/sensor/const.py`, release 2026.12.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Measure {
     pub name: Words,
@@ -120,6 +121,15 @@ impl Measure {
     /// The same, called `name`.
     pub const fn called(self, name: Words) -> Self {
         Self { name, ..self }
+    }
+
+    /// The same for something that goes up or down for another reason:
+    /// `total`, or `None` for what no statistics are made of.
+    pub const fn counted(self, state_class: Option<&'static str>) -> Self {
+        Self {
+            state_class,
+            ..self
+        }
     }
 
     pub fn state(&self, value: Option<&Value>) -> Reading {
@@ -190,13 +200,13 @@ pub struct Shine {
     pub whites: Option<(u32, u32)>,
     pub rgb: Option<(u8, u8, u8)>,
     pub white: Option<u8>,
-    pub effects: Option<&'static [&'static str]>,
-    pub effect: Option<&'static str>,
+    pub effects: Option<Vec<String>>,
+    pub effect: Option<String>,
 }
 
 impl Shine {
     /// What Home Assistant shows of it (`LightEntity.state_attributes`,
-    /// `components/light/__init__.py`, release 2026.5.2). How it shines is
+    /// `components/light/__init__.py`, release 2026.12.3). How it shines is
     /// `null` while it is off.
     pub fn attributes(&self) -> Attributes {
         let mode = self.is_on.then_some(self.mode);
@@ -208,9 +218,9 @@ impl Shine {
         if self.modes != ["onoff"] {
             has("brightness", json!(self.brightness.filter(|_| self.is_on)));
         }
-        if let Some(effects) = self.effects {
+        if let Some(effects) = &self.effects {
             has("effect_list", json!(effects));
-            has("effect", json!(self.effect.filter(|_| self.is_on)));
+            has("effect", json!(self.effect.as_ref().filter(|_| self.is_on)));
         }
         if let Some((warmest, coldest)) = self.whites {
             has("min_color_temp_kelvin", json!(warmest));
@@ -280,6 +290,9 @@ pub const COVER_TILT: u32 =
     cover::OPEN_TILT | cover::CLOSE_TILT | cover::STOP_TILT | cover::SET_TILT_POSITION;
 pub use light::{EFFECT, TRANSITION};
 
+/// What the fans can do that there are.
+pub const FAN_ALL: u32 = fan::SET_SPEED | fan::PRESET_MODE | fan::TURN_OFF | fan::TURN_ON;
+
 /// How a blind is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Blind {
@@ -301,6 +314,10 @@ impl Blind {
         }));
         if self.is_assumed {
             shown.insert("assumed_state".to_owned(), json!(true));
+        }
+        if self.features & COVER_TILT != 0 {
+            shown.insert("closed_tilt_positions".to_owned(), json!([0]));
+            shown.insert("open_tilt_position".to_owned(), json!(100));
         }
         for (name, value) in [
             ("current_position", self.position),
@@ -379,8 +396,9 @@ impl Warmth {
     pub fn attributes(&self) -> Attributes {
         let mut shown = attributes(json!({
             "hvac_modes": self.modes,
-            "min_temp": self.range.0,
-            "max_temp": self.range.1,
+            "temperature_unit": "°C",
+            "min_temp": whole(self.range.0),
+            "max_temp": whole(self.range.1),
             "target_temp_step": self.step,
             "supported_features": self.features,
             "current_temperature": self.now,

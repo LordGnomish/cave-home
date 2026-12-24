@@ -36,6 +36,8 @@ struct Entity {
     /// What the home was told when it was added last.
     added: NewEntity,
     target: Option<Target>,
+    /// Whether the device has it, also if it is not available at the moment.
+    is_there: bool,
     /// What was reported last, `None` while it is not available.
     reported: Option<(String, Attributes)>,
     /// When a button was pressed last, and how.
@@ -101,6 +103,7 @@ impl Shown {
             }
         }
         for (key, mut entity) in before {
+            entity.is_there = false;
             entity.hide()?;
             self.entities.insert(key, entity);
         }
@@ -116,7 +119,10 @@ impl Shown {
             device: Some(thing.device),
         };
         let mut entity = match before {
-            Some(before) if before.added == new && before.target == thing.target => before,
+            Some(before) if before.added == new && before.target == thing.target => Entity {
+                is_there: true,
+                ..before
+            },
             before => {
                 let way = thing.target.clone().map(|target| {
                     let orders = self.orders.clone();
@@ -135,6 +141,7 @@ impl Shown {
                     own,
                     added: new,
                     target: thing.target,
+                    is_there: true,
                     reported,
                     pressed,
                 }
@@ -172,7 +179,7 @@ impl Shown {
         let there = |own: &OwnEntity| {
             let mut entities = self.entities.iter();
             entities.any(|((domain, id), entity)| {
-                *domain == own.domain() && id == own.unique_id() && entity.reported.is_some()
+                *domain == own.domain() && id == own.unique_id() && entity.is_there
             })
         };
         let start = format!("{mac}-");

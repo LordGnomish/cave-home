@@ -14,6 +14,18 @@ const PARTS: usize = 512;
 /// How much is kept of a device. The largest one says a tenth of it.
 const MOST: usize = 512 * 1024;
 
+/// How many effects a light may know, and how long the name of one is.
+const EFFECTS: usize = 256;
+const EFFECT: usize = 64;
+
+/// Something a light can show by itself: a fire, a rainbow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    /// Whether it is in the colour that somebody chooses.
+    pub has_color: bool,
+}
+
 /// What a device is (`Shelly.GetDeviceInfo`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Info {
@@ -28,8 +40,10 @@ pub struct Info {
     /// What it wants a password for, which is what it calls itself. `None` if
     /// it has none.
     pub realm: Option<String>,
-    /// The name on the box, of a device that carries it with it.
+    /// The name on the box and who has made it, of a device by somebody else
+    /// with a part by Shelly in it.
     pub product: Option<String>,
+    pub maker: Option<String>,
 }
 
 impl Info {
@@ -43,6 +57,7 @@ impl Info {
             version: text(said, &["ver"]).unwrap_or_default().to_owned(),
             realm: is_yes(said, &["auth_en"]).then(|| id.to_owned()),
             product: text(said, &["jwt", "n"]).map(str::to_owned),
+            maker: text(said, &["jwt", "m"]).map(str::to_owned),
         })
     }
 
@@ -69,6 +84,9 @@ pub struct Known {
     /// The components a household has made or paired, which are not in the
     /// status of the device.
     pub extra: Vec<String>,
+    /// What its lights can show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
 }
 
 impl Known {
@@ -78,6 +96,7 @@ impl Known {
             config: Value::Object(config),
             status: Value::Object(status),
             extra: Vec::new(),
+            effects: Vec::new(),
         }
     }
 
@@ -223,6 +242,20 @@ impl Known {
             }
         }
         has_room
+    }
+
+    /// Take a page of the effects of its lights (`LedStrip.ListAllEffects`).
+    pub fn learn_effects(&mut self, effects: &[Value]) {
+        let effects = effects.iter().filter_map(|effect| {
+            let name = text(effect, &["key"]).filter(|name| name.len() <= EFFECT)?;
+            let controls = effect["controls"].as_array();
+            Some(Effect {
+                name: name.to_owned(),
+                has_color: controls.is_some_and(|all| all.iter().any(|one| one == "rgb")),
+            })
+        });
+        let room = EFFECTS.saturating_sub(self.effects.len());
+        self.effects.extend(effects.take(room));
     }
 
     /// Whether the valve `key` follows its gateway.

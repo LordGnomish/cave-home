@@ -4,7 +4,7 @@
 //! WebSocket (<https://shelly-api-docs.shelly.cloud/gen2/General/Authentication/>).
 
 use crate::Password;
-use crate::value::{at, plain, text};
+use crate::value::{at, is_yes, plain, text};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write;
@@ -80,6 +80,13 @@ impl Digest {
     }
 }
 
+/// Whether the device says in the error of a call that the password is right, and
+/// what it has given for it is out of date (`stale`, RFC 7616). It does so from
+/// software 2.0 on.
+pub fn is_out_of_date(message: &str) -> bool {
+    serde_json::from_str::<Value>(message).is_ok_and(|said| is_yes(&said, &["stale"]))
+}
+
 fn hash(text: &str) -> String {
     let mut written = String::new();
     for byte in Sha256::digest(text.as_bytes()) {
@@ -135,6 +142,18 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn only_a_password_that_is_right_is_out_of_date() {
+        for (asked, is_so) in [
+            (json!({"nonce": 1, "stale": true}), true),
+            (json!({"nonce": 1, "stale": false}), false),
+            (json!({"nonce": 1}), false),
+        ] {
+            assert_eq!(is_out_of_date(&asked.to_string()), is_so);
+        }
+        assert!(!is_out_of_date("Unauthorized"));
     }
 
     #[test]

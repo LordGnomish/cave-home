@@ -245,7 +245,7 @@ read_for  = ["cave-home-hue"]
 [[source]]
 name      = "aioshelly"
 upstream  = "https://github.com/home-assistant-libs/aioshelly"
-release   = "13.25.0"
+release   = "14.9.0"
 licence   = "Apache-2.0"
 copyright = "2018 Paulus Schoutsen"
 files     = ["crates/cave-home-shelly/src/models.rs"]

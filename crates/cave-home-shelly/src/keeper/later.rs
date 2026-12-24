@@ -4,7 +4,7 @@
 
 use super::{End, Keeper, Known, until};
 use crate::Trouble;
-use crate::gen2::auth::Digest;
+use crate::gen2::auth::{Digest, is_out_of_date};
 use crate::gen2::known::{self, Info, mac_in};
 use crate::gen2::line::{Failure, Line, Said};
 use crate::gen2::things::PRESSES;
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::net::IpAddr;
 use std::time::Duration;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, sleep, timeout_at};
 
 /// How many pages of components a device may have (`MAX_ITERATIONS` of
 /// aioshelly).
@@ -26,6 +26,13 @@ const PAGES: usize = 128;
 /// How much longer a valve behind a gateway takes to answer: it sleeps, and
 /// looks now and then (`BLU_TRV_TIMEOUT`).
 const VALVE: u32 = 6;
+
+/// How many pages of effects a light may have.
+const EFFECTS: usize = 16;
+
+/// What a device says to a command for a circuit breaker that has tripped
+/// (`RPC_ERROR_CODE_REMOTE_DISABLED`).
+const TRIPPED: i64 = -110;
 
 /// Before a device restarts that was told where the hub is, in milliseconds
 /// (`update_outbound_websocket` of aioshelly).
@@ -212,6 +219,7 @@ impl Keeper {
         talk.coming = Some(known);
         // One that sleeps has no time for more, and has none.
         let has_all = sleeps || self.read_components(talk).await?;
+        self.read_effects(talk).await?;
         let Some(mut known) = talk.coming.take() else {
             return Ok(());
         };
@@ -293,6 +301,33 @@ impl Keeper {
         }
         self.read_valves(talk).await?;
         Ok(has_all && has_room)
+    }
+
+    /// What the lights of a device can show, page by page.
+    async fn read_effects(&mut self, talk: &mut Talk) -> Result<(), End> {
+        let coming = talk.coming.as_ref();
+        let id = coming.and_then(|coming| coming.parts("ledstrip").next());
+        let Some(id) = id.map(|(id, _)| id) else {
+            return Ok(());
+        };
+        let mut count = 0;
+        for _ in 0..EFFECTS {
+            let params = Some(fields(json!({"id": id, "offset": count})));
+            let answer = self.call(talk, "LedStrip.ListAllEffects", params).await?;
+            let Ok(page) = answer else {
+                break;
+            };
+            let effects = page["effects"].as_array().map_or(&[][..], Vec::as_slice);
+            if let Some(coming) = &mut talk.coming {
+                coming.learn_effects(effects);
+            }
+            count += effects.len();
+            let total = page["total"].as_u64().unwrap_or_default();
+            if effects.is_empty() || u64::try_from(count).is_ok_and(|count| count >= total) {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Whether the valves of radiators behind a gateway follow it, which only
@@ -475,11 +510,17 @@ impl Keeper {
                     target: crate::LOG,
                     "{method} was not taken: {} ({})", failure.message, failure.code
                 );
-                waiting.hears(Err(NotDone::NotTaken));
+                let is_breaker = method.starts_with("CB.");
+                waiting.hears(Err(if is_breaker && failure.code == TRIPPED {
+                    NotDone::Tripped
+                } else {
+                    NotDone::NotTaken
+                }));
             }
             Err(end) => {
                 waiting.hears(Err(match end {
                     End::Trouble(Trouble::WrongPassword | Trouble::NoPassword) => NotDone::Password,
+                    End::Trouble(Trouble::Locked) => NotDone::Busy,
                     _ => NotDone::NoAnswer,
                 }));
                 return Err(end);
@@ -512,8 +553,11 @@ impl Keeper {
         }
         let until = Instant::now() + within;
         let gone = || End::Trouble(Trouble::Silent);
-        // Once more with the password.
-        for _ in 0..2 {
+        // It is asked once more with the password, once more if what the device
+        // had given for that was out of date, and once more if it had too much to
+        // do meanwhile: with software 2.0 it says that instead.
+        let (mut asks, mut renews, mut waits) = (1, 1, 1);
+        loop {
             if self.seat.is_to_leave() {
                 return Err(End::Leave);
             }
@@ -535,15 +579,31 @@ impl Keeper {
             talk.heard = Instant::now();
             let failure = match answer {
                 Err(failure) if failure.code == 401 => failure,
+                Err(failure) if failure.code == 429 && talk.digest.is_some() => {
+                    if waits == 0 {
+                        return Err(End::Trouble(Trouble::Locked));
+                    }
+                    waits -= 1;
+                    // It has room for somebody again after two seconds.
+                    sleep(self.pace().settle).await;
+                    continue;
+                }
                 answer => return Ok(answer),
             };
             let digest = talk.digest.as_mut();
             let digest = digest.ok_or(End::Trouble(Trouble::NoPassword))?;
-            if !digest.learn(&failure.message) {
-                break;
+            let tries = if is_out_of_date(&failure.message) {
+                &mut renews
+            } else {
+                &mut asks
+            };
+            if *tries == 0 || !digest.learn(&failure.message) {
+                return Err(End::Trouble(Trouble::WrongPassword));
             }
+            *tries -= 1;
+            // From here on it has had the password.
+            asks = 0;
         }
-        Err(End::Trouble(Trouble::WrongPassword))
     }
 }
 

@@ -161,7 +161,11 @@ own and is not compared here.
 | Robot vacuums: the rooms of `vacuum.clean_area` | a person says in a dialogue which they are | those with the same name, or those in the settings | `vacuum/src/valetudo/services.rs` |
 | MQTT discovery (not in the program yet) | a light that is announced again forgets its colour, and keeps an old schema until the next start; a device without a name is called `MQTT` | it keeps the colour, the new schema counts at once, and the name is not made up | `mqtt-discovery/src/devices/tests.rs` |
 | Heat pump (not in the program yet) | `heating` whenever the compressor runs | hot water, defrosting and cooling are said; "on" goes on as it was | `hvac/src/home/entities.rs` |
-| Shelly (not in the program yet) | voltage, current, the energy of each phase and what is about the device itself are hidden at first | the first three are shown and the rest is left out: the home cannot hide any | `shelly/src/gen2/things.rs` |
+| Shelly (there 2026.12.3; not in the program yet) | voltage, current, the energy of each phase and what is about the device itself are hidden at first | the first three are shown and the rest is left out: the home cannot hide any | `shelly/src/gen2/things.rs` |
+| Shelly: a sensor with a battery that came by itself and does not call any more (there 2026.12.3) | is unavailable until somebody removes it | leaves the home after 2.2 of its periods, unless a person has given a name or a room to anything of it, and has its ids again when it calls: nobody has written it down, so nobody would know what it is | `shelly/src/{keeper/mod,shown}.rs` |
+| Shelly: which one of several (there 2026.12.3) | sensors of one box can have the same name, two circuit breakers in one box are one device, and the software of an old relay is `20230913-112003/v1.14.0-gcb84623` | each has its own name or a number, each breaker is a part of the box as a relay is, and it is `1.14.0`: a person has to find the right one | `shelly/src/gen1/things.rs`, `shelly/src/gen2/{known,things}.rs` |
+| Shelly: a number of the household that the app draws as a bar (there 2026.12.3) | left out | a sensor: somebody has made it to see it | `shelly/src/gen2/things.rs` |
+| Shelly: a blind of the first generation that does not know its position (there 2026.12.3) | is closed at the next question, up to a minute after it has stopped | is closed when it stops: a rule may wait for it | `shelly/src/gen1/known.rs` |
 
 ## What should rather become the same as there
 
