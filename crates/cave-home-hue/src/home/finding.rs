@@ -130,7 +130,7 @@ impl Heard {
 /// # Errors
 /// [`FindError::NothingFound`]
 pub async fn find_bridges() -> Result<Vec<FoundBridge>, FindError> {
-    let heard = mdns::ask(mdns::EVERYBODY, LISTEN).await;
+    let heard = mdns::ask(mdns::EVERYBODY, LISTEN, |_| false).await;
     among(heard.map_err(|_| FindError::NothingFound)?).await
 }
 

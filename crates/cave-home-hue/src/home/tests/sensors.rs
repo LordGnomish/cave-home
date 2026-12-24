@@ -526,19 +526,19 @@ async fn two_devices_that_were_one_are_told_apart() -> TestResult {
         }
     }
     house.home.add(one, None)?;
-    let device = |house: &House, id: &str| {
-        let entity = house.home.entities().get(id);
+    let device = |home: &Home, id: &str| {
+        let entity = home.entities().get(id);
         entity.and_then(|entity| entity.device_id)
     };
     assert_eq!(
-        device(&house, "light.lamp_1"),
-        device(&house, "light.lamp_2")
+        device(&house.home, "light.lamp_1"),
+        device(&house.home, "light.lamp_2")
     );
     house.devices = connect(&house.folder, &house.home, quick())?;
     house.is("light.lamp_2", "off").await?;
     assert_ne!(
-        device(&house, "light.lamp_1"),
-        device(&house, "light.lamp_2")
+        device(&house.home, "light.lamp_1"),
+        device(&house.home, "light.lamp_2")
     );
     house.stop().await
 }

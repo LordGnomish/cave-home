@@ -97,9 +97,26 @@ fn connect(language: Language, with: &With) -> Result<Running, NotNow> {
             let watching = tokio::spawn(watch(devices.clone(), told));
             Ok(Running { devices, watching })
         }
-        Err(StoredError::NotPaired) => Err(NotNow::Later(None)),
+        Err(StoredError::NotPaired) => Err(NotNow::Later(missing(&with.folder))),
         Err(error) => Err(NotNow::Later(Some(error.to_string()))),
     }
+}
+
+/// What is the matter if the home in `folder` has had bridges and the files of all
+/// of them are missing.
+fn missing(folder: &Path) -> Option<String> {
+    let lost = PairedBridge::lost(folder);
+    if lost.is_empty() {
+        return None;
+    }
+    let digits = lost.iter().map(|id| digits(id));
+    let commands = digits.map(|digits| format!("`cave-home hue forget {digits}`"));
+    let commands: Vec<String> = commands.collect();
+    Some(format!(
+        "nobody can say how to reach it any more, because its file is missing. Pair it again \
+         with `cave-home hue pair`, or have your home forget it with {}",
+        commands.join(" and ")
+    ))
 }
 
 /// How it was with each bridge when somebody was told last, by its id.
