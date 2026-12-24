@@ -49,6 +49,8 @@ tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time
 [dev-dependencies]
 # The tests register services that no part of the home has yet.
 cave-home-automation = { path = "../cave-home-automation" }
+# Real calendars for the page with the next days.
+cave-home-calendar = { path = "../cave-home-calendar" }
 # Certificates for the time of a test.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # Moments for the tests, written as people write them.

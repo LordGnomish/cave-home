@@ -481,6 +481,7 @@ fn what_the_home_does_not_have_is_not_on_the_page() -> TestResult {
         states: &states,
         mode: ViewMode::default(),
         device_sign_in: DEVICE_SIGN_IN,
+        has_calendars: false,
     });
     assert!(!page.contains("gone"));
     let page = html::document(&page)?;
@@ -512,6 +513,7 @@ fn nothing_for_developers_is_on_the_page_of_a_household() -> TestResult {
                 states: &states,
                 mode,
                 device_sign_in: DEVICE_SIGN_IN,
+                has_calendars: false,
             })
         };
         let plain = auto_dashboard(&home, lang);

@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 18 entries under [[mapped]], 11 under [[unmapped]].
-fill_ratio          = 0.62
-fill_ratio_basis    = "18 [[mapped]] of 29 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 19 entries under [[mapped]], 12 under [[unmapped]].
+fill_ratio          = 0.61
+fill_ratio_basis    = "19 [[mapped]] of 31 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
+honest_ratio        = 1.00  # 0.61 / (0.61 + (1-0.61)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -103,6 +103,10 @@ spec = "Another name for a device or a room, and another room for a device: all 
 ours = "src/names.rs, src/streams.rs::Streams::home_has_changed"
 
 [[mapped]]
+spec = "The page with the next days: every calendar of the home is asked with calendar.get_events, from now on. An event is on each of its days by the clock of the home, for fourteen days with today. A calendar that does not answer is named. 500 entries and 200 characters of a name are the most"
+ours = "src/days.rs, src/site/days.rs"
+
+[[mapped]]
 spec = "Signing out, here or everywhere: the sessions end with their open pages, and the browser drops the cookie. The answer waits until it is written down: a file that cannot be written is removed, and if that is not possible either they are out until the next start, and the page for signing in says so. Whoever knows the password can sign in again"
 ours = "src/site/sign_out.rs, src/register.rs::Register, src/kept.rs::KeptFile"
 
@@ -145,6 +149,11 @@ note     = "One name and one password for everybody, and the name makes no diffe
 area     = "A list of the browsers that are signed in"
 priority = "phase-1b"
 note     = "Somebody can sign out here or everywhere, and sees nowhere which browsers that would be. One of them alone, a phone that was lost, cannot be signed out from another."
+
+[[unmapped]]
+area     = "Events for the page with the next days, and entries that somebody adds on it"
+priority = "phase-1b"
+note     = "The page shows what is in the calendars when somebody opens it, and says so. What a calendar gets later, and the next day, is there when it is loaded again. An entry gets into a calendar of the home with calendar.create_event, not with a form of the page."
 
 [[unmapped]]
 area     = "Events about rooms"

@@ -4,7 +4,7 @@
 use crate::client::{Browser, Client};
 use cave_home_hub::command::{Fan, Lock};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Clock, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
 use cave_home_portal_server::{DeviceAccess, Entrance, Log, Portal, PortalConfig, PreparedPortal};
 use serde_json::Value;
@@ -192,7 +192,7 @@ impl Hub {
         config: PortalConfig,
         lines: Lines,
     ) -> Result<Self, TestError> {
-        Self::start_through(listener, Entrance::default(), config, lines)
+        Self::start_through(listener, Entrance::default(), config, lines, None)
     }
 
     /// [`start_on`](Self::start_on) for a home that is reached in this way.
@@ -202,7 +202,14 @@ impl Hub {
         folder: &Path,
     ) -> Result<Self, TestError> {
         let (config, lines) = settings(folder);
-        Self::start_through(listener, entrance, config, lines)
+        Self::start_through(listener, entrance, config, lines, None)
+    }
+
+    /// [`start`](Self::start) for a home that goes by `clock`.
+    pub async fn start_by(clock: Clock, folder: &Path) -> Result<Self, TestError> {
+        let (config, lines) = settings(folder);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        Self::start_through(listener, Entrance::default(), config, lines, Some(clock))
     }
 
     fn start_through(
@@ -210,11 +217,16 @@ impl Hub {
         entrance: Entrance,
         config: PortalConfig,
         lines: Lines,
+        clock: Option<Clock>,
     ) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
         let data_dir = config.data_dir.clone();
         let prepared = PreparedPortal::prepare(config)?.with_entrance(entrance);
-        let home = Home::start(HomeConfig { data_dir })?;
+        let home = Home::prepare(HomeConfig { data_dir })?;
+        let home = match clock {
+            Some(clock) => home.with_clock(clock).start(),
+            None => home.start(),
+        };
         Ok(Self {
             password: prepared.sign_in().password().to_owned(),
             portal: prepared.start(listener, home.clone()),
