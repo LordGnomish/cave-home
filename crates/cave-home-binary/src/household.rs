@@ -26,7 +26,7 @@ use crate::configuration::{
     DeviceSettings, HomeSettings, PageSettings, Reading, Settings, Unencrypted,
 };
 use crate::copies;
-use crate::encryption::Encryption;
+use crate::encryption::{Encryption, Lookout, Wording};
 use crate::log::{hide, log_line};
 use crate::memory::Memory;
 use crate::messaging::{Messaging, MessagingConfig, Ports};
@@ -177,11 +177,8 @@ impl PreparedHousehold {
         let mut lines = Vec::new();
         let mut say = |line| lines.push(line);
         // The ports first: as long as one of them is taken, no file is created.
-        let devices = match &cfg.device_messaging {
-            Some(config) => {
-                let ports = DevicePorts::open(config, &written.devices, for_devices, &mut say);
-                Some((config, ports.await?))
-            }
+        let plain = match &cfg.device_messaging {
+            Some(config) => open_for_devices(config, &written.devices, for_devices).await?,
             None => None,
         };
         let page = match &cfg.page {
@@ -194,14 +191,21 @@ impl PreparedHousehold {
         if let Some(left) = folder.and_then(|folder| copies::clear_up(folder.path())) {
             say(left);
         }
-        // Then nothing stops the start any more but what a person has to decide.
-        if let Some((config, _)) = &devices {
-            aside::damaged_sign_in::<sign_in::Devices>(&config.data_dir, &mut say);
-        }
+        let devices = match &cfg.device_messaging {
+            Some(config) => {
+                let page = page.as_ref().map(|(_, listener)| listener);
+                let ports = DevicePorts::open(config, &written.devices, plain, page, &mut say);
+                let ports = ports.await?;
+                ports.map(|ports| {
+                    aside::damaged_sign_in::<sign_in::Devices>(&config.data_dir, &mut say);
+                    Devices::prepare(config, ports)
+                })
+            }
+            None => None,
+        };
         if let Some((config, _)) = &page {
             aside::damaged_sign_in::<People>(&config.data_dir, &mut say);
         }
-        let devices = devices.map(|(config, ports)| Devices::prepare(config, ports));
         let devices = devices.transpose()?;
         let core = match (&cfg.home_core, folder, written.reading) {
             (Some(core), Some(taken), Some(reading)) => {
@@ -417,37 +421,62 @@ fn bound(devices: Option<&Devices>, page: Option<&Page>) -> io::Result<Vec<IpAdd
         .collect()
 }
 
+/// The port for devices that do not encrypt, and who can use it: `given`, or as
+/// `config` says. `None` if the household does without.
+async fn open_for_devices(
+    config: &MessagingConfig,
+    written: &DeviceSettings,
+    given: Option<TcpListener>,
+) -> io::Result<Option<(TcpListener, Unencrypted)>> {
+    if written.unencrypted == Unencrypted::None {
+        return Ok(None);
+    }
+    let listener = open(given, &config.bind_addr, config.bind_port, "--device-port").await?;
+    Ok(Some((listener, written.unencrypted.clone())))
+}
+
 impl DevicePorts {
-    /// Open them as `config` and the household say, but for the plain one if it is
-    /// given.
+    /// With the encrypted one, as the household has written it. It comes last: whoever
+    /// writes the port of the `page` there has the page all the same. `None` if there
+    /// is no port at all because of what is written.
     ///
     /// # Errors
-    /// No device could connect. When only the encrypted port cannot be opened, that is
-    /// told, and the home starts without it.
+    /// No device could connect, and that is not because of the settings.
     async fn open(
         config: &MessagingConfig,
         written: &DeviceSettings,
-        given: Option<TcpListener>,
+        plain: Option<(TcpListener, Unencrypted)>,
+        page: Option<&TcpListener>,
         mut say: impl FnMut(String),
-    ) -> io::Result<Self> {
+    ) -> io::Result<Option<Self>> {
+        const OPTION: &str = "encrypted_port";
         let address = &config.bind_addr;
-        let plain = match &written.unencrypted {
-            Unencrypted::None => None,
-            who => {
-                let listener = open(given, address, config.bind_port, "--device-port").await?;
-                Some((listener, who.clone()))
-            }
-        };
-        let encrypted = bind(address, written.encrypted_port, "encrypted_port").await;
-        let encrypted = match encrypted {
+        let usual = DeviceSettings::default().encrypted_port;
+        let mut port = written.encrypted_port;
+        let mut opened = bind(address, port, OPTION).await;
+        if let (Err(error), None, true) = (&opened, &plain, port != usual) {
+            say(format!(
+                "{error} — until `mqtt` in configuration.yaml is corrected, your devices connect \
+                 at the usual port, {usual}"
+            ));
+            port = usual;
+            opened = bind(address, port, OPTION).await;
+        }
+        let encrypted = match opened {
             Ok(listener) => Some(listener),
-            Err(error) if plain.is_some() => {
-                say(format!("your devices cannot connect encrypted: {error}"));
+            Err(error) => {
+                let page = page.and_then(|page| page.local_addr().ok());
+                let is_that_of_the_page = page.is_some_and(|page| page.port() == port);
+                if plain.is_none() && !is_that_of_the_page {
+                    return Err(error);
+                }
+                let how = if plain.is_some() { " encrypted" } else { "" };
+                say(format!("your devices cannot connect{how}: {error}"));
                 None
             }
-            Err(error) => return Err(error),
         };
-        Ok(Self { plain, encrypted })
+        let is_any = plain.is_some() || encrypted.is_some();
+        Ok(is_any.then_some(Self { plain, encrypted }))
     }
 }
 
@@ -537,12 +566,19 @@ impl Page {
     /// that is, is not said.
     fn start(self, home: &Home, encryption: Option<&Encryption>) -> Portal {
         let sign_in = self.portal.sign_in();
-        let where_it_is = sign_in_is_in("family", sign_in.is_new(), sign_in.path());
+        let is_new = sign_in.is_new();
+        let where_it_is = sign_in_is_in("family", is_new, sign_in.path());
         let portal = self.portal.with_entrance(self.entrance);
         let page = portal.start(self.listener, home.clone());
         log_line(&where_it_is);
+        // At the first start of all there is no phone yet.
+        let was_there_before = encryption.filter(|_| !is_new);
+        if let Some(line) = was_there_before.and_then(Encryption::about_the_phones) {
+            log_line(&line);
+        }
         let line = where_the_page_is(&self.place, &self.others);
-        log_line(&encryption.map_or_else(|| line.clone(), |known| known.corrected(&line)));
+        let wording = encryption.map(Encryption::wording).unwrap_or_default();
+        log_line(&wording.corrected(&line));
         if let Some(line) = encryption.and_then(|known| known.about_the_page(&self.place)) {
             log_line(&line);
         }
@@ -593,21 +629,21 @@ impl Whereabouts {
     async fn follow(
         mut self,
         on_the_page: Option<HubAddress>,
-        mut encryption: Option<Box<Encryption>>,
+        encryption: Option<Box<Encryption>>,
     ) {
+        let mut lookout = encryption.map(Lookout::on);
         loop {
             sleep(LOOK_AGAIN).await;
-            let say = |line: &str| {
-                let known = encryption.as_ref();
-                log_line(&known.map_or_else(|| line.to_owned(), |known| known.corrected(line)));
-            };
+            let wording = lookout.as_ref().map(Lookout::wording);
+            let wording = wording.map_or_else(Wording::default, Wording::clone);
+            let say = |line: &str| log_line(&wording.corrected(line));
             let moved = self.look(Place::now, Addresses::others_than, is_still_here, say);
-            if let Some(encryption) = &mut encryption {
-                let page = self.page.as_ref().map(|(_, known)| known.place());
-                encryption.look(page, |line| log_line(&line));
-            }
             if let (Some(on_the_page), Some(address)) = (&on_the_page, moved) {
                 on_the_page.is_now(address);
+            }
+            if let Some(lookout) = &mut lookout {
+                let page = self.page.as_ref().map(|(_, known)| known.place());
+                lookout.look(page, log_line).await;
             }
         }
     }

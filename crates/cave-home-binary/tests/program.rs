@@ -8,6 +8,7 @@ mod scratch;
 
 use address::own_address;
 use cave_home_binary::sign_in::FILE_NAME;
+use cave_home_binary::system;
 use ports::free_port;
 use scratch::Scratch;
 use std::fs;
@@ -75,6 +76,12 @@ fn output_of(command: &mut Command) -> Result<Output, TestError> {
         thread::sleep(Duration::from_millis(5));
     }
     Ok(program.wait_with_output()?)
+}
+
+/// How many lines the program says before it looks at the home: that it starts,
+/// and what there is to say about the Linux of this computer.
+fn before_the_home() -> usize {
+    1 + usize::from(system::remark(&system::release()).is_some())
 }
 
 /// The program ended with a failing exit code. Returns what it said.
@@ -924,7 +931,8 @@ fn run_starts_the_home_and_keeps_it_running_until_it_is_told_to_stop() -> TestRe
 }
 
 /// Everything a person reads, for a home that starts for the first time, and
-/// for one that has started before. It is about what to do next, in the words
+/// for one that has started before. On a computer whose Linux is older than what
+/// a home is made for, that is one line of it. It is about what to do next, in the words
 /// of the home, and fits on one screen.
 #[test]
 fn what_a_person_reads_from_the_start_to_the_stop() -> TestResult {
@@ -963,6 +971,10 @@ fn what_a_person_reads_from_the_start_to_the_stop() -> TestResult {
             "your devices are disconnected".to_owned(),
             "home stopped cleanly".to_owned(),
         ];
+        let mut expected = expected.to_vec();
+        if let Some(remark) = system::remark(&system::release()) {
+            expected.insert(1, remark);
+        }
         let printed = home.stop()?;
         let mut printed = printed.iter().map(String::as_str);
         assert_eq!(printed.next(), Some(&*expected[0]));
@@ -1075,7 +1087,7 @@ fn names_and_rooms_that_cannot_be_read_end_the_program_with_a_message() -> TestR
         // Nothing of the home has run, and the file is for the person to
         // decide on.
         let printed = String::from_utf8(output.stdout)?;
-        assert_eq!(printed.lines().count(), 1, "{printed}");
+        assert_eq!(printed.lines().count(), before_the_home(), "{printed}");
         assert_eq!(fs::read_to_string(&path)?, content);
     }
     Ok(())
@@ -1116,7 +1128,7 @@ fn a_second_home_on_the_same_data_folder_does_not_start() -> TestResult {
     }
     // Nothing of it has run, and the first one does not mind.
     let printed = String::from_utf8(second.stdout)?;
-    assert_eq!(printed.lines().count(), 1, "{printed}");
+    assert_eq!(printed.lines().count(), before_the_home(), "{printed}");
     first.expect_healthy()?;
 
     // Now it ends without a stop, as with a power cut. Nothing it has left is

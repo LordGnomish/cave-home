@@ -110,6 +110,19 @@ impl Known {
         Ok(id)
     }
 
+    /// Have each of `identifiers` be a device of its own. Returns whether one of
+    /// them was not.
+    pub fn tell_apart(&self, identifiers: &BTreeSet<Identity>) -> bool {
+        let mut is_new = false;
+        for device in self.devices.list() {
+            let several = device.identifiers.intersection(identifiers).skip(1);
+            for identifier in several {
+                is_new |= self.devices.take_out(&device.id, identifier).is_some();
+            }
+        }
+        is_new
+    }
+
     /// Say what kind of an entity `entity_id` is: a setting, or `None` for what
     /// people use.
     pub fn set_category(&self, entity_id: &str, category: Option<EntityCategory>) {
