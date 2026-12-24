@@ -289,7 +289,8 @@ and not by a person.
 2. Click on the first line of the list. At the bottom of the page that opens,
    click on `package-arm64`, or on `package-amd64` for a small PC.
 3. Open the file from the folder Downloads and unpack it into the same folder.
-   What comes out ends in `.deb`.
+   What comes out ends in `.deb`. The file `SHA256SUMS` next to it is for a stick,
+   see [Without the internet](#without-the-internet).
 
 Then go on with [Install it](#install-it), or with [Update it](#update-it) if
 your home runs already. A release that comes later is an update as well,
@@ -298,14 +299,23 @@ if its number is higher than the one your home has.
 ## Without the internet
 
 Your home can be installed without it, and never asks for it. On a computer that
-has the internet, [get the file](#get-the-file) and copy it to a USB stick. Plug
-the stick into the computer of your home. The first line shows its folder. Write
-that in the second line, in the place of `/media/stick`, with the marks around it
-if there are any:
+has the internet, [get the file](#get-the-file), and the file `SHA256SUMS` from the
+same place. Copy both to a USB stick, and plug it into the computer of your home.
+This line shows the folder of the stick:
 
 ```sh
 ls -d /media/*/*
 ```
+
+Write that in the lines below, in the place of `/media/stick`, with the marks around
+it if there are any. This one looks whether the file has arrived whole:
+
+```sh
+cd /media/stick && sha256sum --check --ignore-missing SHA256SUMS
+```
+
+It says the name of the file, and `OK` behind it. If it says anything else, copy
+both files once more. Then install it:
 
 ```sh
 sudo apt install "$(ls -t /media/stick/cave-home_*.deb | head -n 1)"

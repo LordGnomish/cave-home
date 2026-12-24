@@ -175,6 +175,30 @@ tile_fits() {
     esac
 }
 
+# --- A short one, where everything takes ten times as long -------------------
+
+a_short_one() {
+    soon systemctl is-system-running --wait
+    sudo --user anna mkdir /home/anna/Downloads
+    install -o anna -m 644 newer.deb "/home/anna/Downloads/cave-home_1_$(dpkg --print-architecture).deb"
+    follow "Install it"
+    follow "See that it runs"
+    said active
+    the_home_works
+    follow "Open its page"
+    local family
+    family=$(sed -n 's/^password: *//p' "$data/portal-sign-in.txt")
+    said "$family"
+    the_network
+    soon the_page_has_an_address
+    sign_in "$(page)" "$family" > /tmp/page
+    grep --quiet data-events= /tmp/page || fail "the page of the home does not open"
+    step "A stop is a stop in order"
+    systemctl stop cave-home
+    same "$(count "home stopped cleanly")" 1 "the stops in order"
+    same "$(systemctl show --property Result --value cave-home)" success "the end of the program"
+}
+
 # --- Up to the restart of the computer ---------------------------------------
 
 before_the_restart() {
@@ -561,8 +585,12 @@ after_the_restart() {
     ip route del $router
     ip route add default via "${own%.*}.254" dev "$cable"
     if curl --silent --max-time 5 --output /dev/null https://www.debian.org/; then fail "there is a way out"; fi
-    install -o anna -m 644 newer.deb "/media/anna/stick/cave-home_0.9_$(dpkg --print-architecture).deb"
+    local file
+    file=cave-home_0.9_$(dpkg --print-architecture).deb
+    install -o anna -m 644 newer.deb "/media/anna/stick/$file"
+    (cd /media/anna/stick && sha256sum "$file" > SHA256SUMS)
     follow "Without the internet"
+    said "$file: OK"
     the_home_works
     nothing_is_lost
     the_family_is_at_home
