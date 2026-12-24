@@ -19,7 +19,8 @@ use cave_home_core::device_registry::DeviceUpdate;
 use cave_home_core::entity_registry::{EntityCreate, EntityUpdate};
 use cave_home_core::util::slugify;
 use cave_home_core::{
-    AreaEntry, AreaRegistry, DeviceEntry, DeviceInfo, DeviceRegistry, EntityRegistry, RegistryEntry,
+    AreaEntry, AreaRegistry, DeviceEntry, DeviceInfo, DeviceRegistry, EntityCategory,
+    EntityRegistry, RegistryEntry,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -104,6 +105,17 @@ impl Known {
             self.move_to_device(entry, device_id);
         }
         Ok(id)
+    }
+
+    /// Say what kind of an entity `entity_id` is: a setting, or `None` for what
+    /// people use.
+    pub fn set_category(&self, entity_id: &str, category: Option<EntityCategory>) {
+        let changes = EntityUpdate {
+            entity_category: Some(category),
+            ..EntityUpdate::default()
+        };
+        // It is there: it has just been added.
+        let _ = self.entities.update(entity_id, changes);
     }
 
     /// The id of the device `info` for the platform `platform`.
@@ -219,6 +231,7 @@ impl Known {
         let changes = EntityUpdate {
             name: Some(entry.name.clone()),
             area_id: Some(entry.area_id.clone()),
+            entity_category: Some(entry.entity_category),
             ..EntityUpdate::default()
         };
         let _ = self.entities.update(&made.entity_id, changes);
