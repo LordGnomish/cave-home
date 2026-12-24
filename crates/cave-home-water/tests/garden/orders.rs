@@ -71,7 +71,7 @@ async fn a_station_runs_for_some_minutes_from_now_on() -> TestResult {
         [
             "/cm?sid=0&en=1&t=180",
             "/cm?sid=1&en=0",
-            "/cm?sid=1&en=1&t=150"
+            "/cm?sid=1&en=1&t=150&qo=1"
         ]
     );
     hub.until_it_has("valve.beds", "minutes_left", json!(3))
@@ -364,5 +364,108 @@ async fn a_valve_that_was_closed_the_first_time_is_closed() -> TestResult {
         .await?;
     assert_eq!(garden.asked("/cm").len(), 2);
     hub.until_it_is("valve.beds", "closed").await?;
+    hub.stop().await
+}
+
+/// Every station of the largest garden is closed at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_hundred_valves_close_together() -> TestResult {
+    let garden = Controller::with(|garden| {
+        let names: Vec<String> = (1..=200).map(|number| format!("Bed {number}")).collect();
+        garden.options["mas"] = json!(0);
+        garden.stations["snames"] = json!(names);
+        garden.stations["stn_dis"] = json!([0]);
+        garden.settings["sbits"] = json!(vec![0; 26]);
+        garden.settings["ps"] = crate::controller::idle(200);
+        (0..200).for_each(|station| garden.runs(station, 99, 600));
+    })
+    .await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.bed_200", "open").await?;
+    hub.call("valve.close_valve", "all", json!({})).await?;
+    hub.until("all of them are closed", |hub| {
+        !hub.shown().iter().any(|(_, state)| state == "open")
+    })
+    .await?;
+    hub.stop().await
+}
+
+/// The controller has lost its power, and a rule closes many valves. The home
+/// finds out after the first one, and does not go through all of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_without_an_answer_is_followed_by_a_look() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.stations["stn_dis"] = json!([0]);
+        garden.options["mas"] = json!(0);
+    })
+    .await?;
+    let mut pace = impatient();
+    pace.look = std::time::Duration::from_secs(600);
+    pace.settings = std::time::Duration::from_secs(600);
+    let hub = Hub::set_up(vec![told(&garden)?], pace)?;
+    hub.until_it_is("valve.lawn", "closed").await?;
+    garden.change(|garden| garden.mood = Mood::Mute);
+    let why = hub.refused("valve.close_valve", "all", json!({})).await?;
+    assert!(why.contains("does not answer"), "{why}");
+    assert_eq!(hub.state("valve.lawn").as_deref(), Some("unavailable"));
+    // One station, twice, and not all eight of them.
+    assert_eq!(garden.asked("/cm").len(), 2);
+    hub.stop().await
+}
+
+/// Nobody was there to hear it, so no water runs, and it can be said again. A
+/// command to close that was perhaps not heard says that water may run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_nobody_has_heard_has_not_been_done() -> TestResult {
+    let mut garden = Controller::with(|garden| garden.runs(1, 99, 600)).await?;
+    let mut pace = crate::support::quick();
+    pace.look = std::time::Duration::from_secs(600);
+    pace.settings = std::time::Duration::from_secs(600);
+    let hub = Hub::set_up(vec![told(&garden)?], pace)?;
+    hub.until_it_is("valve.beds", "open").await?;
+    garden.change(|garden| garden.mood = Mood::Forgetful);
+    for (service, id) in [
+        ("valve.close_valve", "valve.beds"),
+        ("opensprinkler.stop_all", "switch.garden_watering"),
+    ] {
+        let why = hub.refused(service, id, json!({})).await?;
+        assert!(why.contains("may be running"), "{why}");
+    }
+    garden.unplug().await;
+    let why = hub
+        .refused("valve.open_valve", "valve.lawn", json!({}))
+        .await?;
+    assert!(why.contains("check that it has power"), "{why}");
+    assert!(!why.contains("may be running"), "{why}");
+    hub.stop().await
+}
+
+/// Before 2.2.1(4) a station that runs again goes behind those that wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_that_runs_stays_ahead_of_those_that_wait() -> TestResult {
+    let garden = Controller::with(|garden| {
+        garden.runs(0, 1, 300);
+        garden.queued(1, 1, 300, 1_797_000_300);
+    })
+    .await?;
+    let hub = Hub::with(&garden)?;
+    hub.until_it_is("valve.lawn", "open").await?;
+    let run = "opensprinkler.run_station";
+    for (minor, id, expected) in [
+        (4, "valve.lawn", "/cm?sid=0&en=1&t=120&qo=1"),
+        // It was not its turn yet.
+        (4, "valve.beds", "/cm?sid=1&en=1&t=120"),
+        (3, "valve.lawn", "/cm?sid=0&en=1&t=120"),
+    ] {
+        garden.change(|garden| {
+            garden.options["fwm"] = json!(minor);
+            garden.asked.clear();
+        });
+        until_asked(&garden, "/jo").await?;
+        until_asked(&garden, "/jc").await?;
+        hub.call(run, id, json!({ "minutes": 2 })).await?;
+        assert_eq!(garden.asked("en=1&t="), [expected]);
+        hub.until_it_has(id, "minutes_left", json!(2)).await?;
+    }
     hub.stop().await
 }

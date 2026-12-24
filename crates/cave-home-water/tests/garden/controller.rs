@@ -293,6 +293,15 @@ impl Controller {
         }));
     }
 
+    /// It loses its power: nobody listens there any more.
+    pub async fn unplug(&mut self) {
+        if let Some(power) = self.power.take() {
+            power.abort();
+            // It says that it was aborted, which is no news.
+            let _ = power.await;
+        }
+    }
+
     pub fn address(&self) -> Result<Address, TestError> {
         Ok(Address::new("127.0.0.1", self.port)?)
     }
