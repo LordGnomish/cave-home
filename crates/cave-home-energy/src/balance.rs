@@ -18,7 +18,7 @@
 /// read in the same second.
 const SKEW: f64 = 100.0;
 /// The same for a day, in kWh.
-const DAY_SKEW: f64 = 0.1;
+pub(crate) const DAY_SKEW: f64 = 0.1;
 /// The part of what a battery gives that can get lost in the inverter it is
 /// behind.
 const LOST: f64 = 0.1;
