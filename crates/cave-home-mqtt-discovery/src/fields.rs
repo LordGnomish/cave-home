@@ -46,6 +46,9 @@ pub enum Problem {
     SameId,
     /// The same thing was announced in another place.
     OtherPlace,
+    /// It names topics of a device that nobody else speaks for, or is that one and
+    /// names topics of others.
+    NotItsOwn,
     /// It listens to everything devices say.
     ListensToAll,
     /// Too many things, or too many of the device, listen with a wildcard.
@@ -109,6 +112,9 @@ impl fmt::Display for Problem {
             Self::SameId => f.write_str("another one has the same `unique_id`"),
             Self::OtherPlace => f.write_str("it has introduced itself in another place already"),
             Self::Failed => f.write_str("your hub cannot deal with it"),
+            Self::NotItsOwn => f.write_str(
+                "it names topics of another device, and one of the two has a sign-in of its own",
+            ),
             Self::ListensToAll => f.write_str("it wants to hear everything your devices say"),
             Self::ListenersFull => f.write_str("too many parts listen to many topics at once"),
             Self::DeviceFull => f.write_str("its device has too many parts"),

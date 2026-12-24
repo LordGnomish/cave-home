@@ -10,6 +10,7 @@ use cave_home_mqtt::packet::QoS;
 use cave_home_mqtt::runtime::{Accepted, LocalClient, LocalClientError, Message, Publisher};
 use serde_json::Value;
 use std::collections::VecDeque;
+use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -47,7 +48,49 @@ pub struct Settings {
     /// one says (ADR-016), so somebody has to ask for them. As long as nobody has said
     /// anything, those stay that the home has from before.
     pub locks: Option<bool>,
+    /// Whose topics are whose.
+    pub owners: Owners,
 }
+
+/// Says to which device a topic belongs, if that is one that nobody else speaks for.
+type Owner = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+/// An announcement counts for topics that belong to whoever has made it. Without
+/// anything here no topic belongs to anybody.
+#[derive(Clone, Default)]
+pub struct Owners(Option<Arc<Owner>>);
+
+impl Owners {
+    /// `owner` says to which device a topic, or a filter for topics, belongs.
+    pub fn new(owner: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(owner)))
+    }
+
+    /// Whether `one` and `other` belong to the same device, or both to none.
+    pub(crate) fn is_same(&self, one: &str, other: &str) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|owner| owner(one) == owner(other))
+    }
+}
+
+impl fmt::Debug for Owners {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0.is_some() { "Some" } else { "None" })
+    }
+}
+
+impl PartialEq for Owners {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Owners {}
 
 /// Those that devices have for Home Assistant if nobody changes them.
 impl Default for Settings {
@@ -56,6 +99,7 @@ impl Default for Settings {
             prefix: "homeassistant".to_owned(),
             status_topic: "homeassistant/status".to_owned(),
             locks: None,
+            owners: Owners::default(),
         }
     }
 }
@@ -106,6 +150,7 @@ impl MqttDiscovery {
         let (stop, stopped) = oneshot::channel();
         let mut devices = Devices::new(home.clone(), settings.prefix.clone(), orders);
         devices.locks = settings.locks;
+        devices.owners = settings.owners;
         let news = Arc::new(Notify::new());
         let listening = listen(&home, news.clone());
         let mut running = Running {
