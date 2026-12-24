@@ -5,6 +5,7 @@ use crate::files;
 use crate::name::Name;
 use crate::provider::provider;
 use crate::trouble::Trouble;
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
 use std::fmt;
@@ -55,9 +56,8 @@ impl Pair {
     /// the certificate has ended is not looked at.
     pub fn read(files: &Files) -> Result<Self, Trouble> {
         let text = files::read(&files.certificate)?;
-        let mut text = text.as_slice();
         let no_certificate = |_| Trouble::NoCertificate(files.certificate.clone());
-        let chain = rustls_pemfile::certs(&mut text);
+        let chain = CertificateDer::pem_slice_iter(&text);
         let chain: Vec<_> = chain.collect::<Result<_, _>>().map_err(no_certificate)?;
         let text = files::read(&files.key)?;
         let key = key_in(&text, &files.key)?;
@@ -143,8 +143,7 @@ impl Pair {
 
 /// The key in `text`, the content of the file at `path`.
 fn key_in(text: &[u8], path: &Path) -> Result<PrivateKeyDer<'static>, Trouble> {
-    let mut reader = text;
-    if let Ok(Some(key)) = rustls_pemfile::private_key(&mut reader) {
+    if let Ok(key) = PrivateKeyDer::from_pem_slice(text) {
         return Ok(key);
     }
     let has = |words: &str| {
