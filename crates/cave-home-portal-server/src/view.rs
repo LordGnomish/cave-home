@@ -7,12 +7,15 @@
 //! which stay when somebody changes a name.
 
 use cave_home_hub::command::Code;
-use cave_home_hub::{Home, State, color};
+use cave_home_hub::{Clock, Home, State, color};
 use cave_home_portal::area::{self, Area, Domain, Entity};
+use cave_home_portal::moment::Moment;
 use cave_home_portal::palette::Colour;
 use cave_home_portal::viewmodel::EntityState;
 use serde_json::Value;
 use std::collections::HashMap;
+use time::OffsetDateTime;
+use time::format_description::well_known::Iso8601;
 
 /// The home at one moment.
 pub struct View {
@@ -76,12 +79,33 @@ pub fn places(home: &Home) -> Places {
 
 /// [`tile`] with the room of the device, for a page.
 pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
-    let (mut device, reported) = tile(state)?;
+    let (mut device, mut reported) = tile(state)?;
     if let Some(room) = home.entities().area_of(&device.id) {
         device.area = Some(room.id);
         device.area_name = Some(room.name);
     }
+    if device.domain == Domain::Sensor {
+        let class = text(state, "device_class");
+        let is_a_moment = class.is_some_and(|class| MOMENTS.contains(&class));
+        let then = is_a_moment.then(|| OffsetDateTime::parse(&state.state, &Iso8601::DEFAULT));
+        if let Some(Ok(then)) = then {
+            reported = reported.with_moment(moment(home.clock(), then));
+        }
+    }
     Some((device, reported))
+}
+
+/// The moment `then` by `clock`.
+pub fn moment(clock: &Clock, then: OffsetDateTime) -> Moment {
+    let (now, then) = (clock.now(), clock.show(then));
+    Moment {
+        days_ago: (now.date() - then.date()).whole_days(),
+        year: then.year(),
+        month: then.month().into(),
+        day: then.day(),
+        hour: then.hour(),
+        minute: then.minute(),
+    }
 }
 
 /// The device behind `state` and what it has reported, `None` if there is no
@@ -158,6 +182,10 @@ fn reported(domain: Domain, state: &State) -> EntityState {
         None => shown,
     }
 }
+
+/// The classes of a sensor that says when something was or will be
+/// (`SENSOR_TIMESTAMP_DEVICE_CLASSES`, frontend, src/data/sensor.ts).
+const MOMENTS: [&str; 2] = ["timestamp", "uptime"];
 
 /// The classes of a sensor that says no number. All others do
 /// (`NON_NUMERIC_DEVICE_CLASSES`, `homeassistant/components/sensor/const.py`).
@@ -305,4 +333,65 @@ fn player(shown: EntityState, state: &State) -> EntityState {
     let shown = with_texts(shown, state, &texts);
     let shown = with_lists(shown, state, &["source_list"]);
     with_flags(shown, state, &["is_volume_muted", "assumed_state"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::placed;
+    use crate::testing::{Hub, TestResult};
+    use cave_home_hub::{NewEntity, TestClock};
+    use cave_home_portal::label::Lang;
+    use cave_home_portal::viewmodel;
+    use serde_json::json;
+    use time::macros::datetime;
+
+    /// The home writes moments in UTC, for programs. The tile has the clock of the
+    /// home.
+    #[test]
+    fn a_moment_goes_by_the_clock_of_the_home() -> TestResult {
+        // It is half past midnight in Berlin.
+        let hands = TestClock::at(datetime!(2026-12-23 23:30 UTC));
+        let hub = Hub::by_the_clock(hands.clock().in_zone("Europe/Berlin")?)?;
+        let sensor = hub.home.add_entity(
+            NewEntity {
+                platform: "test".to_owned(),
+                unique_id: "copy".to_owned(),
+                domain: "sensor".to_owned(),
+                name: "Last backup".to_owned(),
+                device: None,
+            },
+            None,
+        )?;
+        for (class, state, says) in [
+            ("timestamp", "2026-12-23T23:10:00+00:00", "0:10"),
+            (
+                "timestamp",
+                "2026-12-23T22:59:59.123456+00:00",
+                "Yesterday, 23:59",
+            ),
+            ("uptime", "2026-12-24T23:00:00Z", "Tomorrow, 0:00"),
+            (
+                "timestamp",
+                "2026-12-20T21:00:00-02:00",
+                "21 December, 0:00",
+            ),
+            ("timestamp", "unknown", "Unknown"),
+            // Without a zone nobody knows when that is.
+            ("timestamp", "2026-12-23T23:10:00", "2026-12-23T23:10:00"),
+            // A text may look like one.
+            (
+                "enum",
+                "2026-12-23T23:10:00+00:00",
+                "2026-12-23T23:10:00+00:00",
+            ),
+        ] {
+            let attributes = serde_json::from_value(json!({ "device_class": class }))?;
+            hub.home.report(&sensor, state, attributes)?;
+            let state = hub.home.states().get(&sensor).ok_or("it is gone")?;
+            let (device, reported) = placed(&hub.home, &state).ok_or("no tile")?;
+            let tile = viewmodel::tile(&device, &reported, Lang::En);
+            assert_eq!(tile.status, says, "{class} {}", state.state);
+        }
+        Ok(())
+    }
 }

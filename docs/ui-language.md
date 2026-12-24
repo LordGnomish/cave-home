@@ -136,6 +136,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Links at the top of a page: to the home and to the room | Geri | Back | Zurück |
 | Device: since when it is as it is | Son değişiklik: {} | Last change: {} | Letzte Änderung: {} |
 | … before the time: the day before today | dün | yesterday | gestern |
+| … the day after today | yarın | tomorrow | morgen |
 | … before the time: the month | Ocak | January | Januar |
 | … | Şubat | February | Februar |
 | … | Mart | March | März |

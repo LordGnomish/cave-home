@@ -1092,6 +1092,13 @@ fn a_page_says_since_when() -> TestResult {
             "Letzte Änderung: 21. Dezember, 9:30",
             "Son değişiklik: 21 Aralık, 9:30",
         ),
+        // The clock may have been set back since.
+        (
+            moment(-1, 2026, 12, 24, 6, 5),
+            "Last change: tomorrow, 6:05",
+            "Letzte Änderung: morgen, 6:05",
+            "Son değişiklik: yarın, 6:05",
+        ),
         // The new year is nothing special,
         (
             moment(60, 2025, 11, 8, 23, 59),

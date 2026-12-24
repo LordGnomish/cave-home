@@ -381,6 +381,12 @@ pub const YESTERDAY: Words = Words {
     tr: "dün",
 };
 
+pub const TOMORROW: Words = Words {
+    en: "tomorrow",
+    de: "morgen",
+    tr: "yarın",
+};
+
 /// The months, in front of the time.
 pub const JANUARY: Words = Words {
     en: "January",
@@ -1381,6 +1387,7 @@ pub const ALL: &[Words] = &[
     WAY_BACK,
     LAST_CHANGE,
     YESTERDAY,
+    TOMORROW,
     JANUARY,
     FEBRUARY,
     MARCH,

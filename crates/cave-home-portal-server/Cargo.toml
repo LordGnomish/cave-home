@@ -39,7 +39,7 @@ socket2     = { version = "0.6.2", features = ["all"] }
 subtle      = "2"
 thiserror   = "2"
 # When a device has changed: the type is that of the home.
-time        = "0.3"
+time        = { version = "0.3", features = ["parsing"] }
 tokio       = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros"] }
 
 [dev-dependencies]

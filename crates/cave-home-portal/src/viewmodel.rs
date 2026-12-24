@@ -12,6 +12,7 @@
 use crate::area::{Domain, Entity};
 use crate::control;
 use crate::label::{Lang, Phrase};
+use crate::moment::Moment;
 use crate::palette::Colour;
 use crate::player;
 use crate::words::{self, Words};
@@ -31,6 +32,9 @@ pub struct EntityState {
     pub strings: Vec<(String, String)>,
     /// Named lists (`supported_color_modes`, `effect_list`).
     pub lists: Vec<(String, Vec<String>)>,
+    /// When something was or will be, for a sensor that says that. The server
+    /// reads it by the clock of the home.
+    pub moment: Option<Moment>,
     /// Whether the device is currently reachable.
     pub available: bool,
 }
@@ -44,6 +48,7 @@ impl EntityState {
             numbers: Vec::new(),
             strings: Vec::new(),
             lists: Vec::new(),
+            moment: None,
             available: true,
         }
     }
@@ -56,6 +61,7 @@ impl EntityState {
             numbers: Vec::new(),
             strings: Vec::new(),
             lists: Vec::new(),
+            moment: None,
             available: false,
         }
     }
@@ -71,6 +77,13 @@ impl EntityState {
     #[must_use]
     pub fn with_string(mut self, key: &str, value: &str) -> Self {
         self.strings.push((key.to_string(), value.to_string()));
+        self
+    }
+
+    /// Attach the moment that a sensor says (builder style).
+    #[must_use]
+    pub const fn with_moment(mut self, moment: Moment) -> Self {
+        self.moment = Some(moment);
         self
     }
 
@@ -126,9 +139,18 @@ impl EntityState {
                 | Domain::MediaPlayer
                 | Domain::Scene => true,
                 Domain::Climate => self.has_state() || self.number("current_temperature").is_some(),
-                Domain::Sensor => self.has_state() || self.number("value").is_some(),
+                Domain::Sensor => {
+                    self.has_state() || self.number("value").is_some() || self.is_a_moment()
+                }
                 Domain::BinarySensor | Domain::Camera => self.has_state(),
             }
+    }
+
+    /// Whether a sensor says when something was, or will be. As long as nothing
+    /// was nothing is wrong with it either.
+    fn is_a_moment(&self) -> bool {
+        let class = self.text("device_class");
+        matches!(class, Some("timestamp" | "uptime"))
     }
 
     /// Whether the home can ask the device, even if that has not said how it is.
@@ -432,8 +454,12 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
             (status, is_on(domain, state))
         }
         Domain::Sensor => {
+            if let Some(moment) = state.moment {
+                return (moment.alone(lang), false);
+            }
             // A sensor shows its value + unit, e.g. "62 %", "415 W".
             let status = match state.number("value") {
+                None if !state.has_state() => words::UNKNOWN.text(lang).to_owned(),
                 Some(v) => {
                     let unit = state.text("unit");
                     let number = trim_float(v, unit, lang);
@@ -616,6 +642,7 @@ pub const fn icon_name(domain: Domain) -> &'static str {
 mod tests {
     use super::*;
     use crate::label::BANNED_JARGON;
+    use crate::moment::Moment;
 
     fn ent(domain: Domain) -> Entity {
         Entity::new("e", "Device", domain, Some("living"))
@@ -1044,6 +1071,67 @@ mod tests {
         for lang in Lang::ALL {
             assert_eq!(tile(&e, &whole, lang).status, "62");
         }
+    }
+
+    /// The home writes a moment for programs. A person reads when that was, or
+    /// will be.
+    #[test]
+    fn a_sensor_says_a_moment_in_words() {
+        let at = |days_ago, year, month, day| Moment {
+            days_ago,
+            year,
+            month,
+            day,
+            hour: 2,
+            minute: 10,
+        };
+        let sensor = |state: &str| {
+            let sensor = EntityState::on_off(state);
+            sensor.with_string("device_class", "timestamp")
+        };
+        let written = sensor("2026-12-24T02:10:00+00:00");
+        for (moment, expected) in [
+            (at(0, 2026, 12, 24), ["2:10", "2:10", "2:10"]),
+            (
+                at(1, 2026, 12, 23),
+                ["Yesterday, 2:10", "Gestern, 2:10", "Dün, 2:10"],
+            ),
+            (
+                at(-1, 2026, 12, 25),
+                ["Tomorrow, 2:10", "Morgen, 2:10", "Yarın, 2:10"],
+            ),
+            (
+                at(3, 2026, 12, 21),
+                ["21 December, 2:10", "21. Dezember, 2:10", "21 Aralık, 2:10"],
+            ),
+            (
+                at(-20, 2027, 1, 13),
+                ["13 January, 2:10", "13. Januar, 2:10", "13 Ocak, 2:10"],
+            ),
+            (
+                at(-365, 2027, 12, 24),
+                [
+                    "24 December 2027, 2:10",
+                    "24. Dezember 2027, 2:10",
+                    "24 Aralık 2027, 2:10",
+                ],
+            ),
+        ] {
+            let state = written.clone().with_moment(moment);
+            let shown = Lang::ALL.map(|lang| tile(&ent(Domain::Sensor), &state, lang).status);
+            assert_eq!(shown, expected);
+        }
+        // It has not happened yet, and nothing is wrong with the sensor.
+        let never = ["unknown", ""].map(sensor);
+        for state in never {
+            let shown = Lang::ALL.map(|lang| tile(&ent(Domain::Sensor), &state, lang).status);
+            assert_eq!(shown, ["Unknown", "Unbekannt", "Bilinmiyor"]);
+        }
+        let gone = tile(&ent(Domain::Sensor), &sensor("unavailable"), Lang::En);
+        assert_eq!(gone.status, "Not responding");
+        // Nobody could read it.
+        let other = tile(&ent(Domain::Sensor), &sensor("soon"), Lang::En);
+        assert_eq!(other.status, "soon");
     }
 
     /// What matters is the number that is shown, not the one that was
