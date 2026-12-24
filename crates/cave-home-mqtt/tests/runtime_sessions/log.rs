@@ -12,12 +12,16 @@ use super::{Device, Home, QOS_1, TestResult, VERSIONS, Version, field, open_brok
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::Server;
+use cave_home_mqtt::runtime::tls::{acceptor_from_pem, ring_provider};
 use std::fmt::{Debug, Write};
 use std::net::Ipv4Addr;
 use std::ops::Range;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use tokio::io::BufReader;
 use tokio::net::TcpSocket;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::set_global_default;
@@ -302,5 +306,62 @@ async fn a_device_that_has_to_encrypt_is_not_let_in_without_and_told_once() -> T
     assert!(log.lines("127.0.9.1").is_empty());
     server.stop().await;
     serving.await??;
+    Ok(())
+}
+
+/// Without a line nobody learns why a lamp stays away. Each says it once, and again when
+/// it has been in meanwhile.
+#[tokio::test]
+async fn a_device_that_does_not_know_the_certificate_is_in_the_log_once() -> TestResult {
+    let log = installed();
+    let made = rcgen::generate_simple_self_signed(vec!["hub.local".to_owned()])?;
+    let acceptor = acceptor_from_pem(&made.cert.pem(), &made.key_pair.serialize_pem())?;
+    let server = Arc::new(Server::new(open_broker()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let serving = server.clone();
+    let serving = tokio::spawn(async move { serving.serve_tls(listener, acceptor).await });
+    let from = Ipv4Addr::new(127, 0, 9, 3);
+    let lines = || log.lines("127.0.9.3").len();
+    for (knows_it, expected) in [(false, 1), (false, 1), (true, 1), (false, 2), (false, 2)] {
+        let mut roots = RootCertStore::empty();
+        if knows_it {
+            roots.add(made.cert.der().clone())?;
+        }
+        let config = ClientConfig::builder_with_provider(ring_provider())
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let socket = TcpSocket::new_v4()?;
+        socket.bind((from, 0).into())?;
+        let stream = socket.connect(address).await?;
+        let connector = TlsConnector::from(Arc::new(config));
+        let name = ServerName::try_from("hub.local")?;
+        let connected = connector.connect(name, stream).await;
+        assert_eq!(connected.is_ok(), knows_it);
+        if let Ok(mut stream) = connected {
+            tokio::io::AsyncWriteExt::write_all(&mut stream, &Version::V311.connect("lamp"))
+                .await?;
+            let mut answer = [0; 4];
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut answer).await?;
+        }
+        super::within("the line", async {
+            while lines() < expected {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert_eq!(lines(), expected, "{:?}", log.lines("127.0.9.3"));
+    }
+    // Whoever only looks whether the port is open is none.
+    for beginning in [&b""[..], b"\x16"] {
+        let socket = TcpSocket::new_v4()?;
+        socket.bind((Ipv4Addr::new(127, 0, 9, 4), 0).into())?;
+        let mut stream = socket.connect(address).await?;
+        tokio::io::AsyncWriteExt::write_all(&mut stream, beginning).await?;
+    }
+    server.stop().await;
+    serving.await??;
+    assert_eq!(log.lines("127.0.9.4"), [""; 0]);
     Ok(())
 }
