@@ -70,7 +70,54 @@ def states(snapshots, wanted, is_left_out=lambda unique_id: False, by_unique_id=
     return {name: found[name] for name in sorted(found) if name not in left_out}
 
 
+# Hardware and network addresses that are nobody's, or everybody's: those of the
+# documentation, this computer, a mask, the group of all KNX devices, and what
+# stands for none.
+OURS_HARDWARE = re.compile(r"00005E0053|0{12}|AABBCCDDEEFF", re.I)
+OURS_NETWORK = re.compile(
+    r"(?:192\.0\.2|198\.51\.100|203\.0\.113|127\.0\.0)\.\d+|224\.0\.23\.12|0\.0\.0\.0|255(?:\.\d+){3}"
+)
+OURS_SERIAL = re.compile(r"SN-\d{4}")
+HARDWARE = re.compile(r"(?<![0-9A-Fa-f:.-])(?:(?:[0-9A-Fa-f]{2}:){5,7}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})(?![0-9A-Fa-f:])")
+AFTER_A_NAME = re.compile(r"(?<=[A-Za-z0-9]-)[0-9A-Fa-f]{12}$")
+UUID = re.compile(r"\b[0-9a-z]{8}(?:-[0-9a-z]{4}){3}-[0-9a-z]{12}\b", re.I)
+NETWORK = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+
+
+def left_over(said, field=""):
+    """What in `said` could belong to somebody: hardware addresses, addresses in a
+    network and serial numbers that are not ours. A version of four numbers counts
+    as an address unless it stands in `VERSIONS`."""
+    if isinstance(said, dict):
+        for name, value in said.items():
+            yield from left_over(name)
+            yield from left_over(value, name)
+    elif isinstance(said, list):
+        for value in said:
+            yield from left_over(value, field)
+    elif isinstance(said, str):
+        text = UUID.sub("", said)
+        for found in HARDWARE.findall(text) + AFTER_A_NAME.findall(text):
+            if not OURS_HARDWARE.match(found.replace(":", "")):
+                yield f"the hardware address {found}"
+        for found in NETWORK.findall(text):
+            if not OURS_NETWORK.fullmatch(found) and found not in VERSIONS:
+                yield f"the address {found}"
+        if field == "serial" and said and not OURS_SERIAL.fullmatch(said):
+            yield f"the serial number {said}"
+
+
+# The hardware of the Aqara U200.
+VERSIONS = {"1.0.0.0"}
+
+
+def refuse_left_over(path, value):
+    if found := sorted(set(left_over(value))):
+        sys.exit(f"{path.name} still has {', '.join(found)}: replace it first")
+
+
 def write(path, value):
+    refuse_left_over(path, value)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(value, ensure_ascii=False, indent=1)
     # Lists of numbers on one line.
@@ -190,6 +237,7 @@ def vicare(core, out, names):
                 command.pop("uri", None)
             lines.append(json.dumps(feature, ensure_ascii=False))
         path = out / f"devices/{name}.json"
+        refuse_left_over(path, said)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"data": [\n' + ",\n".join(lines) + "\n]}\n", encoding="utf-8")
         model = VICARE_MODELS[name]
