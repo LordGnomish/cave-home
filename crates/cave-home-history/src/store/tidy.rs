@@ -312,10 +312,42 @@ impl History {
         self.move_entity(id, Some(to.into()))
     }
 
+    /// The first half of [`remove`](Self::remove), which costs next to nothing:
+    /// nobody finds anything about the entity `id` any more, and the next
+    /// [`save`](Self::save) writes down that it is gone. The files go on having
+    /// it until [`finish`](Self::finish) or the next [`tidy`](Self::tidy), which
+    /// write them anew once for all that was taken out until then. If neither
+    /// comes, the next opening does it.
+    pub fn take_out(&self, id: &str) {
+        self.note(&mut self.unfinished.lock(), id, None);
+    }
+
+    /// Bring everything that was [taken out](Self::take_out) to the files.
+    ///
+    /// # Errors
+    /// The disk did not take something. It goes on with the next
+    /// [`tidy`](Self::tidy).
+    pub fn finish(&self) -> Result<()> {
+        self.finish_moves(&mut self.unfinished.lock())
+    }
+
     fn move_entity(&self, id: &str, to: Option<Arc<str>>) -> Result<()> {
         let mut unfinished = self.unfinished.lock();
         // Those that wait come first, also if they go on waiting.
         let waiting = self.finish_moves(&mut unfinished);
+        let moved = if self.note(&mut unfinished, id, to) {
+            self.finish_moves(&mut unfinished)
+        } else {
+            waiting
+        };
+        let moved = moved.and_then(|()| all_read(&unfinished));
+        drop(unfinished);
+        moved
+    }
+
+    /// Have the entity `id` go to `to`, or away, in all that is read from now
+    /// on, and tell the log. Returns whether there is anything to do.
+    fn note(&self, unfinished: &mut Unfinished, id: &str, to: Option<Arc<str>>) -> bool {
         let it = Move {
             from: id.into(),
             to,
@@ -335,20 +367,15 @@ impl History {
         });
         let is_new = newest.is_some() && !is_told;
         if !is_known && !is_new {
-            return waiting.and_then(|()| all_read(&unfinished));
+            return false;
         }
         view.move_entity(&it);
         drop(view);
         log.tell(Op::Move(it.clone()));
-        let saved = log.write_out(self.settings.keep_free);
         drop(log);
         unfinished.moves.push(it);
         unfinished.is_in_logs = true;
-        let moved = saved
-            .and_then(|()| self.finish_moves(&mut unfinished))
-            .and_then(|()| all_read(&unfinished));
-        drop(unfinished);
-        moved
+        true
     }
 
     /// Bring what was moved to all files that can be read, the logs as well,
