@@ -25,5 +25,9 @@ subpath = "homeassistant/{config.py,util/yaml}, annotatedyaml 1.0.2"
 # cave-home-automation uses it as well.
 granit-parser = { version = "3", default-features = false, features = ["std"] }
 
+[dev-dependencies]
+# The answers of Home Assistant (`tests/compared`).
+serde_json = "1"
+
 [lints]
 workspace = true

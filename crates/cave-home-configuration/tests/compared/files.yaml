@@ -1,0 +1,528 @@
+# SPDX-License-Identifier: Apache-2.0
+# The files of homes, and what a home here does otherwise with them.
+# `tools/compare.py` has Home Assistant read them, as at a start, and writes what
+# it makes of them to `files.json`: every section, or that it has refused all of
+# them, and the packages that it has complained about.
+#
+# Below `here` stands what a home here does otherwise on purpose: `told` is what
+# it says about the files, and there is something of that wherever Home Assistant
+# refuses them; `settings` are the sections in which something else is than there,
+# or all of them if it has refused them; with `nothing_counts` nobody can tell
+# what is in the home, and it goes on with what it had; and with `without_a_word`
+# Home Assistant complains of a package and this home does not. The differences
+# have their rows in docs/adr/ADR-040-otherwise-than-home-assistant.md.
+#
+# CARGO_PKG_NAME is a variable that is there while the tests run.
+
+# ---- what stands there -------------------------------------------------------
+
+- name: texts, numbers and yes and no
+  files:
+    configuration.yaml: |
+      words:
+        - hall
+        - two words
+        - "on"
+        - '5'
+        - "~"
+        - y
+        - Türkçe ve ışık
+        - |
+          several
+          lines
+        - >
+          one
+          line
+      answers: [on, Off, yes, NO, true, False]
+      numbers: [5, -3, +7, 21.5, .5, 1., 0, -0.25, 1e3, 1.5e+3]
+      nothing: [~, null, "", Null]
+      blocks: {of: {one: {more: 1}}, list: [[1, 2], [], {}]}
+- name: numbers that nobody has meant
+  files:
+    configuration.yaml: |
+      alarm: {code: 0123, times: [12:30, 5:00:00], count: 1_000, day: 2026-12-24}
+  here:
+    # The text as it stands: whoever writes a code means its digits.
+    settings:
+      alarm: {code: "0123", times: ["12:30", "5:00:00"], count: "1_000", day: "2026-12-24"}
+- name: blocks that are repeated and taken over
+  files:
+    configuration.yaml: |
+      first: &lamp {colour: warm, power: 5, where: hall}
+      second: *lamp
+      third:
+        <<: *lamp
+        power: 7
+      fourth:
+        - &day {begins: 7, ends: 22}
+        - <<: [*day, *lamp]
+          ends: 21
+- name: a field that stands there twice
+  files:
+    configuration.yaml: |
+      lamp:
+        power: 5
+        colour: warm
+        power: 7
+      other: 1
+  here:
+    told:
+      - "configuration.yaml, line 4: `power` stands here a second time; the first one is in line 2"
+
+# ---- sections ----------------------------------------------------------------
+
+- name: sections with a word behind their name
+  files:
+    configuration.yaml: |
+      default_config:
+      automation:
+      automation morning: [{alias: Tea}]
+      automation  late: [{alias: Bed}]
+      scene: []
+      script: {}
+- name: a file without anything
+  files:
+    configuration.yaml: |
+      # Later.
+- name: a file that is a list
+  files:
+    configuration.yaml: |
+      - automation
+  here:
+    told:
+      - "configuration.yaml, line 1: this file has to have sections, each with its name and a
+        colon, as in `automation: !include automations.yaml`"
+- name: one mistake in one section
+  files:
+    configuration.yaml: |
+      knx: {host: !secret knx}
+      zone: []
+  here:
+    # Nothing is there in Home Assistant, and here the other sections are.
+    told:
+      - "configuration.yaml, line 1: there is no secret `knx`; it belongs into the file
+        `secrets.yaml` next to this one, as `knx: \"…\"`"
+    settings: {zone: []}
+
+# ---- files in files ----------------------------------------------------------
+
+- name: a file where its name stands
+  files:
+    configuration.yaml: |
+      light: !include lights/all.yaml
+      script: !include scripts.yaml
+      counter: {visits: !include lights/one.yaml}
+    lights/all.yaml: |
+      - !include one.yaml
+      - {name: Lamp}
+      - !include ../scripts.yaml
+    lights/one.yaml: |
+      name: Strip
+    scripts.yaml: |
+      # None yet.
+- name: the files of a folder
+  files:
+    configuration.yaml: |
+      list: !include_dir_list parts
+      named: !include_dir_named parts
+      merged_list: !include_dir_merge_list lists/
+      merged_named: !include_dir_merge_named parts
+      nothing: [!include_dir_list none, !include_dir_merge_list none]
+      no_fields: [!include_dir_named none, !include_dir_merge_named none]
+    parts/b.yaml: "{b: 1, both: b}"
+    parts/a.yaml: "{a: 1, both: a}"
+    parts/later/c.yaml: "{c: 1, both: c}"
+    parts/later/even/later/d.yaml: "{d: 1, both: d}"
+    parts/empty.yaml: ""
+    parts/secrets.yaml: "{secret: 1}"
+    parts/.hidden.yaml: "{hidden: 1}"
+    parts/.hidden/e.yaml: "{hidden: 1}"
+    parts/notes.txt: "{notes: 1}"
+    parts/old.yml: "{old: 1}"
+    lists/b.yaml: "[b1, b2]"
+    lists/a.yaml: "[a1, [a2]]"
+    lists/empty.yaml: ""
+    lists/later/c.yaml: "[c1]"
+    none/.hidden.yaml: "{hidden: 1}"
+- name: a file that is not there
+  files:
+    configuration.yaml: |
+      light: !include light.yaml
+      zone: []
+    lights.yaml: "[]"
+  here:
+    told:
+      - "configuration.yaml, line 1: there is no file `light.yaml`; did you mean `lights.yaml`?"
+    settings: {zone: []}
+- name: a folder that is not there
+  files:
+    configuration.yaml: |
+      light: !include_dir_list light
+      zone: []
+    lights/hall.yaml: "{name: Hall}"
+  here:
+    # Without a word there are no lights there.
+    told:
+      - "configuration.yaml, line 1: there is no folder `light`; did you mean `lights`?"
+- name: what does not fit into the list or the block of a folder
+  files:
+    configuration.yaml: |
+      automation: !include_dir_merge_list rules
+      script: !include_dir_merge_named rules
+    rules/a.yaml: "[{alias: Tea}]"
+    rules/b.yaml: |
+      evening: {sequence: []}
+  here:
+    # Half of it is left out there without a word.
+    told:
+      - "rules/b.yaml, line 1: this file has to be a list, and everything in it starts with a dash,
+        because `!include_dir_merge_list` puts lists together"
+      - "rules/a.yaml, line 1: this file has to have fields with a name and a colon, because
+        `!include_dir_merge_named` puts those together"
+- name: files with another ending
+  files:
+    configuration.yaml: |
+      light: !include_dir_list lights
+      zone: []
+    lights/hall.yml: "{name: Hall}"
+  here:
+    told:
+      - "configuration.yaml, line 1: no file in the folder `lights` ends in `.yaml`, and others are
+        not read"
+
+# ---- secrets and the environment ---------------------------------------------
+
+- name: the nearest secret
+  files:
+    configuration.yaml: |
+      top: !secret wifi
+      rooms: !include rooms/hall.yaml
+      attic: !include rooms/attic/all.yaml
+      again: [!secret "wifi", !secret alarm]
+    secrets.yaml: |
+      wifi: top
+      alarm: 5512
+      list: [a, b]
+      block: {user: ada, words: "on"}
+    rooms/hall.yaml: "{wifi: !secret wifi, alarm: !secret alarm, list: !secret list}"
+    rooms/secrets.yaml: |
+      wifi: rooms
+    rooms/attic/all.yaml: "{wifi: !secret wifi, alarm: !secret alarm, block: !secret block}"
+- name: a secret of which the nearest file knows nothing
+  files:
+    configuration.yaml: |
+      top: !secret attic
+    secrets.yaml: |
+      wifi: top
+    rooms/secrets.yaml: |
+      attic: rooms
+  here:
+    told:
+      - "configuration.yaml, line 1: there is no secret `attic` in `secrets.yaml`"
+- name: a secret with digits
+  files:
+    configuration.yaml: |
+      alarm: !secret alarm
+    secrets.yaml: |
+      alarm: 0042
+  here:
+    # There it is 34.
+    settings: {alarm: "0042"}
+- name: secrets that write more into the log
+  files:
+    configuration.yaml: |
+      top: !secret wifi
+    secrets.yaml: |
+      logger: debug
+      wifi: top
+- name: a secret among the secrets
+  files:
+    configuration.yaml: |
+      top: !secret wifi
+    secrets.yaml: |
+      wifi: !secret other
+      other: 5
+  here:
+    told:
+      - "secrets.yaml, line 1: this line cannot be read; put what is behind the colon in quotes, as
+        in `name: \"…\"`"
+- name: variables of the environment
+  files:
+    configuration.yaml: |
+      top: [!env_var CARGO_PKG_NAME, !env_var CARGO_PKG_NAME other, !env_var CAVE_HOME_NO_SUCH_VARIABLE two  words]
+- name: a variable that is not there
+  files:
+    configuration.yaml: |
+      top: !env_var CAVE_HOME_NO_SUCH_VARIABLE
+      zone: []
+  here:
+    told:
+      - "configuration.yaml, line 1: there is no environment variable `CAVE_HOME_NO_SUCH_VARIABLE`"
+    settings: {zone: []}
+
+# ---- packages ----------------------------------------------------------------
+
+- name: what belongs together stands together
+  files:
+    configuration.yaml: |
+      homeassistant:
+        name: Our home
+        packages: !include_dir_named packages
+      automation: !include automations.yaml
+      input_boolean:
+        guests: {name: Guests}
+      zone:
+      group:
+        everybody: {entities: [person.ada]}
+    automations.yaml: |
+      - alias: Good night
+    packages/kitchen.yaml: |
+      automation:
+        - alias: Tea
+      input_boolean:
+        cooking:
+          name: Cooking
+      light:
+        platform: group
+        name: Kitchen
+        entities: [light.table, light.stove]
+      group:
+        everybody: {entities: [person.ben], icon: mdi:account}
+    packages/garden/pond.yaml: |
+      automation:
+        alias: Pump
+      automation frost:
+        - alias: Drain it
+      light:
+        - {platform: group, name: Garden, entities: [light.gate]}
+      zone: {name: Field, latitude: 1, longitude: 2, radius: 30}
+      group:
+        everybody: {entities: [person.eda]}
+      counter:
+        fish: {initial: 5}
+    packages/later.yaml: |
+      # Nothing yet.
+- name: packages in the file itself
+  files:
+    configuration.yaml: |
+      homeassistant:
+        packages:
+          bath:
+            timer: {bath: {duration: 600}}
+            logger: {default: warning, logs: {bath: info}}
+          hall: !include hall.yaml
+      logger:
+        logs: {all: error}
+      timer:
+        tea: {duration: 180}
+    hall.yaml: |
+      timer: {hall: {duration: 60}}
+      logger: {logs: {hall: debug}}
+      script: {tidy: {sequence: []}}
+- name: one thing and a list of them
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      group: {all: {entities: person.ada}}
+      person: {name: Ada}
+    packages/a.yaml: |
+      group: {all: {entities: [person.ben]}}
+      person: {name: Ben}
+- name: several packages in one file
+  files:
+    configuration.yaml: |
+      homeassistant:
+        packages: !include_dir_merge_named packages
+    packages/a.yaml: |
+      bath: {timer: {bath: {duration: 600}}}
+      hall: {timer: {hall: {duration: 60}}}
+    packages/b.yaml: |
+      attic: {timer: {attic: {duration: 5}}}
+- name: a package with a secret
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+    secrets.yaml: |
+      code: top
+    packages/door.yaml: |
+      input_text: {code: {initial: !secret code}}
+    packages/secrets.yaml: |
+      code: door
+- name: empty things in lists and blocks of packages
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      scene: [{name: A}]
+      input_select: {floor: {options: [2]}}
+    packages/a.yaml: |
+      scene: [~, {}, {name: B}]
+      zone: [~, {name: C}]
+      input_select: {floor: {options: [0, 1]}}
+      counter:
+        plain:
+        empty: {}
+      timer:
+  here:
+    # A counter less, there, because of two braces, and no floor with the number 0.
+    settings:
+      counter: {plain: ~, empty: {}}
+      input_select: {floor: {options: [2, 0, 1]}}
+- name: the same field in two places
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      logger: {default: warning, logs: {all: error}}
+      timer: {tea: {duration: 180}}
+      counter: {}
+    packages/a.yaml: |
+      logger: {default: info, logs: {a: info}}
+      counter: {visits: {step: 1}}
+    packages/b.yaml: |
+      timer: {tea: {duration: 240, name: Tea}}
+      counter: {visits: {step: 1}}
+  here:
+    # The first one counts there, and what stands behind the second one is left
+    # out of the home.
+    told:
+      - "packages/a.yaml, line 1: `default` stands here a second time; the first one is in
+        configuration.yaml, line 2"
+      - "packages/b.yaml, line 1: `duration` stands here a second time; the first one is in
+        configuration.yaml, line 3"
+      - "packages/b.yaml, line 2: `step` stands here a second time; the first one is in
+        packages/a.yaml, line 2"
+- name: a package with a name that is none
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      timer: {tea: {duration: 180}}
+    packages/Living-Room.yaml: |
+      timer: {bath: {duration: 60}}
+    packages/hall.yaml: |
+      timer: {hall: {duration: 60}}
+  here:
+    # Nobody has asked for a home without the living room.
+    told:
+      - "packages/Living-Room.yaml, line 1: `Living-Room` cannot be the name of a package; it has
+        small letters, digits and `_` only, as in `living_room`"
+    nothing_counts: true
+- name: a package that is a list
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      timer: {tea: {duration: 180}}
+    packages/hall.yaml: |
+      - alias: Tea
+  here:
+    told:
+      - "packages/hall.yaml, line 1: a package has sections, each with its name and a colon, as in
+        `automation:`"
+    nothing_counts: true
+- name: packages that are a list
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_list packages}
+      timer: {tea: {duration: 180}}
+    packages/hall.yaml: |
+      timer: {hall: {duration: 60}}
+  here:
+    # There the home has none of its packages.
+    told:
+      - "configuration.yaml, line 1: `packages` needs a name for each of them, as in `packages:
+        !include_dir_named packages`"
+    nothing_counts: true
+- name: no packages
+  files:
+    configuration.yaml: |
+      homeassistant:
+        packages:
+      timer: {tea: {duration: 180}}
+  here: {without_a_word: true}
+- name: a package with nothing behind its name
+  files:
+    configuration.yaml: |
+      homeassistant:
+        packages:
+          hall:
+          bath: {timer: {bath: {duration: 60}}}
+  here:
+    # There the empty one takes all the others out.
+    without_a_word: true
+    settings: {timer: {bath: {duration: 60}}}
+- name: a package about the home as a whole
+  files:
+    configuration.yaml: |
+      homeassistant:
+        name: Our home
+        packages: !include_dir_named packages
+    packages/a.yaml: |
+      homeassistant: {name: Another home}
+      timer: {tea: {duration: 180}}
+  here:
+    told:
+      - "packages/a.yaml, line 1: `homeassistant` does nothing in a package; what your home is
+        called and where it is stands in configuration.yaml"
+- name: a package with a section that there is not
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+    packages/a.yaml: |
+      no_such_thing: {a: 1}
+      timer: {tea: {duration: 180}}
+  here:
+    # Whoever reads the sections says that nobody knows this one.
+    without_a_word: true
+    settings: {no_such_thing: {a: 1}}
+- name: a list where the others have blocks
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      timer: {tea: {duration: 180}}
+      counter: {visits: {step: 1}}
+    packages/a.yaml: |
+      timer: [{bath: {duration: 60}}]
+      counter: {visits: 5}
+  here:
+    told:
+      - "packages/a.yaml, line 1: this has to be a block of fields, as in configuration.yaml, line 2"
+      - "packages/a.yaml, line 2: `visits` stands here a second time; the first one is in
+        configuration.yaml, line 3"
+- name: a mistake in a package
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      timer: {tea: {duration: 180}}
+    packages/a.yaml: |
+      timer: {bath: "}
+  here:
+    # Nobody can tell what is in the home then.
+    told:
+      - "packages/a.yaml, line 1: a quotation mark opens here and does not close"
+    nothing_counts: true
+- name: a mistake next to the packages
+  files:
+    configuration.yaml: |
+      homeassistant:
+        name: Our home
+        name: Your home
+        packages: !include_dir_named packages
+      timer: {tea: {duration: 180}}
+    packages/a.yaml: |
+      timer: {bath: {duration: 60}}
+  here:
+    told:
+      - "configuration.yaml, line 3: `name` stands here a second time; the first one is in line 2"
+    nothing_counts: true
+- name: a secret and a package for one section
+  files:
+    configuration.yaml: |
+      homeassistant: {packages: !include_dir_named packages}
+      timer: !secret timer
+    secrets.yaml: |
+      timer: {tea: {duration: 180}}
+    packages/a.yaml: |
+      timer: {bath: {duration: 60}}
+  here:
+    # The home could not write into its copy where each of them comes from.
+    told:
+      - "packages/a.yaml, line 1: this cannot be put together with what stands in
+        configuration.yaml, line 2, because one of the two is a secret"

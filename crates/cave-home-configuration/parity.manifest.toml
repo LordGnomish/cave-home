@@ -14,7 +14,7 @@
 [crate]
 name             = "cave-home-configuration"
 upstream_repo    = "home-assistant/core, home-assistant-libs/annotatedyaml"
-upstream_version = "2026.5.2, 1.0.2"
+upstream_release = "home-assistant/core 2026.12.3, annotatedyaml 1.0.2"
 port_method      = "behavioural-reimplementation"
 upstream_license = "Apache-2.0"
 spec_sources     = [

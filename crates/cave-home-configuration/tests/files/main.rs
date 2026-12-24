@@ -3,8 +3,10 @@
 
 mod access;
 mod blocks;
+mod compared;
 mod includes;
 mod mistakes;
+mod packages;
 mod secrets;
 mod sections;
 mod support;
