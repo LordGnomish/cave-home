@@ -4,7 +4,7 @@
 
 use super::yaml::{self, Node, Value};
 use super::{journal, times};
-use crate::{Access, Priority, Topic, Who};
+use crate::{Access, Lang, Priority, Topic, Who};
 use cave_home_core::util::slugify;
 use reqwest::Url;
 use std::collections::{BTreeMap, BTreeSet};
@@ -119,6 +119,8 @@ pub struct Settings {
     /// with the same `data`, unless something else with this tag came after it.
     pub(super) no_repeats_within: u64,
     pub(super) access: Access,
+    /// What the home says by itself is in it.
+    pub(super) language: Lang,
 }
 
 /// Somebody who lives here.
@@ -161,17 +163,28 @@ impl Way {
     }
 }
 
+/// How names end that only a home network has: those the devices give themselves,
+/// those that are kept for it (RFC 8375, and `internal` by ICANN), and those that
+/// routers give.
+const HOME_NAMES: [&str; 5] = ["local", "home.arpa", "internal", "lan", "fritz.box"];
+
 /// Whether the host `host` of an address is one of a home network: a number that is
-/// only for those, a name that ends in `.local`, or one word.
+/// only for those, one of [`HOME_NAMES`], or one word. It has small letters, as in every
+/// address that was read.
 fn is_at_home(host: &str) -> bool {
-    match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+    let number = host.trim_matches(['[', ']']).parse::<IpAddr>();
+    match number.map(|ip| ip.to_canonical()) {
         Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
         Ok(IpAddr::V6(ip)) => {
             ip.is_unique_local() || ip.is_loopback() || ip.is_unicast_link_local()
         }
         Err(_) => {
             let name = host.trim_end_matches('.');
-            !name.contains('.') || name.to_lowercase().ends_with(".local")
+            let has_end = |end: &str| {
+                let before = name.strip_suffix(end);
+                before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+            };
+            !name.contains('.') || HOME_NAMES.into_iter().any(has_end)
         }
     }
 }
@@ -240,6 +253,13 @@ impl Settings {
                 problems,
             })?;
         Ok(Some(settings))
+    }
+
+    /// The same for a family that speaks `language`. Without it that is English.
+    #[must_use]
+    pub const fn in_language(mut self, language: Lang) -> Self {
+        self.language = language;
+        self
     }
 
     /// What a person may want to change, a sentence for each. It works as it is, and
@@ -490,6 +510,7 @@ impl Reader {
             upstream,
             no_repeats_within: pause.unwrap_or(0),
             access,
+            language: Lang::En,
         })
     }
 

@@ -4,11 +4,11 @@
 //! section `notify` of Home Assistant is about something else. The file is read
 //! at the start, as `configuration.yaml` is.
 
-use super::{Adapter, NotNow, With};
+use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading};
 use crate::log::log_line;
 use cave_home_configuration::Configuration;
-use cave_home_notify::{Limits, Notifications, SETTINGS_FILE, SIGN_IN_FILE, Settings};
+use cave_home_notify::{Lang, Limits, Notifications, SETTINGS_FILE, SIGN_IN_FILE, Settings};
 use std::path::Path;
 use tokio::net::TcpListener;
 
@@ -28,11 +28,16 @@ impl Adapter for Messages {
     type Settings = Wanted;
     type Running = Notifications;
 
-    fn read(reading: &mut Reading, _: &HomeSettings) -> Option<Wanted> {
+    fn read(reading: &mut Reading, home: &HomeSettings) -> Option<Wanted> {
         let folder = reading.folder().to_owned();
+        let language = match house::language(home) {
+            cave_home_energy::Lang::De => Lang::De,
+            cave_home_energy::Lang::Tr => Lang::Tr,
+            cave_home_energy::Lang::En => Lang::En,
+        };
         match Settings::read(&folder) {
             Ok(settings) => settings.map(|settings| Wanted {
-                settings,
+                settings: settings.in_language(language),
                 port: port(&folder).unwrap_or(USUAL_PORT),
             }),
             Err(error) => {
@@ -56,6 +61,11 @@ impl Adapter for Messages {
         let running = started
             .await
             .map_err(|error| NotNow::Later(Some(error.to_string())))?;
+        let cameras = with.cameras.clone();
+        running.pictures_from(Box::new(move |camera| {
+            let cameras = cameras.clone();
+            Box::pin(async move { cameras.picture(camera).await })
+        }));
         // The family deletes that file when everybody has it in their app.
         let sign_in = with.folder.join(SIGN_IN_FILE);
         let sign_in = if sign_in.exists() {
@@ -68,6 +78,12 @@ impl Adapter for Messages {
              {port}{sign_in}"
         ));
         Ok(running)
+    }
+
+    /// How the messages travel.
+    fn advice(wanted: &Wanted, _: &Path) -> Option<String> {
+        let remarks = wanted.settings.remarks();
+        (!remarks.is_empty()).then(|| remarks.join("\n"))
     }
 
     async fn stop(running: Notifications) {

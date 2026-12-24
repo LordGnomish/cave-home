@@ -11,9 +11,11 @@ mod reply;
 mod sign_in;
 
 use super::accounts::Accounts;
+use super::answers;
 use super::limits::Limits;
-use super::post::Post;
-use crate::{Access, RateLimiter, Topic};
+use super::pictures::{self, Pictures};
+use super::post::{Audience, Post};
+use crate::{Access, Lang, RateLimiter, Topic};
 use connection::{Patient, Seat, Seats, device};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -25,7 +27,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use params::Params;
 use parking_lot::Mutex;
 use refusal::Refusal;
-use reply::{Reply, empty, good, json};
+use reply::{Reply, empty, full, good, json};
 use serde_json::{Value, json};
 use sign_in::Caller;
 use std::convert::Infallible;
@@ -59,6 +61,14 @@ pub const ANSWER_PATH: &str = "/v1/answer";
 /// whether it did.
 pub type Answered = Box<dyn Fn(Value) -> bool + Send + Sync>;
 
+/// What the household has said about the server.
+pub struct Wanted {
+    /// Where the phones find it.
+    pub address: String,
+    pub access: Access,
+    pub language: Lang,
+}
+
 pub struct Server {
     pub address: String,
     pub post: Arc<Post>,
@@ -66,6 +76,8 @@ pub struct Server {
     pub access: Access,
     pub limits: Limits,
     pub answered: Answered,
+    pub pictures: Arc<Pictures>,
+    pub language: Lang,
     connections: Arc<Seats<IpAddr>>,
     streams: Arc<Seats<String>>,
     requests: Mutex<RateLimiter>,
@@ -81,19 +93,20 @@ type Held = Arc<Seat<IpAddr>>;
 
 impl Server {
     pub fn new(
-        address: String,
+        wanted: Wanted,
         post: Arc<Post>,
         accounts: Arc<Accounts>,
-        access: Access,
         limits: Limits,
         answered: Answered,
+        pictures: Arc<Pictures>,
         closing: watch::Receiver<bool>,
     ) -> Self {
         Self {
-            address,
+            address: wanted.address,
             post,
             accounts,
-            access,
+            access: wanted.access,
+            language: wanted.language,
             connections: Arc::new(Seats::new(limits.connections, limits.connections_of_one)),
             streams: Arc::new(Seats::new(limits.connections, limits.streams_of_one)),
             requests: Mutex::new(RateLimiter::new(limits.requests, REQUEST_EVERY)),
@@ -103,6 +116,7 @@ impl Server {
             )),
             limits,
             answered,
+            pictures,
             began: Instant::now(),
             closing,
         }
@@ -214,6 +228,9 @@ impl Server {
             }
             ["v1", "config"] if is_get => return Ok(self.information()),
             ["v1", "answer"] if writes => return self.press(body, from).await,
+            [pictures::PATH, name] if is_get || method == Method::HEAD => {
+                return self.picture(name, from);
+            }
             _ => {}
         }
         let act = match path.as_slice() {
@@ -329,22 +346,52 @@ impl Server {
         }))
     }
 
+    /// The picture with this name. Whoever has the address has the message, so
+    /// nobody is asked for a sign-in: the app does not send one for a file.
+    fn picture(&self, name: &str, from: IpAddr) -> Result<Reply, Refusal> {
+        self.count_request(&Caller::Nobody(from))?;
+        let picture = self.pictures.get(name).ok_or_else(Refusal::not_found)?;
+        let mut reply = good(picture.kind, full(picture.bytes));
+        let headers = reply.headers_mut();
+        let no_store = header::HeaderValue::from_static("no-store");
+        headers.insert(header::CACHE_CONTROL, no_store);
+        let nosniff = header::HeaderValue::from_static("nosniff");
+        headers.insert(header::X_CONTENT_TYPE_OPTIONS, nosniff);
+        Ok(reply)
+    }
+
     /// Somebody has pressed a button of a message. What it sends is known only
     /// to those who have the message, and stands for their sign-in.
     async fn press(&self, body: Incoming, from: IpAddr) -> Result<Reply, Refusal> {
         self.may_try(from)?;
         let secret = self.read(body, 256).await?;
         let says = std::str::from_utf8(&secret).ok();
-        let says = says.and_then(|secret| self.post.answer(secret.trim()));
-        let Some(says) = says else {
+        let answer = says.and_then(|secret| self.post.answer(secret.trim()));
+        let Some(answer) = answer else {
             self.count_wrong(from);
             return Err(Refusal::not_found());
         };
-        if (self.answered)(says) {
+        if let Some(label) = &answer.asks {
+            self.count_request(&Caller::Nobody(from))?;
+            self.ask_again(label, answer.says).await?;
+            return Ok(json(&json!({ "success": true })));
+        }
+        if (self.answered)(answer.says) {
             Ok(json(&json!({ "success": true })))
         } else {
             Err(Refusal::stopping())
         }
+    }
+
+    /// Ask the person who may press the button `label` whether they mean it.
+    async fn ask_again(&self, label: &str, says: Value) -> Result<(), Refusal> {
+        let person = says["person"].as_str().unwrap_or_default().to_owned();
+        let time = self.limits.asked_again_for;
+        let question = answers::question(&self.address, &person, label, says, time);
+        let (message, answers) = question.map_err(|_| Refusal::broken())?;
+        let asked = self.post.publish_to(Audience::PhoneOnly, message, answers);
+        let asked = asked.await;
+        asked.map(|_| ()).map_err(|_| Refusal::broken())
     }
 
     /// The body of a request, which has at most `most` bytes.

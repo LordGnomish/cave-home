@@ -7,7 +7,6 @@ use super::journal::{self, Journal};
 use super::message::{Event, Message};
 use super::now;
 use parking_lot::Mutex;
-use serde_json::Value;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -27,10 +26,21 @@ const BEHIND: usize = 256;
 /// computer may be set meanwhile.
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
+/// Whom a message is for besides those who listen to its topic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audience {
+    /// The other ways of its person as well.
+    One,
+    /// It says the same to several people. Each of them has one of their own, all
+    /// with the same number.
+    Several(u64),
+    /// Nobody: it is about something on the phone.
+    PhoneOnly,
+}
+
 /// Something that hears of every message that is delivered, on the thread that
 /// delivers it.
-/// `shared` is what [`Post::publish_to_several`] was given.
-pub type Forward = Box<dyn Fn(&Arc<Message>, Option<u64>) + Send + Sync>;
+pub type Forward = Box<dyn Fn(&Arc<Message>, Audience) + Send + Sync>;
 
 /// A message that was delivered just now, with its number.
 pub type Live = (u64, Arc<Message>);
@@ -55,7 +65,11 @@ impl Post {
         let mut board = Board::new(topics, room);
         for line in journal::read(&path)? {
             // One that is not whole was being written when the power failed.
-            if let Ok(record) = serde_json::from_str(&line) {
+            if let Ok(mut record) = serde_json::from_str(&line) {
+                if let Record::Written { message, .. } = &mut record {
+                    // The picture was in the memory of the last run.
+                    Arc::make_mut(message).forget_picture();
+                }
                 board.happen(record);
             }
         }
@@ -91,19 +105,17 @@ impl Post {
         message: Message,
         answers: Vec<Answer>,
     ) -> Result<Arc<Message>, Full> {
-        self.publish_to_several(message, answers, None).await
+        self.publish_to(Audience::One, message, answers).await
     }
 
-    /// [`publish`](Self::publish), for a message that says the same to several
-    /// people. Each of them has one of their own, all with the same number
-    /// `shared`.
-    pub async fn publish_to_several(
+    /// [`publish`](Self::publish), for `audience`.
+    pub async fn publish_to(
         &self,
+        audience: Audience,
         message: Message,
         answers: Vec<Answer>,
-        shared: Option<u64>,
     ) -> Result<Arc<Message>, Full> {
-        let message = self.put(message, answers, shared)?;
+        let message = self.put(message, answers, audience)?;
         self.journal.written().wait().await;
         Ok(message)
     }
@@ -112,11 +124,11 @@ impl Post {
         &self,
         message: Message,
         answers: Vec<Answer>,
-        shared: Option<u64>,
+        audience: Audience,
     ) -> Result<Arc<Message>, Full> {
         let message = Arc::new(message);
         let mut board = self.board.lock();
-        let written = self.write(&mut board, &message, answers, shared);
+        let written = self.write(&mut board, &message, answers, audience);
         drop(board);
         written.map(|()| message)
     }
@@ -126,7 +138,7 @@ impl Post {
         board: &mut Board,
         message: &Arc<Message>,
         answers: Vec<Answer>,
-        shared: Option<u64>,
+        audience: Audience,
     ) -> Result<(), Full> {
         // A message takes the place of one that waits and has the same name,
         // and a word that it is to go takes it away.
@@ -151,7 +163,7 @@ impl Post {
             Some(board.count())
         };
         if let Some(number) = number {
-            self.deliver(number, message, shared);
+            self.deliver(number, message, audience);
         }
         if waiting {
             self.waits.notify_one();
@@ -169,10 +181,10 @@ impl Post {
 
     /// Tell those who are listening. The board is locked meanwhile, so nobody
     /// hears of two messages in another order than they are on the board.
-    fn deliver(&self, number: u64, message: &Arc<Message>, shared: Option<u64>) {
+    fn deliver(&self, number: u64, message: &Arc<Message>, audience: Audience) {
         let _ = self.live.send((number, message.clone()));
         if let Some(forward) = self.forward.get() {
-            forward(message, shared);
+            forward(message, audience);
         }
     }
 
@@ -197,9 +209,9 @@ impl Post {
         (before, listener)
     }
 
-    /// What the button with `secret` says, while its message is there.
-    pub fn answer(&self, secret: &str) -> Option<Value> {
-        self.board.lock().answer(secret)
+    /// The answer of the button with `secret`, while its message is there.
+    pub fn answer(&self, secret: &str) -> Option<Answer> {
+        self.board.lock().answer(secret, now())
     }
 
     /// Wait until everything is on the disk. What comes later is not kept.
@@ -220,7 +232,7 @@ impl Post {
                         id: message.id.clone(),
                     };
                     if let Some(number) = self.happen(&mut board, record) {
-                        self.deliver(number, &message, None);
+                        self.deliver(number, &message, Audience::One);
                     }
                 }
                 board.expire(now);

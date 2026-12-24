@@ -106,49 +106,84 @@ async fn a_web_address_hears_of_a_message() -> TestResult {
     Ok(())
 }
 
+/// Ways with their kind and address, whether they have a password, and whether there
+/// is something to say about them.
+const WAYS_OUT: [(&str, &str, &str, bool, bool); 22] = [
+    (
+        "clear_a",
+        "webhook",
+        "http://example.net/hook/b7",
+        true,
+        true,
+    ),
+    ("clear_b", "ntfy", "http://198.51.100.7/cabin", true, true),
+    ("clear_c", "webhook", "http://[2001:db8::7]/", true, true),
+    ("clear_d", "webhook", "https://example.net/", true, false),
+    ("clear_e", "webhook", "http://example.net/", false, true),
+    ("clear_f", "webhook", "http://192.168.7.7/", true, false),
+    ("clear_g", "ntfy", "http://10.7.7.7/cabin", true, false),
+    ("clear_h", "webhook", "http://[fd00::7]/", true, false),
+    (
+        "clear_i",
+        "webhook",
+        "http://board.local:8080/",
+        true,
+        false,
+    ),
+    ("clear_j", "webhook", "http://board/", true, false),
+    ("clear_k", "webhook", "http://127.0.0.1/", true, false),
+    ("clear_l", "webhook", "http://local/", true, false),
+    (
+        "clear_o",
+        "webhook",
+        "http://nas.fritz.box:8080/hook",
+        true,
+        false,
+    ),
+    ("clear_p", "webhook", "http://nas.home.arpa/", true, false),
+    ("clear_q", "webhook", "http://nas.internal/", true, false),
+    ("clear_r", "webhook", "http://NAS.LAN/", true, false),
+    (
+        "clear_s",
+        "webhook",
+        "http://[::ffff:192.168.7.7]/",
+        true,
+        false,
+    ),
+    (
+        "clear_t",
+        "webhook",
+        "http://[::ffff:198.51.100.7]/",
+        true,
+        true,
+    ),
+    ("clear_u", "webhook", "http://notfritz.box/", true, true),
+    (
+        "clear_v",
+        "webhook",
+        "http://fritz.box.example.com/",
+        true,
+        true,
+    ),
+    ("clear_m", "webhook", "http://172.32.0.1/", true, true),
+    (
+        "clear_n",
+        "webhook",
+        "http://notlocal.example.com/",
+        true,
+        true,
+    ),
+];
+
 /// What leaves the home without encryption is worth a line in the log, and a password
 /// is named in it. In the home there is nothing to say.
 #[tokio::test]
 async fn a_way_without_encryption_is_named() -> TestResult {
     log();
-    let cases = [
-        (
-            "clear_a",
-            "webhook",
-            "http://example.net/hook/b7",
-            true,
-            true,
-        ),
-        ("clear_b", "ntfy", "http://198.51.100.7/cabin", true, true),
-        ("clear_c", "webhook", "http://[2001:db8::7]/", true, true),
-        ("clear_d", "webhook", "https://example.net/", true, false),
-        ("clear_e", "webhook", "http://example.net/", false, true),
-        ("clear_f", "webhook", "http://192.168.7.7/", true, false),
-        ("clear_g", "ntfy", "http://10.7.7.7/cabin", true, false),
-        ("clear_h", "webhook", "http://[fd00::7]/", true, false),
-        (
-            "clear_i",
-            "webhook",
-            "http://board.local:8080/",
-            true,
-            false,
-        ),
-        ("clear_j", "webhook", "http://board/", true, false),
-        ("clear_k", "webhook", "http://127.0.0.1/", true, false),
-        ("clear_l", "webhook", "http://local/", true, false),
-        ("clear_m", "webhook", "http://172.32.0.1/", true, true),
-        (
-            "clear_n",
-            "webhook",
-            "http://notlocal.example.com/",
-            true,
-            true,
-        ),
-    ];
     let scratch = Scratch::new()?;
     let mut settings = "people:\n  - name: Anna\nother_ways:\n".to_owned();
     let mut secrets = String::new();
-    for (name, kind, address, has_secret, _) in cases {
+    for (name, kind, address, has_secret, _) in WAYS_OUT {
         writeln!(
             settings,
             "  - name: {name}\n    type: {kind}\n    address: {address}"
@@ -161,7 +196,7 @@ async fn a_way_without_encryption_is_named() -> TestResult {
     let hub = Hub::start(scratch, &settings, wide()).await?;
     let read = Settings::read(hub.scratch.path())?.ok_or("no settings")?;
     let remarks = read.remarks();
-    for (name, _, address, has_secret, is_told) in cases {
+    for (name, _, address, has_secret, is_told) in WAYS_OUT {
         let name = format!("`{name}`");
         for (place, lines) in [
             ("log", log().about(&name)),
@@ -185,6 +220,27 @@ async fn a_way_without_encryption_is_named() -> TestResult {
             assert!(!lines.concat().contains("b7"), "{lines:?}");
         }
     }
+    Ok(())
+}
+
+/// The question whether somebody means it is for the phone in their hand.
+#[tokio::test]
+async fn a_question_stays_on_the_phone() -> TestResult {
+    let mut web = Web::new(&[]).await?;
+    let fields = format!("    type: webhook\n    address: http://{}/\n", web.address);
+    let hub = hub(Scratch::new()?, "asked", &fields).await?;
+    let button = json!({ "action": "OPEN", "title": "Open", "authenticationRequired": true });
+    let data = json!({ "message": "Somebody rings", "data": { "actions": [button] } });
+    tell(&hub, "ben", data).await?;
+    assert!(web.next().await?.body.contains("Somebody rings"));
+    let message = hub.poll("ben", "/ben/json?poll=1").await?.remove(0);
+    let secret = message["actions"][0]["body"].as_str().unwrap_or_default();
+    let press = hub.http.post(hub.url("/v1/answer")).body(secret.to_owned());
+    json(press).await?;
+    assert_eq!(hub.poll("ben", "/ben/json?poll=1").await?.len(), 2);
+    tell(&hub, "ben", json!({ "message": "next" })).await?;
+    let sent = web.next().await?.body;
+    assert!(sent.contains("\"next\""), "{sent}");
     Ok(())
 }
 

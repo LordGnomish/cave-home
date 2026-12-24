@@ -334,6 +334,7 @@ history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_g
             hiding: Arc::default(),
             orders: crate::orders::Orders::default(),
             memory: Memory::default(),
+            cameras: crate::adapters::Cameras::default(),
             at_home: crate::adapters::AtHome::default(),
         };
         let lamp = with.home.add_entity(
