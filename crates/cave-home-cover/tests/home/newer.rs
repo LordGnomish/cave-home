@@ -76,7 +76,7 @@ async fn a_press_counts_from_the_moment_the_box_has_taken_it() -> TestResult {
     let house = with_one_button(Duration::from_millis(1500)).await?;
     let id = "cover.drive";
     house.tahoma.behave(|manners| {
-        manners.slow = Some(("exec/apply", Duration::from_millis(1000)));
+        manners.slow = Some(("exec/apply", Duration::from_secs(1)));
     });
     house.call("cover.open_cover", id, Value::Null).await?;
     tokio::time::sleep(Duration::from_millis(700)).await;

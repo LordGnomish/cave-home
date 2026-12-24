@@ -133,11 +133,6 @@ priority = "later"
 note     = "overkiz has light, switch, lock, siren, alarm_control_panel, climate, water_heater, number, select and scene. Only what opens and closes and its sensors are here."
 
 [[unmapped]]
-area     = "The speed of a cover (CoverEntityFeature.SPEED = 256, setClosureAndLinearSpeed)"
-priority = "needs cave-home-hub"
-note     = "Needed there: feature::cover::SPEED = 256; the field `speed` with the words `fast`, `medium`, `slow` for open_cover, close_cover and set_cover_position, refused for a cover without the feature and for a word that is not in its `supported_speeds`; and that speed in command::Cover::{Open, Close, Position}. A box then gets setClosureAndLinearSpeed with the closure and `lowspeed` for `slow`."
-
-[[unmapped]]
 area     = "The limits of slats (open_tilt_position, tilt_start_angle, tilt_end_angle of a cover)"
 priority = "needs cave-home-hub"
 note     = "New attributes in Home Assistant 2026.12. The flaps of a BioclimaticPergola open to 60 here as well; nobody reads the attributes yet."
@@ -175,7 +170,7 @@ note = "Home Assistant assumes since 2026.12 that such a cover is where the last
 
 [[deviation]]
 area = "Doors and gates with one button (cycle)"
-note = "There open and close both press it. Here nobody moves such a door until the household has said `one_button: true` for it, and the next press waits half a minute."
+note = "There open and close both press it. Here nobody moves such a door until the household has said `one_button: true` for it, and the next press waits half a minute from the moment the box has taken the last one. \"Stop\" presses it once within that time; there is no stop in Home Assistant."
 
 [[deviation]]
 area = "A motor of which the box does not know what it moves (RTSGeneric)"
