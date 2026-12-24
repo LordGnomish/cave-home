@@ -53,7 +53,7 @@ ours     = "src/find.rs::{locate,at_home}"
 
 [[mapped]]
 upstream = "homeassistant/components/zone/trigger.py::LegacyZoneTrigger"
-ours     = "src/find.rs::passed, as events on the bus of the home. Whoever is seen for the first time since the start has come into no zone"
+ours     = "src/find.rs::passed, as events on the bus of the home. Whoever is seen for the first time since the start has come into no zone, and nobody leaves because a router does not answer: src/presence.rs::Known::passed"
 
 [[mapped]]
 upstream = "homeassistant/components/device_tracker/entity.py::{TrackerEntity,BaseScannerEntity}"
@@ -125,7 +125,7 @@ designed_for = "300 people with up to four devices, as Home Assistant decides wh
 ours         = "src/people.rs::tests"
 
 [[spec_test]]
-designed_for = "Four homes in which devices move and come into the network: what they, their people and the zones show after each step, and who has come into a zone or left it (tests/compared/homes.yaml)"
+designed_for = "Five homes in which devices move and come into the network: what they, their people and the zones show after each step, and who has come into a zone or left it (tests/compared/homes.yaml)"
 ours         = "tests/home/compared.rs"
 
 [[spec_test]]

@@ -155,47 +155,48 @@ pub fn by_state(zones: &[KnownZone], state: &str) -> Vec<String> {
     }
 }
 
-/// The ids of the zones that something with this state has come into and gone
-/// out of (`components/zone/trigger.py`).
-///
-/// Only a change from one place to another says that. Something that has just been
-/// added comes from outside. Something that nobody has seen since the start may
-/// have been in the zone all the time.
-pub fn passed<'z>(zones: &'z [KnownZone], old: &Value, new: &Value) -> Vec<(&'z str, bool)> {
-    let (Some(from), Some(to)) = (zones_of(zones, old), zones_of(zones, new)) else {
-        return Vec::new();
-    };
+/// The ids of those of `zones` that somebody has come into (`true`) and gone out of
+/// who was in the zones `from` and is in the zones `to`.
+pub fn passed(
+    zones: &[KnownZone],
+    from: &BTreeSet<String>,
+    to: &BTreeSet<String>,
+) -> Vec<(String, bool)> {
     let changes = zones.iter().filter_map(|zone| {
-        let id = zone.entity_id.as_str();
-        let is_there = to.contains(id);
-        (from.contains(id) != is_there).then_some((id, is_there))
+        let is_there = to.contains(&zone.entity_id);
+        let was_there = from.contains(&zone.entity_id);
+        (was_there != is_there).then(|| (zone.entity_id.clone(), is_there))
     });
     changes.collect()
 }
 
-/// The zones that something with the state `state` of an event is in: those it
-/// names, or those around its position. `None` if it says nothing about where it
-/// is.
-fn zones_of<'z>(zones: &'z [KnownZone], state: &Value) -> Option<BTreeSet<&'z str>> {
+/// The zones that `entity_id` with the state `state` of an event is in: those it
+/// names, or those around its position (`components/zone/trigger.py`). `None` if it
+/// says nothing about where it is. Something that is not in the home is in none.
+pub fn zones_of(zones: &[KnownZone], entity_id: &str, state: &Value) -> Option<BTreeSet<String>> {
     if state.is_null() {
         return Some(BTreeSet::new());
     }
     let attributes = state.get("attributes")?;
-    let value = state.get("state").and_then(Value::as_str);
-    let is_known = value.is_some_and(|value| ![UNKNOWN, UNAVAILABLE].contains(&value));
+    let value = state.get("state").and_then(Value::as_str)?;
+    let is_known = ![UNKNOWN, UNAVAILABLE].contains(&value);
     let named = attributes.get(IN_ZONES).and_then(Value::as_array);
     if let Some(named) = named.filter(|_| is_known) {
-        let is_named = |zone: &&KnownZone| named.iter().any(|id| *id == *zone.entity_id);
-        let named = zones.iter().filter(is_named);
-        return Some(named.map(|zone| zone.entity_id.as_str()).collect());
+        let named = named.iter().filter_map(Value::as_str);
+        return Some(named.map(str::to_owned).collect());
     }
     let number = |name: &str| attributes.get(name).and_then(Value::as_f64);
-    let point = number(LATITUDE).zip(number(LONGITUDE))?;
+    let Some(point) = number(LATITUDE).zip(number(LONGITUDE)) else {
+        // Some adapters say no more than whether a device is at home.
+        let is_a_device = entity_id.starts_with("device_tracker.");
+        let says_it = is_a_device && [HOME, NOT_HOME].contains(&value);
+        return says_it.then(|| by_state(zones, value).into_iter().collect());
+    };
     let accuracy = number(crate::view::GPS_ACCURACY).unwrap_or(0.0);
     let is_around = |zone: &&KnownZone| {
         let inside = |circle: Circle| circle.distance_inside(point, accuracy);
         is_known && zone.circle.and_then(inside).is_some()
     };
     let around = zones.iter().filter(is_around);
-    Some(around.map(|zone| zone.entity_id.as_str()).collect())
+    Some(around.map(|zone| zone.entity_id.clone()).collect())
 }

@@ -7,7 +7,7 @@
 //! the home then calls the listener here.
 
 use crate::config::{Person, Phone, PresenceConfig, Zone};
-use crate::find::{KnownZone, Somebody, by_state, passed};
+use crate::find::{KnownZone, Somebody, by_state, passed, zones_of};
 use crate::people::{Words, view};
 use crate::seen::{Heard, Seen, Sightings, heard};
 use crate::sun::Sun;
@@ -77,6 +77,9 @@ struct Known {
     /// When something new was heard of the devices that other adapters show, by
     /// their ids: only those of people who are followed.
     news: HashMap<String, News>,
+    /// The zones in which those were seen last of whom nobody knows at the moment
+    /// where they are, by their ids.
+    last_seen: HashMap<String, BTreeSet<String>>,
 }
 
 /// The last thing a device has said, and when.
@@ -458,23 +461,27 @@ impl Inner {
             let state = self.home.states().get(entity_id);
             known.hear(entity_id, state, heard(self.home.clock().running()));
         }
-        let (zones, is_changing) = (known.zones.clone(), known.is_changing);
-        drop(known);
-        if is_device {
-            self.show_people();
-        }
         let is_one_of = |domain: &str| {
             let name = entity_id.strip_prefix(domain);
             name.is_some_and(|name| name.starts_with('.'))
         };
+        // A zone has a position as well, and goes nowhere.
+        let mut passed = if is_one_of(ZONE) {
+            Vec::new()
+        } else {
+            known.passed(entity_id, old, new)
+        };
+        if known.is_changing {
+            passed.clear();
+        }
+        drop(known);
+        if is_device {
+            self.show_people();
+        }
         if is_one_of(PERSON) || is_one_of(DEVICE_TRACKER) {
             self.show_zones();
         }
-        // A zone has a position as well, and goes nowhere.
-        if is_changing || is_one_of(ZONE) {
-            return;
-        }
-        for (zone, is_there) in passed(&zones, old, new) {
+        for (zone, is_there) in passed {
             let event_type = if is_there {
                 EVENT_ZONE_ENTERED
             } else {
@@ -651,6 +658,7 @@ impl Inner {
         let people = std::mem::take(&mut known.people);
         let zones = known.zones.clone();
         known.news.clear();
+        known.last_seen.clear();
         drop(known);
         self.stop_listening();
         let phones = phones.into_iter().filter(|phone| phone.is_followed);
@@ -703,9 +711,42 @@ impl Known {
         all.filter_map(|sightings| sightings.left(running)).min()
     }
 
+    /// The ids of the zones that `entity_id` has come into and gone out of, when its
+    /// state `old` has become `new`.
+    ///
+    /// While nobody knows where it is, because a router does not answer say, it
+    /// counts as being where it was seen last. After a start that is nowhere: it may
+    /// have been in a zone all the time, and has come into none.
+    fn passed(&mut self, entity_id: &str, old: &Value, new: &Value) -> Vec<(String, bool)> {
+        let from = zones_of(&self.zones, entity_id, old);
+        let from = from.or_else(|| self.last_seen.remove(entity_id));
+        match (from, zones_of(&self.zones, entity_id, new)) {
+            (Some(from), Some(to)) => return passed(&self.zones, &from, &to),
+            (Some(from), None) if !old.is_null() && self.may_be_kept(entity_id) => {
+                self.last_seen.insert(entity_id.to_owned(), from);
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// Whether the home may keep where `entity_id` was seen last: not of a person
+    /// who is not followed, and not of a device that only such people have.
+    fn may_be_kept(&self, entity_id: &str) -> bool {
+        if let Some(person) = self.people.iter().find(|one| one.entity_id == entity_id) {
+            return person.person.is_followed;
+        }
+        let is_a_phone = self.phones.iter().any(|phone| phone.is(entity_id));
+        let is_of = |one: &KnownPerson| one.person.devices.iter().any(|id| id == entity_id);
+        self.is_device(entity_id) || !(is_a_phone || self.people.iter().any(is_of))
+    }
+
     /// Know since when the devices that other adapters show say what they say,
     /// and forget it about those of nobody who is followed.
     fn know_devices(&mut self, home: &Home) {
+        let mut last_seen = std::mem::take(&mut self.last_seen);
+        last_seen.retain(|id, _| self.may_be_kept(id));
+        self.last_seen = last_seen;
         let clock = home.clock();
         let (now, running) = (clock.now(), heard(clock.running()));
         let followed = self.people.iter().filter(|one| one.person.is_followed);

@@ -153,8 +153,10 @@ automation:
   A rule for an empty house starts once more if everybody turns out to be away.
 - **Who comes into a zone.** `trigger: zone` does not start for somebody who is
   seen for the first time after a start: they may have been there all the time.
-  For `zone.home` the network of your home is enough. To know who is at school
-  your home needs a device that says its position.
+  While your router does not answer nobody leaves and nobody comes, and whoever
+  has left meanwhile leaves when it answers again. For `zone.home` the network
+  of your home is enough. To know who is at school your home needs a device that
+  says its position.
 - **One zone called Home at most.** It takes the place of the one around your home.
   With two of them nobody can tell which one somebody is in.
 - **In the far north and south** there are days without a sunrise or a sunset, and
@@ -164,9 +166,9 @@ automation:
 
 ## What your home keeps
 
-It knows where somebody is, and not where they were. Nothing of it is in a file:
-the history of your home leaves people, their devices and the zones out by
-itself.
+It knows where somebody is, or where they were seen last, and nothing from
+before that. Nothing of it is in a file: the history of your home leaves people,
+their devices and the zones out by itself.
 
 Whoever does not want to be followed any longer gets `followed: false`, and your
 home knows nothing about them from its next start on.

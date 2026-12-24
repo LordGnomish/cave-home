@@ -78,8 +78,9 @@
 //! - Nobody is followed until it is switched on for them
 //!   ([`Person::is_followed`], [`Presence::follow`]). A report about anybody
 //!   else is refused and leaves no trace.
-//! - The home knows where somebody **is**, for as long as it runs, and not
-//!   where they were. Nothing of it is in a file. Whoever records states has to
+//! - The home knows where somebody **is**, for as long as it runs, or in which
+//!   zones they were seen last while nobody sees them, and not where they were
+//!   before. Nothing of it is in a file. Whoever records states has to
 //!   leave `person`, `device_tracker` and `zone` out to keep it that way: a zone
 //!   has those who are there in its attribute `persons`. `cave-home run` does.
 //! - Neither the place of the home nor a position is in a line of the log, in an
@@ -95,7 +96,8 @@
 //!
 //! Whoever leaves before the first report about them does so unseen, and with the
 //! first report nobody has come into a zone: they may have been in it all the time.
-//! `trigger: zone` waits for somebody who goes from one place to another.
+//! `trigger: zone` waits for somebody who goes from one place to another. While a
+//! router does not answer everybody counts for it as being where they were seen last.
 //!
 //! Settings that change while the home runs go through [`Presence::change`]: a
 //! stop and another start would have everybody leave and come home.
