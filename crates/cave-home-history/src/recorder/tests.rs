@@ -81,6 +81,22 @@ fn a_clock_that_was_ahead_moves_back() {
 }
 
 #[test]
+fn a_clock_that_jumps_ahead_while_the_home_runs_removes_nothing_on_that_day() {
+    let mut dating = Dating::new(NOW, NOW, 0);
+    assert!(dating.may_expire(HOUR));
+    // Somebody sets the wrong year, and the right one an hour later.
+    let wrong = NOW + 365 * DAY;
+    assert_eq!(dating.look(wrong + HOUR, HOUR), Some(365 * DAY));
+    assert!(!dating.may_expire(HOUR));
+    assert_eq!(dating.look(NOW + 2 * HOUR, 2 * HOUR), Some(-365 * DAY));
+    assert!(dating.may_expire(2 * HOUR));
+    // One that stays ahead is right after all.
+    assert_eq!(dating.look(wrong + 3 * HOUR, 3 * HOUR), Some(365 * DAY));
+    assert!(!dating.may_expire(26 * HOUR));
+    assert!(dating.may_expire(27 * HOUR));
+}
+
+#[test]
 fn what_happened_later_is_later_whatever_the_clock_does() -> Result<(), Box<dyn std::error::Error>>
 {
     let folder =

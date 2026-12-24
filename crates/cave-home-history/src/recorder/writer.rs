@@ -96,9 +96,13 @@ impl Writer {
         if let Some(tidier) = tidier {
             let _ = tidier.join();
         }
-        // What was taken out since the last time.
+        // What was taken out since the last time. If the files cannot be written
+        // now, the next start goes on with that: the log has it, as it has what
+        // happened last.
         let finished = self.history.finish();
-        let saved = saved.and(finished);
+        if finished.is_err() {
+            self.trouble.hear(&finished);
+        }
         // Whoever hears that it has stopped may start another one at once.
         drop(self);
         match (stop, saved) {

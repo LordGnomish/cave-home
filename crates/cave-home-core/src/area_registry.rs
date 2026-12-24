@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Port of `homeassistant.helpers.area_registry`.
 //!
 //! The area registry is a flat `id -> AreaEntry` store. Areas are created by

@@ -436,6 +436,43 @@ async fn texts_that_become_passwords_are_taken_out_together() -> TestResult {
     Ok(())
 }
 
+/// The files cannot be written when the home stops. What happened last is there
+/// all the same, and the text goes at the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_that_cannot_go_at_the_stop_goes_at_the_next_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let note = add(&home, "text", "Note")?;
+    home.report(&note, "open please", mode("text"))?;
+    has(&history, &note, 2).await?;
+    home.report(&note, "open please", mode("password"))?;
+    let lamp = add(&home, "light", "Hall")?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&history, &lamp, 2).await?;
+    assert_eq!(told(&history, &note), [""; 0]);
+    // Something else has the names of the next files.
+    let folder = scratch.0.join(FOLDER_NAME);
+    let names: Vec<PathBuf> = (0..100)
+        .map(|number| folder.join(format!("unfinished-{number}")))
+        .collect();
+    for name in &names {
+        std::fs::create_dir(name)?;
+    }
+    recorder.stop().await?;
+    home.stop().await?;
+    drop(history);
+    for name in &names {
+        std::fs::remove_dir(name)?;
+    }
+
+    let history = History::open(&scratch.0, &settings().history)?;
+    assert!(!is_written(&scratch, "open please")?);
+    assert_eq!(told(&history, &lamp), ["unknown", "on", "-"]);
+    Ok(())
+}
+
 /// Other kinds have a `mode` as well, with any word in it, and it is no secret.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_text_can_be_a_password() -> TestResult {

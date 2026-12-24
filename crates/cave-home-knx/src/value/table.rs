@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of xknx (MIT): copyright Julius Mittenzwei, Matthias Alphart, Marvin Wichmann and the authors of xknx
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! The types a sensor can have. Names, numbers, units and limits are those of
 //! xknx (`xknx/dpt/`, MIT), the classes those Home Assistant gives them
 //! (`components/knx/dpt.py`, Apache-2.0), in the releases that

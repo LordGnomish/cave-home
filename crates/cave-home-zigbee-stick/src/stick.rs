@@ -4,7 +4,7 @@
 //!
 //! The frames are put together from the "EZSP Reference Guide" of Silicon Labs
 //! (version 8.2.0 for protocol 14 and later) and, for the protocols before
-//! that, from the layouts of UG100 as the MIT-licensed crate `ezsp` 1.2.3 has
+//! that, from the layouts of UG100 as the MIT-licensed crate `ezsp` 24.0.0 has
 //! them. A real stick has not been asked.
 
 use crate::ash::{Ash, Heard};
@@ -46,6 +46,8 @@ pub enum Fault {
     CutOff,
     /// It goes on although the hub is busy.
     NeverWaits,
+    /// It does not get to know that messages have arrived.
+    ConfirmsNothing,
 }
 
 /// What the stick and its network are at the moment.
@@ -610,11 +612,12 @@ impl World {
         if let Some(device) = hears {
             let address = device.address;
             // `SL_ZIGBEE_APS_OPTION_ENCRYPTION`
-            if (profile, cluster) == (0x0104, 0x0101) && aps[6] & 0x20 == 0 {
+            if profile == 0x0104 && matches!(cluster, 0x0025 | 0x0101) && aps[6] & 0x20 == 0 {
                 device.open_messages += 1;
             }
             let said = device.hear(profile, cluster, endpoint, &message);
-            self.at(Duration::ZERO, sent(true));
+            let is_known = self.fault != Some(Fault::ConfirmsNothing);
+            self.at(Duration::ZERO, sent(is_known));
             self.say(address, said);
             if (profile, cluster) == (0, 0x0034) {
                 self.leave(address);

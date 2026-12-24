@@ -704,6 +704,28 @@ fn what_the_disk_does_not_read_for_a_moment_is_not_lost() -> TestResult {
     Ok(())
 }
 
+/// Two days in memory become two files, and the disk does not read the second
+/// one again. After a power cut it says no more that the logs are in it.
+#[test]
+fn a_file_that_was_given_up_replaces_nothing_after_a_power_cut() -> TestResult {
+    for seed in 0..40 {
+        let disk = TestDisk::default();
+        let history = open(&disk)?;
+        history.record(&[
+            change("binary_sensor.door", START, "on"),
+            change("binary_sensor.door", START + DAY, "off"),
+        ]);
+        history.save()?;
+        let second = format!("detail-{}-", START.div_euclid(DAY) + 1);
+        disk.set_broken(Some(&second));
+        assert!(history.tidy(START + DAY + HOUR, true).is_err());
+        let history = open(&disk.after_power_cut(&mut Dice::new(seed)))?;
+        let states = history.states(&["binary_sensor.door"], 0, i64::MAX);
+        assert_eq!(states[0].changes.len(), 2, "{seed}");
+    }
+    Ok(())
+}
+
 #[test]
 fn what_the_disk_never_reads_does_not_hold_up_the_rest() -> TestResult {
     let disk = TestDisk::default();

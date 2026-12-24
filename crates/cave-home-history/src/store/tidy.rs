@@ -185,6 +185,9 @@ impl History {
             // It takes room that is needed, under whichever name it has.
             let _ = self.disk.remove(&unfinished);
             let _ = self.disk.remove(&name);
+            // It may say that others are not needed. So it is gone before
+            // anything else is.
+            let _ = self.disk.sync_folder();
             match error {
                 Unreadable::Disk(error) => error,
                 other => Error::other(other),

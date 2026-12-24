@@ -31,7 +31,7 @@
 # Assistant: change it here, run tests/data/ask_home_assistant.py, read what
 # has changed in the files named below, and repair what the tests find.
 #
-# What is different here on purpose:
+# What is different here on purpose (ADR-040 has a row for each):
 # - A number that is not known (`unavailable`, the hub was off) counts for
 #   nothing in an average. Home Assistant goes on with the last one.
 # - A `last_reset` that is said for the first time is no new beginning of a
@@ -181,6 +181,11 @@ note     = "ADR-023: the interface is there (store::History::page, and Memory in
 area     = "Averages of a stretch of time taken out alone (recorder.clear_statistics with a time range)"
 priority = "phase-1b"
 note     = "New in Home Assistant: against single wrong numbers. Here an entity is taken out as a whole."
+
+[[unmapped]]
+area     = "Services of the recorder: purge, purge_entities, enable, disable, get_statistics, and get_history, which is new"
+priority = "phase-1b"
+note     = "Nothing asks for them yet. The answers are there (store::History::{states,statistics}). Something is taken out with `cave-home history remove`, while the home is stopped, and how long everything stays is in the settings."
 
 [[unmapped]]
 area     = "Actions in the logbook, and who has done something"

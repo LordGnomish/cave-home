@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aioshelly (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aioshelly@13.25.0 aioshelly/const.py (DEVICES)
 //! What the models are called on their boxes.
