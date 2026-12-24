@@ -135,6 +135,8 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::HueBridge, Some(ip)) => {
             Step::Command(format!("sudo cave-home hue pair {ip}{options}"))
         }
+        // It asks for the code on the box, and finds the device by that.
+        (Kind::MatterToAdd, _) => Step::Command(format!("sudo cave-home matter add{options}")),
         (Kind::KnxGateway, Some(ip)) => Step::Line(format!("knx: {{tunneling: {{host: {ip}}}}}")),
         (Kind::EspHome, Some(ip)) => Step::Line(esphome(found, ip)),
         (Kind::Wled, Some(ip)) => Step::Line(wled(found, ip)),
@@ -321,6 +323,14 @@ mod tests {
             todo(Kind::HueBridge, " --data-dir /srv/home"),
             "to take it in, type `sudo cave-home hue pair 192.0.2.21 --data-dir /srv/home` on \
              your hub"
+        );
+        assert_eq!(
+            todo(Kind::MatterToAdd, ""),
+            "to take it in, type `sudo cave-home matter add` on your hub"
+        );
+        assert_eq!(
+            todo(Kind::MatterToAdd, " --data-dir /srv/home"),
+            "to take it in, type `sudo cave-home matter add --data-dir /srv/home` on your hub"
         );
         assert_eq!(
             todo(Kind::KnxGateway, ""),

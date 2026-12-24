@@ -5,7 +5,7 @@
 //! From the "EZSP Reference Guide" of Silicon Labs (UG600, now on
 //! docs.silabs.com, version 8.2.0) for protocol version 14 and later. The
 //! layouts up to version 13, where a status is one byte and a message tag too,
-//! are those of UG100 as the crate `ezsp` 1.2.3 (Paulmann Licht `GmbH`, MIT)
+//! are those of UG100 as the crate `ezsp` 24.0.0 (Paulmann Licht `GmbH`, MIT)
 //! writes them down; that crate was read for the layouts, and no code is from
 //! it.
 //!

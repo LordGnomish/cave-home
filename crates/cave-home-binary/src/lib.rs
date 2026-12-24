@@ -83,6 +83,7 @@ pub mod shutdown;
 pub mod sign_in;
 mod signals;
 pub mod supervisor;
+pub mod system;
 pub mod table;
 #[cfg(feature = "tls")]
 pub mod tls;

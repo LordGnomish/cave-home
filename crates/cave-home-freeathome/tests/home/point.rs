@@ -367,7 +367,7 @@ impl Inner {
         let mut socket = WebSocketStream::from_raw_socket(socket, Role::Server, None).await;
         if self.line() == Line::Repeats {
             for message in self.everything() {
-                socket.send(Message::Text(message)).await.ok()?;
+                socket.send(Message::Text(message.into())).await.ok()?;
             }
         }
         loop {
@@ -382,7 +382,7 @@ impl Inner {
                             socket.send(Message::Frame(frame)).await.ok()?;
                         }
                     } else {
-                        socket.send(Message::Text(text)).await.ok()?;
+                        socket.send(Message::Text(text.into())).await.ok()?;
                     }
                 }
                 frame = socket.next() => {

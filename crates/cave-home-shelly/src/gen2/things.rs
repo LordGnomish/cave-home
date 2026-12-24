@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant/core@2026.5.2 homeassistant/components/shelly/{sensor,binary_sensor,switch,light,cover,climate,event,number,select,text,update,entity,utils}.py
 //! What a device of the second generation or later has, as things of the home:
@@ -435,6 +436,7 @@ impl View<'_> {
             let status = &known.status[*key];
             let has_position = is_yes(status, &["pos_control"]);
             let has_slats = is_yes(known.settings(key), &["slat", "enable"]);
+            let place_of = |name: &str| at(status, &[name]).and_then(Value::as_i64);
             let state = match text(status, &["state"]) {
                 Some("opening") => "opening",
                 Some("closing") => "closing",
@@ -446,10 +448,11 @@ impl View<'_> {
                     Some(_) => "open",
                     None => thing::UNKNOWN,
                 },
+                // Some devices say this at the bottom as well.
+                Some("stopped") if place_of("current_pos") == Some(0) => "closed",
                 Some(_) => "open",
                 None => thing::UNKNOWN,
             };
-            let place_of = |name: &str| at(status, &[name]).and_then(Value::as_i64);
             let mut features = thing::COVER_BASE;
             if has_position {
                 features |= thing::COVER_POSITION;
@@ -639,6 +642,9 @@ impl View<'_> {
             }
         }
         for (_, key) in known.parts("motion") {
+            if known.settings(key)["enable"] == json!(false) {
+                continue;
+            }
             if let Some(motion) = at(&known.status, &[key, "motion"]) {
                 let (place, _) = self.one_of(key, "motion");
                 let unique_id = format!("{key}-motion");
@@ -1298,6 +1304,33 @@ mod tests {
                 let slats = has_slats.then(|| json!(70));
                 assert_eq!(has("current_tilt_position"), slats);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_blind_that_stands_still_at_the_bottom_is_closed() -> Result<(), &'static str> {
+        for (position, shown) in [(0, "closed"), (1, "open")] {
+            let status = json!({
+                "state": "stopped", "pos_control": true, "current_pos": position,
+            });
+            let mut things = all(&[("cover:0", json!({}), status)]).ok_or("no device")?;
+            let blind = things.pop().ok_or("no blind")?;
+            assert_eq!(blind.reading, Reading::Is(shown.to_owned()), "{position}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn movement_that_nobody_looks_for_is_left_out() -> Result<(), &'static str> {
+        for (settings, count) in [
+            (json!({}), 1),
+            (json!({"enable": true}), 1),
+            (json!({"enable": false}), 0),
+        ] {
+            let status = json!({"motion": true});
+            let things = all(&[("motion:0", settings, status)]).ok_or("no device")?;
+            assert_eq!(things.len(), count);
         }
         Ok(())
     }
