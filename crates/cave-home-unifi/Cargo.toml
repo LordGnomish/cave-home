@@ -36,11 +36,11 @@ rcgen       = { version = "0.14.7", default-features = false, features = ["ring"
 reqwest     = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # A console makes its certificate itself, so it is compared with the one it had
 # before (`src/tls.rs`). reqwest has no such check of its own and takes a rustls
-# configuration; the other two are what that is made of. All three are in
-# reqwest already.
+# configuration. The cryptography is that of the whole program, and ring makes the
+# SHA-256 of a certificate.
+cave-home-tls-provider = { path = "../cave-home-tls-provider" }
 rustls      = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring        = "0.17"
-webpki      = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 thiserror   = "2"

@@ -38,8 +38,8 @@ impl KeyProvider for Ring {
 }
 
 /// The signatures of others that can be checked: those that certificates in use
-/// have.
-static SIGNATURES: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
+/// have. For whoever looks at a certificate itself.
+pub static SIGNATURES: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
     all: &[
         algorithms::ECDSA_P256_SHA256,
         algorithms::ECDSA_P256_SHA384,

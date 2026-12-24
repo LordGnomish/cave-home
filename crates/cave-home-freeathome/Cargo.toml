@@ -31,12 +31,12 @@ tracing      = "0.1"
 reqwest      = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 # The access point makes its certificate itself, so it is compared with the one
-# it had before (`src/tls.rs`). reqwest takes a rustls
-# configuration for that; ring and webpki are what it is made of, and are in
-# rustls already.
+# it had before (`src/tls.rs`). reqwest takes a rustls configuration for that.
+# The cryptography is that of the whole program, and ring makes the SHA-256 of a
+# certificate.
+cave-home-tls-provider = { path = "../cave-home-tls-provider" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ring   = "0.17"
-webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
 
 [dev-dependencies]
 # Rules from the text of an `automations.yaml`.
