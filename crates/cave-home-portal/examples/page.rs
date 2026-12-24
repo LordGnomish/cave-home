@@ -64,6 +64,8 @@ fn some_new_devices() -> Search {
         (Sort::RadioStick, Some("ConBee II"), Needs::NewerHub),
     ];
     let found = found.map(|(sort, name, needs)| NewDevice {
+        id: "example".to_owned(),
+        can_be_added: matches!(sort, Sort::HueBridge | Sort::Lights),
         sort,
         name: name.map(str::to_owned),
         needs,
@@ -342,6 +344,7 @@ fn printed(arguments: &[String]) -> Option<String> {
         "sign-out" => pages.sign_out(),
         "new-devices" => pages.new_devices(&NewDevicesView {
             search: &some_new_devices(),
+            was_added: false,
             device_sign_in: DEVICE_SIGN_IN,
         }),
         "days" => pages.days(&DaysView {

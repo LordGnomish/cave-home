@@ -30,7 +30,7 @@ use crate::log::{hide, log_line};
 use crate::memory::Memory;
 use crate::messaging::{Messaging, MessagingConfig, Ports};
 use crate::network::{Addresses, Host, Known, Place};
-use crate::newcomers;
+use crate::newcomers::Newcomers;
 use crate::orders::{self, Counter, Orders};
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
@@ -320,9 +320,8 @@ impl PreparedHousehold {
         }
         let encryption = household.encryption.as_deref();
         let (folder, looks_around) = (core.folder, core.looks_around);
-        let began = Instant::now();
-        let look = move || newcomers::look(&folder, looks_around, began.elapsed());
-        let new_devices = NewDevices::new(look);
+        let again = household.adapters.again();
+        let new_devices = Newcomers::new(folder, looks_around, again).for_the_page();
         household.page = page.map(|mut page| {
             page.entrance.deliveries = deliveries;
             page.start(home, encryption, memory, new_devices)

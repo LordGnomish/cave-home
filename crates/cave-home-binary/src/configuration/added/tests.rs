@@ -15,7 +15,7 @@ const BY_HAND: &str = "configuration.yaml";
 const BEFORE: &str = "configuration.last-good.yaml";
 
 /// The addresses of strips. One with a letter in it is none.
-fn addresses(section: &Section<'_>) -> Option<Vec<String>> {
+fn addresses(section: &Section<'_>) -> Vec<String> {
     let address = |node: &Node| {
         let text = node.to_text()?;
         let is_one = !text.contains(char::is_alphabetic);
@@ -25,18 +25,19 @@ fn addresses(section: &Section<'_>) -> Option<Vec<String>> {
     };
     let items = section.items();
     let read = items.filter_map(|item| section.found.value("wled", item, address));
-    Some(read.collect())
+    read.collect()
 }
 
 /// The strips of a home with these files, and what there is to say.
 fn strips(files: &[(&str, &str)]) -> io::Result<(Option<Vec<String>>, Vec<String>)> {
     let mut reading: Reading = home_of(files)?;
-    let strips = reading.section("wled", addresses);
+    let strips = reading.section("wled", |section| Some(addresses(section)));
     Ok((strips, told(reading)))
 }
 
-fn some(addresses: &[&str]) -> Option<Vec<String>> {
-    Some(addresses.iter().map(|one| (*one).to_owned()).collect())
+fn some<const N: usize>(addresses: &[&str; N]) -> Option<Vec<String>> {
+    let addresses = addresses.map(str::to_owned);
+    (N > 0).then(|| addresses.to_vec())
 }
 
 #[test]
@@ -66,8 +67,9 @@ fn the_same_device_counts_as_it_is_written_by_hand() -> io::Result<()> {
         let found = reading.section("wled", |section| Some(section.items().count()));
         assert_eq!(found, Some(1), "{by_hand}");
         let told = told(reading);
-        let expected = "added-devices.yaml, line 1: this device stands in configuration.yaml, \
-                        line 1 as well, and what you have written there counts";
+        // `told` leaves out the name of the usual file.
+        let expected = "added-devices.yaml, line 1: this device stands in line 1 as well, and what \
+                        you have written there counts";
         assert_eq!(told, [expected], "{by_hand}");
     }
     Ok(())
@@ -134,7 +136,7 @@ fn what_was_added_is_not_in_the_copy_of_the_other_file() -> io::Result<()> {
         (FILE_NAME, "wled shelf: 192.0.2.32\n"),
     ];
     let mut reading = home_of(&files)?;
-    reading.section("wled", addresses);
+    reading.section("wled", |section| Some(addresses(section)));
     let good: Vec<String> = reading.finish().good.into_iter().map(|one| one.0).collect();
     assert_eq!(good, ["wled"]);
     Ok(())

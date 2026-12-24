@@ -188,6 +188,8 @@ pub enum Problem {
     /// The device was asked, and has not done it. A lock may be jammed, or does
     /// not take the code.
     NotDone,
+    /// A new device only comes in once somebody has pressed the button on it.
+    NotPressed,
     /// The lock wants another code.
     WrongCode,
     /// The lock has had so many codes that did not work that it takes none at
@@ -208,7 +210,7 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
@@ -216,6 +218,7 @@ impl Problem {
         Self::NotAll,
         Self::NotPossible,
         Self::NotDone,
+        Self::NotPressed,
         Self::WrongCode,
         Self::TooManyCodes,
         Self::AskFirst,
@@ -233,7 +236,11 @@ impl Problem {
             Self::NoPage | Self::NoDevice | Self::NoRoom => 404,
             Self::OldPage => 403,
             Self::RoomExists | Self::AskFirst => 409,
-            Self::RoomWithoutName | Self::NotPossible | Self::NotDone | Self::WrongCode => 422,
+            Self::RoomWithoutName
+            | Self::NotPossible
+            | Self::NotDone
+            | Self::NotPressed
+            | Self::WrongCode => 422,
             Self::TooManyCodes => 429,
             Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
@@ -250,6 +257,7 @@ impl Problem {
             Self::NotAll => (words::NOT_ALL, words::NOT_ALL_NEXT),
             Self::NotPossible => (words::NOT_POSSIBLE, words::NOT_POSSIBLE_NEXT),
             Self::NotDone => (words::NOT_DONE, words::NOT_DONE_NEXT),
+            Self::NotPressed => (words::NOT_PRESSED, words::NOT_PRESSED_NEXT),
             Self::WrongCode => (words::WRONG_CODE, words::WRONG_CODE_NEXT),
             Self::TooManyCodes => (words::NO_CODE_NOW, words::NO_CODE_NOW_NEXT),
             Self::AskFirst => (words::ASK_FIRST, words::ASK_FIRST_NEXT),

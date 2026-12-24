@@ -142,7 +142,7 @@ async fn whoever_lives_there_sees_what_is_new_at_that_moment() -> TestResult {
     is_there.store(true, Ordering::Relaxed);
     let page = browser.get(NEW_DEVICES).await?;
     assert!(page.body.contains("Ding-1"));
-    assert!(page.body.contains(words::NEEDS_THE_BUTTON.text(Lang::De)));
+    assert!(page.body.contains(words::PRESS_AND_ADD.text(Lang::De)));
     hub.stop().await
 }
 

@@ -65,9 +65,9 @@ use cave_home_hub::{BoxFuture, Home};
 use cave_home_portal_server::Deliveries;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Mutex as Turns, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -206,18 +206,25 @@ pub struct With {
 
 /// What the adapters of a home have.
 #[derive(Clone, Default)]
-pub struct AtHome(Arc<Vec<Has>>);
+pub struct AtHome(Arc<Mutex<Vec<(&'static str, Has)>>>);
 
 impl AtHome {
+    /// The adapter `name` has this from now on.
+    fn is_now(&self, name: &'static str, has: Option<Has>) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|(known, _)| *known != name);
+        all.extend(has.map(|has| (name, has)));
+    }
+
     /// At this moment, in the home with its data in `folder`.
     fn now(&self, folder: &Path) -> Vec<Known> {
-        self.0.iter().flat_map(|has| has(folder)).collect()
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().flat_map(|(_, has)| has(folder)).collect()
     }
 }
 
 /// An adapter in the list of all of them.
 struct Entry {
-    #[cfg(test)]
     name: &'static str,
     component: Component,
     read: fn(&mut Reading, &HomeSettings) -> Option<Box<dyn Part>>,
@@ -225,7 +232,6 @@ struct Entry {
 
 const fn entry<A: Adapter>() -> Entry {
     Entry {
-        #[cfg(test)]
         name: A::NAME,
         component: A::COMPONENT,
         read: |reading, home| {
@@ -311,12 +317,42 @@ pub fn read(
     parts
 }
 
+/// The adapter for light strips, for [`read_again`] and [`Again::with`].
+pub const LIGHT_STRIPS: &str = <wled::LightStrips as Adapter>::NAME;
+
+/// Has the adapter `name` read its sections in `folder` once more, as at a start.
+/// `None` if this home does not have it.
+pub fn read_again(folder: &Path, name: &str) -> Option<Box<dyn Part>> {
+    let mut reading = Reading::of(folder);
+    let home = HomeSettings::read(&mut reading);
+    let entry = ALL.iter().find(|entry| entry.name == name)?;
+    (entry.read)(&mut reading, &home)
+}
+
 /// The adapters of a home that runs.
 #[derive(Default)]
 pub struct Adapters {
-    all: Vec<Running>,
+    all: Arc<Turns<All>>,
     /// Whether the home follows its rules already.
     rules: watch::Sender<bool>,
+    /// What they were started with.
+    with: Option<Arc<With>>,
+}
+
+#[derive(Default)]
+struct All {
+    /// In the order in which they have started.
+    running: Vec<Running>,
+    /// The home stops, and none of them starts any more.
+    is_over: bool,
+}
+
+/// Has one of them start again while the home runs.
+#[derive(Clone)]
+pub struct Again {
+    all: Arc<Turns<All>>,
+    rules: watch::Receiver<bool>,
+    with: Arc<With>,
 }
 
 struct Running {
@@ -345,20 +381,33 @@ impl Patience {
 impl Adapters {
     /// Starts `parts`, one after the other.
     pub async fn start(parts: Vec<Box<dyn Part>>, mut with: With) -> Self {
-        with.at_home = AtHome(Arc::new(parts.iter().map(|part| part.known()).collect()));
-        let (with, patience) = (Arc::new(with), Patience::begin());
-        let mut adapters = Self::default();
-        for part in parts {
-            let (stop, stopped) = oneshot::channel();
-            let (tried, first) = oneshot::channel();
-            let name = part.name();
-            let rules = adapters.rules.subscribe();
-            let task = tokio::spawn(look_after(part, with.clone(), rules, stopped, tried));
-            adapters.all.push(Running { name, stop, task });
-            // Whatever has come of it, the next one can start.
-            let _ = timeout_at(patience.next(), first).await;
+        with.at_home = AtHome::default();
+        for part in &parts {
+            with.at_home.is_now(part.name(), Some(part.known()));
         }
+        let (with, patience) = (Arc::new(with), Patience::begin());
+        let adapters = Self {
+            with: Some(with.clone()),
+            ..Self::default()
+        };
+        let mut all = adapters.all.lock().await;
+        for part in parts {
+            let rules = adapters.rules.subscribe();
+            let running = Running::begin(part, with.clone(), rules, patience.next());
+            all.running.push(running.await);
+        }
+        drop(all);
         adapters
+    }
+
+    /// The way to start one of them again. `None` for a home that has not started
+    /// any.
+    pub fn again(&self) -> Option<Again> {
+        Some(Again {
+            all: self.all.clone(),
+            rules: self.rules.subscribe(),
+            with: self.with.clone()?,
+        })
     }
 
     /// The home follows its rules from now on.
@@ -370,17 +419,76 @@ impl Adapters {
     /// more, or has had its time.
     pub async fn stop(self) {
         let patience = Patience::begin();
-        for Running {
+        let mut all = self.all.lock().await;
+        all.is_over = true;
+        while let Some(last) = all.running.pop() {
+            last.end(patience.next()).await;
+        }
+    }
+}
+
+impl Again {
+    /// Ends the adapter `name`, and has `part` take its place. The others go on as
+    /// they are.
+    pub async fn with(&self, name: &'static str, part: Option<Box<dyn Part>>) {
+        let mut all = self.all.lock().await;
+        if all.is_over {
+            return;
+        }
+        let patience = Patience::begin();
+        let before = all.running.iter().position(|one| one.name == name);
+        if let Some(before) = before {
+            all.running.remove(before).end(patience.next()).await;
+        }
+        let known = part.as_ref().map(|part| part.known());
+        self.with.at_home.is_now(name, known);
+        let Some(part) = part else { return };
+        let running = Running::begin(part, self.with.clone(), self.rules.clone(), patience.next());
+        let running = running.await;
+        // One that is new has the place that it has at a start as well.
+        let place = |name| ALL.iter().position(|entry| entry.name == name);
+        let is_later = |one: &Running| place(one.name) > place(name);
+        let later = || all.running.iter().position(is_later);
+        let at = before.or_else(|| place(name).and_then(|_| later()));
+        let at = at.unwrap_or(all.running.len());
+        all.running.insert(at, running);
+    }
+
+    #[cfg(test)]
+    fn at_home(&self) -> AtHome {
+        self.with.at_home.clone()
+    }
+}
+
+impl Running {
+    /// Has `part` run from now on. It is back when that has started, or has tried to,
+    /// or at `end`.
+    async fn begin(
+        part: Box<dyn Part>,
+        with: Arc<With>,
+        rules: watch::Receiver<bool>,
+        end: Instant,
+    ) -> Self {
+        let (stop, stopped) = oneshot::channel();
+        let (tried, first) = oneshot::channel();
+        let name = part.name();
+        let task = tokio::spawn(look_after(part, with, rules, stopped, tried));
+        // Whatever has come of it, the next one can start.
+        let _ = timeout_at(end, first).await;
+        Self { name, stop, task }
+    }
+
+    /// Stops it, and waits for that until `end`.
+    async fn end(self, end: Instant) {
+        let Self {
             name,
             stop,
             mut task,
-        } in self.all.into_iter().rev()
-        {
-            let _ = stop.send(());
-            if timeout_at(patience.next(), &mut task).await.is_err() {
-                log_line(&format!("{name} did not end in time, and is left as it is"));
-                task.abort();
-            }
+        } = self;
+        let _ = stop.send(());
+        if timeout_at(end, &mut task).await.is_err() {
+            log_line(&format!("{name} did not end in time, and is left as it is"));
+            task.abort();
         }
     }
 }
@@ -734,7 +842,7 @@ mod tests {
         adapters.rules_are_there();
         sleep(Duration::from_millis(100)).await;
         diary.take();
-        let again = adapters.again();
+        let again = adapters.again().ok_or("it has not started")?;
         let new = Actor {
             has: 2,
             ..actor("a", &diary)
@@ -951,10 +1059,10 @@ mod tests {
                 ..actor("b", &diary)
             }),
         ];
-        let mut adapters = Adapters::start(parts, place.with()).await;
+        let adapters = Adapters::start(parts, place.with()).await;
         // From now on it hangs.
         let hangs = tokio::spawn(std::future::pending::<()>());
-        let before = std::mem::replace(&mut adapters.all[1].task, hangs);
+        let before = std::mem::replace(&mut adapters.all.lock().await.running[1].task, hangs);
         diary.take();
         let begin = Instant::now();
         adapters.stop().await;

@@ -1806,9 +1806,39 @@ pub const ITS_SETTINGS: Words = Words {
 };
 
 pub const WHO_ADDS_THEM: Words = Words {
-    en: "This page only shows what is there. Whoever looks after your hub can add it: the command “sudo cave-home found” on the hub says how.",
-    de: "Diese Seite zeigt nur, was da ist. Hinzufügen kann es, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie.",
-    tr: "Bu sayfa yalnızca neler olduğunu gösterir. Eklemeyi hub'ınla ilgilenen kişi yapabilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler.",
+    en: "Not everything here can be added on this page yet. Whoever looks after your hub can add the rest: the command “sudo cave-home found” on the hub says how.",
+    de: "Nicht alles hier lässt sich schon auf dieser Seite hinzufügen. Den Rest kann hinzufügen, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie.",
+    tr: "Buradaki her şey henüz bu sayfadan eklenemiyor. Kalanını hub'ınla ilgilenen kişi ekleyebilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler.",
+};
+
+pub const ADD: Words = Words {
+    en: "Add",
+    de: "Hinzufügen",
+    tr: "Ekle",
+};
+
+pub const PRESS_AND_ADD: Words = Words {
+    en: "Press the big button on it. Then press “Add” within half a minute.",
+    de: "Drücke den großen Knopf darauf. Drücke dann innerhalb einer halben Minute „Hinzufügen“.",
+    tr: "Üzerindeki büyük düğmeye bas. Sonra yarım dakika içinde “Ekle”ye bas.",
+};
+
+pub const ADDED: Words = Words {
+    en: "It is being added. It appears on the page of your home within a minute.",
+    de: "Es wird hinzugefügt. In einer Minute erscheint es auf der Seite deines Zuhauses.",
+    tr: "Ekleniyor. Bir dakika içinde evinin sayfasında görünür.",
+};
+
+pub const NOT_PRESSED: Words = Words {
+    en: "The button on the device has not been pressed",
+    de: "Der Knopf am Gerät wurde nicht gedrückt",
+    tr: "Cihazın üzerindeki düğmeye basılmadı",
+};
+
+pub const NOT_PRESSED_NEXT: Words = Words {
+    en: "Press it, and then press “Add” within half a minute.",
+    de: "Drücke ihn und dann innerhalb einer halben Minute „Hinzufügen“.",
+    tr: "Ona bas ve sonra yarım dakika içinde “Ekle”ye bas.",
 };
 
 pub const NOTHING_NEW: Words = Words {
@@ -2158,6 +2188,11 @@ pub const ALL: &[Words] = &[
     NEEDS_A_NEWER_HUB,
     ITS_SETTINGS,
     WHO_ADDS_THEM,
+    ADD,
+    PRESS_AND_ADD,
+    ADDED,
+    NOT_PRESSED,
+    NOT_PRESSED_NEXT,
     NOTHING_NEW,
     STILL_LOOKING,
     DOES_NOT_LOOK,

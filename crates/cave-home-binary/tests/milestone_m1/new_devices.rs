@@ -103,7 +103,7 @@ async fn a_light_strip_is_added_on_the_page() -> TestResult {
     let settings = fs::read(folder.join("configuration.yaml"))?;
     let page = phone.add("wled:02005eaa0001").await?;
     assert!(page.contains("It is being added"), "{page}");
-    assert!(page.contains("nothing new at home"), "{page}");
+    assert!(!page.contains("wled:02005eaa0001"), "{page}");
     let is_there = async |phone: &mut Phone| {
         let shelf = async {
             while !tiles(&phone.home().await?)
@@ -159,7 +159,7 @@ async fn a_bridge_is_added_once_somebody_has_pressed_its_button() -> TestResult 
     assert!(!folder.join("hue-bridge.json").exists());
     let page = phone.add(&name).await?;
     assert!(page.contains("It is being added"), "{page}");
-    assert!(page.contains("nothing new at home"), "{page}");
+    assert!(!page.contains(&name), "{page}");
     assert!(folder.join("hue-bridge.json").is_file());
     // A bridge has a file of its own.
     assert!(!folder.join("added-devices.yaml").exists());

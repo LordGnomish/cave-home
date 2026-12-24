@@ -4,11 +4,197 @@
 //! The page has words of the home only, so here each [`Kind`] becomes something a
 //! family knows, and each step what a person has to do.
 
-use cave_home_finder::{Found, Kind, Language, Notice, Standing, Step, saved};
+use crate::adapters::{self, Again, LIGHT_STRIPS};
+use crate::configuration;
+use cave_home_finder::{Found, Kind, Language, Notice, Place, Standing, Step, saved};
+use cave_home_hub::BoxFuture;
+use cave_home_hue::home::{PairedBridge, PairingError};
 use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
+use cave_home_portal::page::Problem;
+use cave_home_portal_server::{NewDevices, NotAdded};
 use std::io;
-use std::path::Path;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use tokio::sync::Mutex as Turns;
+use tokio::task::spawn_blocking;
+use tokio::time::Instant;
+
+/// How long the page does not show a device that somebody has just added. The finder
+/// takes a few seconds to notice that it is at home.
+const JUST_ADDED: Duration = Duration::from_secs(60);
+
+/// What is new in a home that runs, and the way in.
+pub struct Newcomers {
+    folder: PathBuf,
+    /// Whether the home looks around.
+    looks: bool,
+    /// Since when it runs.
+    began: Instant,
+    again: Option<Again>,
+    /// One after the other.
+    turns: Turns<()>,
+    /// The ids of those that somebody has just added, and when.
+    added: Mutex<Vec<(String, Instant)>>,
+}
+
+impl Newcomers {
+    pub fn new(folder: PathBuf, looks: bool, again: Option<Again>) -> Self {
+        Self {
+            folder,
+            looks,
+            began: Instant::now(),
+            again,
+            turns: Turns::default(),
+            added: Mutex::default(),
+        }
+    }
+
+    /// For the page.
+    pub fn for_the_page(self) -> NewDevices {
+        let newcomers = Arc::new(self);
+        let looking = newcomers.clone();
+        let look = NewDevices::new(move || looking.look());
+        look.adding(move |id| newcomers.clone().adding(id))
+    }
+
+    fn look(&self) -> io::Result<Search> {
+        let mut search = look(&self.folder, self.looks, self.began.elapsed())?;
+        if let Search::Found(found) = &mut search {
+            let added = self.just_added();
+            found.retain(|one| !added.contains(&one.id));
+        }
+        Ok(search)
+    }
+
+    /// The ids of those that somebody has just added.
+    fn just_added(&self) -> Vec<String> {
+        let mut added = self.added();
+        added.retain(|(_, at)| at.elapsed() < JUST_ADDED);
+        added.iter().map(|(id, _)| id.clone()).collect()
+    }
+
+    fn added(&self) -> MutexGuard<'_, Vec<(String, Instant)>> {
+        self.added.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds the device `id`. Somebody who closes the page meanwhile does not end it
+    /// halfway: the bridge would have given its key to nobody.
+    fn adding(self: Arc<Self>, id: String) -> BoxFuture<'static, Result<(), NotAdded>> {
+        let added = tokio::spawn(async move { self.add(&id).await });
+        Box::pin(async { added.await.unwrap_or_else(|error| Err(of_the_hub(&error))) })
+    }
+
+    async fn add(&self, id: &str) -> Result<(), NotAdded> {
+        let _turn = self.turns.lock().await;
+        let folder = self.folder.clone();
+        let found = spawn_blocking(move || saved::list(&folder)).await;
+        let found = found.map_err(|error| of_the_hub(&error))?;
+        let found = found.map_err(|error| of_the_hub(&error.message(Language::English)))?;
+        let mut new = found.into_iter().flatten();
+        let device = new.find(|one| one.id == id && one.standing == Standing::New);
+        // Somebody else has added it, or it has gone.
+        let device = device.ok_or(NotAdded {
+            problem: Problem::NoDevice,
+            reason: None,
+        })?;
+        match way_in(&device) {
+            Some(WayIn::Bridge(address)) => {
+                let paired = PairedBridge::pair(&self.folder, &address).await;
+                paired.map_err(|error| not_paired(&error))?;
+            }
+            Some(WayIn::LightStrip(line)) => self.light_strip(line).await?,
+            None => {
+                return Err(NotAdded {
+                    problem: Problem::NotPossible,
+                    reason: None,
+                });
+            }
+        }
+        self.added().push((id.to_owned(), Instant::now()));
+        Ok(())
+    }
+
+    /// Writes the strip in `line` down, and has the home connect to it.
+    async fn light_strip(&self, line: String) -> Result<(), NotAdded> {
+        let folder = self.folder.clone();
+        let part = spawn_blocking(move || {
+            configuration::add(&folder, &line)?;
+            Ok(adapters::read_again(&folder, LIGHT_STRIPS))
+        });
+        let part = part.await.map_err(|error| of_the_hub(&error))?;
+        let part = part.map_err(|error: io::Error| of_the_hub(&error))?;
+        // It is written down, and something else in the settings keeps it out.
+        let missing = part.is_none();
+        if let Some(again) = &self.again {
+            again.with(LIGHT_STRIPS, part).await;
+        }
+        if missing {
+            let reason = "it stands in added-devices.yaml, and the settings have a mistake; \
+                          `cave-home check-config` names it";
+            return Err(of_the_hub(&reason));
+        }
+        Ok(())
+    }
+}
+
+/// How somebody adds a device on the page.
+enum WayIn {
+    /// It gives a key to whoever asks at this address, once its button is pressed.
+    Bridge(String),
+    /// Its line in the file of the devices that were added.
+    LightStrip(String),
+}
+
+/// The way for `found`, `None` if the page has none yet.
+fn way_in(found: &Found) -> Option<WayIn> {
+    match (found.kind, step(found)) {
+        (Kind::HueBridge, Step::Command(_)) => {
+            let Place::Network(addresses) = &found.place else {
+                return None;
+            };
+            let address = addresses.iter().find(|one| one.is_ipv4())?;
+            Some(WayIn::Bridge(match address {
+                one if [0, 443].contains(&one.port()) => one.ip().to_string(),
+                one => SocketAddr::to_string(one),
+            }))
+        }
+        (Kind::Wled, Step::Line(line)) => Some(WayIn::LightStrip(line)),
+        _ => None,
+    }
+}
+
+fn step(found: &Found) -> Step {
+    Notice::of(found, Language::English, "").step
+}
+
+fn of_the_hub(reason: &impl ToString) -> NotAdded {
+    NotAdded {
+        problem: Problem::Hub,
+        reason: Some(reason.to_string()),
+    }
+}
+
+/// What somebody reads when the bridge has given no key.
+fn not_paired(error: &PairingError) -> NotAdded {
+    let problem = match error {
+        PairingError::ButtonNotPressed => {
+            return NotAdded {
+                problem: Problem::NotPressed,
+                reason: None,
+            };
+        }
+        PairingError::NotFound | PairingError::NoAnswer => Problem::SilentDevice,
+        PairingError::NotABridge => Problem::NoDevice,
+        PairingError::TooOld => Problem::NotPossible,
+        PairingError::NotSaved { .. } => Problem::Hub,
+    };
+    NotAdded {
+        problem,
+        reason: Some(error.to_string()),
+    }
+}
 
 /// So long after a start the hub is still looking: devices need some seconds for an
 /// answer, and not every question is heard.
@@ -19,7 +205,7 @@ const FIRST_LOOK: Duration = Duration::from_secs(20);
 ///
 /// # Errors
 /// The list cannot be read, as a sentence for the person at the hub.
-pub fn look(folder: &Path, looks: bool, running: Duration) -> io::Result<Search> {
+fn look(folder: &Path, looks: bool, running: Duration) -> io::Result<Search> {
     if !looks {
         return Ok(Search::Off);
     }
@@ -46,6 +232,8 @@ fn newcomer(found: &Found) -> Option<NewDevice> {
         return None;
     }
     Some(NewDevice {
+        id: found.id.clone(),
+        can_be_added: way_in(found).is_some(),
         sort: sort(found.kind),
         name: found.name.clone().or_else(|| found.model.clone()),
         needs: needs(found),
@@ -71,7 +259,7 @@ const fn sort(kind: Kind) -> Sort {
 }
 
 fn needs(found: &Found) -> Needs {
-    match Notice::of(found, Language::English, "").step {
+    match step(found) {
         Step::NotYet | Step::Nothing => Needs::NewerHub,
         Step::AtDevice(address) => Needs::ItsSettings(address),
         // The other one with a command is a bridge, which has a button.
@@ -91,8 +279,6 @@ fn needs(found: &Found) -> Needs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cave_home_finder::Place;
-    use cave_home_portal::page::Problem;
     use std::collections::BTreeMap;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;

@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The page about what the hub has found and is not in the home yet.
 
-use super::{DeviceSignIn, Pages, is_unseen};
+use super::{DeviceSignIn, Pages, hidden, is_unseen, name_in};
 use crate::html::Markup;
 use crate::newcomer::{Needs, NewDevice, Search};
-use crate::serving;
+use crate::serving::{self, field};
 use crate::words::{self, Words};
 
 /// What the page about new devices shows.
 #[derive(Clone, Copy)]
 pub struct NewDevicesView<'a> {
     pub search: &'a Search,
+    /// Whether somebody has added one just now.
+    pub was_added: bool,
     /// For devices that sign in by themselves.
     pub device_sign_in: DeviceSignIn<'a>,
 }
@@ -39,6 +41,12 @@ impl Pages<'_> {
         let title = format!("{} – {}", says(words::NEW_DEVICES), self.theme.brand);
         self.card(&title, |main| {
             main.text_in("h1", &[], says(words::NEW_DEVICES));
+            if let Some(why) = self.why() {
+                main.text_in("p", &[("class", "wrong"), ("role", "alert")], &why);
+            } else if view.was_added {
+                let done = [("class", "next"), ("role", "status")];
+                main.text_in("p", &done, says(words::ADDED));
+            }
             let found = match view.search {
                 Search::Off => Err(words::DOES_NOT_LOOK),
                 Search::NotYet => Err(words::STILL_LOOKING),
@@ -60,12 +68,12 @@ impl Pages<'_> {
                 list.element("li", &[], |li| self.new_device(li, device));
             }
         });
-        let any = |is_it: fn(&Needs) -> bool| found.iter().any(|one| is_it(&one.needs));
-        if any(|needs| matches!(needs, Needs::ItsSettings(_))) {
+        let by_itself = |one: &NewDevice| matches!(one.needs, Needs::ItsSettings(_));
+        if found.iter().any(by_itself) {
             main.text_in("p", &[], words::STEP_ENTER.text(self.lang));
             self.what_a_device_needs(main, sign_in);
         }
-        if any(Needs::is_added_at_the_hub) {
+        if found.iter().any(NewDevice::is_added_at_the_hub) {
             let who = words::WHO_ADDS_THEM.text(self.lang);
             main.text_in("p", &[("class", "next")], who);
         }
@@ -86,7 +94,7 @@ impl Pages<'_> {
                 p.text(after);
             });
         }
-        if let Some(needs) = device.needs.words() {
+        if let Some(needs) = device.words() {
             li.text_in("p", &[], needs.text(self.lang));
         }
         if let Needs::ItsSettings(address) = &device.needs {
@@ -95,7 +103,23 @@ impl Pages<'_> {
                 // In a list of all links this is that of one device.
                 a.element("span", &[("class", "unseen")], |span| {
                     span.text(": ");
-                    super::name_in(span, name.unwrap_or(sort));
+                    name_in(span, name.unwrap_or(sort));
+                });
+            });
+        }
+        if device.can_be_added {
+            let form = [("method", "post"), ("action", serving::NEW_DEVICES)];
+            li.element("form", &form, |form| {
+                hidden(form, field::ENTITY, &device.id);
+                hidden(form, field::ACTION, serving::ADD);
+                hidden(form, field::TOKEN, self.form_token);
+                let button = [("class", "second"), ("type", "submit")];
+                form.element("button", &button, |button| {
+                    button.text(words::ADD.text(self.lang));
+                    button.element("span", &[("class", "unseen")], |span| {
+                        span.text(": ");
+                        name_in(span, name.unwrap_or(sort));
+                    });
                 });
             });
         }
