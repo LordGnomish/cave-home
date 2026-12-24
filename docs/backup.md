@@ -73,10 +73,9 @@ fewer kept, of three days, two weeks and one month for example:
 sudo cave-home backup keep 3 2 1
 ```
 
-A new
-copy counts only after it was read again and found whole. If the stick is full,
-or somebody pulls it out in the middle, the copies that were there stay as they
-are.
+A new copy counts only after it was read again and found whole. If the stick is
+full, or somebody pulls it out in the middle, the copies that were there stay as
+they are.
 
 ## What is in a copy
 
