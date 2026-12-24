@@ -3,7 +3,7 @@
 
 use super::{Reader, Site, form};
 use crate::answer::{self, Answer};
-use crate::sessions::Cookie;
+use crate::sessions::{Cookie, PlainCookies};
 use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{self, SignOut, field};
 use hyper::body::Incoming;
@@ -38,6 +38,7 @@ impl Site {
             return reader.refused(Problem::OldPage, serving::SIGN_OUT);
         }
         let id = signed_in.id;
+        let others: PlainCookies = request.extensions().get().cloned().unwrap_or_default();
         let form = form(request, &[signed_in.cookie]).await;
         let word = form.as_ref().and_then(|form| form.field(field::ACTION));
         let one = match word.and_then(SignOut::from_word) {
@@ -47,6 +48,15 @@ impl Site {
         };
         if !self.register.sign_out(one, SystemTime::now()).await {
             return reader.refused(Problem::Hub, serving::SIGN_OUT);
+        }
+        if one.is_some() {
+            // That one may have ended before.
+            if let Some(other) = self.find(others.get()) {
+                let _ = self
+                    .register
+                    .sign_out(Some(other.id), SystemTime::now())
+                    .await;
+            }
         }
         answer::with_cookie(answer::see_other(serving::SIGN_IN), &Cookie::for_nobody())
     }

@@ -15,7 +15,7 @@ use rcgen::{
     ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, KeyUsagePurpose, PublicKeyData, SanType,
     SerialNumber, date_time_ymd,
 };
-use ring::digest::{SHA256, digest};
+use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -231,6 +231,17 @@ impl Authority {
     #[must_use]
     pub fn fingerprint(&self) -> String {
         fingerprint(&self.certificate)
+    }
+
+    /// The same as Windows shows it, which has only the SHA-1. That is enough to notice
+    /// another file: nobody can make one that has the same.
+    #[must_use]
+    pub fn thumbprint(&self) -> String {
+        let hash = digest(&SHA1_FOR_LEGACY_USE_ONLY, &self.certificate);
+        hash.as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// Its file, if it is kept.
