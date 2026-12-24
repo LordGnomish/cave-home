@@ -78,6 +78,15 @@ impl OwnEntity {
         &self.unique_id
     }
 
+    /// What its device calls it, as its adapter has said last, also before the
+    /// last start. A person may call it something else. `None` if somebody has
+    /// removed it.
+    #[must_use]
+    pub fn name(&self) -> Option<String> {
+        let id = self.id()?;
+        self.home.inner.known.read().own_name(&id)
+    }
+
     /// Write down what the device has reported: `state`, `on` say, and all of
     /// its `attributes`. Those that are left out are gone, also those that say
     /// what it can do ([`feature`](crate::feature)). So an adapter that does not

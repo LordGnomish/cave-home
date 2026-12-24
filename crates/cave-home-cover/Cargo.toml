@@ -16,14 +16,13 @@ upstream    = "home-assistant/core (overkiz, opengarage) + iMicknl/python-overki
 port-method = "behavioural-reimplementation"
 adr         = "ADR-015"
 
+# The releases stand in parity.manifest.toml.
 [package.metadata.upstream.home-assistant]
 repo    = "home-assistant/core"
-release = "2026.5.2"
 subpath = "homeassistant/components/{overkiz,opengarage}"
 
 [package.metadata.upstream.pyoverkiz]
 repo    = "iMicknl/python-overkiz-api"
-release = "1.20.3"
 subpath = "pyoverkiz"
 
 [dependencies]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `sunspec:`: inverters, meters and batteries that speak `SunSpec` over Modbus
-//! TCP. Home Assistant 2026.5.2 has no part with this name; `host`, `port` and
+//! TCP. Home Assistant has no part with this name; `host`, `port` and
 //! `scan_interval` are those of its other parts, and `units` are the numbers of
 //! the devices behind one address.
 

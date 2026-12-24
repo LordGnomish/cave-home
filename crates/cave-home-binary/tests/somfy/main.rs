@@ -194,6 +194,34 @@ async fn the_awning_comes_in_when_the_wind_rises() -> TestResult {
     Ok(())
 }
 
+/// Somebody has put the file about the box right while the home runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_that_can_be_read_again_needs_no_new_start() -> TestResult {
+    let boxed = Boxed::start().await?;
+    let folder = Scratch::new()?;
+    write(folder.path(), &boxed, "")?;
+    let file = folder.path().join("somfy.json");
+    std::fs::write(&file, "{")?;
+    let mut program = Program::start(folder.path())?;
+    program
+        .wait_for("about your Somfy box cannot be read")
+        .await?;
+    assert_eq!(boxed.listeners(), 0);
+    std::fs::remove_file(&file)?;
+    let connects = async {
+        while boxed.listeners() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    within("it connects", connects).await?;
+    let printed = program.stop().await?;
+    // It says so when it does, and not each time that it has tried.
+    let line = "your home connects to your Somfy box";
+    let lines = printed.iter().filter(|one| one.contains(line));
+    assert_eq!(lines.count(), 1, "{printed:#?}");
+    Ok(())
+}
+
 /// The home starts without the box, says where the mistake is, and does not say
 /// what the token is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

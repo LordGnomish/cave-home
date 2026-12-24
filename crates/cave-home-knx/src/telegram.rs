@@ -153,8 +153,8 @@ impl GroupTelegram {
     ///
     /// # Errors
     /// Returns a [`KnxError::Telegram`] if the APDU is shorter than the two
-    /// control bytes or carries an application service this codec does not
-    /// model.
+    /// control bytes, carries an application service this codec does not
+    /// model, or is a question with a value in it.
     pub fn decode_apdu(
         source: IndividualAddress,
         destination: GroupAddress,
@@ -169,19 +169,15 @@ impl GroupTelegram {
         let apci = (u16::from(apdu[0] & 0x03) << 2) | u16::from(apdu[1] >> 6);
         let service = GroupService::from_apci_code(apci)?;
 
-        let payload = match (service, apdu.len()) {
-            (GroupService::Read, 2) => Payload::None,
-            // Exactly two bytes => the value (if any) is the optimized 6-bit form.
-            (_, 2) => {
-                let small = apdu[1] & 0x3F;
-                if small == 0 && service == GroupService::Read {
-                    Payload::None
-                } else {
-                    Payload::Small(small)
-                }
+        let payload = match (service, &apdu[2..]) {
+            (GroupService::Read, []) => Payload::None,
+            (GroupService::Read, _) => {
+                let why = "a question has no value in it";
+                return Err(KnxError::Telegram(why.to_owned()));
             }
-            // More than two bytes => an appended multi-byte payload.
-            (_, _) => Payload::Bytes(apdu[2..].to_vec()),
+            // Without bytes of its own the value is in the six bits.
+            (_, []) => Payload::Small(apdu[1] & 0x3F),
+            (_, value) => Payload::Bytes(value.to_vec()),
         };
 
         Ok(Self {

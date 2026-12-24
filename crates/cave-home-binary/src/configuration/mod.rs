@@ -284,12 +284,59 @@ impl Reading {
         made.value.filter(|_| counts_in_part)
     }
 
+    /// Whether the field `field` of the section `name` says yes, by the file as it is
+    /// now: what somebody has said there before does not count.
+    #[must_use]
+    pub fn says_yes(&self, name: &str, field: &str) -> bool {
+        let is_yes = |section: &cave_home_configuration::Section| {
+            let content = section.content.as_ref().ok();
+            let answer = content.and_then(|node| node.field(field)?.to_bool().ok());
+            answer == Some(true)
+        };
+        let mut sections = self.now.sections.iter().filter(|one| one.name == name);
+        self.has(name) && sections.all(is_yes)
+    }
+
+    /// Whether there is a section `name` in the file as it is now.
+    #[must_use]
+    pub fn has(&self, name: &str) -> bool {
+        self.now.sections.iter().any(|one| one.name == name)
+    }
+
+    /// The home goes without the section `name`, for the reason in `why`, and also
+    /// if it had one before.
+    pub fn without(&mut self, name: &'static str, why: &str) {
+        self.known.push(name);
+        for section in self.now.sections.iter().filter(|one| one.name == name) {
+            match &section.content {
+                Ok(node) => {
+                    self.said.push(Problem::new(&section.place, why));
+                    self.good.push((section.key(), node.clone()));
+                }
+                Err(problems) => {
+                    self.said.extend(problems.iter().cloned());
+                    self.left_out.push((section.place.clone(), section.key()));
+                }
+            }
+        }
+    }
+
     /// Whether the home has nothing of the section `name` because of a mistake, and
     /// not because nobody has written one.
     #[must_use]
     pub fn is_in_doubt(&self, name: &str) -> bool {
         let is_left_out = |(_, left_out): &(Place, String)| left_out == name;
         matches!(self.state, State::Before | State::Lost) || self.left_out.iter().any(is_left_out)
+    }
+
+    /// Whether there is a section whose name is nearly `name`: a slip, perhaps.
+    #[must_use]
+    pub fn has_nearly(&self, name: &str) -> bool {
+        let is_near = |section: &str| {
+            section != name && cave_home_configuration::nearest(section, [name]).is_some()
+        };
+        let mut sections = self.now.sections.iter();
+        sections.any(|section| is_near(&section.name))
     }
 
     /// What stands in the sections `name`, and what stood there before: one of the
@@ -924,7 +971,9 @@ fn check_settings(folder: &Path) -> Result<String, String> {
     let home = HomeSettings::read(&mut reading);
     let page = PageSettings::read(&mut reading);
     let _ = DeviceSettings::read(&mut reading);
-    let _ = crate::adapters::read(&mut reading, &home, |_| true);
+    for part in crate::adapters::read(&mut reading, &home, |_| true) {
+        reading.of_other_files.extend(part.advice(folder));
+    }
     let checked = reading.finish().checked(&home.clock());
     let certificate = page.certificate;
     let certificate = certificate.map(|files| Pair::read_in_time(&files, SystemTime::now()));
