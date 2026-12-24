@@ -328,6 +328,29 @@ async fn the_page_has_the_name_that_the_household_has_given_its_home() -> TestRe
     Ok(())
 }
 
+/// Without the section for the warnings of the weather nobody is asked, and nothing
+/// of them stays. With a slip in its name nobody knows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_home_that_wants_no_warnings() -> TestResult {
+    let folder = home_with(&[(FILE, "dwd_weather_warnings: {region_identifier: Iphofen}\n")])?;
+    let folder = folder.path();
+    let (told, code) = check(folder)?;
+    assert_eq!(code, 0, "{told:?}");
+    let kept = folder.join("weather-warnings-kept.json");
+    for (settings, stays) in [("dwd_weather_warning: {}\n", true), ("{}\n", false)] {
+        fs::write(&kept, "{}")?;
+        fs::write(folder.join(FILE), settings)?;
+        let said = said(folder).await?;
+        assert_eq!(kept.exists(), stays, "{settings}: {said:?}");
+        assert!(
+            !said
+                .iter()
+                .any(|line| line.contains("without the warnings"))
+        );
+    }
+    Ok(())
+}
+
 /// Nothing is there that was not there before this file existed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_home_without_the_file_is_as_it_was() -> TestResult {
