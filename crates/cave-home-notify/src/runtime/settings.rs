@@ -169,7 +169,8 @@ impl Way {
 const HOME_NAMES: [&str; 5] = ["local", "home.arpa", "internal", "lan", "fritz.box"];
 
 /// Whether the host `host` of an address is one of a home network: a number that is
-/// only for those, one of [`HOME_NAMES`], or one word.
+/// only for those, one of [`HOME_NAMES`], or one word. It has small letters, as in every
+/// address that was read.
 fn is_at_home(host: &str) -> bool {
     let number = host.trim_matches(['[', ']']).parse::<IpAddr>();
     match number.map(|ip| ip.to_canonical()) {
@@ -178,7 +179,7 @@ fn is_at_home(host: &str) -> bool {
             ip.is_unique_local() || ip.is_loopback() || ip.is_unicast_link_local()
         }
         Err(_) => {
-            let name = host.trim_end_matches('.').to_lowercase();
+            let name = host.trim_end_matches('.');
             let has_end = |end: &str| {
                 let before = name.strip_suffix(end);
                 before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
