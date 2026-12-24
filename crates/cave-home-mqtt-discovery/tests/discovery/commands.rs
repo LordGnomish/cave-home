@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home wants of a device, from the call of a service to the message.
 
+use crate::ear::Ear;
 use crate::support::{Device, Hub, Scratch, TestError, TestResult, plug_in};
+use cave_home_mqtt::packet::QoS;
 use serde_json::{Value, json};
 use std::task::{Context, Waker};
 
@@ -455,5 +457,57 @@ async fn a_command_that_is_kept_needs_nobody_who_listens() -> TestResult {
         .await?;
     device.listen("plug/set").await?;
     assert_eq!(device.hear().await?.1, "ON");
+    hub.stop().await
+}
+
+/// A door does not open when nobody expects it any more, whatever the lock says about
+/// `qos`: whoever has asked is told that it is not connected, and it does not hear
+/// of that when it is back.
+#[tokio::test]
+async fn an_order_for_a_lock_that_is_away_does_not_wait_for_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lock = Ear::at(&hub.server, "door/set").await?;
+    let device = hub.device("door").await?;
+    let says = json!({ "command_topic": "door/set", "name": "Door", "qos": 1 });
+    device.say("homeassistant/lock/door/config", says).await?;
+    hub.until_it_is("lock.door", "unlocked").await?;
+    let door = json!({ "entity_id": "lock.door" });
+    hub.call("lock.unlock", door.clone()).await?;
+    let told = ("UNLOCK".to_owned(), QoS::AtMostOnce, Some(10));
+    assert_eq!(lock.hears().await?, told);
+
+    lock.loses_connection().await?;
+    let said = hub.refused("lock.unlock", door.clone()).await?;
+    assert!(said.contains("not connected"), "{said}");
+    let mut lock = Ear::is_back(&hub.server).await?;
+    hub.call("lock.lock", door).await?;
+    assert_eq!(lock.hears().await?.0, "LOCK", "this one is new");
+    hub.stop().await
+}
+
+/// One that sleeps says for how long an order is to wait for it.
+#[tokio::test]
+async fn a_valve_can_say_how_long_an_order_counts() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let valve = Ear::at(&hub.server, "garden/set").await?;
+    let device = hub.device("garden").await?;
+    let says = json!({
+        "command_topic": "garden/set", "name": "Garden", "qos": 1,
+        "message_expiry_interval": { "hours": 1 },
+    });
+    device
+        .say("homeassistant/valve/garden/config", says)
+        .await?;
+    hub.until_it_is("valve.garden", "unknown").await?;
+    valve.loses_connection().await?;
+    let garden = json!({ "entity_id": "valve.garden" });
+    hub.call("valve.open_valve", garden).await?;
+    let mut valve = Ear::is_back(&hub.server).await?;
+    let (told, qos, left) = valve.hears().await?;
+    assert_eq!((&*told, qos), ("OPEN", QoS::AtLeastOnce));
+    // An hour, or a little less on a machine that is busy.
+    assert!(matches!(left, Some(3500..=3600)), "{left:?}");
     hub.stop().await
 }

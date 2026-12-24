@@ -120,11 +120,13 @@ def snapshot(hass, mqtt, before):
                 "device": device(hass, entity.entity_id),
             }
         )
-    told = [
-        [call.args[0], str(call.args[1]), call.args[2], call.args[3]]
-        for call in mqtt.async_publish.mock_calls
-        if call.args
-    ]
+    calls = [call for call in mqtt.async_publish.mock_calls if call.args]
+    told = [[call.args[0], str(call.args[1]), *call.args[2:4]] for call in calls]
+    for message, call in zip(told, calls):
+        # For how many seconds it counts, if it does not count for ever.
+        seconds = call.kwargs.get("message_expiry_interval")
+        if seconds is not None:
+            message.append(seconds)
     mqtt.async_publish.reset_mock()
     return {"entities": entities, "told": told}
 

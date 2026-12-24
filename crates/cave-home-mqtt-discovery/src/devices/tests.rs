@@ -8,7 +8,7 @@
 //! home, without a broker.
 
 use super::*;
-use crate::entity::Message;
+use crate::entity::{Message, Way};
 use cave_home_hub::HomeConfig;
 use cave_home_mqtt::broker::topic::topic_matches;
 use cave_home_mqtt::packet::QoS;
@@ -40,7 +40,9 @@ struct Step {
 #[derive(Debug, Deserialize, PartialEq)]
 struct Answer {
     entities: Vec<Shown>,
-    told: Vec<(String, String, u8, bool)>,
+    /// The topic, the payload, `qos` and `retain` of each message, and for how many
+    /// seconds it counts if the device has said that.
+    told: Vec<Value>,
     error: Option<String>,
 }
 
@@ -367,13 +369,15 @@ fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String
             QoS::AtLeastOnce => 1,
             QoS::ExactlyOnce => 2,
         };
+        // What the home says of its own accord has a test of its own.
+        let counts = payload.contains("msg_exp_int");
         let told = told.into_iter().map(|message| {
-            (
-                message.topic,
-                message.payload,
-                qos(message.qos),
-                message.retain,
-            )
+            let way = message.way;
+            let mut told = vec![message.topic.into(), message.payload.into()];
+            told.extend([qos(way.qos).into(), way.retain.into()]);
+            let time = way.counts_for.filter(|_| counts);
+            told.extend(time.map(|time| time.as_secs().into()));
+            Value::Array(told)
         });
         given.push(Answer {
             entities: room.shown(),
@@ -520,6 +524,80 @@ fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
     room.say(place, &water.to_string(), false)?;
     let told = room.call(heat, &warm).map(|told| told.len());
     assert!(told.is_err_and(|why| why.ends_with("does not have this value")));
+    Ok(())
+}
+
+/// Home Assistant has the broker keep it for the device if that says so (`qos`,
+/// `retain`), and a door could open when nobody stands in front of it any more.
+#[test]
+fn what_opens_something_counts_for_ten_seconds() -> TestResult {
+    let folder = Folder::new("moment")?;
+    let mut room = Room::new(folder.home()?)?;
+    let cover = |class: &str| json!({ "device_class": class });
+    let opens = [
+        ("lock", "unlock", json!({})),
+        ("valve", "open_valve", json!({})),
+        (
+            "alarm_control_panel",
+            "alarm_disarm",
+            json!({ "state_topic": "s" }),
+        ),
+        ("cover", "open_cover", cover("garage")),
+        ("cover", "close_cover", cover("gate")),
+        ("cover", "open_cover", cover("door")),
+        ("cover", "open_cover", cover("window")),
+        // It can be a gate.
+        ("cover", "open_cover", json!({})),
+    ];
+    let others = [
+        ("cover", "open_cover", cover("blind")),
+        ("cover", "open_cover", cover("curtain")),
+        ("cover", "open_cover", cover("shade")),
+        ("cover", "close_cover", cover("shutter")),
+        ("switch", "turn_on", json!({})),
+        ("button", "press", json!({})),
+    ];
+    let mut told = |kind: &str, service: &str, more: &Value, time: Option<u32>| {
+        let mut says = json!({ "name": "a", "command_topic": "c", "qos": 2, "retain": true });
+        if let (Some(says), Some(more)) = (says.as_object_mut(), more.as_object()) {
+            says.extend(more.clone());
+            says.extend(time.map(|time| ("message_expiry_interval".to_owned(), json!(time))));
+        }
+        room.say(
+            &format!("homeassistant/{kind}/a/config"),
+            &says.to_string(),
+            false,
+        )?;
+        let whom = json!({ "entity_id": format!("{kind}.a") });
+        let told = room.call(&format!("{kind}.{service}"), &whom)?;
+        let [message] = &told[..] else {
+            return Err(format!("{kind} was told {told:?}").into());
+        };
+        // No thing changes its announcement as often as that.
+        room.wait(Duration::from_secs(1))?;
+        Ok::<_, TestError>(message.way)
+    };
+    let as_it_says = Way {
+        qos: QoS::ExactlyOnce,
+        retain: true,
+        counts_for: None,
+    };
+    let ten_seconds = Way {
+        qos: QoS::AtMostOnce,
+        retain: false,
+        counts_for: Some(Duration::from_secs(10)),
+    };
+    // Whoever knows better how long it counts, says so.
+    let an_hour = Way {
+        counts_for: Some(Duration::from_secs(3600)),
+        ..as_it_says
+    };
+    for (things, way) in [(&opens[..], ten_seconds), (&others[..], as_it_says)] {
+        for (kind, service, more) in things {
+            assert_eq!(told(kind, service, more, None)?, way, "{kind} {more}");
+            assert_eq!(told(kind, service, more, Some(3600))?, an_hour, "{kind}");
+        }
+    }
     Ok(())
 }
 
