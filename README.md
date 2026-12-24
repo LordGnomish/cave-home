@@ -204,6 +204,7 @@ zone:
 person:
   - name: Ada
     followed: true
+    device_trackers: device_tracker.ada_phone
 
 knx:
   tunneling:
@@ -218,9 +219,11 @@ recorder:
 ```
 
 Nobody is followed who has not agreed to it, so `followed` is for Ada to say.
+No part that the program starts shows phones yet, so nobody is seen for now.
 `device_class` says what the kitchen has: `shutter` and `blind` go down with *All
 blinds down*. Before anything else closes, a `garage` or something that does not
-say what it is, the page asks.
+say what it is, the page asks. A `garage`, a `gate`, a `door` and every lock ask
+before they open.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
@@ -234,8 +237,10 @@ The first command says what to change, with the file and the line, and what
 your home does not know yet. A mistake never stops the home: until it is
 corrected, that part of the file is as it was before.
 
-- **A Hue bridge** needs no line there: `sudo cave-home hue pair 192.0.2.21`
-  with its address, and a press on its button when the command asks for it.
+- **What else is at home**: `sudo cave-home found` says which new devices your home
+  has noticed, and what to do with each ([more](docs/finding-devices.md)).
+- **[A Hue bridge](docs/devices/hue.md)** needs no line there: `sudo cave-home
+  hue pair`, and a press on its button when the command asks for it.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.

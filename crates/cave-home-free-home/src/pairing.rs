@@ -9,7 +9,7 @@
 //! IDs are Busch-Jaeger protocol constants, pinned here. They are those of the
 //! public documentation
 //! (<https://developer.eu.mybuildings.abb.com/fah_local/samples>) and, where it
-//! names none, of `local-abbfreeathome` 3.14.1 (MIT,
+//! names none, of `local-abbfreeathome` (MIT,
 //! `src/abbfreeathome/bin/pairing.py` and `channels/`).
 //!
 //! Each role also declares the [`ValueShape`] it carries — boolean, percentage

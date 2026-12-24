@@ -103,11 +103,10 @@ const HOLDERS: [&str; 19] = [
 
 /// Sections of parts that this home has and that need none, and what to do
 /// instead.
-const ELSEWHERE: [(&str, &str); 3] = [
+const ELSEWHERE: [(&str, &str); 5] = [
     (
         "hue",
-        "a Hue bridge needs nothing here: `cave-home hue pair` with its address makes it a part \
-         of your home",
+        "a Hue bridge needs nothing here: `cave-home hue pair` makes it a part of your home",
     ),
     (
         "notify",
@@ -119,7 +118,22 @@ const ELSEWHERE: [(&str, &str); 3] = [
         "devices with Tasmota need nothing here: they are in your home as soon as they connect \
          to it",
     ),
+    (
+        "ssdp",
+        "your home looks for devices by itself: what there is to say about that stands in `finder`",
+    ),
+    (
+        "zeroconf",
+        "your home looks for devices by itself: what there is to say about that stands in `finder`",
+    ),
 ];
+
+/// Where that stands which people look for in the section `name`.
+#[must_use]
+pub fn elsewhere(name: &str) -> Option<&'static str> {
+    let found = ELSEWHERE.iter().find(|(known, _)| *known == name);
+    found.map(|(_, instead)| *instead)
+}
 
 /// The file of a home while its parts read their sections.
 pub struct Reading {
@@ -285,6 +299,56 @@ impl Reading {
         nodes.collect()
     }
 
+    /// Whether the section `name` counts as it was before, because of a mistake in
+    /// what stands there now.
+    #[must_use]
+    pub fn is_as_before(&self, name: &str) -> bool {
+        self.as_before.iter().any(|(_, known)| known == name)
+    }
+
+    /// Whether there is a section whose name looks like a slip in `name`. Nobody
+    /// reads what stands there, so it counts as one that cannot be read.
+    #[must_use]
+    pub fn is_misspelt(&self, name: &str) -> bool {
+        let is_near = |other: &str| cave_home_configuration::nearest(other, [name]).is_some();
+        let mut others = self.now.sections.iter().filter(|other| other.name != name);
+        // A space in the middle makes two words of it.
+        others.any(|other| is_near(&other.name) || is_near(&other.key()))
+    }
+
+    /// Whether something stands in the wrong place that looks like a part of the
+    /// section `name`, which has these `fields`: one of them stands at the left
+    /// margin, or all of the section stands in another one. Nobody reads what stands
+    /// there, and that is told.
+    pub fn is_misplaced(&mut self, name: &'static str, fields: &[&'static str]) -> bool {
+        let now = self.now.clone();
+        let mut is_so = false;
+        for section in &now.sections {
+            let field = fields.iter().find(|field| **field == section.name);
+            let inside = section.content.as_ref().ok();
+            let (place, what) = if let Some(field) = field {
+                self.known.push(field);
+                let what = format!(
+                    "`{field}` belongs into the section `{name}`; put two spaces in front of it, and \
+                     in front of every line below it that belongs to it"
+                );
+                (&section.place, what)
+            } else if let Some(node) = inside.and_then(|node| node.field(name)) {
+                let what = format!(
+                    "`{name}` is a section of its own; it begins at the left margin, without a space \
+                     in front of it"
+                );
+                (&node.place, what)
+            } else {
+                continue;
+            };
+            self.said.push(Problem::new(place, what));
+            self.partly.push((place.clone(), name.to_owned()));
+            is_so = true;
+        }
+        is_so
+    }
+
     /// A `file` with settings of its own cannot be used, and that is told, a line
     /// for each thing.
     pub fn other_file(&mut self, file: &str, told: &str) {
@@ -382,8 +446,8 @@ impl Reading {
 
     /// The sections that nobody has read.
     fn tell_the_others(&mut self) {
-        let elsewhere = ELSEWHERE.iter().map(|(name, _)| *name);
-        let known: Vec<&str> = self.known.iter().copied().chain(elsewhere).collect();
+        let others = ELSEWHERE.iter().map(|(name, _)| *name);
+        let known: Vec<&str> = self.known.iter().copied().chain(others).collect();
         for section in &self.now.sections {
             let name = section.name.as_str();
             if self.known.contains(&name) || name == SAYS_NOTHING {
@@ -399,8 +463,8 @@ impl Reading {
                 continue;
             }
             let mut tell = |what: String| self.said.push(Problem::new(&section.place, what));
-            if let Some((_, instead)) = ELSEWHERE.iter().find(|(known, _)| *known == name) {
-                tell((*instead).to_owned());
+            if let Some(instead) = elsewhere(name) {
+                tell(instead.to_owned());
                 continue;
             }
             if let Some(near) = cave_home_configuration::nearest(name, known.iter().copied()) {

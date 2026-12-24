@@ -158,7 +158,11 @@ fn page(announced: &Announced) -> Option<Sighting> {
     if name.starts_with("shelly") {
         Some(shelly(announced))
     } else if name.starts_with("tasmota") {
-        Some(sighting(announced, Kind::Tasmota, name))
+        // Behind the name are the last digits of the hardware address, all that
+        // the home has to know it again when it has signed in.
+        let digits = name.split('-').nth(1).and_then(|part| hex(part, 6));
+        let one = sighting(announced, Kind::Tasmota, name);
+        Some(one.id("tasmota", digits.as_deref().unwrap_or_default()))
     } else if name.starts_with("free@home") {
         Some(sighting(announced, Kind::FreeAtHome, name))
     } else {

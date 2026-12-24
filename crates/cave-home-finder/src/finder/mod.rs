@@ -8,7 +8,7 @@ use crate::found::{Change, Found, Known};
 use crate::net::Interfaces;
 use crate::ports::Ports;
 use crate::sticks::StickPlaces;
-use crate::store::{Kept, Read, Store};
+use crate::store::Store;
 use crate::words::{self, FinderError, Trouble};
 use engine::Engine;
 use parking_lot::Mutex;
@@ -94,17 +94,12 @@ impl Finder {
     pub fn start(config: Config) -> Result<Self, FinderError> {
         let runtime = Handle::try_current().map_err(|_| FinderError::NoRuntime)?;
         let store = Store::new(config.data_dir.clone());
-        let kept = match store.read() {
-            Ok(Read::Kept(kept)) => kept,
-            Ok(Read::Damaged) => {
-                tracing::warn!("{}", words::damaged(&store.path()));
-                Kept::default()
-            }
-            Err(reason) => {
-                let path = store.path();
-                return Err(FinderError::Unreadable { path, reason });
-            }
-        };
+        let (kept, damaged) = store
+            .begin()
+            .map_err(|(path, reason)| FinderError::Unreadable { path, reason })?;
+        for path in damaged {
+            tracing::warn!("{}", words::damaged(&path));
+        }
         let mut book = Book::new(kept, config.settle, Instant::now());
         book.set_known(config.known.clone());
         let (changes, _) = broadcast::channel(KEPT_CHANGES);

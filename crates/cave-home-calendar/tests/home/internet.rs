@@ -344,3 +344,39 @@ async fn what_is_kept_is_not_what_was_sent() -> TestResult {
     }
     Ok(())
 }
+
+/// The disk does not take the second calendar, and the server says that nothing
+/// has changed since. A home that starts then has the first one, and does not
+/// say that it is the second.
+#[tokio::test]
+async fn a_disk_that_does_not_take_a_calendar() -> TestResult {
+    let two = |head: &str| {
+        if head.contains("if-none-match: \"two\"") {
+            reply("304 Not Modified", "", "")
+        } else {
+            reply("200 OK", "ETag: \"two\"\n", &whole_day("20270106", "Glass"))
+        }
+    };
+    let server = Server::new(|_| reply("200 OK", "ETag: \"one\"\n", &paper())).await?;
+    let config = only(bins(&server.address("/bins.ics"))?);
+    let rig = Rig::new(Scratch::new()?, (MORNING, "UTC"), config.clone(), "[]").await?;
+    rig.until(BINS, "off", "Paper").await?;
+    let kept = rig.scratch.path().join("calendars-kept");
+    crate::support::until(|| kept.join("bins.json").exists()).await?;
+    // Whoever writes a file there finds that it is a folder.
+    std::fs::create_dir(kept.join("bins.new"))?;
+    server.answer(two);
+    rig.hands.pass(minutes(60));
+    rig.until(BINS, "off", "Glass").await?;
+    moment().await;
+    std::fs::remove_dir(kept.join("bins.new"))?;
+    rig.hands.pass(minutes(60));
+    server.until_asked(3).await?;
+    moment().await;
+    let scratch = rig.stop().await?;
+    let later = (MORNING + Duration::from_secs(3 * 3600), "UTC");
+    let rig = Rig::new(scratch, later, config, "[]").await?;
+    rig.until(BINS, "off", "Glass").await?;
+    rig.stop().await?;
+    Ok(())
+}

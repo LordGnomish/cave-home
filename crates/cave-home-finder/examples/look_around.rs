@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(Change::Changed(device)) => writeln!(out, "{}", line("changed:", &device))?,
                 Some(Change::Moved { found, .. }) => writeln!(out, "{}", line("moved:", &found))?,
                 Some(Change::Gone(device)) => writeln!(out, "{}", line("gone:", &device))?,
+                Some(Change::New(_)) => {}
                 Some(Change::Missed) => writeln!(out, "(there was more than fits)")?,
                 None => break,
             },
