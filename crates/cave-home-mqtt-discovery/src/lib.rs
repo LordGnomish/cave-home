@@ -138,6 +138,7 @@
 //! |------|---------|----------|
 //! | things of one device | [`MAX_ENTITIES_OF_A_DEVICE`] | the next one is left out |
 //! | things, devices with those in them | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
+//! | the memory for all announcements | about 64 MiB, a quarter of it for one device; an ordinary thing takes 13 KiB, and each word it can be set to 320 bytes | the next one is left out, and one that is there stays as it was; those the home knows have twice as much, so that they come back |
 //! | an announcement | 32 KiB for one thing, 256 KiB for a device | it is left out |
 //! | what all parts of a device have in common | 4 KiB, 16 topics that say whether they are there, 512 parts | it is left out |
 //! | what `~` puts into the topics of a thing | 64 KiB | it is left out |

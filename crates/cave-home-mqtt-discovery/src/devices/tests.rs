@@ -1673,7 +1673,7 @@ fn there_is_room_for_so_many_bytes() -> TestResult {
     let folder = Folder::new("bytes")?;
     let mut room = Room::new(folder.home()?)?;
     for number in 0..40 {
-        choice(&mut room, "one", &format!("c{number}"), 3000)?;
+        choice(&mut room, "one", &format!("a{number}"), 3000)?;
     }
     let of_one = room.shown().len();
     assert!((10..20).contains(&of_one), "{of_one}");
@@ -1684,12 +1684,12 @@ fn there_is_room_for_so_many_bytes() -> TestResult {
     plug(&mut room, "small", json!({}))?;
     assert!(room.home.states().get("switch.small").is_some());
     // What is there does not grow, and can become smaller. There is room then.
-    choice(&mut room, "one", "c0", 6000)?;
-    assert_eq!(words(&room, "select.c0"), 3000);
-    choice(&mut room, "one", "c0", 2)?;
-    assert_eq!(words(&room, "select.c0"), 2);
-    choice(&mut room, "one", "c39", 2500)?;
-    assert_eq!(words(&room, "select.c39"), 2500);
+    choice(&mut room, "one", "a0", 6000)?;
+    assert_eq!(words(&room, "select.a0"), 3000);
+    choice(&mut room, "one", "a0", 2)?;
+    assert_eq!(words(&room, "select.a0"), 2);
+    choice(&mut room, "one", "a39", 2500)?;
+    assert_eq!(words(&room, "select.a39"), 2500);
     Ok(())
 }
 

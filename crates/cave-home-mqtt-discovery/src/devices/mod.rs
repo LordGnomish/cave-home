@@ -10,6 +10,7 @@ use crate::notes::{Notes, on_one_line};
 use crate::origins::{Announced, Known};
 use crate::routes::{MOST_WILDCARDS_OF_A_DEVICE, Number, Routes, is_wildcard};
 use crate::template::Said;
+use crate::weight;
 use crate::wish::{AskError, Wish};
 use cave_home_hub::{Control, DeviceEntry, DeviceInfo, Home, NewEntity, OwnEntity, Refused};
 use serde_json::{Map, Value};
@@ -32,6 +33,15 @@ pub const MAX_DEVICES: usize = 512;
 pub const MAX_ENTITIES_OF_A_DEVICE: usize = 256;
 /// The most things that do not say which device they belong to.
 pub const MAX_ENTITIES_WITHOUT_DEVICE: usize = 1024;
+
+/// The most bytes that all announcements together take in the memory of the hub,
+/// and those of one device ([`weight::of`]). What the home knows from before can
+/// take twice as much, so that it comes back whatever has come since.
+const MAX_WEIGHT: usize = 64 * 1024 * 1024;
+const MAX_WEIGHT_OF_A_DEVICE: usize = MAX_WEIGHT / 4;
+
+/// What the log knows a device by that there is no room for.
+const NO_ROOM: &str = "no room: ";
 
 /// How many rooms there can be before a device makes no new one. The household
 /// can have more.
@@ -99,8 +109,10 @@ struct Held {
     even: Option<Instant>,
     /// The same for what has changed about it.
     even_changes: Option<Instant>,
+    /// How much of the memory it takes, as it is and as it is announced now.
+    weight: usize,
     /// How it is announced now, while that has to wait.
-    waiting: Option<Box<(Entity, u64)>>,
+    waiting: Option<Box<Newer>>,
     /// When it is looked at again.
     due: Option<Instant>,
     /// Whether the log says that another part of the home has it.
@@ -111,7 +123,19 @@ struct Held {
     is_said_to_be_slow: bool,
 }
 
+/// What a thing is announced as.
+struct Newer {
+    entity: Entity,
+    hash: u64,
+    weight: usize,
+}
+
 impl Held {
+    /// How much of the memory it takes, with what has to wait.
+    fn whole_weight(&self) -> usize {
+        self.weight + self.waiting.as_ref().map_or(0, |newer| newer.weight)
+    }
+
     /// Whether another part of the home has it.
     const fn is_left(&self) -> bool {
         self.entity.description.left_to.is_some()
@@ -192,6 +216,8 @@ pub struct Devices {
     look_at: Option<Instant>,
     notes: Notes,
     hearing: Option<Hearing>,
+    /// Whether the log says that there is no room for a device.
+    is_said_no_room: bool,
     /// A message at which the tests have the hub fail.
     #[cfg(test)]
     fails_at: Option<&'static str>,
@@ -238,6 +264,7 @@ impl Devices {
             within: HashMap::new(),
             alone: 0,
             hearing: None,
+            is_said_no_room: false,
             #[cfg(test)]
             fails_at: None,
             #[cfg(test)]
@@ -503,6 +530,13 @@ impl Devices {
                     let device = device.rsplit_once('/').map_or(device, |(place, _)| place);
                     self.notes.say(device, &problem);
                 }
+                Err(ref problem @ Problem::NoRoom(ref device)) => {
+                    // One line for a device, wherever it says what it has.
+                    let device = device.as_ref().unwrap_or(&what);
+                    let whole = format!("{NO_ROOM}{device}");
+                    self.notes.say_for(&whole, topic, problem);
+                    self.is_said_no_room = true;
+                }
                 Err(problem) => self.notes.say(&what, &problem),
             }
         }
@@ -569,11 +603,16 @@ impl Devices {
             let is_news = self.locks.is_none();
             return Ok(if is_news { Err(Problem::Lock) } else { Ok(()) });
         }
+        let newer = Newer {
+            entity,
+            hash,
+            weight: weight::of(fields),
+        };
         if let Some(number) = before {
-            return self.change_in_time(number, entity, hash, now);
+            return self.change_in_time(number, newer, now);
         }
         let number = self.next;
-        let held = match self.newcomer(id, topic, entity, hash) {
+        let held = match self.newcomer(id, topic, newer) {
             Ok(held) => held,
             Err(problem) => return Ok(Err(problem)),
         };
@@ -617,13 +656,12 @@ impl Devices {
     }
 
     /// Something that has not been announced before, if there is room for it.
-    fn newcomer(
-        &self,
-        id: Id,
-        topic: &str,
-        mut entity: Entity,
-        hash: u64,
-    ) -> Result<Held, Problem> {
+    fn newcomer(&self, id: Id, topic: &str, newer: Newer) -> Result<Held, Problem> {
+        let Newer {
+            mut entity,
+            hash,
+            weight,
+        } = newer;
         let description = &mut entity.description;
         let unique = Self::unique(&id, description);
         if self.by_unique_id.contains_key(&unique) {
@@ -641,9 +679,11 @@ impl Devices {
         if !is_known && self.held.len() + self.remembered.len() >= MAX_ENTITIES {
             return Err(Problem::HomeFull);
         }
+        self.check_weight(weight, device.as_ref(), is_known)?;
         let topics = entity.topics();
         self.check_topics(&topics, device.as_ref(), None)?;
         Ok(Held {
+            weight,
             entity,
             source: topic.to_owned(),
             id,
@@ -694,6 +734,30 @@ impl Devices {
             Some(family) if family.count >= MAX_ENTITIES_OF_A_DEVICE => Err(Problem::DeviceFull),
             _ => Ok(()),
         }
+    }
+
+    /// Whether there is room for `weight` more of `device`.
+    fn check_weight(
+        &self,
+        weight: usize,
+        device: Option<&String>,
+        is_known: bool,
+    ) -> Result<(), Problem> {
+        let times = if is_known { 2 } else { 1 };
+        let (mut all, mut own) = (weight, weight);
+        for held in self.held.values() {
+            let weight = held.whole_weight();
+            all += weight;
+            own += if held.device.as_ref() == device {
+                weight
+            } else {
+                0
+            };
+        }
+        if all > times * MAX_WEIGHT || own > times * MAX_WEIGHT_OF_A_DEVICE {
+            return Err(Problem::NoRoom(device.cloned()));
+        }
+        Ok(())
     }
 
     /// Whether there is room for the thing `number` of `device` to listen to
@@ -834,8 +898,7 @@ impl Devices {
     fn change_in_time(
         &mut self,
         number: Number,
-        entity: Entity,
-        hash: u64,
+        newer: Newer,
         now: Now,
     ) -> Result<Result<(), Problem>, Refused> {
         let Some(held) = self.held.get_mut(&number) else {
@@ -844,10 +907,23 @@ impl Devices {
         if held.waiting.is_none() {
             if let Ok(even) = in_time(held.even_changes, now.0) {
                 held.even_changes = Some(even);
-                return self.change(number, entity, hash, now);
+                return self.change(number, newer, now);
             }
         }
-        held.waiting = Some(Box::new((entity, hash)));
+        // The latest one counts, if there is room for it beside the one that is
+        // shown.
+        let before = held.waiting.take();
+        let device = held.device.clone();
+        let checked = self.check_weight(newer.weight, device.as_ref(), false);
+        if let Some(held) = self.held.get_mut(&number) {
+            held.waiting = match checked {
+                Ok(()) => Some(Box::new(newer)),
+                Err(_) => before,
+            };
+        }
+        if let Err(problem) = checked {
+            return Ok(Err(problem));
+        }
         self.show(number, now.0)?;
         Ok(Ok(()))
     }
@@ -856,10 +932,14 @@ impl Devices {
     fn change(
         &mut self,
         number: Number,
-        mut entity: Entity,
-        hash: u64,
+        newer: Newer,
         now: Now,
     ) -> Result<Result<(), Problem>, Refused> {
+        let Newer {
+            mut entity,
+            hash,
+            weight,
+        } = newer;
         let Some(held) = self.held.get(&number) else {
             return Ok(Ok(()));
         };
@@ -877,6 +957,17 @@ impl Devices {
         let checked = checked.and_then(|()| {
             if is_other || is_elsewhere {
                 self.check_devices(device.as_ref(), within.as_ref())
+            } else {
+                Ok(())
+            }
+        });
+        // It can always become smaller.
+        let more = weight.saturating_sub(held.weight);
+        let checked = checked.and_then(|()| {
+            if is_other {
+                self.check_weight(weight, device.as_ref(), false)
+            } else if more > 0 {
+                self.check_weight(more, device.as_ref(), false)
             } else {
                 Ok(())
             }
@@ -912,6 +1003,7 @@ impl Devices {
         let is_shown = held.shown.is_some();
         held.entity = entity;
         held.hash = hash;
+        held.weight = weight;
         if is_shown && is_same {
             let topics = held.entity.topics();
             self.routes.listen(number, &topics, &before);
@@ -1086,6 +1178,14 @@ impl Devices {
         self.uncount_within(held.within.as_ref());
         self.by_unique_id.remove(&(held.domain(), held.unique_id));
         self.by_id.remove(&held.id);
+        // Said again when it is full again, and not in between.
+        if self.is_said_no_room {
+            let all: usize = self.held.values().map(Held::whole_weight).sum();
+            if all < MAX_WEIGHT / 2 {
+                self.is_said_no_room = false;
+                self.notes.forget_all(NO_ROOM);
+            }
+        }
     }
 
     /// Have the home show the thing `number` as it is now, if it has not been
@@ -1150,8 +1250,7 @@ impl Devices {
                 {
                     held.even_changes = Some(even);
                     let source = held.source.clone();
-                    let (entity, hash) = *change;
-                    if let Err(problem) = self.change(number, entity, hash, now)? {
+                    if let Err(problem) = self.change(number, *change, now)? {
                         self.notes.say(&source, &problem);
                     }
                     continue;
