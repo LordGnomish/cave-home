@@ -1514,3 +1514,20 @@ fn a_part_is_named_in_the_log_only_by_a_plain_name() {
     assert_eq!(named("t", "a\nb"), "t");
     assert_eq!(named("t", &"x".repeat(65)), "t");
 }
+
+/// One that the hub has failed at is known by its place all the same.
+#[test]
+fn a_thing_the_hub_fails_at_keeps_its_place() -> TestResult {
+    let folder = Folder::new("fails-place")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({ "unique_id": "same" }))?;
+    room.devices.fails_at = Some("strange");
+    room.say("state", "strange", false)?;
+    room.devices.fails_at = None;
+    plug(&mut room, "b", json!({ "unique_id": "same" }))?;
+    let is = |room: &Room, state: &str| room.home.states().is_state("switch.a", state);
+    assert!(is(&room, "unavailable"));
+    plug(&mut room, "a", json!({ "unique_id": "same" }))?;
+    assert!(is(&room, "unknown"));
+    Ok(())
+}
