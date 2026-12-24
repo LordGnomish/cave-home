@@ -218,6 +218,23 @@ async fn an_alarm_that_nobody_can_read_is_not_forgotten() -> TestResult {
     house.stop().await
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_home_without_an_alarm_has_no_file_about_one() -> TestResult {
+    let house = House::new("")?;
+    house.after(5).await;
+    let (hands, scratch) = house.leave().await?;
+    assert!(!scratch.file().exists());
+    let house = House::with(HOUSE, hands, scratch)?;
+    house.after(1).await;
+    assert!(house.scratch.file().exists());
+    // The one that is taken out leaves the file.
+    let house = house.restart("", seconds(5)).await?;
+    house.after(1).await;
+    let content = fs::read_to_string(house.scratch.file())?;
+    assert!(!content.contains("house"), "{content}");
+    house.stop().await
+}
+
 /// Another code or another time does not disarm the house.
 #[tokio::test(start_paused = true)]
 async fn an_alarm_with_other_settings_is_as_it_was() -> TestResult {

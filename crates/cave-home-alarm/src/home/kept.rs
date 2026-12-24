@@ -172,11 +172,15 @@ pub fn read(folder: &Path) -> Result<Option<All>, AlarmsError> {
 }
 
 /// Write `alarms` into the file in `folder`. Until that is done, the one of before
-/// is there in full.
+/// is there in full. A home without an alarm gets no file.
 ///
 /// # Errors
 /// The disk refuses.
 pub fn write(folder: &Path, alarms: All) -> io::Result<()> {
+    let path = folder.join(FILE_NAME);
+    if alarms.is_empty() && !path.try_exists()? {
+        return Ok(());
+    }
     let version = VERSION;
     let mut content = serde_json::to_vec_pretty(&Stored { version, alarms })?;
     content.push(b'\n');
@@ -189,7 +193,7 @@ pub fn write(folder: &Path, alarms: All) -> io::Result<()> {
     let written = file
         .write_all(&content)
         .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&unfinished, folder.join(FILE_NAME)));
+        .and_then(|()| fs::rename(&unfinished, &path));
     if let Err(error) = written {
         let _ = fs::remove_file(&unfinished);
         return Err(error);
