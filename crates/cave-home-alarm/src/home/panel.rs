@@ -222,6 +222,14 @@ impl Panel {
         Phase::Sounds { from, until }
     }
 
+    /// Sound as `held` says, unless somebody has done something meanwhile.
+    pub fn go_on(&mut self, held: Phase, now: Duration) {
+        if matches!(self.phase, Phase::Pending { .. }) {
+            self.phase = held;
+            self.pass(now);
+        }
+    }
+
     pub const fn disarm(&mut self) {
         self.phase = Phase::Rests(Rest::Disarmed);
     }

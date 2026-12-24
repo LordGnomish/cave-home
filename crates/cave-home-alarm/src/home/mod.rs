@@ -13,7 +13,8 @@
 //!   `delay_time` once more, and one that was armed a moment ago is `arming` again.
 //!   Here everything goes on, and what was over while the home did not run is over:
 //!   whoever left finds it armed. Only one that would have begun to sound does so
-//!   now, because nobody has heard it.
+//!   now, because nobody has heard it. It is `pending` until the rules are there
+//!   ([`Alarms::rules_are_there`]).
 //! - **If nobody knows what it was, it is `unknown`** and not disarmed: when its file
 //!   is damaged or gone. The log says so.
 //! - **Arming does not silence it.** While it is `pending` or `triggered`, arming it
@@ -27,7 +28,7 @@
 //! - While somebody leaves and arms it in another way, `previous_state` is what it
 //!   really was before.
 //! - Somebody who sets the clock changes nothing about the times.
-//! - Wrong codes are looked at more slowly after some of them ([`tries`]).
+//! - Wrong codes are looked at more slowly after some of them (`tries.rs`).
 //! - There is no `code_template`.
 
 mod config;

@@ -119,6 +119,7 @@ impl House {
             home.bus().async_listen_dyn(kind, Arc::new(hear))
         });
         let alarms = Alarms::start(config, &home)?;
+        alarms.rules_are_there();
         Ok(Self {
             home,
             alarms,

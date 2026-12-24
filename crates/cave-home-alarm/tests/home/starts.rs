@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What an alarm is after a start. It never says what is not so.
 
-use crate::support::{HOUSE, House, TestError, TestResult};
+use crate::support::{HOUSE, House, ID, TestError, TestResult, pause, read};
 use cave_home_alarm::home::{Alarms, AlarmsError, Config};
+use cave_home_hub::{Home, HomeConfig};
 use serde_json::json;
 use std::fs;
 use std::time::Duration;
@@ -77,6 +78,43 @@ async fn an_alarm_that_was_about_to_sound_sounds_after_the_start() -> TestResult
     let house = house.restart(HOUSE, seconds(7200)).await?;
     assert_eq!(house.state(), "armed_away");
     house.stop().await
+}
+
+/// The rule for the siren is there later than the alarm, and hears of it.
+#[tokio::test(start_paused = true)]
+async fn an_alarm_begins_to_sound_when_the_rules_are_there() -> TestResult {
+    for waits in [true, false] {
+        let house = armed().await?;
+        house.ask("trigger", None).await?;
+        assert_eq!(house.after(50).await, "triggered");
+        let (hands, scratch) = house.leave().await?;
+        let config = HomeConfig {
+            data_dir: scratch.path().to_owned(),
+        };
+        let home = Home::prepare(config)?.with_clock(hands.clock()).start();
+        let config = read(HOUSE).map_err(|problems| problems.join("\n"))?;
+        let alarms = Alarms::start(config, &home)?;
+        let is = |state| home.states().is_state(ID, state);
+        assert!(is("pending"));
+        if waits {
+            pause(seconds(10)).await;
+            assert!(is("pending"));
+            alarms.rules_are_there();
+            assert!(is("triggered"));
+            // It has sounded for half a minute before.
+            pause(seconds(59)).await;
+            assert!(is("triggered"));
+            pause(seconds(1)).await;
+            assert!(is("armed_away"));
+        } else {
+            // Nobody says that they are.
+            pause(seconds(30)).await;
+            assert!(is("triggered"));
+        }
+        alarms.stop().await?;
+        home.stop().await?;
+    }
+    Ok(())
 }
 
 /// A small computer without a battery wakes up in the past. Nobody knows how long

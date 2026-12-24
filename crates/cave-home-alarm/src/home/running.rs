@@ -34,6 +34,10 @@ const WRONG_CODE: &str = "manual_alarm_bad_code_attempt";
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
+/// How long an alarm that sounds at the start waits for the rules, which are to
+/// hear of it.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// The alarms of a home. They end when this is dropped.
 pub struct Alarms {
     running: Arc<Running>,
@@ -57,6 +61,8 @@ struct Unit {
     settings: Settings,
     entity: OnceLock<OwnEntity>,
     panel: Mutex<Panel>,
+    /// How it sounds as soon as the rules are there, if it did at the start.
+    held: Mutex<Option<Phase>>,
     tries: Tries,
     /// Told when its time may be another one.
     changed: Notify,
@@ -106,9 +112,18 @@ impl Alarms {
             };
             tell_about_the_start(&settings.name, found.as_ref());
             let phase = found.map_or_else(|| panel.phase(), |found| found.phase);
+            let held = matches!(phase, Phase::Sounds { .. }).then_some(phase);
+            let phase = match phase {
+                Phase::Sounds { from, .. } => Phase::Pending {
+                    from,
+                    until: now.saturating_add(PATIENCE),
+                },
+                phase => phase,
+            };
             Arc::new(Unit {
                 panel: Mutex::new(Panel::new(settings.plan.clone(), phase)),
                 settings,
+                held: Mutex::new(held),
                 entity: OnceLock::new(),
                 tries: Tries::default(),
                 changed: Notify::new(),
@@ -134,6 +149,22 @@ impl Alarms {
         running.changed.notify_one();
         tasks.spawn_on(keep(running.clone()), &runtime);
         Ok(Self { running, tasks })
+    }
+
+    /// The rules are there. An alarm that sounded when the home stopped, or was
+    /// about to, was `pending` until now and is `triggered` from here on, so that
+    /// the rule for the siren hears of it.
+    ///
+    /// Without this they are so half a minute after the start.
+    pub fn rules_are_there(&self) {
+        for unit in &self.running.units {
+            let held = unit.held.lock().take();
+            let Some(held) = held else { continue };
+            // In a home that has stopped there is nobody to tell.
+            let _ = self
+                .running
+                .happens(unit, |panel, now| panel.go_on(held, now));
+        }
     }
 
     /// End, and save how they are. Their entities are not available then.
@@ -395,6 +426,7 @@ impl Running {
         mode: Option<Mode>,
         may_silence: bool,
     ) -> Result<(), ControlError> {
+        *unit.held.lock() = None;
         let mut is_refused = false;
         let done = self.happens(unit, |panel, now| match mode {
             None => panel.disarm(),
