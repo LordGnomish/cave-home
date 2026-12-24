@@ -435,7 +435,7 @@ async fn whatever_says_who_is_at_home_is_in_no_file() -> TestResult {
     home.report(&family, "home", members(&[&ada]))?;
     let hidden = [&phone, &family, &count, &all, &late, &with_late, &room];
     let settings = RecorderSettings {
-        include: all_of(&hidden.map(|id| id.as_str())),
+        include: all_of(&hidden.map(String::as_str)),
         ..settings()
     };
     let recorder = Recorder::start(&home, &scratch.0, settings)?;
@@ -465,17 +465,25 @@ async fn whatever_says_who_is_at_home_is_in_no_file() -> TestResult {
     Ok(())
 }
 
-/// An earlier program has written it down, and the device is gone.
+/// An earlier program has written it down, and the home does not have it any
+/// more.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_sensor_of_presence_from_before_goes() -> TestResult {
+async fn who_was_at_home_goes_out_of_an_earlier_history() -> TestResult {
     let scratch = Scratch::new()?;
     let history = History::open(&scratch.0, &settings().history)?;
-    let changes = ["presence", "motion"].map(|class| Change {
-        entity_id: format!("binary_sensor.{class}").into(),
+    let said = [
+        ("binary_sensor.phone", Some("presence"), "on"),
+        ("binary_sensor.hall", Some("motion"), "on"),
+        ("group.family", None, "not_home"),
+        ("group.guests", None, "home"),
+        ("group.lamps", None, "off"),
+    ];
+    let changes = said.map(|(id, class, state)| Change {
+        entity_id: id.into(),
         at: 1_800_000_000_000,
-        value: State::Word("on".into()),
+        value: State::Word(state.into()),
         description: Some(Arc::new(Description {
-            device_class: Some(class.into()),
+            device_class: class.map(Into::into),
             ..Description::default()
         })),
     });
@@ -486,9 +494,11 @@ async fn a_sensor_of_presence_from_before_goes() -> TestResult {
     let recorder = scratch.record(&home)?;
     let entities = recorder.history().entities();
     let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
-    assert_eq!(ids, ["binary_sensor.motion"]);
+    assert_eq!(ids, ["binary_sensor.hall", "group.lamps"]);
     recorder.stop().await?;
-    assert!(!is_written(&scratch, "binary_sensor.presence")?);
+    for id in ["binary_sensor.phone", "group.family", "group.guests"] {
+        assert!(!is_written(&scratch, id)?, "{id}");
+    }
     home.stop().await?;
     Ok(())
 }

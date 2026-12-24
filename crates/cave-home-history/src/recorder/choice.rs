@@ -46,10 +46,25 @@ pub fn is_private(id: &str) -> bool {
     PRIVATE.contains(&kind(id))
 }
 
-/// Whether the state of the entity `id` is a text that somebody writes, and may
-/// be a password.
-pub fn is_text(id: &str) -> bool {
-    matches!(kind(id), "text" | "input_text")
+/// The class of what is `on` while somebody or their phone is at home, and `off`
+/// while they are away. Motion and occupancy are about a room.
+pub const PRESENCE: &str = "presence";
+
+/// The state of whoever is at home. Other things can have it as well.
+pub const HOME: &str = "home";
+
+/// The state of whoever is away, whatever says it.
+pub const AWAY: &str = "not_home";
+
+/// Whether an entity `id` with the state `state` says of itself that it is
+/// private: what it says is a password, or who is at home.
+pub fn says_it_is_private<'a>(
+    id: &str,
+    state: Option<&str>,
+    text: impl Fn(&'static str) -> Option<&'a str>,
+) -> bool {
+    let is_password = matches!(kind(id), "text" | "input_text") && text("mode") == Some("password");
+    is_password || text("device_class") == Some(PRESENCE) || state == Some(AWAY)
 }
 
 /// Whether the entity `id` is to be recorded, as the recorder of Home

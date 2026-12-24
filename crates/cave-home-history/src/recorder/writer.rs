@@ -2,10 +2,11 @@
 //! The thread that writes, and the one that keeps order.
 
 use super::attributes::kept;
+use super::choice::{AWAY, HOME, PRESENCE};
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
 use super::{Numbers, Order, is_private, steady, wall};
-use crate::store::{Change, Description, History, LAST_RESET, Number, Value, part, split};
+use crate::store::{Change, Description, Entity, History, LAST_RESET, Number, Value, part, split};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
@@ -34,9 +35,12 @@ pub struct Writer {
     numbers: Arc<Numbers>,
     dating: Dating,
     known: HashMap<Arc<str>, Known>,
-    /// The entities the state of which is a password. Each stays one until the
-    /// next start, also if it says something else meanwhile.
-    passwords: HashSet<Arc<str>>,
+    /// The entities that are nobody's business, as they have said or as one of
+    /// their members has. Each stays that until the next start, also if it says
+    /// something else meanwhile.
+    private: HashSet<Arc<str>>,
+    /// What each group is made of.
+    groups: HashMap<Arc<str>, Vec<Arc<str>>>,
     /// Nothing since the start is earlier.
     first: i64,
     trouble: Trouble,
@@ -51,7 +55,8 @@ impl Writer {
             numbers,
             dating: Dating::new(newest, wall(), steady()),
             known: HashMap::new(),
-            passwords: HashSet::new(),
+            private: HashSet::new(),
+            groups: HashMap::new(),
             first: newest + 1,
             trouble: Trouble::default(),
         }
@@ -110,7 +115,7 @@ impl Writer {
     /// What an earlier program has written down although it is private goes.
     pub fn begin(&mut self) {
         for entity in self.history.entities() {
-            if is_private(&entity.entity_id) {
+            if self.was_private(&entity) {
                 self.trouble.hear(&self.history.remove(&entity.entity_id));
             }
         }
@@ -124,6 +129,21 @@ impl Writer {
         }
         self.history.break_off(self.first);
         self.trouble.hear(&self.history.begin());
+    }
+
+    /// Whether what is written down about `entity` is private.
+    fn was_private(&self, entity: &Entity) -> bool {
+        let id = &*entity.entity_id;
+        let class = entity.description.device_class.as_deref();
+        // Who was in a group is not written down, but what it said.
+        let is_about_people = || {
+            let states = self.history.states(&[id], 0, i64::MAX);
+            let mut states = states.iter().flat_map(|states| &states.changes);
+            states.any(
+                |state| matches!(&state.value, Value::Word(word) if matches!(&**word, HOME | AWAY)),
+            )
+        };
+        is_private(id) || class == Some(PRESENCE) || (id.starts_with("group.") && is_about_people())
     }
 
     /// Have the history of `from` go on under `to`, or take it out.
@@ -172,20 +192,16 @@ impl Writer {
         let mut changes: Vec<Change> = Vec::new();
         let mut removed = Ok(());
         for report in reports {
-            if self.passwords.contains(&report.entity_id) {
-                continue;
+            for id in self.now_private(&report) {
+                // Nobody knew that before: all of it goes.
+                changes.retain(|change| split(&change.entity_id).0 != &*id);
+                self.known.retain(|known, _| split(known).0 != &*id);
+                let gone = self.history.remove(&id);
+                removed = removed.and(gone);
             }
-            if !report.is_password {
+            if report.is_wanted && !self.private.contains(&report.entity_id) {
                 changes.extend(self.changes(report));
-                continue;
             }
-            // Nobody knew that before: all of it goes.
-            let id = &*report.entity_id;
-            changes.retain(|change| split(&change.entity_id).0 != id);
-            self.known.retain(|known, _| split(known).0 != id);
-            let gone = self.history.remove(id);
-            removed = removed.and(gone);
-            self.passwords.insert(report.entity_id);
         }
         let lost = self.history.record(&changes);
         let recorded = changes.len() - lost;
@@ -195,6 +211,36 @@ impl Writer {
         self.numbers.lost.fetch_add(lost as u64, Ordering::Relaxed);
         self.history.know_until(self.dating.date(steady()));
         self.history.save().and(removed)
+    }
+
+    /// What nobody knew to be private before `report`: the entity itself, and
+    /// every group that it is in, also through others.
+    fn now_private(&mut self, report: &Report) -> Vec<Arc<str>> {
+        let id = &report.entity_id;
+        if self.private.contains(id) {
+            return Vec::new();
+        }
+        if !report.members.is_empty() {
+            self.groups.insert(id.clone(), report.members.clone());
+        }
+        let is_one = |member: &Arc<str>| is_private(member) || self.private.contains(member);
+        if !report.is_private && !report.members.iter().any(is_one) {
+            return Vec::new();
+        }
+        let mut new = vec![id.clone()];
+        let mut next = 0;
+        while let Some(member) = new.get(next).cloned() {
+            next += 1;
+            let groups = self.groups.iter();
+            let groups = groups.filter(|(_, members)| members.contains(&member));
+            for (group, _) in groups {
+                if !self.private.contains(group) && !new.contains(group) {
+                    new.push(group.clone());
+                }
+            }
+        }
+        self.private.extend(new.iter().cloned());
+        new
     }
 
     /// What `report` changes about the entity and its attributes.

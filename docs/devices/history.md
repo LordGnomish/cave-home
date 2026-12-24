@@ -74,13 +74,16 @@ than a `domains`. `sudo cave-home devices` shows the names.
 Whatever stands in the lists:
 
 - where people are: `person`, `device_tracker` and `zone`
+- what says in another way who is at home: a sensor of the class `presence`, which
+  is `on` while somebody or their phone is there, whatever says `not_home`, and a
+  group with one of all these in it
 - when somebody got a message: `notify`
 - a text that is a password: a `text` or an `input_text` with the `mode`
   `password`. If a text becomes one later, what was written down about it before
   goes as well.
 
-A sensor for motion or a door says something about people, too. Leave it out if
-nobody should read that later.
+A sensor for motion, for somebody in a room (`occupancy`) or for a door says
+something about people, too. Leave it out if nobody should read that later.
 
 ## How much room it takes
 

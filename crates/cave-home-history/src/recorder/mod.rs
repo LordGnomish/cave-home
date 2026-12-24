@@ -36,7 +36,7 @@ pub use choice::{Choice, is_private};
 
 use crate::store::{Description, FOLDER_NAME, History, HistoryError, Settings, Value};
 use cave_home_hub::{Event, Home, ListenerHandle};
-use choice::{is_text, wants};
+use choice::{says_it_is_private, wants};
 use inbox::{Inbox, Report};
 use serde_json::Value as Json;
 use std::io;
@@ -63,9 +63,11 @@ pub struct RecorderSettings {
     /// Assistant: an id that is named here decides before a pattern, and a
     /// pattern before a kind.
     ///
-    /// Nothing here has an entity recorded that [is private](is_private), or
-    /// a text (`text`, `input_text`) with the `mode` `password`, the state of
-    /// which is the password.
+    /// Nothing here has an entity recorded that [is private](is_private), nor one
+    /// that says who is at home in another way: with the class `presence`, with
+    /// the state `not_home`, or as a group with somebody in it. Nor a text
+    /// (`text`, `input_text`) with the `mode` `password`, the state of which is
+    /// the password.
     pub include: Choice,
     pub exclude: Choice,
     /// How often what has happened is brought to the disk: a power cut costs
@@ -285,25 +287,30 @@ fn read(event: &Event, is_wanted: impl Fn(&str) -> bool) -> Option<Report> {
     report(entity_id, state, attribute, is_wanted(entity_id))
 }
 
-/// What there is to write down about an entity that has the state `state`. Of a
-/// password it is only that it is one, also if it is not wanted: it may have
-/// been written down before.
+/// What there is to write down about an entity that has the state `state`. Of
+/// one that is private it is only that it is, also if it is not wanted: it may
+/// have been written down before.
 fn report<'a>(
     entity_id: &str,
     state: Option<Arc<str>>,
     attribute: impl Fn(&str) -> Option<&'a Json> + Copy,
     is_wanted: bool,
 ) -> Option<Report> {
-    let mode = attribute("mode").and_then(Json::as_str);
-    let is_password = is_text(entity_id) && mode == Some("password");
-    if !is_password && !is_wanted {
+    let text = |name: &'static str| attribute(name)?.as_str();
+    let is_private = says_it_is_private(entity_id, state.as_deref(), text);
+    let members = attribute("entity_id").and_then(Json::as_array);
+    let members = members.into_iter().flatten().filter_map(Json::as_str);
+    let members: Vec<Arc<str>> = members.map(Arc::from).collect();
+    if !is_private && !is_wanted && members.is_empty() {
         return None;
     }
     Some(Report {
         entity_id: entity_id.into(),
         steady: steady(),
-        state: state.filter(|_| !is_password),
-        is_password,
+        state: state.filter(|_| !is_private),
+        is_private,
+        members,
+        is_wanted,
         description: described(attribute),
         parts: parts(entity_id, attribute),
     })
