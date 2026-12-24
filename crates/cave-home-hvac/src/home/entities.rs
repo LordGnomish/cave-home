@@ -476,7 +476,7 @@ fn in_order(words: &[String]) -> impl Iterator<Item = &str> {
 pub enum Warmer {
     /// It is off, or cools, and goes on or heats.
     OnAgain,
-    /// It is on, and gets more degrees, or a programme with more of them.
+    /// It gets more degrees, or a programme with more of them.
     MoreDegrees,
 }
 
@@ -501,10 +501,6 @@ pub fn warmer(
             _ => is_doubtful && is_warm(then),
         };
         return is_on_again.then_some(Warmer::OnAgain);
-    }
-    // Of one that is off nobody feels it.
-    if mode(What::Mode) == Some(HvacMode::Off) {
-        return None;
     }
     let is_warmer = match point.what {
         What::WantedTemperature

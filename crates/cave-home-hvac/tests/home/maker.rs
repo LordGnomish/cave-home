@@ -1390,3 +1390,26 @@ async fn a_stop_does_not_wait_long_for_the_maker() -> TestResult {
     assert!(lines[0].contains("sign in again with"), "{lines:?}");
     hub.stop().await
 }
+
+/// The last tokens could not be saved, and are over as well: then that is in the
+/// file, and not that somebody is signed in.
+#[tokio::test]
+async fn an_end_is_known_also_after_a_full_disk() -> TestResult {
+    let mut hub = Hub::empty().await?;
+    let portal = Portal::open(winter()).await?;
+    sign_in(&hub, &portal).await?;
+    good_until(&hub, 0)?;
+    let folder = hub.scratch.path().to_owned();
+    let in_the_way = folder.join(format!(".{TOKENS}.unfinished"));
+    std::fs::create_dir(&in_the_way)?;
+    hub.start(config(&hub, &portal)).await?;
+    hub.until_it_is(HOT_WATER, "50").await?;
+    std::fs::remove_dir(in_the_way)?;
+    portal.with(|model| {
+        model.is_signed_out = true;
+        model.tokens += 1;
+    });
+    hub.until_it_is(HOT_WATER, "unavailable").await?;
+    assert_eq!(portal.settings().signed_in(&folder), SignedIn::Ended);
+    hub.stop().await
+}

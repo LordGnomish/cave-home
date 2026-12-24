@@ -63,7 +63,7 @@ enum For {
 enum Share {
     /// A circuit that is off goes on.
     OnAgain,
-    /// One that is on gets warmer.
+    /// One gets warmer.
     MoreDegrees,
     /// Whatever else a person or a rule wants.
     People,

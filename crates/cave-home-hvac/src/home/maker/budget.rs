@@ -272,6 +272,20 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// It was stopped, and the next time the power went.
+    #[test]
+    fn a_good_stop_counts_until_the_next_start() {
+        let (mut budget, path) = budget("then-power", 100, 100);
+        assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+        budget.stop();
+        budget = Budget::open(path.clone(), 100, 100);
+        assert_eq!(budget.take(Who::Somebody, NOON), Ok(()));
+        budget = Budget::open(path.clone(), 100, 100);
+        let left = (0..100).take_while(|_| budget.take(Who::Somebody, NOON).is_ok());
+        assert_eq!(left.count(), 89);
+        let _ = std::fs::remove_file(path);
+    }
+
     /// The power went after a few of them.
     #[test]
     fn the_first_calls_of_a_start_count_whatever_happens() {
