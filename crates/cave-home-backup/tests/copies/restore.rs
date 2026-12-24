@@ -4,7 +4,7 @@
 use crate::support::{
     TestResult, chosen, file_of, home_tree, names, order, restore_to, small_home, tree, write,
 };
-use cave_home_backup::BackupError;
+use cave_home_backup::{BackupError, clear_up};
 use cave_home_hub::DataFolder;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -162,6 +162,75 @@ fn half_a_home_that_an_interrupted_attempt_has_left_goes() -> TestResult {
     fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
     restore_to(&scratch.path().join("new"), &file, &key)?;
     assert_eq!(names(scratch.path())?, ["home", "new", "stick"]);
+    Ok(())
+}
+
+/// The next start of the home clears up, or the next restore, and both say it.
+#[test]
+fn what_an_interrupted_attempt_has_left_is_cleared_and_said() -> TestResult {
+    let scratch = small_home()?;
+    let (backup, key) = chosen(&scratch)?;
+    let file = file_of(&backup.make()?);
+    let home = scratch.home();
+    let left = scratch.path().join(".home.restoring");
+    let leave = |note: Option<&str>| -> TestResult {
+        write(&left.join("home/names-and-rooms.json"), "from before")?;
+        if let Some(note) = note {
+            write(&left.join("ready.json"), note)?;
+        }
+        fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    };
+    let running = DataFolder::take(home.clone())?;
+    assert_eq!(clear_up(&home)?, None);
+
+    // Half a new home is of no use to anybody.
+    leave(None)?;
+    let cleared = clear_up(&home)?.ok_or("nothing was cleared")?;
+    assert_eq!(cleared.kept_aside, None);
+    assert!(cleared.to_string().contains("interrupted"), "{cleared}");
+    assert_eq!(names(scratch.path())?, ["home", "stick"]);
+
+    // The one from before is somebody's home.
+    leave(Some("{"))?;
+    let cleared = clear_up(&home)?.ok_or("nothing was cleared")?;
+    let aside = cleared.kept_aside.clone().ok_or("nothing was kept")?;
+    assert!(
+        cleared.to_string().contains(&*aside.to_string_lossy()),
+        "{cleared}"
+    );
+    let kept = fs::read_to_string(aside.join("names-and-rooms.json"))?;
+    assert_eq!(kept, "from before");
+    assert!(!left.exists());
+    drop(running);
+
+    leave(None)?;
+    let restored = order(&home, &file, &key, true).run()?;
+    assert!(restored.cleared.is_some());
+    let restored = order(&home, &file, &key, true).run()?;
+    assert_eq!(restored.cleared, None);
+    Ok(())
+}
+
+/// Somebody is restoring a home at this moment, or has done it as root.
+#[test]
+fn what_is_not_to_be_cleared_stays() -> TestResult {
+    let scratch = small_home()?;
+    let left = scratch.path().join(".home.restoring");
+    write(&left.join("home/names-and-rooms.json"), "half")?;
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o700))?;
+    let other = fs::File::open(&left)?;
+    rustix::fs::flock(&other, rustix::fs::FlockOperation::LockExclusive)?;
+    let error = clear_up(&scratch.home()).err();
+    assert!(matches!(error, Some(BackupError::Busy)), "{error:?}");
+    drop(other);
+    fs::set_permissions(&left, fs::Permissions::from_mode(0o770))?;
+    let error = clear_up(&scratch.home()).err();
+    assert!(
+        matches!(error, Some(BackupError::NotOurs { .. })),
+        "{error:?}"
+    );
+    assert!(left.join("home/names-and-rooms.json").exists());
     Ok(())
 }
 
