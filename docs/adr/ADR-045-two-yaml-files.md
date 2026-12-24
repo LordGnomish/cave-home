@@ -28,9 +28,10 @@ a rule yet, so today the files are the only way.
    `automation: !include automations.yaml` is what the home assumes when nobody
    writes it. A home without either works with what signs in by itself or is
    paired.
-2. **Names and fields are those of Home Assistant wherever it has them**,
-   release 2026.5.2 today, with `!include` and its relatives, `!secret`,
-   `!env_var` and anchors. What Home Assistant asks for in a dialogue has a
+2. **Names and fields are those of Home Assistant wherever it has them**, in
+   the release that `parity.manifest.toml` of cave-home-configuration names,
+   with `!include` and its relatives, packages, `!secret`, `!env_var` and
+   anchors. What Home Assistant asks for in a dialogue has a
    section here, with the names that its other sections use (`host`,
    `username`, `password`). Of our own are `calendar` in this form, `energy`,
    `esphome`, `evcc`, `finder`, `freeathome`, `opendtu`, `opengarage`,
@@ -44,7 +45,8 @@ a rule yet, so today the files are the only way.
 4. **A mistake never stops the home and takes nothing away that worked.** The
    section with the mistake, or all of the rules, are as they were when they
    were last in order; the home keeps a copy of that text for itself. The other
-   sections count as they stand.
+   sections count as they stand. If nobody can tell where a section begins, or
+   what is in the packages, all of them are as they were.
 5. **Everything a person has to change is one line**: the file, the line in it,
    what is wrong and what to write instead. All of them are told at once.
 6. **What the home does not know, it says.** In `configuration.yaml` a section

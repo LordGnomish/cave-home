@@ -7,9 +7,13 @@
 # read theirs.
 #
 # Port method: behavioural-reimplementation. What the tags mean, which files
-# they read, in which order, and where a secret is looked for was read from the
-# source of Home Assistant 2026.5.2 and annotatedyaml 1.0.2 (both Apache-2.0)
-# and is written anew. No GPL/AGPL source was read (ADR-002).
+# they read, in which order, where a secret is looked for and how packages come
+# into the sections was read from the source of Home Assistant and annotatedyaml
+# (both Apache-2.0) and is written anew. `tools/compare.py` has the releases below
+# read the files of `tests/compared` and writes down what they make of them; a
+# test compares with that, and fails when the answers are from other releases.
+# What a home here does otherwise on purpose stands in its case. No GPL/AGPL
+# source was read (ADR-002).
 
 [crate]
 name             = "cave-home-configuration"
@@ -19,21 +23,21 @@ port_method      = "behavioural-reimplementation"
 upstream_license = "Apache-2.0"
 spec_sources     = [
     "annotatedyaml 1.0.2, loader.py — the tags, the files of a folder, the nearest secret",
-    "homeassistant/config.py, homeassistant/helpers/config_validation.py (boolean) — release 2026.5.2",
+    "home-assistant/core 2026.12.3, homeassistant/config.py — the file, packages; homeassistant/helpers/config_validation.py — yes and no, the word behind a section, the name of a package",
     "PyYAML, constructor.py (flatten_mapping) — what `<<` takes over; YAML 1.2.2, 5.7 and 7.3.1 — texts in quotes",
-    "https://www.home-assistant.io/docs/configuration/ (yaml, splitting_configuration, secrets)",
+    "https://www.home-assistant.io/docs/configuration/ (yaml, splitting_configuration, secrets, packages)",
     "docs/CHARTER.md §6.3, ADR-007 — messages in the words of the household",
 ]
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 
 [ratios]
-# Counted, not estimated: 9 entries under [[mapped]], 3 under [[unmapped]].
-fill_ratio          = 0.75
-fill_ratio_basis    = "9 [[mapped]] of 12 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 10 entries under [[mapped]], 2 under [[unmapped]].
+fill_ratio          = 0.83
+fill_ratio_basis    = "10 [[mapped]] of 12 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # tests written for this crate, none transcribed
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.75 / (0.75 + (1-0.75)*(1-1.00))
+honest_ratio        = 1.00  # 0.83 / (0.83 + (1-0.83)*(1-1.00))
 
 [[mapped]]
 spec = "configuration.yaml: a section for each part of the home, with a label if there are several for one (`automation morning:`); a home without the file has none"
@@ -46,6 +50,10 @@ ours = "src/include.rs::{include,folder,files_in}"
 [[mapped]]
 spec = "!secret: secrets.yaml in the folder of the file that asks, or else the nearest one further up to the folder of the home; !env_var with a default"
 ours = "src/files.rs::Files::secret, src/include.rs::variable"
+
+[[mapped]]
+spec = "Packages (`homeassistant: packages:`): their sections come into those of the home, lists behind lists and fields into blocks, by the names of the sections that are lists; a field that has something already is a mistake. A file that is usual for a section, `automations.yaml` say, counts next to them. If nobody can tell what is in a package, nothing of the file counts"
+ours = "src/packages.rs"
 
 [[mapped]]
 spec = "Blocks that are repeated (&name, *name) and taken over (<<, one or a list): what stands there itself counts more, and an earlier block more than a later one. Nothing is taken over from a secret, as there"
@@ -72,11 +80,6 @@ spec = "Every file that has been read, and whether others on the computer can re
 ours = "src/files.rs::{HomeFile,others}"
 
 [[unmapped]]
-area     = "Packages (`homeassistant: packages:`)"
-priority = "next"
-note     = "Home Assistant puts the sections of a package together with those of the file, by the rules of each integration. Until then the home says that it does nothing with the field."
-
-[[unmapped]]
 area     = "Blueprints (`!input`)"
 priority = "later"
 note     = "They need templates that make rules. The tag is told, with that sentence."
@@ -85,6 +88,10 @@ note     = "They need templates that make rules. The tag is told, with that sent
 area     = "Names of fields that are no texts, `!!set`, `!!binary` and other types of YAML 1.1"
 priority = "permanent"
 note     = "Home Assistant uses none of them in its files. A list or a block as a name is told."
+
+[[spec_test]]
+designed_for = "Files as Home Assistant reads them at a start: values, repeated blocks, sections with a word behind them, every kind of `!include`, secrets, the environment, packages (tests/compared/files.yaml), and which sections are lists"
+ours         = "tests/files/compared.rs, src/packages.rs::tests"
 
 [[spec_test]]
 designed_for = "The interface and every message, with files in a folder: sections, values, blocks, includes, secrets, mistakes, limits, access, and a section written out and read again"

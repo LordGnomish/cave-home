@@ -81,6 +81,47 @@ knx:
 
 What stands in `secrets.yaml` is in no line of the log and in no message.
 
+## What belongs together
+
+What is about one thing, its timer, its switch and its rules, can stand in a
+file of its own. One line in `configuration.yaml` takes in all files of a folder
+next to it:
+
+```yaml
+homeassistant:
+  name: Our home
+  packages: !include_dir_named packages
+```
+
+```yaml
+# packages/tea.yaml
+timer:
+  tea:
+    duration: "00:04:00"
+
+input_boolean:
+  tea_is_ready:
+    name: The tea is ready
+
+automation:
+  - alias: The tea is ready
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data: { entity_id: timer.tea }
+    actions:
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.tea_is_ready }
+```
+
+Each file has sections as `configuration.yaml` has them, and they come to those
+that are there. Your rules in `automations.yaml` count as well. The name of a file
+has small letters, digits and `_` only. What your home is called and where it is
+stays in `configuration.yaml`.
+
+If one of these files cannot be read, your home goes on with all settings it had
+before, and the first command below names the file and the line.
+
 ## After a change
 
 The first command says what to correct, with the file and the line, and what

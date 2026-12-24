@@ -87,8 +87,9 @@ fn bring_a_certificate(folder: &Path) -> TestResult {
 
 /// Every example of the pages about what can be in a home is a whole
 /// `configuration.yaml` without a mistake. A block that begins with
-/// `# secrets.yaml` is that file, for each example of its page. An example with locks
-/// that were never tried with a real one says so, in a line more.
+/// `# secrets.yaml` or `# packages/tea.yaml` is that file, for each example of its
+/// page. An example with locks that were never tried with a real one says so, in a
+/// line more.
 #[test]
 fn the_examples_of_the_pages_are_all_right() -> TestResult {
     let pages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/devices");
@@ -99,18 +100,31 @@ fn the_examples_of_the_pages_are_all_right() -> TestResult {
         let blocks = text.split("```yaml\n").skip(1);
         let blocks = blocks.filter_map(|rest| rest.split("```\n").next());
         let is_secrets = |block: &&str| block.starts_with("# secrets.yaml\n");
-        let (secrets, settings): (Vec<_>, Vec<_>) = blocks.partition(is_secrets);
+        let (secrets, others): (Vec<_>, Vec<_>) = blocks.partition(is_secrets);
+        let name_of = |block: &str| {
+            let name = block.lines().next()?.strip_prefix("# packages/")?;
+            Some(name.to_owned())
+        };
+        let (packages, settings): (Vec<&str>, Vec<&str>) = others
+            .into_iter()
+            .partition(|block| name_of(block).is_some());
         for example in settings {
             let folder = Scratch::new()?;
             let path = folder.path().join("configuration.yaml");
             std::fs::write(&path, example)?;
             let for_whom = path.with_file_name("secrets.yaml");
             std::fs::write(&for_whom, secrets.concat())?;
+            let of_packages = folder.path().join("packages");
+            std::fs::create_dir(&of_packages)?;
+            for package in &packages {
+                let name = name_of(package).unwrap_or_default();
+                std::fs::write(of_packages.join(name), package)?;
+            }
             if example.contains("ssl_certificate: tls/") {
                 bring_a_certificate(&folder.path().join("tls"))?;
             }
             // Whoever writes them has the folder for themselves.
-            for path in [folder.path(), &path, &for_whom] {
+            for path in [folder.path(), &path, &for_whom, &of_packages] {
                 let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
                 std::fs::set_permissions(path, mode)?;
             }

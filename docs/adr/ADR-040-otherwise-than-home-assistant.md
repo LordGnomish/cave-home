@@ -112,8 +112,14 @@ of the first five.
 
 | What | There | Here, and why | Where |
 |---|---|---|---|
-| A slip in a section of `configuration.yaml` | that integration is not set up | the section is as it was when it was last in order, the others count as they stand: half a KNX installation is a home nobody has asked for | `binary/src/configuration/mod.rs` |
-| What does not fit in an included file or folder | left out without a word | told, with file and line: a person would look for it for a long time | `configuration/src/include.rs` |
+| A slip in a section of `configuration.yaml` (there 2026.12.3) | that integration is not set up; with a bracket too few, a secret or a file that is not there nothing is | the section is as it was when it was last in order, the others count as they stand: half a KNX installation is a home nobody has asked for | `binary/src/configuration/mod.rs` |
+| What does not fit in an included file or folder (there 2026.12.3) | left out without a word | told, with file and line: a person would look for it for a long time | `configuration/src/include.rs` |
+| A field that stands in two places (there 2026.12.3) | in a block the last one counts; of a file and a package the first one, and what stands behind the second one is left out | a mistake, told with both places: nobody can say which one is meant | `configuration/src/{yaml,packages}.rs` |
+| A package that cannot be read, or that has no name or no sections (there 2026.12.3) | the home starts without it, or without all packages, or not at all | all settings are as they were: a home without the half of them is none that somebody has asked for. One with nothing behind its name is an empty one | `configuration/src/packages.rs` |
+| `guests: {}` and `0` in a package (there 2026.12.3) | are left out, as everything that Python takes for nothing | are there | `configuration/src/packages.rs` |
+| A section that comes from a secret, and more of it in a package (there 2026.12.3) | are put together | a mistake: the home could not write into its copy where each part comes from | `configuration/src/packages.rs` |
+| `0123`, `12:30` and `1_000` without quotes in `configuration.yaml` and `secrets.yaml` (there 2026.12.3) | the numbers 83, 750 and 1000 | the text as it stands: whoever writes the code of a door means its digits | `configuration/src/node.rs` |
+| `radius: 0` and `unit_system: Metric` in `homeassistant` (there 2026.12.3) | the first is taken and the second refused | the other way round: nobody would ever be at home by their position, and nobody can mean something else | `binary/src/configuration/home.rs` |
 | Who is followed (there 2026.12.3) | everybody who has a device | whoever has `followed: true`: it is theirs to agree to (Charter §9) | `binary/src/adapters/presence.rs` |
 | Where somebody was before a restart (there 2026.12.3) | comes back | `unknown` until a device says it: it is not kept (Charter §9) | manifest of `presence` |
 | Two devices of one person that tell a position (there 2026.12.3) | the last report decides | the last news does: the same answer once more is none, or the device that is asked most often would have the last word | `presence/src/presence.rs` |

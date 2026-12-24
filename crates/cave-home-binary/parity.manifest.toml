@@ -196,7 +196,7 @@ spec = "Every adapter is entered in one table: how its sections are read, how it
 ours = "src/adapters/mod.rs::{ALL,Adapter,Adapters}"
 
 [[mapped]]
-spec = "`configuration.yaml` in the data folder as in Home Assistant 2026.5.2, read by cave-home-configuration once at every start: `homeassistant` (name, for every page; latitude, longitude, elevation, radius, time_zone, language; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before; without a `time_zone` it goes by that of the computer, and a line says so when somebody puts that right while the home runs. A section that the home does not know is a line, and one that looks like a slip is a mistake"
+spec = "`configuration.yaml` in the data folder as in Home Assistant, in the release that cave-home-configuration follows and tools/compare.py asks, read by that crate once at every start: `homeassistant` (name, for every page; latitude, longitude, elevation, radius, time_zone, language; packages, next to which automations.yaml counts as before; what the home does nothing with yet is said), `automation` with and without a word behind it, and the sections of the adapters. A home without the file is as before; without a `time_zone` it goes by that of the computer, and a line says so when somebody puts that right while the home runs. A section that the home does not know is a line, and one that looks like a slip is a mistake"
 ours = "src/configuration/{mod,home}.rs, src/household.rs::follow_the_time_zone"
 
 [[mapped]]
