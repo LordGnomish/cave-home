@@ -16,6 +16,8 @@
 //! | `sensor:` with `platform: group` | the least, the most, the mean, the sum of several numbers, and six others |
 //! | `notify:` with `platform: group` | an action that writes to several people |
 //!
+//! `calendar:` with `platform: group` is a part of cave-home-calendar.
+//!
 //! `group.set` and `group.remove` make and change groups of the first kind while
 //! the home runs. What they have done ends with the home.
 //!

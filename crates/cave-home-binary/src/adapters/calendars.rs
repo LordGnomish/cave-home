@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `calendar:`: the calendars of the home, each a file in its folder or an
-//! address on the internet ([`cave_home_calendar::home`]).
+//! `calendar:`: the calendars of the home, each a file in its folder, an address on
+//! the internet, or several of these as one ([`cave_home_calendar::home`]).
 //!
-//! Home Assistant asks for both in a dialogue
+//! Home Assistant asks for the first two in a dialogue
 //! (<https://www.home-assistant.io/integrations/local_calendar/>,
 //! <https://www.home-assistant.io/integrations/remote_calendar/>), so the fields
 //! are ours; `url`, `username` and `password` have their names from there. Its
-//! own section `calendar` lists platforms, which this home does not have.
+//! own section `calendar` lists platforms, of which this home has `group`.
 //!
 //! The address of a private calendar is a secret. No message here says one,
 //! whether it stands in `secrets.yaml` or not.
@@ -16,8 +16,9 @@ use crate::configuration::{HomeSettings, Reading, Section};
 use cave_home_calendar::home::{
     Address, CalendarConfig, Calendars as Running, CalendarsConfig, OFTEN, Source,
 };
-use cave_home_configuration::{Block, Expected, Node};
+use cave_home_configuration::{Block, Expected, Node, Place};
 use cave_home_core::util::slugify;
+use cave_home_groups::{PLATFORM, platform};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -58,29 +59,49 @@ impl Adapter for Calendars {
     }
 }
 
+/// What a group of calendars is called when nobody gives it a name.
+const GROUP: &str = "Calendar group";
+
 fn calendars(section: &Section<'_>) -> Vec<CalendarConfig> {
     let mut ids = BTreeSet::new();
     let mut calendars = Vec::new();
+    let mut in_groups: Vec<(Place, String)> = Vec::new();
     for node in section.items() {
-        let Some(block) = node.block("a calendar", section.found) else {
+        let is_group = platform(node) == Some(PLATFORM);
+        let what = if is_group {
+            "a group of calendars"
+        } else {
+            "a calendar"
+        };
+        let Some(block) = node.block(what, section.found) else {
             continue;
         };
-        if let Some(field) = block.field("platform") {
+        if let Some(field) = block.field("platform").filter(|_| !is_group) {
             let what = "calendars of a platform are not possible yet; many of them have an \
                         address for other programs, which works here behind `url`";
             section.found.problem(&field.place, what);
             continue;
         }
         // The id in the home comes from the name, as in Home Assistant.
-        let name = block.needed("name", |node| {
+        let read = |node: &Node| {
             let name = node.to_text()?.trim();
             let id = slugify(name);
             let expected = Expected::Said("a name with a letter or a digit in it");
             (!id.is_empty())
                 .then(|| (id, name.to_owned()))
                 .ok_or(expected)
-        });
-        let source = source(&block, section);
+        };
+        let (name, source) = if is_group {
+            let name = if block.field("name").is_some() {
+                block.take("name", read)
+            } else {
+                Some((slugify(GROUP), GROUP.to_owned()))
+            };
+            block.unused(&["unique_id", "entity_namespace", "scan_interval"]);
+            (name, members(&block, section, &mut in_groups))
+        } else {
+            (block.needed("name", read), source(&block, section))
+        };
         let place = block.place().clone();
         block.finish();
         let (Some((id, name)), Some(source)) = (name, source) else {
@@ -93,7 +114,44 @@ fn calendars(section: &Section<'_>) -> Vec<CalendarConfig> {
         }
         calendars.push(CalendarConfig { id, name, source });
     }
+    // There are no others in the home. Those that are not there have no events.
+    for (place, id) in in_groups {
+        if !id.split_once('.').is_some_and(|(_, id)| ids.contains(id)) {
+            let what = format!("there is no `{id}` among your calendars");
+            section.found.note(&place, what);
+        }
+    }
     calendars
+}
+
+/// The calendars in a group, their ids in the home. Each goes to `all` as well,
+/// with the place where it stands.
+fn members(
+    block: &Block<'_>,
+    section: &Section<'_>,
+    all: &mut Vec<(Place, String)>,
+) -> Option<Source> {
+    const SUCH_AS: &str = "names such as `calendar.family`";
+    let entities = block.needed("entities", |node| Ok(node.clone()))?;
+    let mut members = Vec::new();
+    for item in entities.items() {
+        let ids = section.found.value("entities", item, |item| {
+            let text = item.to_text().map_err(|_| Expected::Said(SUCH_AS))?;
+            let ids = text.split(',').map(|id| id.trim().to_lowercase());
+            let ids: Vec<String> = ids.collect();
+            let is_id = |id: &String| {
+                let id = id.strip_prefix("calendar.").unwrap_or_default();
+                !id.is_empty() && slugify(id) == id
+            };
+            let is_right = ids.iter().all(is_id);
+            is_right.then_some(ids).ok_or(Expected::Said(SUCH_AS))
+        });
+        for id in ids.into_iter().flatten() {
+            all.push((item.place.clone(), id.clone()));
+            members.push(id);
+        }
+    }
+    Some(Source::Group(members))
 }
 
 /// Where the calendar comes from: `file` or `url`.
@@ -216,6 +274,48 @@ calendar of the choir:
                 ),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn several_calendars_can_be_one() -> TestResult {
+        let text = "\
+calendar:
+  - {name: Family, file: family.ics}
+  - platform: group
+    name: Everything
+    entities: [calendar.family, calendar.famly]
+  - {platform: group, entities: \"calendar.everything, calendar.Family\"}
+  - {platform: group, name: Wrong}
+  - {platform: group, name: Lamps, entities: light.a, color: red}
+";
+        let (settings, told) = read(text)?;
+        assert_eq!(settings, None);
+        assert_eq!(
+            told,
+            [
+                "line 5: there is no `calendar.famly` among your calendars",
+                "line 7: a group of calendars needs `entities`",
+                "line 8: `entities` needs names such as `calendar.family`, not `light.a`",
+                "line 8: `color` is not a field of a group of calendars",
+            ]
+        );
+        let right: String = text.split_inclusive('\n').take(6).collect();
+        let (settings, told) = read(&right)?;
+        assert_eq!(told.len(), 1);
+        let calendars = settings.ok_or("none")?.calendars;
+        let groups = calendars.iter().filter_map(|one| match &one.source {
+            Source::Group(ids) => Some((one.id.as_str(), ids.join(" "))),
+            _ => None,
+        });
+        let expected = [
+            ("everything", "calendar.family calendar.famly".to_owned()),
+            (
+                "calendar_group",
+                "calendar.everything calendar.family".to_owned(),
+            ),
+        ];
+        assert_eq!(groups.collect::<Vec<_>>(), expected);
         Ok(())
     }
 

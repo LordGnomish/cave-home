@@ -63,6 +63,10 @@ upstream = "homeassistant/components/group/__init__.py — the section `group`, 
 ours     = "src/{config,nested,running}.rs"
 
 [[mapped]]
+upstream = "homeassistant/components/group/calendar.py"
+ours     = "cave-home-calendar, src/home/group.rs"
+
+[[mapped]]
 upstream = "homeassistant/helpers/group.py::expand_entity_ids"
 ours     = "cave-home-hub, src/services/target.rs"
 

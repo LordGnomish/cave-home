@@ -36,8 +36,8 @@ asked for, each in the way it knows: a lamp without colours is only made as
 bright as the others.
 
 There are groups for `light`, `switch`, `binary_sensor`, `cover`, `valve`,
-`fan`, `lock`, `media_player`, `button`, `event` and `sensor`. One is `on` when
-any of its members is. For `light`, `switch` and `binary_sensor`, `all: true`
+`fan`, `lock`, `media_player`, `button`, `event` and `sensor`, and for
+[calendars](calendars.md). One is `on` when any of its members is. For `light`, `switch` and `binary_sensor`, `all: true`
 makes it `on` only when all of them are. With a `unique_id` it stays the same
 one when you give it another `name`.
 

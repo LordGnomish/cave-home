@@ -25,6 +25,10 @@ pub struct CalendarConfig {
 /// Where a calendar comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
+    /// From others in the home, `calendar.family` say, each once: it has all of
+    /// their events. One of them can be a group as well, and one that is not there
+    /// has none.
+    Group(Vec<String>),
     /// A file, in the folder of the home if it does not begin with `/`. It is
     /// read again when somebody has changed it.
     File(PathBuf),
