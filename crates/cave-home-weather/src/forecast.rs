@@ -7,7 +7,7 @@
 //! (<https://docs.api.met.no/doc/locationforecast/datamodel.html>). Any value can
 //! be missing.
 //!
-//! What becomes of it is what the integration `met` of Home Assistant 2026.5.2
+//! What becomes of it is what the integration `met` of Home Assistant
 //! shows, with what `PyMetno` 0.14 (MIT) reads out of an answer for it, but for
 //! these things:
 //!
@@ -227,7 +227,8 @@ fn say(said: &mut Map<String, Value>, values: &[Said]) {
     }
 }
 
-fn moment(second: i64) -> Value {
+/// A moment as it is written in a forecast.
+pub fn moment(second: i64) -> Value {
     let moment = OffsetDateTime::from_unix_timestamp(second).ok();
     let text = moment.and_then(|moment| moment.format(&Rfc3339).ok());
     // As Python writes it.

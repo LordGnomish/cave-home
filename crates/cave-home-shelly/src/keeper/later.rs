@@ -168,11 +168,11 @@ impl Keeper {
         }
         // At its address it is always there, unless it sleeps. Whoever has only
         // called is not sure to be this device.
-        let is_rival = match self.meets(&info.mac) {
-            Err(End::Visits) if !talk.is_call => true,
+        let rival = match self.meets(&info.mac) {
+            Err(rival @ (End::Visits | End::Calls)) if !talk.is_call => Some(rival),
             other => {
                 other?;
-                false
+                None
             }
         };
         if !info.is_new_enough() {
@@ -184,16 +184,17 @@ impl Keeper {
             talk.digest = match (&info.realm, &self.password) {
                 (Some(realm), Some(password)) => Some(Digest::new(realm, password)),
                 // It is in the home without one, by its own calls.
-                (Some(_), None) if is_rival => return Err(End::Visits),
-                (Some(_), None) => return Err(End::Trouble(Trouble::NoPassword)),
+                (Some(_), None) => {
+                    return Err(rival.unwrap_or(End::Trouble(Trouble::NoPassword)));
+                }
                 (None, _) => None,
             };
         }
-        if is_rival {
+        if let Some(rival) = rival {
             let status = self.need(talk, "Shelly.GetStatus", None).await?;
             let sleeps = at(&status, &["sys", "wakeup_period"]).and_then(Value::as_u64);
             if sleeps.is_some_and(|period| period > 0) {
-                return Err(End::Visits);
+                return Err(rival);
             }
             self.claims(&info.mac).await?;
         }
@@ -404,7 +405,10 @@ impl Keeper {
                 }
                 if let Some(Known::Later(known)) = &mut self.known {
                     take(known, params);
-                    self.has_news(talk)?;
+                    // What is not in the home is read first, and shown then.
+                    if self.told.is_none() {
+                        self.has_news(talk)?;
+                    }
                 }
                 Ok(())
             }
@@ -493,6 +497,9 @@ impl Keeper {
         let gone = || End::Trouble(Trouble::Silent);
         // Once more with the password.
         for _ in 0..2 {
+            if self.seat.is_to_leave() {
+                return Err(End::Leave);
+            }
             let auth = talk.digest.as_mut().and_then(Digest::next);
             let asking = talk.line.ask(method, params.clone(), auth, within);
             let id = asking.await.ok_or_else(gone)?;

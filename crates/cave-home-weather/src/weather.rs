@@ -2,11 +2,10 @@
 //! From the start to the stop: `weather.home`, and who asks for its forecast.
 //!
 //! # Upstream: `homeassistant/components/met/weather.py` and
-//!   `homeassistant/components/weather/__init__.py` (`WeatherEntity`), release
-//!   2026.5.2
+//!   `homeassistant/components/weather/entity.py` (`WeatherEntity`)
 
 use crate::ask::{self, Answer, Failure, Trouble};
-use crate::forecast::Forecast;
+use crate::forecast::{Forecast, moment};
 use crate::kept::{Kept, Shelf};
 use crate::pace;
 use crate::service::{answer, get_forecasts};
@@ -48,6 +47,8 @@ struct Inner {
     entity: OwnEntity,
     /// `None` until there has been an answer.
     forecast: Mutex<Option<Arc<Forecast>>>,
+    /// The second of the last one.
+    answered: Mutex<Option<i64>>,
     /// Told when there is another forecast.
     changed: Arc<Notify>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -98,13 +99,14 @@ impl Weather {
             modified: None,
             asked: 0,
             next: 0,
+            answered: None,
         });
         let bus = home.bus().clone();
-        let mut given = Some((home, forecast.map(Arc::new)));
+        let mut given = Some((home, forecast.map(Arc::new), kept.answered));
         let mut started = Err(WeatherError::Stopped);
         bus.in_turn(&mut || {
-            if let Some((home, forecast)) = given.take() {
-                started = Inner::begin(home, forecast, shelf.clone());
+            if let Some((home, forecast, answered)) = given.take() {
+                started = Inner::begin(home, forecast, answered, shelf.clone());
             }
         });
         let inner = started?;
@@ -117,6 +119,7 @@ impl Weather {
             shelf,
             clock,
             failures: 0,
+            told: None,
             is_told_old: false,
         };
         *inner.tasks.lock() = vec![
@@ -160,6 +163,7 @@ impl Inner {
     fn begin(
         home: Home,
         forecast: Option<Arc<Forecast>>,
+        answered: Option<i64>,
         shelf: Shelf,
     ) -> Result<Arc<Self>, WeatherError> {
         let entity = home.add(
@@ -176,6 +180,7 @@ impl Inner {
             home,
             entity,
             forecast: Mutex::new(forecast),
+            answered: Mutex::new(answered),
             changed: Arc::default(),
             tasks: Mutex::default(),
             service: Mutex::default(),
@@ -213,6 +218,8 @@ impl Inner {
                 pause = LOOK.min(Duration::from_secs(left));
                 let mut attributes: Attributes = now.attributes.into_iter().collect();
                 attributes.extend(units().map(|(name, value)| (name.to_owned(), value)));
+                let answered = self.answered.lock().map(moment);
+                attributes.extend(answered.map(|at| ("last_answer".to_owned(), at)));
                 let state = now.condition.unwrap_or("unknown");
                 self.entity.report(state, attributes)
             } else {
@@ -222,8 +229,12 @@ impl Inner {
         pause
     }
 
-    fn take(&self, forecast: Forecast) {
-        *self.forecast.lock() = Some(Arc::new(forecast));
+    /// The service has answered: with another forecast, or that there is none.
+    fn take(&self, forecast: Option<Forecast>, answered: i64) {
+        if let Some(forecast) = forecast {
+            *self.forecast.lock() = Some(Arc::new(forecast));
+        }
+        *self.answered.lock() = Some(answered);
         self.changed.notify_one();
     }
 }
@@ -299,6 +310,8 @@ struct Asker {
     clock: Clock,
     /// How often there was no answer since the last one.
     failures: u32,
+    /// Why there was none, as it was told last.
+    told: Option<Trouble>,
     is_told_old: bool,
 }
 
@@ -310,12 +323,14 @@ impl Asker {
             let second = self.clock.now().unix_timestamp();
             let modified = self.kept.modified.as_deref();
             let answer = ask::ask(&self.client, &self.url, modified).await;
+            // What there is of a new forecast, if this was an answer.
             let (new, is_kept) = match answer {
                 Ok(answer) => match self.read(answer).await {
                     Ok((new, wait)) => {
                         pause = wait;
                         self.succeed();
-                        (new, true)
+                        self.kept.answered = Some(second);
+                        (Some(new), true)
                     }
                     Err(trouble) => {
                         self.fail(&trouble);
@@ -344,7 +359,7 @@ impl Asker {
                 return;
             };
             if let Some(new) = new {
-                inner.take(new);
+                inner.take(new, second);
             }
         }
     }
@@ -391,17 +406,19 @@ impl Asker {
     }
 
     fn succeed(&mut self) {
-        if std::mem::take(&mut self.failures) > 0 {
-            tracing::info!(target: "cave_home_weather", "there is a new forecast again");
+        self.failures = 0;
+        if self.told.take().is_some() {
+            tracing::info!(target: "cave_home_weather", "the weather service answers again");
         }
     }
 
-    /// The first time is told, and not each one after it.
+    /// A reason that was not told last is told, and not each time.
     fn fail(&mut self, trouble: &Trouble) {
         self.failures = self.failures.saturating_add(1);
-        if self.failures > 1 {
+        if self.told.as_ref() == Some(trouble) {
             return;
         }
+        self.told = Some(trouble.clone());
         let until_then = if self.has_one {
             "your home goes by the last forecast"
         } else {

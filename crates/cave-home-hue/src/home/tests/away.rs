@@ -6,8 +6,10 @@ use super::house::{House, bridge_itself, connect, house, lamp, quick, until};
 use super::support::{Log, Scratch, TestResult, within};
 use crate::home::devices::Pace;
 use crate::home::{HueStatus, Language, PairedBridge, StoredError};
-use cave_home_hub::{Home, HomeConfig};
-use serde_json::json;
+use cave_home_hub::{Event, Home, HomeConfig};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 #[tokio::test]
@@ -17,9 +19,7 @@ async fn a_bridge_comes_back_with_other_states() -> TestResult {
     house.is("light.lamp_1", "unavailable").await?;
     house.is("light.kitchen", "unavailable").await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     house.light("turn_on", json!({"entity_id": "all"})).await?;
 
@@ -61,9 +61,7 @@ async fn a_home_that_starts_before_the_bridge_waits_for_it() -> TestResult {
     house.bridge.goes_away().await;
     house.devices = connect(&house.folder, &house.home, quick())?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     house.bridge.comes_back().await?;
     house.is("light.lamp_1", "off").await?;
@@ -119,7 +117,7 @@ async fn a_bridge_that_has_only_just_started_loses_no_lamp() -> TestResult {
     house.bridge.comes_back().await?;
     house
         .until("the bridge is back", || {
-            house.devices.status() == HueStatus::Connected
+            house.status() == HueStatus::Connected
         })
         .await?;
     assert!(house.home.states().is_state("light.lamp_1", "unavailable"));
@@ -207,9 +205,7 @@ async fn a_bridge_that_has_forgotten_the_home_has_to_be_paired_again() -> TestRe
     house.bridge.behave(|manners| manners.forgotten = true);
     house.bridge.comes_back().await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::PairAgain
-        })
+        .until("the home knows", || house.status() == HueStatus::PairAgain)
         .await?;
     house.is("light.lamp_1", "unavailable").await?;
 
@@ -218,7 +214,7 @@ async fn a_bridge_that_has_forgotten_the_home_has_to_be_paired_again() -> TestRe
     house.bridge.is_replaced().await?;
     house
         .until("the home knows", || {
-            house.devices.status() == HueStatus::OtherBridge
+            house.status() == HueStatus::OtherBridge
         })
         .await?;
     house.is("light.lamp_1", "unavailable").await?;
@@ -246,21 +242,17 @@ async fn the_log_says_what_happens_and_not_the_key() -> TestResult {
     house.bridge.behave(|manners| manners.forgotten = true);
     house.bridge.comes_back().await?;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::PairAgain
-        })
+        .until("the home knows", || house.status() == HueStatus::PairAgain)
         .await?;
     house.bridge.goes_away().await;
     house
-        .until("the home knows", || {
-            house.devices.status() == HueStatus::Away
-        })
+        .until("the home knows", || house.status() == HueStatus::Away)
         .await?;
     house.bridge.behave(|manners| manners.forgotten = false);
     house.bridge.is_replaced().await?;
     house
         .until("the home knows", || {
-            house.devices.status() == HueStatus::OtherBridge
+            house.status() == HueStatus::OtherBridge
         })
         .await?;
     house.stop().await?;
@@ -298,11 +290,49 @@ async fn it_ends_when_it_is_stopped_and_when_the_home_is() -> TestResult {
     )?;
     house_2
         .until("it has ended", || {
-            house_2.devices.status() == HueStatus::Stopped
+            house_2.devices.bridges()[0].status == HueStatus::Stopped
         })
         .await?;
     within(house_2.devices.stop()).await?;
     Ok(())
+}
+
+/// The lamp has no power before the hub starts again and afterwards. Whoever
+/// listens hears of nothing, and so does a rule that warns of it.
+#[tokio::test]
+async fn a_lamp_without_power_has_not_changed_when_the_hub_starts_again() -> TestResult {
+    let mut house = House::start(house(1, &["Kitchen"])).await?;
+    let radio = json!([
+        {"id": "d1-radio", "type": "zigbee_connectivity", "status": "connectivity_issue"},
+    ]);
+    house.bridge.happens("update", &radio)?;
+    house.is("light.lamp_1", "unavailable").await?;
+    within(house.devices.stop()).await?;
+    within(house.home.stop()).await??;
+
+    let data_dir = house.folder.path().to_owned();
+    house.home = Home::start(HomeConfig { data_dir })?;
+    let (sender, heard) = channel();
+    let listener = move |event: &Event| {
+        if event.data["entity_id"] == "light.lamp_1" {
+            let _ = sender.send(event.data["new_state"]["state"].clone());
+        }
+    };
+    let bus = house.home.bus();
+    let _listening = bus.async_listen_dyn("state_changed", Arc::new(listener));
+    house.devices = connect(&house.folder, &house.home, quick())?;
+    house
+        .until("the bridge is connected", || {
+            house.status() == HueStatus::Connected
+        })
+        .await?;
+    house.is("light.kitchen", "off").await?;
+    let heard: Vec<Value> = heard.try_iter().collect();
+    assert!(
+        heard.iter().all(|state| state == "unavailable"),
+        "{heard:?}"
+    );
+    house.stop().await
 }
 
 #[tokio::test]

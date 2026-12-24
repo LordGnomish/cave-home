@@ -283,8 +283,8 @@ async fn calls_that_are_none() -> TestResult {
         ),
         (
             "cover.open_cover",
-            json!({ "speed": 1 }),
-            "does not take `speed`",
+            json!({ "brightness": 1 }),
+            "does not take `brightness`",
         ),
         ("cover.stop_cover", json!({}), "cannot do that"),
         ("cover.stop_cover_tilt", json!({}), "cannot do that"),

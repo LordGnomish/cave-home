@@ -14,28 +14,48 @@ const NO_HOST: &str = "`host` is missing: the address of the device";
 /// a colon there are none, and the whole line is one text. That can have a
 /// password in it, so it is told without the text.
 pub fn block<'n>(node: &'n Node, what: &'static str, found: &'n Findings) -> Option<Block<'n>> {
+    block_like(node, what, "host: 192.0.2.10", found)
+}
+
+/// The same for something without an address, with one of its fields as the
+/// `example`.
+pub fn block_like<'n>(
+    node: &'n Node,
+    what: &'static str,
+    example: &str,
+    found: &'n Findings,
+) -> Option<Block<'n>> {
     let is_without_space = match &node.value {
         Value::Text { .. } => true,
         Value::Fields(fields) => fields.iter().any(|field| field.name.contains(':')),
         _ => false,
     };
     if is_without_space {
-        let what = format!(
-            "{what} needs fields with a name, a colon and a space, such as `host: 192.0.2.10`"
-        );
+        let what =
+            format!("{what} needs fields with a name, a colon and a space, such as `{example}`");
         found.problem(&node.place, what);
         return None;
     }
     node.block(what, found)
 }
 
-/// The devices in a section, each with an address. Without anything below its name
+/// Whether there is nothing in the section `name`, whose content is `node`. That
+/// is told: somebody has forgotten the address, or has taken the last device out
+/// and left the name of the section.
+pub fn has_nothing(node: &Node, name: &str, found: &Findings) -> bool {
+    let has_nothing = matches!(node.value, Value::Nothing);
+    if has_nothing {
+        let what = format!("{NO_HOST}; if there is none any more, take `{name}:` out");
+        found.problem(&node.place, what);
+    }
+    has_nothing
+}
+
+/// The devices in the section `name`, each with an address. Without anything below its name
 /// the address is missing; an empty list is a home without such a device.
-pub fn devices<'r>(section: &Section<'r>) -> impl Iterator<Item = &'r Node> + use<'r> {
+pub fn devices<'r>(section: &Section<'r>, name: &str) -> impl Iterator<Item = &'r Node> + use<'r> {
     for node in &section.nodes {
-        if matches!(node.value, Value::Nothing) {
-            section.found.problem(&node.place, NO_HOST);
-        }
+        has_nothing(node, name, section.found);
     }
     let nodes = section.nodes.clone().into_iter();
     nodes.flat_map(Node::items)

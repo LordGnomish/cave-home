@@ -60,6 +60,7 @@ use crate::log::{detail, log_line};
 use crate::messaging::MessagingConfig;
 use crate::node::LocalNode;
 use crate::own_port::serve;
+use crate::signals::Signals;
 
 /// The shared, in-process apiserver store every component reconciles against.
 pub type SharedRegistry = Arc<Mutex<Registry>>;
@@ -403,7 +404,9 @@ where
     } = listeners;
     // This program's until everything has stopped.
     let folder = take_folder(&cfg)?;
-    let household = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page).await?;
+    // All that it holds while it looks at files is not needed any more later.
+    let prepared = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page);
+    let household = Box::pin(prepared).await?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {
@@ -481,7 +484,13 @@ where
     .await;
     drop(serving);
     let household_ended = shutdown_task.await.map_err(std::io::Error::other);
-    served?;
+    served.map_err(|error| {
+        let message = format!(
+            "your home has stopped: its own network port can no longer be used ({error}) — \
+             restart your hub"
+        );
+        std::io::Error::new(error.kind(), message)
+    })?;
     detail("apiserver drained; stopping components in reverse dependency order");
 
     // Ordered graceful teardown: stop each component in reverse bring-up order,
@@ -550,25 +559,17 @@ const fn asks_for_certificates(_cfg: &RuntimeConfig) -> bool {
     false
 }
 
-/// Launch with the real OS signal (Ctrl-C / SIGTERM) as the shutdown trigger.
+/// Launch with the real OS signals (Ctrl-C, SIGTERM, SIGHUP) as the shutdown
+/// trigger.
 ///
-/// It is waited for from the beginning, before anything of the home starts, so
-/// that one that comes during the start stops the home in order as well.
+/// They are waited for from the beginning, before anything of the home starts,
+/// so that one that comes during the start stops the home in order as well.
 ///
 /// # Errors
 /// I/O errors from the runtime or signal registration.
 pub async fn run(cfg: RuntimeConfig) -> std::io::Result<()> {
-    use tokio::signal::unix::{SignalKind, signal};
-    // Ctrl-C, and what an init system or `kill` sends, as in K3s.
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    let shutdown = async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    };
-    run_until(cfg, shutdown).await
+    let signals = Signals::new()?;
+    run_until(cfg, signals.first()).await
 }
 
 /// The TLS terminator for the listener: a `tokio-rustls` acceptor.
@@ -692,7 +693,7 @@ enum Reconcile {
     /// The node kubelet: drives bound pods through the (mock) CRI to Running.
     Kubelet {
         node_name: String,
-        runtime: crate::lifecycle::PodRuntime,
+        runtime: Box<crate::lifecycle::PodRuntime>,
     },
     /// Validates the ingress routing table via the real traefik core.
     Traefik,
@@ -715,7 +716,7 @@ impl Reconcile {
             Component::Scheduler => Self::Scheduler(node.name),
             Component::Kubelet => Self::Kubelet {
                 node_name: node.name,
-                runtime: crate::lifecycle::PodRuntime::new(),
+                runtime: Box::default(),
             },
             Component::Traefik => Self::Traefik,
             Component::ServiceLb => Self::ServiceLb(node.internal_ip),
@@ -1293,9 +1294,9 @@ mod tests {
                 .map_err(|_| format!("component {id} did not stop within 1s"))?;
         }
 
-        let log = stop_log.lock().await;
+        let log = stop_log.lock().await.clone();
         assert_eq!(
-            *log,
+            log,
             vec!["c", "b", "a"],
             "components must stop in reverse bring-up order"
         );

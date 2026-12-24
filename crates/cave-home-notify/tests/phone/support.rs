@@ -12,9 +12,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 pub type TestError = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), TestError>;
@@ -27,6 +27,27 @@ pub async fn within<F: Future>(step: F) -> Result<F::Output, TestError> {
     timeout(WAIT, step)
         .await
         .map_err(|_| "it took too long".into())
+}
+
+/// Take `step`, or fail the test when it takes longer than `limit`. Only the time
+/// counts in which this program gets on: when a busy computer does nothing for it
+/// for a while, that is one short step, however long it was.
+pub async fn at_most<F: Future>(limit: Duration, step: F) -> Result<F::Output, TestError> {
+    const STEP: Duration = Duration::from_millis(5);
+    let over = async {
+        // A step takes a little longer than it says, and is counted as long as it was.
+        let mut left = limit;
+        while !left.is_zero() {
+            let began = Instant::now();
+            sleep(STEP).await;
+            left = left.saturating_sub(began.elapsed().min(2 * STEP));
+        }
+    };
+    tokio::select! {
+        biased;
+        done = step => Ok(done),
+        () = over => Err(format!("it took longer than {limit:?}").into()),
+    }
 }
 
 /// Tells the folders of one test process apart.

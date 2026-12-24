@@ -24,20 +24,20 @@ const KNOWN: [&str; 3] = [
     "async await catch const continue delete else false for if in let new \
      of return true try undefined",
     "abort AbortController abs activeElement add addEventListener \
-     appendChild assign body Boolean ceil checked childNodes clear \
+     appendChild assign body Boolean bottom ceil checked childNodes clear \
      clearTimeout clientX clientY cloneNode close closest contains content \
      createElement credentials data dataset Date document documentElement \
      DOMParser entries EventSource every fetch filter firstElementChild \
      floor focus forEach form FormData get getAttribute getAttributeNames \
-     getDate getElementById has hasAttribute id includes indexOf innerHTML \
-     join JSON key lang length location Map map Math max method min \
+     getBoundingClientRect getDate getElementById has hasAttribute id \
+     includes indexOf innerHeight innerHTML join JSON key lang length location Map map Math max method min \
      nodeName nodeValue now Number ok once onerror onmessage onopen OPEN \
      open parse parseFromString pathname performance persisted \
      preventDefault prototype querySelector querySelectorAll readyState \
      redirected reload remove removeAttribute repeat replace replaceWith \
-     Request reset round scrollTo scrollX scrollY Set set setAttribute \
+     Request reset round scrollBy scrollTo scrollX scrollY Set set setAttribute \
      setInterval setTimeout signal size slice status tabIndex target text \
-     textContent title toLocaleString touches URL url URLSearchParams value \
+     textContent title toLocaleString top touches URL url URLSearchParams value \
      values visibilityState WeakMap window",
 ];
 
@@ -314,6 +314,15 @@ fn a_finger_that_moves_sends_three_calls_a_second_at_most() -> TestResult {
         .ok_or("nothing waits")?;
     let wait: u32 = wait.split_once(')').ok_or("no end")?.0.parse()?;
     assert!(wait >= pause * 2, "{wait}");
+    Ok(())
+}
+
+/// The question before a door opens is behind a button, so that no press by
+/// mistake opens it. On a wall one that stays open would be such a button.
+#[test]
+fn a_question_that_nobody_answers_closes() -> TestResult {
+    let after = number_after(&script()?, "setTimeout(closeQuestions, ")?;
+    assert!((30_000..=120_000).contains(&after), "{after}");
     Ok(())
 }
 

@@ -147,6 +147,7 @@ async fn no_line_says_the_place() -> TestResult {
         *answer.lock().unwrap_or_else(PoisonError::into_inner) = text;
     };
     let (port, server) = serve(answer.clone()).await?;
+    let no = "HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n";
 
     let hands = TestClock::at(datetime!(2027-01-05 6:00 UTC));
     let config = HomeConfig {
@@ -164,28 +165,38 @@ async fn no_line_says_the_place() -> TestResult {
     hands.pass(Duration::from_secs(330));
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(log.ours().len(), 1);
-    say("200 OK");
+    // Another reason is, once.
+    *answer.lock().unwrap_or_else(PoisonError::into_inner) = no.to_owned();
     hands.pass(Duration::from_secs(660));
     until(|| log.ours().len() == 2).await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    hands.pass(Duration::from_secs(25 * 3600));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(log.ours().len(), 2);
+    say("200 OK");
+    hands.pass(Duration::from_secs(25 * 3600));
+    until(|| log.ours().len() == 3).await?;
     // It will stop answering like this, which is told once.
     say("203 Non-Authoritative Information");
     for _ in 0..2 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         hands.pass(Duration::from_secs(70 * 60));
     }
-    until(|| log.ours().len() == 3).await?;
+    until(|| log.ours().len() == 4).await?;
     // The second one has come by then, or it is the first that does not.
     tokio::time::sleep(Duration::from_millis(100)).await;
     server.abort();
     tokio::time::sleep(Duration::from_millis(100)).await;
     hands.pass(Duration::from_secs(70 * 60));
-    until(|| log.ours().len() == 4).await?;
+    until(|| log.ours().len() == 5).await?;
     assert_eq!(
         log.ours(),
         [
             "there is no new forecast at the moment: the weather service answers with an error \
              (500) — your home does not know the weather yet, and tries again later",
-            "there is a new forecast again",
+            "there is no new forecast at the moment: the weather service does not want to be asked \
+             by your home — your home does not know the weather yet, and tries again later",
+            "the weather service answers again",
             "the weather service will soon stop answering your home — there may be a newer version \
              of cave-home that it answers",
             "there is no new forecast at the moment: the weather service cannot be reached — your \

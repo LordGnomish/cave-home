@@ -2,7 +2,7 @@
 //! cave-home-weather — the weather at the home, and what is to come.
 //!
 //! [`Weather::start`] adds `weather.home`, with the conditions, attributes and
-//! units that it has in Home Assistant, release 2026.5.2, and the service
+//! units that it has in Home Assistant, and the service
 //! `weather.get_forecasts`, which answers with the coming hours or days. Both
 //! are there until [`Weather::stop`].
 //!
@@ -46,6 +46,12 @@
 //! least three hours; to say what they have already; not to come all at the
 //! same minute; and to pause when they are told. All of this is done here.
 //!
+//! **Two things are for a person to decide before a program starts this part**:
+//! MET Norway wants its terms (<https://api.met.no/doc/TermsOfService>) to be
+//! read and accepted by somebody who can do that for the project, and it wants
+//! to know from each request whom it can reach about it, which `cave-home` alone
+//! does not say.
+//!
 //! Two other sources were considered. Open-Meteo is only free for uses that earn
 //! no money, and it counts its callers by the address of their connection, which
 //! many homes share with their neighbours. The open data of the German weather
@@ -57,7 +63,9 @@
 //! A forecast reaches ten days into the future, and it is kept on the disk of
 //! the home. So `weather.home` goes on from hour to hour with the last one, also
 //! after a restart, and is `unavailable` only when that has nothing to say about
-//! this hour any more.
+//! this hour any more. Its attribute `last_answer` says when the service has
+//! answered for the last time, so that a rule or a page can tell an old forecast
+//! from a new one.
 
 mod ask;
 mod condition;
@@ -78,7 +86,8 @@ pub const SERVICE: &str = "https://api.met.no/weatherapi/locationforecast/2.0/co
 
 /// What `weather.home` says about where the forecast comes from, as the terms of
 /// the data want it.
-pub const ATTRIBUTION: &str = "Based on data from MET Norway (https://api.met.no), CC BY 4.0";
+pub const ATTRIBUTION: &str = "Based on data from MET Norway (https://api.met.no), CC BY 4.0 \
+                               (https://creativecommons.org/licenses/by/4.0/)";
 
 /// Which weather a home has.
 #[derive(Debug, Clone, PartialEq)]
