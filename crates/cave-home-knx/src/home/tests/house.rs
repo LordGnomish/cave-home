@@ -127,15 +127,16 @@ fn said(all: &[(&str, &[u8])]) -> Said {
         .collect()
 }
 
-/// Two blinds, a cover for both, and two lamps. Each blind takes ten seconds and is
-/// closed. B has slats as well.
+/// Two blinds, a cover for both, two lamps and a scene. Each blind takes ten seconds
+/// and is closed. B has slats as well.
 fn blinds(name: &str) -> TestResult<Bench> {
     let time = "travelling_time_down: 10, travelling_time_up: 10";
     let text = format!(
         "cover:\n  - {{name: A, move_long_address: [3/0/1, 3/0/0], move_short_address: 3/1/1, \
          {time}}}\n  - {{name: B, move_long_address: [3/0/2, 3/0/0], stop_address: 3/4/2, \
          angle_address: 3/5/2, {time}}}\n  - {{name: All, move_long_address: 3/0/0}}\nswitch:\n  - \
-         {{name: One, address: 1/0/1}}\n  - {{name: Two, address: 1/0/2}}\n"
+         {{name: One, address: 1/0/1}}\n  - {{name: Two, address: 1/0/2}}\nscene:\n  - {{name: \
+         Film, address: 7/0/1, scene_number: 5}}\n"
     );
     let mut bench = Bench::new(name, &text)?;
     bench.presses("3/0/0", 1)?;
@@ -148,6 +149,7 @@ const B: usize = 1;
 const ALL: usize = 2;
 const ONE: usize = 3;
 const TWO: usize = 4;
+const FILM: usize = 5;
 
 /// Whoever stands in front of a blind waits for the stop. The lamps do not mind.
 #[test]
@@ -439,6 +441,25 @@ fn slats_that_are_lost() -> TestResult {
     let lost = Failed::NotSent(NotSent::NobodyTookIt);
     assert_eq!(slats.try_recv(), Ok(Err(lost)));
     assert_eq!(bench.says_all()?, said(&[("3/0/2", &[0])]));
+    Ok(())
+}
+
+/// Each address has a limit of its own, and it is for steps alone.
+#[test]
+fn as_many_steps_as_there_may_be() -> TestResult {
+    let mut bench = blinds("as-many")?;
+    bench.presses("3/0/0", 0)?;
+    let steps: Vec<Answer> = (0..65).map(|_| bench.wants(A, Wish::OpenTilt)).collect();
+    let refused = |answer: &mut Answer| answer.try_recv() == Ok(Err(Failed::TooMany));
+    let refused: Vec<bool> = steps
+        .into_iter()
+        .map(|mut step| refused(&mut step))
+        .collect();
+    assert_eq!(refused.iter().position(|is_refused| *is_refused), Some(64));
+    for (place, wish) in [(A, Wish::Stop), (A, Wish::Close), (FILM, Wish::Activate)] {
+        let mut answer = bench.wants(place, wish.clone());
+        assert!(answer.try_recv().is_err(), "{wish:?} of {place}");
+    }
     Ok(())
 }
 

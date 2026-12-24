@@ -42,8 +42,9 @@
 //! They are the services of the home. A call returns when the interface has said
 //! that everything was on the bus. One telegram is on its way at a time. While
 //! others wait, a newer value for the same address takes the place of an older one,
-//! and what nobody waits for any more is not sent. Steps and scenes all count.
-//! Without a connection nothing waits for later.
+//! and what nobody waits for any more is not sent. Steps and scenes all count, and
+//! when 64 of them wait for one address the next one is an error. Without a
+//! connection nothing waits for later.
 //!
 //! # Blinds
 //!

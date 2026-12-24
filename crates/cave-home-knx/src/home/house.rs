@@ -21,6 +21,9 @@ const UNKNOWN: &str = "unknown";
 /// How often something urgent is said that does not get to the bus.
 const TIMES: u8 = 3;
 
+/// How many steps or scenes wait for one group: as many as a group has scenes.
+const MOST: usize = 64;
+
 /// A thing, and what it is in the home.
 pub struct Entity {
     pub own: OwnEntity,
@@ -338,6 +341,10 @@ impl House {
             let _ = answer.send(Ok(()));
             return;
         }
+        if say.iter().any(|say| self.is_one_too_many(say)) {
+            let _ = answer.send(Err(Failed::TooMany));
+            return;
+        }
         let number = self.next_order;
         self.next_order += 1;
         let waiting = Waiting {
@@ -350,6 +357,17 @@ impl House {
         for say in say {
             self.say(say, By::Orders(vec![(number, place)]), 1);
         }
+    }
+
+    /// Whether so many of these wait for the bus that another one would only make
+    /// everybody wait longer.
+    fn is_one_too_many(&self, say: &Say) -> bool {
+        let is_same = |sent: &UnderWay| {
+            sent.say.content == Content::Each && sent.say.to.raw() == say.to.raw()
+        };
+        let waiting = self.waiting.iter();
+        let waiting = waiting.filter_map(|ticket| self.under_way.get(ticket));
+        say.content == Content::Each && waiting.filter(|sent| is_same(sent)).count() >= MOST
     }
 
     /// What the line has had is through, or not.
