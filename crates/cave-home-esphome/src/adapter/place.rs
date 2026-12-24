@@ -27,9 +27,17 @@ pub struct Place {
     /// are not shown.
     is_said_alike: bool,
     is_said_unknown: bool,
-    /// Whether its locks are shown, and whether the log says that they are not.
-    has_locks: bool,
-    is_said_locks: bool,
+    locks: Locks,
+}
+
+/// What becomes of the locks of a device.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Locks {
+    Shown,
+    /// Nobody has asked for them.
+    LeftOut,
+    /// The same, and the log says so.
+    SaidToBeLeftOut,
 }
 
 impl Place {
@@ -40,8 +48,11 @@ impl Place {
             things: HashMap::new(),
             is_said_alike: false,
             is_said_unknown: false,
-            has_locks,
-            is_said_locks: false,
+            locks: if has_locks {
+                Locks::Shown
+            } else {
+                Locks::LeftOut
+            },
         }
     }
 
@@ -64,7 +75,7 @@ impl Place {
             if listed.is_disabled_by_default() {
                 continue;
             }
-            if matches!(listed, Listed::Lock(_)) && !self.has_locks {
+            if matches!(listed, Listed::Lock(_)) && self.locks != Locks::Shown {
                 self.note_locks(host);
                 continue;
             }
@@ -208,7 +219,7 @@ impl Place {
     }
 
     fn note_locks(&mut self, host: &str) {
-        if !std::mem::replace(&mut self.is_said_locks, true) {
+        if std::mem::replace(&mut self.locks, Locks::SaidToBeLeftOut) == Locks::LeftOut {
             tracing::warn!(
                 target: TARGET,
                 "the device at `{host}` has a lock, and your home does not show it: locks with \
