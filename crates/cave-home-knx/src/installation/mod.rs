@@ -33,21 +33,22 @@
 //!
 //! `light`, `switch`, `cover`, `climate`, `sensor`, `binary_sensor` and `scene`,
 //! one of each or a list, with or without the line `knx:` above them. The fields
-//! are those of Home Assistant, release 2026.5.2. A field for an address takes
-//! one or a list: the first one is spoken to and asked, the others are only
-//! listened to.
+//! are those of Home Assistant, in the release that `parity.manifest.toml` names.
+//! A field for an address takes one or a list: the first one is spoken to and
+//! asked, the others are only listened to.
 //!
 //! | | |
 //! |---|---|
-//! | `light` | `address`, `state_address`, `brightness_address`, `brightness_state_address`, `color_temperature_address`, `color_temperature_state_address`, `color_temperature_mode`, `min_kelvin`, `max_kelvin`, and one of these: `color_address`, `rgbw_address` or `xyy_address`, each with its `…_state_address`; `hue_address` with `saturation_address` and both states; `individual_colors` with `red`, `green`, `blue` and perhaps `white` |
-//! | `switch` | `address`, `state_address`, `invert`, `respond_to_read`, `device_class` |
-//! | `cover` | `move_long_address`, `move_short_address`, `stop_address`, `position_address`, `position_state_address`, `angle_address`, `angle_state_address`, `travelling_time_down`, `travelling_time_up`, `invert_updown`, `invert_position`, `invert_angle`, `device_class` |
-//! | `climate` | everything about temperatures, the modes, on and off, humidity and what the valve does; not the fan and its direction |
+//! | `light` | `address`, `state_address`, `brightness_address`, `brightness_state_address`, `color_temperature_address`, `color_temperature_state_address`, `color_temperature_mode`, `min_kelvin`, `max_kelvin`, and one of these: `color_address`, `rgbw_address` or `xyy_address`, each with its `…_state_address`; `hue_address` with `saturation_address` and both states; `individual_colors` with `red`, `green`, `blue` and perhaps `white`; `sync_state` |
+//! | `switch` | `address`, `state_address`, `invert`, `respond_to_read`, `device_class`, `sync_state` |
+//! | `cover` | `move_long_address`, `move_short_address`, `stop_address`, `position_address`, `position_state_address`, `angle_address`, `angle_state_address`, `travelling_time_down`, `travelling_time_up`, `invert_updown`, `invert_position`, `invert_angle`, `device_class`, `sync_state` |
+//! | `climate` | everything about temperatures, the modes, on and off, humidity and what the valve does; `sync_state`; not the fan and its direction |
 //! | `sensor` | `state_address`, `type`, `sync_state`, `device_class`, `state_class`, `unit_of_measurement` |
 //! | `binary_sensor` | `state_address`, `invert`, `sync_state`, `reset_after`, `device_class` |
 //! | `scene` | `address`, `scene_number` |
 //!
-//! Everything has a `name`, because that is what the household sees.
+//! Everything has a `name`, because that is what the household sees, or the name of
+//! its `device`.
 //!
 //! # What is not taken
 //!

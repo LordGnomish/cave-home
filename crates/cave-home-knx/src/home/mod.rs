@@ -205,6 +205,7 @@ impl Knx {
                 own,
                 name: described.name,
                 line: described.line,
+                sync: described.sync,
                 thing: thing::thing(described.kind, home.clock()),
             });
         }

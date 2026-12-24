@@ -7,6 +7,7 @@ use super::orders::{Failed, Order};
 use super::point::{Content, Heard, Say};
 use super::thing::{Thing, Voice, Words};
 use super::{PLATFORM, Pace};
+use crate::installation::Sync;
 use crate::line::{LineEvent, NotSent, Trouble};
 use crate::value::is_invalid;
 use crate::{GroupAddress, GroupService, GroupTelegram, IndividualAddress, LOG};
@@ -29,6 +30,7 @@ pub struct Entity {
     pub own: OwnEntity,
     pub name: String,
     pub line: usize,
+    pub sync: Sync,
     pub thing: Box<dyn Thing>,
 }
 
@@ -152,8 +154,8 @@ impl House {
                     places.push(place);
                 }
             }
-            for (group, sync) in entity.thing.questions() {
-                asking.add(group, sync);
+            for group in entity.thing.questions() {
+                asking.add(group, entity.sync);
             }
         }
         Self {

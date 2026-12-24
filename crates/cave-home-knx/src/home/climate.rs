@@ -10,7 +10,7 @@ use super::point::{Heard, Point, Say, bit, byte, percent, say_bit, say_byte};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes};
 use crate::dpt::dpt20::{ControllerMode, OperationMode, Status};
 use crate::dpt::{dpt6, dpt9};
-use crate::installation::{Climate, Groups, Sync};
+use crate::installation::{Climate, Groups};
 use crate::telegram::Payload;
 use crate::{GroupAddress, GroupTelegram};
 use cave_home_hub::Attributes;
@@ -502,7 +502,7 @@ impl Thing for Thermostat {
             .collect()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
+    fn questions(&self) -> Vec<GroupAddress> {
         let states = [
             self.temperature.state(),
             self.target.state(),
@@ -517,8 +517,7 @@ impl Thing for Thermostat {
             self.heat_cool.state(),
         ];
         let switches = self.switches.iter().map(|(_, switch)| switch.state());
-        let all = states.into_iter().chain(switches).flatten();
-        all.map(|group| (group, Sync::DEFAULT)).collect()
+        states.into_iter().chain(switches).flatten().collect()
     }
 
     fn hear(&mut self, telegram: &GroupTelegram, _voice: Voice, now: Instant) -> Heard {

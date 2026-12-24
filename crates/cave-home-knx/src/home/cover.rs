@@ -14,7 +14,7 @@
 use super::point::{Content, Heard, Point, Say, bit, percent, say_bit, say_percent};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, Words, attributes};
 use super::travel::{Direction, Travel};
-use crate::installation::{Cover, Sync};
+use crate::installation::Cover;
 use crate::{GroupAddress, GroupService, GroupTelegram};
 use cave_home_hub::Attributes;
 use cave_home_hub::feature::cover as can;
@@ -418,10 +418,9 @@ impl Thing for Blind {
             .collect()
     }
 
-    fn questions(&self) -> Vec<(GroupAddress, Sync)> {
-        let position = self.position.question(Sync::DEFAULT);
-        let angle = self.angle.question(Sync::DEFAULT);
-        position.into_iter().chain(angle).collect()
+    fn questions(&self) -> Vec<GroupAddress> {
+        let states = [self.position.state(), self.angle.state()];
+        states.into_iter().flatten().collect()
     }
 
     fn hear(&mut self, telegram: &GroupTelegram, voice: Voice, now: Instant) -> Heard {
