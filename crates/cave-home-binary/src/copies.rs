@@ -5,6 +5,7 @@
 //! They work on the files in the data folder, whether the home runs or not.
 //! cave-home-backup says what a copy is, and what can go wrong with one.
 
+use crate::automations;
 use crate::version::BuildInfo;
 use cave_home_backup::{
     About, Backup, BackupError, Choice, Chosen, Keep, RecoveryKey, Restore, check as check_copy,
@@ -267,16 +268,18 @@ pub fn restore(data_dir: &Path, file: &str, replace: bool, typed: &mut dyn BufRe
     if let Some(lacks) = restored.contents.lacks() {
         let _ = write!(said, "\n{lacks}.");
     }
+    if let Some(warning) = restored.warning {
+        let _ = write!(said, "\nYour home is all right, but {warning}.");
+    }
     if let Some(aside) = restored.kept_aside {
-        let aside = aside.display();
         // Writing to a text does not fail.
         let _ = write!(
             said,
-            "\nThe home that was there before is in {aside}. Delete it when everything works."
+            "\nThe home that was there before is in {}. When everything works, this line deletes \
+             it for good:\n\n    sudo rm -r {}",
+            aside.display(),
+            automations::typed(&aside)
         );
-    }
-    if let Some(warning) = restored.warning {
-        let _ = write!(said, "\nYour home is all right, but {warning}.");
     }
     Ok(said)
 }
