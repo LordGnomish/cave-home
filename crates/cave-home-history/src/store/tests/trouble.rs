@@ -729,3 +729,23 @@ fn what_the_disk_never_reads_does_not_hold_up_the_rest() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn a_file_that_somebody_has_removed_does_not_keep_the_others() -> TestResult {
+    let disk = TestDisk::default();
+    let history = open(&disk)?;
+    days(&history, 0..4, &mut Model::default())?;
+    let details = || -> Vec<String> {
+        let names = disk.names().into_iter();
+        names.filter(|name| name.starts_with("detail-")).collect()
+    };
+    let first = details().into_iter().next().ok_or("no details")?;
+    crate::store::disk::Disk::remove(&disk, &first)?;
+    let later = START + 60 * DAY;
+    history.know_until(later);
+    history.tidy(later, true)?;
+    let left = details();
+    let of_then = |name: &&String| (20_440..20_444).any(|day| name.contains(&day.to_string()));
+    assert_eq!(left.iter().filter(of_then).count(), 0, "{left:?}");
+    Ok(())
+}

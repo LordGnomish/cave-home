@@ -19,11 +19,13 @@ default  = ["recorder"]
 store    = ["dep:cave-home-files", "dep:crc32fast", "dep:jiff", "dep:parking_lot", "dep:rustix", "dep:serde", "dep:serde_json", "dep:thiserror", "dep:tracing"]
 # The task that writes down what happens in the running home. Without it, and
 # without `store`, the crate is calculation only and depends on nothing.
-recorder = ["store", "dep:cave-home-hub", "dep:tokio"]
+recorder = ["store", "dep:cave-home-groups", "dep:cave-home-hub", "dep:tokio"]
 
 [dependencies]
 # Whose the files in the data folder are.
 cave-home-files = { path = "../cave-home-files", optional = true }
+# What the units of a sensor are worth in one another: the one table of them.
+cave-home-groups = { path = "../cave-home-groups", optional = true }
 cave-home-hub   = { path = "../cave-home-hub", optional = true }
 # The checksum of every record and block, with the instructions of the
 # processor where it has them: a year is checked while a person waits.

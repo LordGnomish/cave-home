@@ -57,6 +57,9 @@ What your devices say: on and off, temperatures, meters. Of some it is more than
 that: how bright a lamp is, how far a blind is open, what a thermostat is set to
 and what it measures, how full a battery is.
 
+A meter that says kWh one day and has said Wh before goes on in Wh, and so does
+everything that is measured: the first unit stays.
+
 Leave something out:
 
 ```yaml
