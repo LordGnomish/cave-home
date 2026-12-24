@@ -419,3 +419,29 @@ async fn the_wind_can_be_that_of_another_sensor() -> TestResult {
     house.until_state(ID, "closed").await?;
     house.stop().await
 }
+
+/// Two motors can have one name, and after a start of the box one can have it
+/// before the other.
+#[tokio::test]
+async fn two_awnings_with_one_name_stay_awnings() -> TestResult {
+    let other = "rts://1234-1234-1234/2";
+    let devices = vec![motor(MOTOR, LABEL), motor(other, LABEL)];
+    let mut house = House::set_up(devices, |config| as_awning(config, LABEL)).await?;
+    house.tahoma.goes_away().await;
+    house.until_state(ID, "unavailable").await?;
+    let devices = vec![motor(MOTOR, "RTS 1"), motor(other, LABEL)];
+    house.tahoma.has(devices);
+    house.tahoma.comes_back().await?;
+    house.until_state(ID, "unknown").await?;
+    let looks = house.tahoma.asked("setup");
+    let event = json!({ "name": "DeviceUpdatedEvent" });
+    house.tahoma.happens(&event);
+    house
+        .until("it was looked at", || house.tahoma.asked("setup") > looks)
+        .await?;
+    house.until_heard().await?;
+    for id in [ID, "cover.terrace_awning_2"] {
+        assert_eq!(house.attribute(id, "device_class"), json!("awning"), "{id}");
+    }
+    house.stop().await
+}
