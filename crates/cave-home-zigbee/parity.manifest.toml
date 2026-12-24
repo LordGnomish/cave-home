@@ -25,7 +25,7 @@ spec_sources     = [
     "UART-EZSP Gateway Protocol Reference (UG101), Silicon Labs, docs.silabs.com, version 9.0.0",
     "EZSP Reference Guide (UG100, UG600), Silicon Labs, docs.silabs.com, versions 8.2.0 and 9.2.0; release notes 8.2.0 to 9.2.0 for the protocol versions",
     "Zigbee stack API reference 7.4.4 and 8.0.3 and platform status codes, Silicon Labs, docs.silabs.com",
-    "Crate `ezsp` 1.2.3 (Paulmann Licht GmbH, MIT): read for the layouts and the EmberStatus values of protocols before 14; no code taken",
+    "Crate `ezsp` 24.0.0 (Paulmann Licht GmbH, MIT): read for the layouts and the EmberStatus values of protocols before 14; no code taken",
     "zigpy/zha 2.5.2 (Apache-2.0): what five locks and a sensor have told about themselves, in tests/data/devices; its code was not opened",
     "home-assistant/core 2026.12.3 (Apache-2.0): names of attributes and device classes",
     "deCONZ Serial Protocol (public dresden-elektronik documentation), for src/deconz only",
@@ -73,7 +73,7 @@ note  = "the pages of 8.2.0 and 9.2.0 are the same for these frames; no page for
 spec  = "UG100, frames of protocol 8 to 13"
 ours  = "src/ezsp/ncp.rs"
 tried = "test stick"
-note  = "the document could not be read; the layouts are those the MIT-licensed crate `ezsp` 1.2.3 writes down from it"
+note  = "the document could not be read; the layouts are those the MIT-licensed crate `ezsp` 24.0.0 writes down from it"
 
 [[spec_section]]
 spec  = "Base Device Behavior 3.0.1, 8.3 and Zigbee R23, 3.6.1: forming a centralised network, once"
