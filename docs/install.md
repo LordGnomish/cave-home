@@ -284,14 +284,14 @@ if its number is higher than the one your home has.
 
 ## On a small PC
 
-Install [Debian](https://www.debian.org/distrib/) on it, for "64-bit PC".
-Debian 14 is the one that cave-home is made for, as soon as it is released.
-Until then take Debian 13, without a promise. Everything on this page is the same, except that your file ends in
-`_amd64.deb`. If the Terminal says that you are not allowed to use `sudo`,
-you gave the administrator a password of their own while installing Debian:
-type `su -`, then that password, and then the commands without `sudo` and with
-the whole path of the folder, for example `/home/anna/Downloads` instead of
-`~/Downloads`.
+Install [Debian](https://www.debian.org/distrib/) on it, for "64-bit PC". Debian
+14 is the one that cave-home is made for, as soon as it is released. Until then
+take Debian 13, without a promise. Everything on this page is the same, except
+that your file ends in `_amd64.deb`. If the Terminal says that you are not
+allowed to use `sudo`, you gave the administrator a password of their own while
+installing Debian: type `su -`, then that password, and then the commands
+without `sudo` and with the whole path of the folder, for example
+`/home/anna/Downloads` instead of `~/Downloads`.
 
 The PC must not go to sleep: your home would sleep with it, and Debian with a
 desktop goes to sleep after a while when nobody uses it. This keeps it awake:
