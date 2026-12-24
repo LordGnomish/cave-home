@@ -4,7 +4,7 @@
 
 use cave_home_history::recorder::{Choice, Recorder, RecorderSettings};
 use cave_home_history::store::Value as State;
-use cave_home_history::store::{Change, FOLDER_NAME, History, HistoryError};
+use cave_home_history::store::{Change, Description, FOLDER_NAME, History, HistoryError};
 use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
@@ -401,6 +401,94 @@ async fn a_password_from_before_goes_also_when_it_is_left_out_now() -> TestResul
     let recorder = Recorder::start(&home, &scratch.0, settings)?;
     recorder.stop().await?;
     assert!(!is_written(&scratch, "open please")?);
+    home.stop().await?;
+    Ok(())
+}
+
+fn members(ids: &[&str]) -> Attributes {
+    Attributes::from([("entity_id".to_owned(), Value::from(ids.to_vec()))])
+}
+
+fn class(class: &str) -> Attributes {
+    Attributes::from([("device_class".to_owned(), Value::from(class))])
+}
+
+/// Whoever is at home can be seen in more than the kinds that are made for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn whatever_says_who_is_at_home_is_in_no_file() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let ada = add(&home, "person", "Ada")?;
+    // A phone that is seen by something else, all of the family, how many of
+    // them there are, a group in a group, and one with a phone in it that only
+    // shows later what it is.
+    let phone = add(&home, "binary_sensor", "Phone")?;
+    let family = add(&home, "group", "Family")?;
+    let count = add(&home, "sensor", "Count")?;
+    let all = add(&home, "group", "All")?;
+    let late = add(&home, "binary_sensor", "Late")?;
+    let with_late = add(&home, "binary_sensor", "A pair")?;
+    let room = add(&home, "sensor", "Room")?;
+    let lamps = add(&home, "group", "Lamps")?;
+    let motion = add(&home, "binary_sensor", "Motion")?;
+    home.report(&with_late, "on", members(&[&late, &motion]))?;
+    home.report(&family, "home", members(&[&ada]))?;
+    let hidden = [&phone, &family, &count, &all, &late, &with_late, &room];
+    let settings = RecorderSettings {
+        include: all_of(&hidden.map(|id| id.as_str())),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    let history = recorder.history();
+    home.report(&phone, "on", class("presence"))?;
+    home.report(&count, "2", members(&["zone.home"]))?;
+    home.report(&all, "on", members(&[&family, "light.hall"]))?;
+    home.report(&late, "on", Attributes::new())?;
+    home.report(&room, "kitchen", Attributes::new())?;
+    home.report(&lamps, "on", members(&["light.hall"]))?;
+    home.report(&motion, "on", class("motion"))?;
+    has(&history, &motion, 2).await?;
+    // What shows only now that it is about somebody goes with all of before.
+    home.report(&late, "off", class("presence"))?;
+    home.report(&room, "not_home", Attributes::new())?;
+    home.set_available(&phone, false)?;
+    home.report(&motion, "off", class("motion"))?;
+    has(&history, &motion, 3).await?;
+    let entities = history.entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, [&*motion, &*lamps]);
+    recorder.stop().await?;
+    for id in hidden {
+        assert!(!is_written(&scratch, id)?, "{id}");
+    }
+    home.stop().await?;
+    Ok(())
+}
+
+/// An earlier program has written it down, and the device is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sensor_of_presence_from_before_goes() -> TestResult {
+    let scratch = Scratch::new()?;
+    let history = History::open(&scratch.0, &settings().history)?;
+    let changes = ["presence", "motion"].map(|class| Change {
+        entity_id: format!("binary_sensor.{class}").into(),
+        at: 1_800_000_000_000,
+        value: State::Word("on".into()),
+        description: Some(Arc::new(Description {
+            device_class: Some(class.into()),
+            ..Description::default()
+        })),
+    });
+    history.record(&changes);
+    history.save()?;
+    drop(history);
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let entities = recorder.history().entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, ["binary_sensor.motion"]);
+    recorder.stop().await?;
+    assert!(!is_written(&scratch, "binary_sensor.presence")?);
     home.stop().await?;
     Ok(())
 }
