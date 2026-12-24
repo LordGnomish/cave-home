@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `button.press` (`components/button/__init__.py`).
+//! `button.press` (`components/button/services.py`).
 
 use super::{Kind, plain};
 use crate::Command;

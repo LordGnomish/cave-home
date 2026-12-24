@@ -46,7 +46,7 @@ use crate::template::Variables;
 /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/components/automation/__init__.py::CONF_AUTOMATION`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AutomationConfig {
-    /// Stable id — what cavectl + portal use to refer to this automation.
+    /// Stable id — what refers to this automation.
     pub id: String,
     /// User-facing alias ("Akşam Lambaları").
     #[serde(default)]

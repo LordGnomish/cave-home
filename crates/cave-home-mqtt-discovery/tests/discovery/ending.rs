@@ -45,6 +45,10 @@ async fn the_broker_can_stop_first() -> TestResult {
     let data = json!({ "entity_id": "light.reading" });
     // The home does not ask what is not available.
     hub.call("light.turn_on", data).await?;
+    // It has ended by itself, and has not failed.
+    let adapter = hub.adapter.as_mut().ok_or("no adapter")?;
+    assert!(!within("the end", adapter.ended()).await?);
+    assert!(!within("the end", adapter.ended()).await?);
     hub.stop_listening().await?;
     within("the stop of the home", hub.home.stop()).await??;
     Ok(())

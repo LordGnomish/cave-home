@@ -1,22 +1,13 @@
 # cave-home-unifi-network — parity manifest.
 #
-# Phase 1 ships the UniFi Network *decision engine* as pure, std-only logic:
-# the device + client domain model, the validated control operations (block /
-# unblock / reconnect a client, set a switch port's PoE mode, enable / disable
-# a Wi-Fi network, toggle a port-forward rule, set a device LED), the
-# presence / device-tracker home-away derivation, the firewall / WLAN / guest /
-# bandwidth / VLAN config model, the connectivity summary (per-AP client
-# counts, throughput aggregation, internet-up derivation), and the EN/DE/TR
-# grandma-friendly phrasing. This is the brain every automation, Portal tile
-# and voice reply consumes. The UniFi controller REST + WebSocket transport is
-# network-bound and deferred to Phase 1b — each piece is enumerated below with
-# an ADR-009 disposition.
+# The rules of a home network without any input or output: devices and clients,
+# the commands and when they make sense, who is at home, and the words for it.
+# Talking to a console and bringing it into the home is in cave-home-unifi; the
+# list below does not count that.
 #
-# Port method: spec-based. The control semantics are ported from the public
-# Home Assistant `unifi` integration (Apache-2.0) and the *shape* of the public
-# UniFi Network local API; no GPL/AGPL source was read. The transport that
-# actually speaks to a controller is the Phase-1b slice and is not in this
-# crate yet.
+# Port method: after the behaviour of the `unifi` integration of Home Assistant
+# (Apache-2.0) and the public interface of the console. The releases of the sources stand in the
+# parity.manifest.toml of cave-home-unifi.
 
 [crate]
 name             = "cave-home-unifi-network"
@@ -33,16 +24,13 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (decision engine + controller
-# REST/WebSocket transport + version negotiation + core-state integration). The
-# engine — model, control validation, presence, network config, summary, i18n —
-# is implemented and tested in full; the network-bound transport + core glue
-# remain and are all ADR-009-justified Phase 1b.
-fill_ratio              = 0.35
-fill_ratio_basis        = "device+client model, validated control ops, presence home/away, WLAN/port-forward/guest/bandwidth/VLAN config, connectivity summary (per-AP + throughput + internet-up), EN/DE/TR UX — all implemented & tested; controller REST/WS transport deferred"
-test_port_ratio         = 0.0   # tests designed from spec, not ported
-adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-009 phase disposition
-honest_ratio            = 1.00  # 0.35 / (0.35 + unjustified_gap=0)
+# Counted, not estimated: 12 entries under [[mapped]], 3 under [[unmapped]].
+# The scope is what these two lists say.
+fill_ratio              = 0.80
+fill_ratio_basis        = "12 [[mapped]] of 15 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio         = 0.0   # tests designed from the behaviour, not ported
+adr_justified_ratio     = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio            = 1.00  # 0.80 / (0.80 + (1-0.80)*(1-1.00))
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -90,32 +78,16 @@ ours = "src/summary.rs::{summarize,internet_state}"
 spec = "Grandma-friendly EN/DE/TR phrasing (Charter §6.3, ADR-007 / ADR-009)"
 ours = "src/label.rs"
 
-# ---- unmapped (NOT in this crate; ADR-009 Phase 1b disposition) ------------
+[[mapped]]
+spec = "HA unifi device_tracker over time: at home at the first word, away a delay after the last one or after the console said that the phone has left"
+ours = "src/presence.rs::Stay"
+
+# ---- unmapped (not in this crate) ------------
 
 [[unmapped]]
-area     = "UniFi controller REST login + session/auth"
+area     = "Telling the versions of a console apart"
 priority = "phase-1b"
-note     = "ADR-009: authenticating to the local controller (UDM-Pro / Cloud Gateway) and holding the session is network-bound. It feeds devices/clients onto this crate's model and reuses the engine unchanged. I/O adapter only — no new decision logic."
-
-[[unmapped]]
-area     = "UniFi controller WebSocket event transport"
-priority = "phase-1b"
-note     = "ADR-009: the live event stream (client connect/disconnect, device state change) is network-bound. It maps controller events onto this model and re-runs presence/summary. Transport, not logic."
-
-[[unmapped]]
-area     = "Actual control API calls (issue Command over the wire)"
-priority = "phase-1b"
-note     = "ADR-009: this crate produces a typed control::Command (block, set PoE, toggle WLAN, etc.); the phase-1b transport turns each Command into the matching local Network API request. The decision is done here; only the send is deferred."
-
-[[unmapped]]
-area     = "Controller-version negotiation (Network v7 vs v8 API surface)"
-priority = "phase-1b"
-note     = "ADR-009 / Charter §7 always-latest: detecting the controller version and selecting the right endpoint set is a transport concern that lands with the REST client."
-
-[[unmapped]]
-area     = "cave-home-core entity/state + automation-trigger integration"
-priority = "phase-1b"
-note     = "ADR-009: surfacing devices/clients/presence as core State entities + automation triggers lands once cave-home-core's entity API stabilises. The engine is already core-agnostic (no cave-home crate deps)."
+note     = "Nobody does it yet: cave-home-unifi uses the interface that both clients named there use, and does not look at the version."
 
 [[unmapped]]
 area     = "Ubiquiti cloud (Site Manager / remote access) API"
@@ -125,7 +97,7 @@ note     = "Charter §9 privacy-first / local-first: cave-home talks ONLY to the
 [[unmapped]]
 area     = "Pre-v7 / legacy UniFi controller compatibility shims"
 priority = "permanent"
-note     = "Charter §7 always-latest + §8 no-backcompat: cave-home tracks the current UniFi Network controller only; no historical-controller compatibility mode."
+note     = "Charter §7 always-latest + §8 no-backcompat: cave-home tracks the current UniFi Network controller only; no historical-controller compatibility mode. A stand-alone controller of the current version is a setting in cave-home-unifi."
 
 # ---- spec_test (designed from spec / HA semantics + API shape) -------------
 

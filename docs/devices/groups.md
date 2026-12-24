@@ -114,9 +114,10 @@ the message for that person. Who can get messages at all stands in
 
 ## Good to know
 
-- As long as nothing is known of anybody in a group of people, the group is
-  `unknown`, and a rule for when all have left does not run. As soon as
-  something is known of one of them, the others count as away.
+- As long as somebody in a group of people who is followed was not seen yet, and
+  nobody else is at home, the group is `unknown`: they may be there. So a rule for
+  when all have left does not run after a start before your home knows about
+  everybody. Whoever is not followed is never known, and counts as away.
 - A group for messages needs a name that no person and no phone has already;
   otherwise it is left out, and the log says so.
 - A room with some lamps and a group of them has each lamp switched once.

@@ -538,12 +538,12 @@ impl Reader<'_> {
     }
 
     /// The entities, the rooms or the devices of an action in the form Home
-    /// Assistant hands to it: a list of ids, the word `all` or `none`, or
-    /// templates that give such.
+    /// Assistant hands to it: a list of ids, the word `none`, for entities also
+    /// the word `all`, or templates that give such.
     fn aim(&mut self, spot: Spot<'_>) -> Read<Json> {
         if let Value::Text { text, .. } = &spot.node.value {
             let word = text.trim().to_ascii_lowercase();
-            if matches!(word.as_str(), "all" | "none") {
+            if word == "none" || (word == "all" && spot.name == "entity_id") {
                 return Ok(Json::String(word));
             }
         }
@@ -600,7 +600,8 @@ impl Reader<'_> {
     }
 
     /// A value for an action or from an event, of the kind it is written as.
-    /// Every text in it can be a template that is `asked` then.
+    /// Every text in it can be a template that is `asked` then. What a `duration`
+    /// without quotes means nobody can tell from that alone.
     pub(super) fn json(&mut self, spot: Spot<'_>, asked: Asked) -> Read<Json> {
         match &spot.node.value {
             Value::Nothing => Ok(Json::Null),
@@ -610,6 +611,12 @@ impl Reader<'_> {
                 }
                 self.checked(spot.at, text, asked)?;
                 Ok(Json::String(text.clone()))
+            }
+            Value::Text { text, plain: true }
+                if spot.name == "duration" && is_hours_or_minutes(text) =>
+            {
+                let text = cut(text);
+                Err(self.tell(spot.at, ProblemKind::HoursOrMinutes { text }))
             }
             Value::Text { text, plain } => match scalar(text) {
                 _ if !plain => Ok(Json::String(text.clone())),

@@ -19,7 +19,7 @@
 //! port.
 
 use crate::configuration::Unencrypted;
-use crate::sign_in::{SignIn, USER_NAME};
+use crate::sign_in::SignIn;
 use cave_home_mqtt::broker::auth::{AclAction, Authenticator};
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::{LocalClient, Server};
@@ -82,10 +82,10 @@ impl Messaging {
     pub(crate) fn start(ports: Ports, sign_in: &SignIn) -> Self {
         let mut auth = Authenticator::default();
         auth.set_anonymous(false);
-        auth.add_user(USER_NAME, sign_in.password().as_bytes());
+        auth.add_user(sign_in.name(), sign_in.password().as_bytes());
         auth.set_default_allow(true);
         for topic in FOR_THE_HOME {
-            auth.deny(USER_NAME, AclAction::Publish, topic);
+            auth.deny(sign_in.name(), AclAction::Publish, topic);
         }
         let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
         let accepting = server.clone();
@@ -155,7 +155,10 @@ impl Messaging {
             .map_err(|error| {
                 io::Error::new(
                     error.kind(),
-                    format!("your devices can no longer connect to your home: {error}"),
+                    format!(
+                        "your devices can no longer connect to your home ({error}) — restart your \
+                         hub"
+                    ),
                 )
             })
     }

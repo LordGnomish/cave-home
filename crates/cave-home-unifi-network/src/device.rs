@@ -1,7 +1,7 @@
 //! Network-device model — the switches, access points and gateway.
 //!
-//! A [`NetworkDevice`] is the cave-home-neutral shape that a phase-1b `UniFi`
-//! controller adapter (deferred — see the parity manifest) maps its JSON onto.
+//! A [`NetworkDevice`] is the cave-home-neutral shape that `cave-home-unifi` maps
+//! the answers of a console onto.
 //! Everything downstream — control validation, the connectivity summary,
 //! grandma-friendly labels — works off this model alone, never the wire format.
 
