@@ -234,11 +234,11 @@ impl ServiceRegistry {
             return_response,
         };
 
-        // Unlike in Home Assistant the event leaves out what somebody has typed
+        // Unlike in Home Assistant the event does not say what somebody has typed
         // for a lock or an alarm: that is for the handler alone.
         let mut said = validated;
-        if let Some(data) = said.as_object_mut() {
-            data.remove("code");
+        if let Some(code) = said.get_mut("code") {
+            *code = "***".into();
         }
         self.bus.fire_parts(
             EVENT_CALL_SERVICE,
@@ -312,9 +312,9 @@ mod tests {
     }
 
     /// What somebody types for a lock is for the lock. Its handler gets it with
-    /// the call.
+    /// the call, and whoever listens hears that there was a code.
     #[tokio::test]
-    async fn the_event_of_a_call_leaves_out_the_code() -> TestResult {
+    async fn the_event_of_a_call_does_not_say_the_code() -> TestResult {
         let bus = Arc::new(InMemoryEventBus::new());
         let (sender, heard) = std::sync::mpsc::channel();
         let _listening = bus.async_listen_dyn(
@@ -326,15 +326,22 @@ mod tests {
         let registry = ServiceRegistry::new(bus);
         let handler = service_handler(|call| async move { Ok(Some(call.data)) });
         registry.register("lock", "unlock", handler, None, SupportsResponse::Optional);
-        let data = serde_json::json!({ "entity_id": "lock.door", "code": "2580" });
-        let call = registry.call("lock", "unlock", Some(data.clone()), None, true);
-        assert_eq!(call.await?, Some(data));
-        let expected = serde_json::json!({
-            "domain": "lock",
-            "service": "unlock",
-            "service_data": { "entity_id": "lock.door" },
-        });
-        assert_eq!(heard.try_recv(), Ok(expected));
+        let with = |code: Value| serde_json::json!({ "entity_id": "lock.door", "code": code });
+        let without = serde_json::json!({ "entity_id": "lock.door" });
+        for (data, said) in [
+            (with("2580".into()), with("***".into())),
+            (with(2580.into()), with("***".into())),
+            (without.clone(), without),
+        ] {
+            let call = registry.call("lock", "unlock", Some(data.clone()), None, true);
+            assert_eq!(call.await?, Some(data));
+            let expected = serde_json::json!({
+                "domain": "lock",
+                "service": "unlock",
+                "service_data": said,
+            });
+            assert_eq!(heard.try_recv(), Ok(expected));
+        }
         Ok(())
     }
 
