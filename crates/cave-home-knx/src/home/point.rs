@@ -17,9 +17,43 @@ pub struct Say {
     pub to: GroupAddress,
     pub service: GroupService,
     pub value: Payload,
-    /// Every one counts: another one to the same group does not take its place
-    /// while both wait.
-    pub counts: bool,
+    pub content: Content,
+    /// What counts is when it is said: it does not wait behind what others want,
+    /// and is said again if it does not get through.
+    pub is_urgent: bool,
+}
+
+/// What a telegram says to its group. While two of them wait, only the newer one
+/// may be needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// The whole value.
+    Whole,
+    /// The way of a blind to this place, which is no end.
+    Way(u8),
+    /// The color alone, for a lamp that takes it together with its brightness,
+    /// or the brightness alone.
+    Color,
+    Brightness,
+    /// A blind is to stop.
+    Stop,
+    /// A step or a scene: two are not one.
+    Each,
+}
+
+impl Content {
+    /// Whether nobody needs an `older` one any more.
+    pub const fn replaces(self, older: Self) -> bool {
+        matches!(
+            (self, older),
+            (Self::Whole, Self::Whole | Self::Color | Self::Brightness)
+                | (Self::Whole | Self::Way(_), Self::Way(_))
+                | (Self::Way(_), Self::Whole)
+                | (Self::Color, Self::Color)
+                | (Self::Brightness, Self::Brightness)
+                | (Self::Stop, Self::Stop)
+        )
+    }
 }
 
 impl Say {
@@ -28,16 +62,22 @@ impl Say {
             to,
             service: GroupService::Write,
             value,
-            counts: false,
+            content: Content::Whole,
+            is_urgent: false,
         }
     }
 
-    /// The same, for a step or a scene: two are not one.
-    pub fn each(to: GroupAddress, value: Payload) -> Self {
+    /// The same for something that is not a value.
+    pub fn some(content: Content, to: GroupAddress, value: Payload) -> Self {
         Self {
-            counts: true,
+            content,
             ..Self::write(to, value)
         }
+    }
+
+    #[must_use]
+    pub fn urgent_if(self, is_urgent: bool) -> Self {
+        Self { is_urgent, ..self }
     }
 
     /// Ask for the value of `to`.

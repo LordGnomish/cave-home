@@ -56,6 +56,33 @@ pub enum Refusal {
 
 pub type Answer = Result<Vec<Say>, Refusal>;
 
+/// What the log says about a thing: before its name, and behind it.
+pub type Words = (&'static str, &'static str);
+
+/// Who has said something on the bus, as one of the things sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Voice {
+    /// Another device, somebody at the wall, or the hub for somebody who wants
+    /// something of another thing.
+    Other,
+    /// The hub for somebody who has wanted something of another thing, and
+    /// meanwhile somebody has wanted something newer of this one.
+    Outdated,
+    /// The hub, because another thing had to say it by itself.
+    Neighbour,
+    /// The hub, because somebody wants something of this thing.
+    Order,
+    /// The hub, because this thing had to say it by itself.
+    Own,
+}
+
+impl Voice {
+    /// Whether it was the hub for this thing.
+    pub const fn is_own(self) -> bool {
+        matches!(self, Self::Order | Self::Own)
+    }
+}
+
 /// One entity of the home.
 pub trait Thing: Send {
     /// The groups it wants to hear.
@@ -64,8 +91,8 @@ pub trait Thing: Send {
     /// The groups it wants to be asked, and when.
     fn questions(&self) -> Vec<(GroupAddress, Sync)>;
 
-    /// Somebody has said `telegram`; `is_own` if it was the hub for this thing.
-    fn hear(&mut self, telegram: &GroupTelegram, is_own: bool, now: Instant) -> Heard;
+    /// `voice` has said `telegram`.
+    fn hear(&mut self, telegram: &GroupTelegram, voice: Voice, now: Instant) -> Heard;
 
     /// Its state and its attributes. `None` for the state is one nobody knows.
     fn shown(&self, now: Instant) -> (Option<String>, Attributes);
@@ -88,13 +115,25 @@ pub trait Thing: Send {
         Vec::new()
     }
 
+    /// It is the turn of `say`, which somebody wants of it ([`Voice::Order`]) or
+    /// which it has to say by itself ([`Voice::Own`]). Since then some time has
+    /// gone by: what is to be said now? `None` if that is nothing any more.
+    fn say_now(&mut self, say: Say, _voice: Voice, _now: Instant) -> Option<Say> {
+        Some(say)
+    }
+
     /// What it wanted to say to `group` was on the bus, or will not be.
     fn is_over(&mut self, _group: GroupAddress) {}
 
-    /// What it has said by itself is not on the bus yet: what of it is still to be
-    /// said.
-    fn once_more(&self) -> Vec<Say> {
-        Vec::new()
+    /// `lost`, which was [urgent](Say::is_urgent), did not get to the bus. What of
+    /// it is still to be said?
+    fn once_more(&mut self, _lost: &Say, _now: Instant) -> Option<Say> {
+        None
+    }
+
+    /// And that did not help. Returns what somebody has to know.
+    fn gives_up(&mut self, _now: Instant) -> Option<Words> {
+        None
     }
 
     /// What is to be said when the hub ends, because nobody will say it later.
@@ -102,13 +141,14 @@ pub trait Thing: Send {
         Vec::new()
     }
 
-    /// And that did not help. Returns whether anybody has to know.
-    fn gives_up(&mut self, _now: Instant) -> bool {
-        false
-    }
-
     /// The bus is gone: whatever was known may be another way now.
-    fn forget(&mut self);
+    fn forget(&mut self, now: Instant);
+
+    /// The bus is there again. Returns what somebody has to know if it is too
+    /// late now for something it was to say in the meantime, and the group.
+    fn is_back(&mut self, _now: Instant) -> Option<(GroupAddress, Words)> {
+        None
+    }
 }
 
 /// The thing that `kind` describes, in a home that goes by `clock`.
