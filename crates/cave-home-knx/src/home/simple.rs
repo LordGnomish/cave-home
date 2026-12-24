@@ -4,7 +4,7 @@
 
 use super::point::{Content, Heard, Point, Say, bit, byte, say_bit, say_byte};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, attributes, on_or_off};
-use crate::dpt::dpt17;
+use crate::dpt::{dpt17, dpt18};
 use crate::installation::Groups;
 use crate::value::{Reading, ValueType};
 use crate::{GroupAddress, GroupService, GroupTelegram, IndividualAddress};
@@ -257,14 +257,12 @@ impl Thing for Scene {
         if telegram.service == GroupService::Read {
             return heard;
         }
-        match byte(&telegram.payload) {
-            // With the upper bits set the devices are to learn the scene.
-            Some(called) if dpt17::decode(&[called]) == Ok(self.number) => {
-                self.called = Some(self.clock.now().to_offset(UtcOffset::UTC));
-                heard.is_news = true;
-            }
-            Some(_) => {}
-            None => heard.is_unfit = true,
+        let said = byte(&telegram.payload).and_then(|byte| dpt18::decode(&[byte]).ok());
+        heard.is_unfit = said.is_none();
+        // To have the devices learn the scene is not to call it.
+        if said.is_some_and(|said| !said.learn && said.number == self.number) {
+            self.called = Some(self.clock.now().to_offset(UtcOffset::UTC));
+            heard.is_news = true;
         }
         heard
     }

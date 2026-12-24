@@ -570,6 +570,8 @@ impl Thing for Thermostat {
         let step = Some(self.config.step).filter(|step| *step > 0.0);
         let attributes = attributes([
             ("hvac_modes", Some(json!(self.modes()))),
+            // On the bus a thermostat has no other one (datapoint type 9.001).
+            ("temperature_unit", Some(json!("°C"))),
             ("min_temp", Some(json!(tenths(least)))),
             ("max_temp", Some(json!(tenths(most)))),
             ("target_temp_step", step.map(Value::from)),

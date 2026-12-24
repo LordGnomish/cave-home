@@ -2,14 +2,15 @@
 //! Blinds, shutters and awnings.
 //!
 //! What a cover shows and does is as in Home Assistant
-//! (`components/knx/cover.py` and `components/cover/__init__.py`, release
-//! 2026.5.2) and in xknx (`xknx/devices/cover.py`, MIT). On the bus 0 is open
-//! and 100 is closed; in the home it is the other way round.
+//! (`components/knx/cover.py` and `components/cover/entity.py`) and in xknx
+//! (`xknx/devices/cover.py`, MIT). On the bus 0 is open and 100 is closed; in the
+//! home it is the other way round.
 //!
 //! How a blind gets to a place that it does not find by itself is written anew (see
-//! [`home`](super)). And an answer to a question is no command here. In xknx it is
-//! one: a panel at the wall that asks which way a blind went last has it go there in
-//! the home.
+//! [`home`](super)). There are two more differences. An answer to a question is no
+//! command here. In xknx it is one: a panel at the wall that asks which way a blind
+//! went last has it go there in the home. And a place is assumed after a break of the
+//! connection as well; there it is only after a restart.
 
 use super::point::{Content, Heard, Point, Say, bit, percent, say_bit, say_percent};
 use super::thing::{Answer, Refusal, Thing, Voice, Wish, Words, attributes};
@@ -39,6 +40,9 @@ pub struct Blind {
     position: Point<u8>,
     angle: Point<u8>,
     travel: Travel,
+    /// Whether the bus has said where it is or goes since there is a connection. Before
+    /// that the home goes by what it knew, and somebody may have moved it since.
+    is_told: bool,
     /// Whether it was sent on its way or stopped alone the last time, and not together
     /// with others.
     is_alone: bool,
@@ -94,6 +98,7 @@ impl Blind {
             target,
             position,
             angle,
+            is_told: false,
             is_alone: false,
             wanted: None,
             asked: 0,
@@ -442,6 +447,7 @@ impl Thing for Blind {
                         Direction::Up
                     };
                     let is_alone = is_meant(self.config.long.first());
+                    self.is_told = true;
                     self.moves(direction, is_alone, voice, now);
                     heard.is_news = true;
                 }
@@ -467,13 +473,17 @@ impl Thing for Blind {
                 self.travel.go_to(position, now);
                 let is_alone = is_meant(self.target.target());
                 self.goes(goal, is_alone || is_wrong, now);
-            } else if self.travel.position(now).is_none() {
+            } else if self.travel.position(now).is_none()
+                || (!self.is_told && self.travel.moving(now).is_none())
+            {
                 self.travel.is_at(position, now);
             }
+            self.is_told = true;
         }
         let position = self.position.hear(telegram);
         if let (true, Some(position)) = (position.news(), self.position.value) {
             let position = Self::turned(position, self.config.invert_position);
+            self.is_told = true;
             self.travel.is_at(position, now);
             let arrival = self.travel.arrives_at(now);
             self.is_to_tell &= arrival.is_some();
@@ -502,6 +512,8 @@ impl Thing for Blind {
         let usual = if can_tilt { Some("blind") } else { None };
         let class = self.config.device_class.or(usual);
         let is_closed = position.map(|position| position == CLOSED);
+        // Home Assistant shows these with the slats of every cover that goes to an angle.
+        let has_angle = self.angle.is_there();
         let angle = self
             .angle
             .value
@@ -515,6 +527,12 @@ impl Thing for Blind {
                 position.map(|position| json!(100 - position)),
             ),
             ("current_tilt_position", angle.map(Value::from)),
+            ("open_tilt_position", has_angle.then(|| json!(100 - OPEN))),
+            (
+                "closed_tilt_positions",
+                has_angle.then(|| json!([100 - CLOSED])),
+            ),
+            ("assumed_state", (!self.is_told).then_some(true.into())),
         ]);
         (state.map(str::to_owned), attributes)
     }
@@ -626,15 +644,11 @@ impl Thing for Blind {
         self.saying = self.saying.filter(|saying| !saying.is_order());
         // Nobody can stop it now, so it goes on to its end. It comes back if there is
         // a way to say so in time.
-        self.again = self.place_to_find();
-        if self.travel.moving(now).is_none() {
-            // Until then somebody may move it.
-            self.again = None;
-            self.travel.forget();
-        }
-        self.target.value = None;
-        self.position.value = None;
-        self.angle.value = None;
+        // One that stands is left where it is: it may be long ago that somebody wanted
+        // it elsewhere.
+        let is_moving = self.travel.moving(now).is_some();
+        self.again = self.place_to_find().filter(|_| is_moving);
+        self.is_told = false;
         self.wanted = None;
         self.asked = 0;
         self.stop = None;
