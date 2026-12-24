@@ -70,7 +70,7 @@ pub(super) fn has_to_be_encrypted(address: IpAddr) {
 /// fault that was: a device that does not know the certificate says so with an alert.
 pub(super) fn no_encryption_agreed_on(address: IpAddr, error: &io::Error) {
     tracing::warn!(
-        "a device at {address} wanted to come encrypted and did not get in ({error}): if it does \
+        "a device at {address} wanted to come encrypted and did not get in ({error}) — if it does \
          not know the certificate of your home, tell it, as docs/devices/https.md says"
     );
 }

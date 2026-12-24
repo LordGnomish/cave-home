@@ -60,13 +60,13 @@ on a page of its own.
 | Devices that introduce themselves over MQTT | they sign in at your home | simulated devices |
 | Matter | `cave-home matter add`, and the code on the box | a lamp and a bridge made with matter.js; simulated locks with what two real ones have said |
 | A Philips Hue bridge | `cave-home hue pair` | a simulated bridge, also with what a real one has said |
-| Zigbee devices, with a stick | `zigbee:` | a simulated stick and devices |
+| Zigbee devices, with a stick | `zigbee:` | a simulated stick and devices, also with what five real locks have said |
 | Devices with ESPHome | `esphome:` | simulated devices |
 | KNX | `knx:` | a simulated interface, and ten messages of a real house |
 | Busch-Jaeger free@home | `freeathome:` | a simulated system |
 | Robot vacuums with Valetudo | `valetudo:`, or they sign in at your home | simulated robots |
 | Door locks and Openers of Nuki | they sign in at your home, or `nuki:` | simulated ones, some with messages that owners of real ones have published |
-| Light strips with WLED | `wled:` | simulated strips |
+| Light strips with WLED | `wled:` | simulated strips, also with what two real ones have said |
 | UniFi: phones, guests, cameras, the doorbell, doors | `unifi:` | a simulated console |
 | Awnings, blinds, gates and garage doors of Somfy | `somfy:` | a simulated box |
 | A garage door with OpenGarage | `opengarage:` | a simulated controller |
