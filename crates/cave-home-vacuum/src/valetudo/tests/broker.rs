@@ -2,6 +2,7 @@
 //! Robots that talk to the household's broker, and robots that are seen both
 //! ways.
 
+use super::ear::Ear;
 use super::flat::{ROBBIE, map, robbie, robbie_on_a_broker};
 use super::robot::TestRobot;
 use super::support::{House, TestError, TestResult, pace, robot_at, with_robot, within};
@@ -16,6 +17,7 @@ use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use serde_json::{Value, json};
 use std::io::Write;
+use std::sync::Arc;
 use std::time::Duration;
 
 fn server() -> Server {
@@ -672,6 +674,40 @@ async fn an_order_does_not_wait_for_a_robot_that_is_away() -> TestResult {
     let message = within("an order", robot.client.next()).await?;
     let message = message.ok_or("the broker has ended")?;
     assert_eq!(message.qos, QoS::AtMostOnce);
+    house.stop().await
+}
+
+/// It counts for ten seconds while it is on its way. When the robot is away nobody
+/// hears it, now or later, and whoever has asked is told that.
+#[tokio::test]
+async fn an_order_is_for_now() -> TestResult {
+    let mut auth = Authenticator::default();
+    auth.set_anonymous(true);
+    auth.set_default_allow(true);
+    let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
+    let speaker = Speaker {
+        client: server.local_client("speaker").await?,
+        topic: robbies_topic(),
+    };
+    speaker.says_everything().await?;
+    let mut robot = Ear::at(&server, &format!("{}/+/+/set", robbies_topic())).await?;
+    let mut house = House::empty()?;
+    house
+        .listen(VacuumConfig::default(), &server, pace())
+        .await?;
+    let id = "vacuum.robbie";
+    house.until_it_is(id, "docked").await?;
+    house.call("vacuum.start", id, json!({})).await?;
+    let told = ("START".to_owned(), QoS::AtMostOnce, Some(10));
+    assert_eq!(robot.hears().await?, told);
+
+    robot.loses_connection().await?;
+    let asked = house.call("vacuum.start", id, json!({})).await;
+    let said = asked.err().ok_or("it was done")?.to_string();
+    assert!(said.contains("is not connected to your home"), "{said}");
+    let mut robot = Ear::is_back(&server).await?;
+    house.call("vacuum.stop", id, json!({})).await?;
+    assert_eq!(robot.hears().await?.0, "STOP", "this one is new");
     house.stop().await
 }
 
