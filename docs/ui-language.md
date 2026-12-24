@@ -201,6 +201,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … in that list | Düşük | Low | Niedrig |
 | … | Orta | Medium | Mittel |
 | … | Yüksek | High | Hoch |
+| Fan: button at the left end of the slider for its speed | Daha yavaş | Slower | Langsamer |
+| … button at its right end | Daha hızlı | Faster | Schneller |
 | Player: it plays | Oynatılıyor | Playing | Läuft |
 | … it waits | Duraklatıldı | Paused | Pause |
 | … button | Oynat | Play | Abspielen |

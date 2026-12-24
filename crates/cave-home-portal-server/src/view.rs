@@ -97,6 +97,7 @@ pub fn kind(id: &str) -> Option<Domain> {
     match id.split_once('.')?.0 {
         "light" => Some(Domain::Light),
         "switch" => Some(Domain::Switch),
+        "fan" => Some(Domain::Fan),
         "lock" => Some(Domain::Lock),
         "cover" => Some(Domain::Cover),
         "climate" => Some(Domain::Climate),
@@ -130,6 +131,7 @@ fn reported(domain: Domain, state: &State) -> EntityState {
             };
         }
         Domain::Climate => return thermostat(shown, state),
+        Domain::Fan => return fan(shown, state),
         Domain::MediaPlayer => return player(shown, state),
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit, a state class, or a class of something that is
@@ -276,6 +278,14 @@ fn cover(shown: EntityState, state: &State) -> EntityState {
     let shut = shut.filter_map(Value::as_f64).map(|at| at.to_string());
     let shown = shown.with_list("closed_tilt_positions", shut);
     with_flags(shown, state, &["assumed_state"])
+}
+
+/// How fast a fan is, and what it can do.
+fn fan(shown: EntityState, state: &State) -> EntityState {
+    let numbers = ["percentage", "percentage_step", "supported_features"];
+    let shown = with_numbers(shown, state, &numbers.map(|name| (name, name)));
+    let shown = with_texts(shown, state, &["preset_mode"]);
+    with_lists(shown, state, &["preset_modes"])
 }
 
 /// What plays, how loud and from where, and what a player can do.

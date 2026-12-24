@@ -6,7 +6,7 @@ use crate::client::{Answer, Browser, Client};
 use crate::serving::has_headers;
 use crate::support::{Does, Hub, Scratch, TestError, TestResult};
 use cave_home_hub::command::{
-    Climate, Color, Cover, HvacMode, MediaPlayer, Percent, Temperature, TurnOn,
+    Climate, Color, Cover, Fan, HvacMode, MediaPlayer, Percent, Temperature, TurnOn,
 };
 use cave_home_hub::{Command, ControlError, DeviceInfo, NewEntity};
 use cave_home_portal::label::Lang;
@@ -287,6 +287,32 @@ async fn what_is_set_on_the_page_of_a_thermostat_arrives_there() -> TestResult {
         (*says, *word, *value, Some(command))
     });
     arrives("climate", "heat", cases).await
+}
+
+#[tokio::test]
+async fn what_is_set_on_the_page_of_a_fan_arrives_there() -> TestResult {
+    let few = json!({
+        "supported_features": 57,
+        "percentage": 33,
+        "percentage_step": 33.333_333_333_333_336,
+        "preset_modes": ["auto", "sleep"],
+    });
+    let many = json!({ "supported_features": 1, "percentage": 40 });
+    let to = |fan| Some(Command::Fan(fan));
+    let speed = |percent| Ok::<_, TestError>(Fan::Speed(Percent::new(percent).ok_or("none")?));
+    let cases = [
+        (&few, "speed", "66", to(speed(66)?)),
+        (&few, "speed", "100", to(speed(100)?)),
+        (
+            &few,
+            "programme",
+            "sleep",
+            to(Fan::Preset("sleep".to_owned())),
+        ),
+        (&few, "turn_off", "", to(Fan::Off)),
+        (&many, "speed", "50", to(speed(50)?)),
+    ];
+    arrives("fan", "on", cases).await
 }
 
 #[tokio::test]

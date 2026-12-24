@@ -39,7 +39,7 @@ spec_sources     = [
     "docs/ui-language.md (normative home-world UI vocabulary + 'never show in UI' jargon list, error-message style)",
     "WCAG 2.2, level AA (contrast 1.4.3 and 1.4.11, state not by colour alone 1.4.1, reflow at 320 px 1.4.10, visible focus 2.4.7 and 2.4.11, target size 2.5.8)",
     "WHATWG HTML (forms, server-sent events) and Fetch; Content Security Policy Level 3; RFC 3986, RFC 8259",
-    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20261125.7 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{climate,cover,light,lock,media-player,sensor}.ts, src/dialogs/more-info/controls/more-info-{climate,cover,light,lock,media_player}.ts, src/components/ha-control-slider.ts, src/components/entity/ha-entity-toggle.ts, src/state-control/climate/ha-state-control-climate-temperature.ts), core 2026.12.3 (components/{binary_sensor,climate,cover,light,lock,media_player,sensor})",
+    "Home Assistant (Apache-2.0), read for what a state means and what a device offers, no code taken: frontend 20261125.7 (src/common/entity/{compute_state_display,state_active}.ts, src/common/number/format_number.ts, src/data/{climate,cover,fan,light,lock,media-player,sensor}.ts, src/dialogs/more-info/controls/more-info-{climate,cover,fan,light,lock,media_player}.ts, src/components/ha-control-slider.ts, src/components/entity/ha-entity-toggle.ts, src/state-control/climate/ha-state-control-climate-temperature.ts), core 2026.12.3 (components/{binary_sensor,climate,cover,fan,light,lock,media_player,sensor})",
     "EN 12464-1: from how many kelvin on light looks warm, neither, or cool",
     "MDN browser-compat-data 8.1.14 (CC0-1.0): since when browsers have what the script and the style sheet use",
     "Web engines of televisions: webostv.developer.lge.com 'Web API and Web Engine', developer.samsung.com 'Web Engine Specifications'",
@@ -55,7 +55,7 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 288   # 109 unit + 177 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 294   # 109 unit + 183 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
@@ -115,7 +115,7 @@ spec = "The way back from a form that a browser has sent by itself: the page it 
 ours = "src/page.rs::Pages::refused + src/page/{names,sign_out}.rs"
 
 [[mapped]]
-spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. A lock that wants a code (code_format): a field for it, which no browser keeps; one that can be locked without a code has the button for that. A thermostat: how warm it is and is to be, one temperature or two, half a degree with one press, by its limits and steps, and lists for its mode, its programmes and its fan. Something that plays: what it plays and by whom, the buttons of a remote control, how loud, silence, and where the sound comes from. Every part is a form and works without a script; a form can ask for exactly what the page offers"
+spec = "The page of a device: how it is and since when, what else belongs to the same device, and what it has said it can do (supported_color_modes, supported_features, effect_list, the positions), by the rules of Home Assistant. A light: brightness, white from warm to cold, nine colours and a field for all others, effects. A cover: open, stop, close, how far, slats. A lock that wants a code (code_format): a field for it, which no browser keeps; one that can be locked without a code has the button for that. A thermostat: how warm it is and is to be, one temperature or two, half a degree with one press, by its limits and steps, and lists for its mode, its programmes and its fan. A fan: a button for each of a few speeds, a list for some and a slider for many, and the list of its programmes. Something that plays: what it plays and by whom, the buttons of a remote control, how loud, silence, and where the sound comes from. Every part is a form and works without a script; a form can ask for exactly what the page offers"
 ours = "src/page/{device,player,warmth}.rs + src/control.rs::{Control,Wish} + src/player.rs::Volume + src/warmth.rs::{Warmth,Dial} + src/moment.rs::Moment"
 
 [[mapped]]
@@ -171,7 +171,7 @@ note     = "Home Assistant shows 'Hall sensor Reading lamp' for a part that some
 [[unmapped]]
 area     = "HTML for the models that have none yet"
 priority = "phase-1b"
-note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the speed of a fan and the humidity and the swing of an air conditioner. A player has none for its place in a track, the order of its list, its sound modes, the media it could play and the players that play together. No page has a line of the last day."
+note     = "ADR-019: energy, Hue, UniFi and the voice assistant have a page model and no page; the cards of the Developer view, the summary of a room and the picture of a camera are left out of the home's page. The page of a device has no control yet for the humidity and the swing of an air conditioner, and for the way a fan turns and swings. A player has none for its place in a track, the order of its list, its sound modes, the media it could play and the players that play together. No page has a line of the last day."
 
 [[unmapped]]
 area     = "Live entity-state streaming"

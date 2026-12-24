@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a person can set on the page of a device.
 //!
-//! A light, a cover, a lock, a thermostat and a player say what they can do or want
-//! to know, in the attributes Home Assistant has for that. The page offers this and
+//! A light, a fan, a cover, a lock, a thermostat and a player say what they can do
+//! or want to know, in the attributes Home Assistant has for that. The page offers
+//! this and
 //! nothing else, by the rules of its frontend (`src/data/light.ts`,
 //! `src/data/cover.ts`, `src/data/lock.ts`, `src/data/climate.ts` and
 //! `src/dialogs/more-info/controls`; `parity.manifest.toml` says of which
@@ -56,6 +57,11 @@ pub enum Control {
         /// What the lock can be asked for with it.
         actions: Vec<ActionKind>,
     },
+    /// How fast a fan is, from 1 to 100, or 0 when it is off.
+    Speed(Option<u8>),
+    /// The same for one with a few speeds: which one it has now, and which there
+    /// are, in percent.
+    Speeds { now: Option<u8>, all: Vec<u8> },
     /// The buttons of something that plays.
     Player(Vec<ActionKind>),
     /// How loud it is.
@@ -118,6 +124,8 @@ pub enum Wish {
     Warmth(Warm),
     /// This one of a list.
     Choice(Choice, String),
+    /// A fan, so fast in percent.
+    Speed(u8),
     /// A player that plays, waits, stops, or goes to another track.
     Player(ActionKind),
     /// A player, so loud in percent.
@@ -140,6 +148,7 @@ pub(crate) const BRIGHTNESS: &str = "brightness";
 pub(crate) const WHITE: &str = "white";
 pub(crate) const COLOUR: &str = "colour";
 pub(crate) const EFFECT: &str = "effect";
+pub(crate) const SPEED: &str = "speed";
 pub(crate) const VOLUME: &str = "volume";
 pub(crate) const LOUDER: &str = "louder";
 pub(crate) const QUIETER: &str = "quieter";
@@ -164,7 +173,7 @@ impl Choice {
         let words = match (self, name) {
             (Self::Mode | Self::FanSpeed, "off") => return Some(Phrase::Off.text(lang)),
             (Self::FanSpeed, "on") => return Some(Phrase::On.text(lang)),
-            (Self::Mode | Self::FanSpeed, "auto") => words::AUTOMATIC,
+            (Self::Mode | Self::FanSpeed | Self::Programme, "auto") => words::AUTOMATIC,
             (Self::Mode, "heat_cool") => words::HEATING_AND_COOLING,
             (Self::Mode, "heat") => words::HEATING,
             (Self::Mode, "cool") => words::COOLING,
@@ -243,6 +252,7 @@ pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
         Domain::Cover => of_a_cover(state),
         Domain::Lock => of_a_lock(state).into_iter().collect(),
         Domain::Climate => of_a_thermostat(state),
+        Domain::Fan => of_a_fan(state),
         Domain::MediaPlayer => of_a_player(state),
         _ => Vec::new(),
     }
@@ -415,6 +425,57 @@ fn of_a_thermostat(state: &EntityState) -> Vec<Control> {
     warmth.into_iter().chain(choices).collect()
 }
 
+/// `FanEntityFeature.SET_SPEED` and `PRESET_MODE`
+/// (`homeassistant/components/fan/const.py`).
+const HAS_SPEEDS: u32 = 1;
+const HAS_PROGRAMMES: u32 = 8;
+
+/// So many speeds are a list, and more a slider (`src/data/fan.ts`,
+/// `FAN_SPEED_COUNT_MAX_FOR_DISCRETE_SPEEDS`, which counts "off" as well).
+const SPEEDS_OF_A_LIST: u8 = 10;
+
+fn of_a_fan(state: &EntityState) -> Vec<Control> {
+    let has_programmes = has(state, HAS_PROGRAMMES);
+    let programmes = state.list("preset_modes").to_vec();
+    let programmes = if has_programmes {
+        programmes
+    } else {
+        Vec::new()
+    };
+    let now = state.text("preset_mode");
+    let programme = choice(Choice::Programme, now, programmes);
+    let speed = has(state, HAS_SPEEDS).then(|| speed_of_a_fan(state));
+    speed.flatten().into_iter().chain(programme).collect()
+}
+
+/// How fast it is, `None` for one that is on or off and no more.
+fn speed_of_a_fan(state: &EntityState) -> Option<Control> {
+    let percent = match &*state.token() {
+        "off" => Some(0.0),
+        "on" => state.number("percentage"),
+        _ => None,
+    };
+    // How far its speeds are from one another. Home Assistant takes one percent
+    // for it when a fan does not say so.
+    let step = state.number("percentage_step").filter(|step| *step > 0.0);
+    let count = nearest(100.0 / step.unwrap_or(1.0));
+    if count > SPEEDS_OF_A_LIST {
+        return Some(Control::Speed(percent.map(nearest)));
+    }
+    let all = (1..=count).map(|number| nearest(whole_percent(number, count)));
+    let all: Vec<u8> = all.collect();
+    let now = percent.map(|percent| nearest(percent * f64::from(count) / 100.0));
+    let now = now.filter(|number| *number > 0);
+    let now = now.and_then(|number| all.get(usize::from(number) - 1).copied());
+    (count > 1).then_some(Control::Speeds { now, all })
+}
+
+/// The speed `number` of `count` in percent, without what is behind the point
+/// (`fanSpeedToPercentage`).
+fn whole_percent(number: u8, count: u8) -> f64 {
+    (f64::from(number) * 100.0 / f64::from(count)).floor()
+}
+
 fn of_a_player(state: &EntityState) -> Vec<Control> {
     let buttons = Some(player::buttons(state)).filter(|buttons| !buttons.is_empty());
     let volume = player::volume(state).map(Control::Volume);
@@ -458,6 +519,11 @@ fn is_of_digits(format: &str) -> bool {
     let is_plain = |one: char| one.is_ascii_digit() || "^(){},+*?|$".contains(one);
     // Without an end it says only how a code begins.
     rest.ends_with('$') && rest.chars().all(is_plain)
+}
+
+/// Whether a device has said that it has one of the features in `feature`.
+pub(crate) fn has(state: &EntityState, feature: u32) -> bool {
+    features(state).is_some_and(|features| features & feature != 0)
 }
 
 /// `supported_features`, `None` if the device does not say.
@@ -531,6 +597,10 @@ impl Wish {
                 let mut actions = actions.iter().copied();
                 let wanted = actions.find(|action| action.word() == word);
                 wanted.map(Self::WithCode)
+            }
+            Control::Speed(_) if word == SPEED => percent(1).map(Self::Speed),
+            Control::Speeds { all, .. } if word == SPEED => {
+                percent(1).filter(|one| all.contains(one)).map(Self::Speed)
             }
             Control::Player(buttons) => {
                 let mut buttons = buttons.iter().copied();

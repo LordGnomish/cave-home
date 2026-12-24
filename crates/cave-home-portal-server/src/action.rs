@@ -180,6 +180,7 @@ mod tests {
         for name in [
             "light",
             "switch",
+            "fan",
             "lock",
             "cover",
             "climate",

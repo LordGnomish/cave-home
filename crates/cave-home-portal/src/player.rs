@@ -8,7 +8,7 @@
 //! `src/dialogs/more-info/controls/more-info-media_player.ts`).
 
 use crate::area::Domain;
-use crate::control::{features, nearest};
+use crate::control::{has, nearest};
 use crate::viewmodel::{self, ActionKind, EntityState};
 
 /// `MediaPlayerEntityFeature`
@@ -50,10 +50,6 @@ pub(crate) fn can(state: &EntityState, kind: ActionKind) -> bool {
         _ => return false,
     };
     has(state, feature)
-}
-
-fn has(state: &EntityState, feature: u32) -> bool {
-    features(state).is_some_and(|features| features & feature != 0)
 }
 
 /// Whether it may do something else than it says.

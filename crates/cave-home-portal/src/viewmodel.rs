@@ -120,6 +120,7 @@ impl EntityState {
             && match domain {
                 Domain::Light
                 | Domain::Switch
+                | Domain::Fan
                 | Domain::Lock
                 | Domain::Cover
                 | Domain::MediaPlayer
@@ -320,13 +321,14 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
         return Vec::new();
     }
     match domain {
-        Domain::Light | Domain::Switch if !state.has_state() => {
+        Domain::Light | Domain::Switch | Domain::Fan if !state.has_state() => {
             vec![ActionKind::TurnOn, ActionKind::TurnOff]
         }
-        Domain::Light | Domain::Switch | Domain::MediaPlayer if !is_on(domain, state) => {
-            vec![ActionKind::TurnOn]
+        Domain::Light | Domain::Switch | Domain::Fan if is_on(domain, state) => {
+            vec![ActionKind::TurnOff]
         }
-        Domain::Light | Domain::Switch => vec![ActionKind::TurnOff],
+        Domain::Light | Domain::Switch | Domain::Fan => vec![ActionKind::TurnOn],
+        Domain::MediaPlayer if !is_on(domain, state) => vec![ActionKind::TurnOn],
         Domain::MediaPlayer => match &*state.token() {
             "playing" => vec![ActionKind::TurnOff, ActionKind::Pause],
             "paused" | "idle" | "on" => vec![ActionKind::TurnOff, ActionKind::Play],
@@ -339,6 +341,11 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
     }
 }
 
+/// `FanEntityFeature.TURN_ON` and `TURN_OFF`
+/// (`homeassistant/components/fan/const.py`).
+const FAN_GOES_ON: u32 = 32;
+const FAN_GOES_OFF: u32 = 16;
+
 /// Whether the button for `kind` on the tile of a device of `domain` would do
 /// something, as the device says itself. For a light, a switch and a scene there
 /// is nothing to say. What a lock wants a code for has its field on the page of
@@ -347,6 +354,8 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
     let moves = || control::moves_of_a_cover(state);
     match (domain, kind) {
         (Domain::MediaPlayer, kind) => player::can(state, kind),
+        (Domain::Fan, ActionKind::TurnOn) => control::has(state, FAN_GOES_ON),
+        (Domain::Fan, ActionKind::TurnOff) => control::has(state, FAN_GOES_OFF),
         (Domain::Lock, _) => !control::needs_a_code(state, kind),
         (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
         (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
@@ -380,7 +389,7 @@ pub fn asks_first(domain: Domain, state: &EntityState, kind: ActionKind) -> bool
     matches!(kind, ActionKind::Open | ActionKind::Unlock) && is_an_entrance(domain, state)
 }
 
-/// Whether a light, a switch, a player or a thermostat is on.
+/// Whether a light, a switch, a fan, a player or a thermostat is on.
 pub(crate) fn is_on(domain: Domain, state: &EntityState) -> bool {
     match domain {
         // One that is paused is on (Home Assistant, state_active.ts).
@@ -394,7 +403,7 @@ pub(crate) fn is_on(domain: Domain, state: &EntityState) -> bool {
 /// active. Split out of [`tile`] to keep each piece readable.
 fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bool) {
     match domain {
-        Domain::Light | Domain::Switch | Domain::MediaPlayer => {
+        Domain::Light | Domain::Switch | Domain::Fan | Domain::MediaPlayer => {
             let on = is_on(domain, state);
             let status = match (domain, &*state.token()) {
                 _ if !state.has_state() => words::UNKNOWN.text(lang),
@@ -591,6 +600,7 @@ pub const fn icon_name(domain: Domain) -> &'static str {
     match domain {
         Domain::Light => "lightbulb",
         Domain::Switch => "power-plug",
+        Domain::Fan => "fan",
         Domain::Lock => "lock",
         Domain::Cover => "blinds",
         Domain::Climate => "thermostat",
@@ -980,6 +990,8 @@ mod tests {
             (Domain::Cover, None, &[Open, Close]),
             // This gate only opens.
             (Domain::Cover, Some(1.0), &[Open]),
+            (Domain::Fan, Some(48.0), &[TurnOn, TurnOff]),
+            (Domain::Fan, None, &[]),
             (Domain::MediaPlayer, Some(384.0), &[TurnOn]),
             (Domain::MediaPlayer, None, &[]),
         ] {

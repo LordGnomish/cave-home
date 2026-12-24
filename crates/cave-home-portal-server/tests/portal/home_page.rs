@@ -79,9 +79,24 @@ type Row = (
     Option<&'static str>,
 );
 
-/// What plays, and can be asked for what it has said.
-fn players() -> Vec<Row> {
+/// What blows and what plays. Both can be asked for what they have said.
+fn fans_and_players() -> Vec<Row> {
     vec![
+        (
+            "fan",
+            "on",
+            json!({ "supported_features": 49, "percentage": 66 }),
+            Some("On"),
+            Some("turn_off"),
+        ),
+        (
+            "fan",
+            "off",
+            json!({ "supported_features": 48 }),
+            Some("Off"),
+            Some("turn_on"),
+        ),
+        ("fan", "off", json!({}), Some("Off"), None),
         (
             "media_player",
             "playing",
@@ -311,7 +326,7 @@ async fn every_kind_of_device_says_what_it_has_reported() -> TestResult {
     let folder = Scratch::new()?;
     let hub = Hub::start(folder.path()).await?;
     let mut rows = reports();
-    rows.extend(players());
+    rows.extend(fans_and_players());
     rows.extend(measured());
     rows.extend(sensors());
     let mut ids = Vec::new();

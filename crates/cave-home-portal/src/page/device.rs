@@ -250,6 +250,7 @@ impl Pages<'_> {
         for control in controls {
             match control {
                 Control::Brightness(Some(now @ 1..))
+                | Control::Speed(Some(now @ 1..))
                 | Control::Position(Part::Cover, Some(now @ 1..=99)) => facts.push(percent(*now)),
                 Control::White(Some(_)) => {
                     let kelvin = state.number("color_temp_kelvin").map(control::white);
@@ -282,7 +283,6 @@ impl Pages<'_> {
 
     /// Something that can be set. `all` are the controls it is one of.
     fn control(&self, panel: &mut Markup, forms: &Forms<'_>, control: &Control, all: &[Control]) {
-        let percent = |now| self.percent(now);
         let buttons_of = |of: Part| {
             all.iter().find_map(|control| match control {
                 Control::Move(part, moves) if *part == of => Some(*moves),
@@ -291,26 +291,7 @@ impl Pages<'_> {
         };
         match control {
             Control::Brightness(now) => {
-                let off = Phrase::Off.text(self.lang);
-                let slider = Slider {
-                    word: control::BRIGHTNESS,
-                    label: words::BRIGHTNESS,
-                    least: 1,
-                    now: *now,
-                    says: now.map(|now| match now {
-                        0 => off.to_owned(),
-                        now => percent(now),
-                    }),
-                    buttons: [words::DARKER, words::BRIGHTER],
-                    // A light that is off can still become brighter.
-                    step: TEN,
-                    steps: match now {
-                        Some(0) => [None, Some(TEN)],
-                        now => control::steps(*now, 1, TEN),
-                    },
-                    ends: None,
-                    follows: true,
-                };
+                let slider = self.above_off(*now);
                 self.slider(panel, forms, &slider, |_| {});
             }
             Control::White(now) => {
@@ -342,6 +323,18 @@ impl Pages<'_> {
                     });
                 }
             }
+            Control::Speed(now) => {
+                let slider = Slider {
+                    word: control::SPEED,
+                    label: words::FAN_SPEED,
+                    buttons: [words::SLOWER, words::FASTER],
+                    // A motor takes its time for every new speed.
+                    follows: false,
+                    ..self.above_off(*now)
+                };
+                self.slider(panel, forms, &slider, |_| {});
+            }
+            Control::Speeds { now, all } => self.speeds(panel, forms, *now, all),
             // They are with the name of the device.
             Control::Move(Part::Cover, _) | Control::Player(_) => {}
             Control::Volume(volume) => self.volume(panel, forms, *volume),
@@ -367,6 +360,73 @@ impl Pages<'_> {
                 }
             }
         }
+    }
+
+    /// The slider of a light. It begins above "Off", which is another button.
+    fn above_off(&self, now: Option<u8>) -> Slider {
+        let off = Phrase::Off.text(self.lang);
+        Slider {
+            word: control::BRIGHTNESS,
+            label: words::BRIGHTNESS,
+            least: 1,
+            now,
+            says: now.map(|now| match now {
+                0 => off.to_owned(),
+                now => self.percent(now),
+            }),
+            buttons: [words::DARKER, words::BRIGHTER],
+            step: TEN,
+            // What is off can still be told to be more than that.
+            steps: match now {
+                Some(0) => [None, Some(TEN)],
+                now => control::steps(now, 1, TEN),
+            },
+            ends: None,
+            follows: true,
+        }
+    }
+
+    /// Every speed of a fan with a few of them, `all` in percent. Up to three have
+    /// a word, and more a number. Up to five are a button each, and more a list.
+    fn speeds(&self, panel: &mut Markup, forms: &Forms<'_>, now: Option<u8>, all: &[u8]) {
+        const LABEL: &str = "speeds";
+        let name = |number: usize| match (all.len(), number) {
+            (2 | 3, 1) => words::LOW.text(self.lang).to_owned(),
+            (3, 2) => words::MEDIUM.text(self.lang).to_owned(),
+            (2, 2) | (3, 3) => words::HIGH.text(self.lang).to_owned(),
+            (_, number) => number.to_string(),
+        };
+        let speeds = (1..).zip(all);
+        let speeds = speeds.map(|(number, percent)| (*percent, percent.to_string(), name(number)));
+        let speeds: Vec<_> = speeds.collect();
+        if all.len() > 5 {
+            let choices = speeds.iter().map(|(_, value, name)| (&**value, &**name));
+            let now = now.map(|now| now.to_string());
+            let texts = [words::FAN_SPEED, words::CHOOSE];
+            let word = control::SPEED;
+            self.list(panel, forms, word, texts, now.as_deref(), choices.collect());
+            return;
+        }
+        let attributes = [
+            ("class", "control"),
+            ("role", "group"),
+            ("aria-labelledby", LABEL),
+        ];
+        panel.element("div", &attributes, |group| {
+            let label = [("class", "label"), ("id", LABEL)];
+            group.text_in("p", &label, self.says(words::FAN_SPEED));
+            group.element("div", &[("class", "moves")], |row| {
+                for (percent, value, name) in &speeds {
+                    forms.form(row, &[], control::SPEED, |form| {
+                        hidden(form, field::VALUE, value);
+                        let is_now = now == Some(*percent);
+                        let pressed = if is_now { "true" } else { "false" };
+                        let button = [("type", "submit"), ("aria-pressed", pressed)];
+                        form.text_in("button", &button, name);
+                    });
+                }
+            });
+        });
     }
 
     /// The slider for how far something is open, and below it its `moves` if they

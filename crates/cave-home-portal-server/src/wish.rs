@@ -123,6 +123,7 @@ fn call(wish: &Wish) -> (&'static str, Value) {
         Wish::Choice(Choice::Programme, one) => ("set_preset_mode", json!({ "preset_mode": one })),
         Wish::Choice(Choice::FanSpeed, one) => ("set_fan_mode", json!({ "fan_mode": one })),
         Wish::Choice(Choice::Source, one) => ("select_source", json!({ "source": one })),
+        Wish::Speed(percent) => ("set_percentage", json!({ "percentage": percent })),
         Wish::Volume(percent) => {
             let level = f64::from(*percent) / 100.0;
             ("volume_set", json!({ "volume_level": level }))
@@ -164,7 +165,7 @@ mod tests {
     const CODE: &str = "2580";
 
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 33] = [
+    const WISHES: [(&str, &str); 36] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
@@ -187,6 +188,9 @@ mod tests {
         ("programme", "eco"),
         ("fan_speed", "auto"),
         ("fan_speed", "Fast"),
+        ("speed", "40"),
+        ("speed", "50"),
+        ("programme", "sleep"),
         ("previous", ""),
         ("play", ""),
         ("pause", ""),
@@ -278,6 +282,22 @@ mod tests {
         thermostats.collect()
     }
 
+    /// With a few speeds, with many, and with none.
+    fn fans() -> Vec<Said> {
+        let fans = (0..=63).flat_map(|features| {
+            [json!(50), json!(1), json!(null)].map(|step| {
+                let says = json!({
+                    "supported_features": features,
+                    "percentage": 50,
+                    "percentage_step": step,
+                    "preset_modes": ["auto", "sleep"],
+                });
+                ("fan", "on", says)
+            })
+        });
+        fans.collect()
+    }
+
     /// With each of the features alone, with all but each, and with all of them.
     fn players() -> Vec<Said> {
         let every = [1, 4, 8, 16, 32, 128, 256, 1024, 2048, 4096, 16384];
@@ -321,7 +341,8 @@ mod tests {
         };
         let covers = covers().into_iter().chain(locks());
         let everything = lights().into_iter().chain(covers);
-        let everything = everything.chain(thermostats()).chain(players());
+        let everything = everything.chain(thermostats());
+        let everything = everything.chain(fans()).chain(players());
         let codes = Codes::default();
         let mut asked = 0;
         for (domain, state, attributes) in everything {
@@ -366,7 +387,7 @@ mod tests {
                 }
             }
         }
-        assert!(asked > 2900, "{asked}");
+        assert!(asked > 3200, "{asked}");
         Ok(())
     }
 }

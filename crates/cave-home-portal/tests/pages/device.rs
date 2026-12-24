@@ -235,7 +235,11 @@ fn a_cover_offers_what_it_has_said_it_can_do() -> TestResult {
 #[test]
 fn other_devices_have_the_button_of_their_tile_and_no_more() -> TestResult {
     for domain in Domain::ALL {
-        if matches!(domain, Domain::Light | Domain::Cover | Domain::MediaPlayer) {
+        let has_a_page_of_its_own = matches!(
+            domain,
+            Domain::Light | Domain::Cover | Domain::Fan | Domain::MediaPlayer
+        );
+        if has_a_page_of_its_own {
             continue;
         }
         // A thermostat with everything Home Assistant has.

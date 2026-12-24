@@ -824,6 +824,19 @@ pub const HIGH: Words = Words {
     tr: "Yüksek",
 };
 
+/// The buttons at the ends of the slider for the speed of a fan.
+pub const SLOWER: Words = Words {
+    en: "Slower",
+    de: "Langsamer",
+    tr: "Daha yavaş",
+};
+
+pub const FASTER: Words = Words {
+    en: "Faster",
+    de: "Schneller",
+    tr: "Daha hızlı",
+};
+
 /// A player that plays: music, a film, the news.
 pub const PLAYING: Words = Words {
     en: "Playing",
@@ -1433,6 +1446,8 @@ pub const ALL: &[Words] = &[
     LOW,
     MEDIUM,
     HIGH,
+    SLOWER,
+    FASTER,
     PLAYING,
     PAUSED,
     PLAY,

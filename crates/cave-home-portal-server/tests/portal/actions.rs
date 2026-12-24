@@ -119,14 +119,17 @@ async fn every_button_is_a_service_of_the_home() -> TestResult {
         ("lock", "unlocked", "lock", "lock"),
         ("lock", "locked", "unlock", "unlock"),
         ("scene", "unknown", "run", "turn_on"),
+        ("fan", "off", "turn_on", "turn_on"),
+        ("fan", "on", "turn_off", "turn_off"),
         ("media_player", "off", "turn_on", "turn_on"),
         ("media_player", "playing", "turn_off", "turn_off"),
         ("media_player", "playing", "pause", "media_pause"),
         ("media_player", "paused", "play", "media_play"),
     ];
-    // A player says that it can be switched, or that it can play and wait. The
-    // others need not.
+    // A fan and a player say that they can be switched, or that it can play and
+    // wait. The others need not.
     let says = |domain, action| match (domain, action) {
+        ("fan", _) => json!({ "supported_features": 48 }),
         ("media_player", "play" | "pause") => json!({ "supported_features": 16385 }),
         ("media_player", _) => json!({ "supported_features": 384 }),
         _ => json!({}),

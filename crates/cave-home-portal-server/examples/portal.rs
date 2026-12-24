@@ -24,7 +24,9 @@
 //! | `remove light.sofa` | the lamp has left the home |
 //! | `stop` | the program ends, as with Ctrl-D |
 
-use cave_home_hub::command::{Climate, Code, Color, Cover, Lock, MediaPlayer, Temperature, TurnOn};
+use cave_home_hub::command::{
+    Climate, Code, Color, Cover, Fan, Lock, MediaPlayer, Percent, Temperature, TurnOn,
+};
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Home, HomeConfig, NewEntity,
 };
@@ -94,6 +96,13 @@ const ROOMS: [(&str, &[Device]); 3] = [
         "Kitchen",
         &[
             ("light", "Worktop", "off", "{}"),
+            (
+                "fan",
+                "Ceiling fan",
+                "on",
+                r#"{"supported_features":57,"percentage":66,"percentage_step":33.333333333333336,
+                    "preset_modes":["auto","sleep"],"preset_mode":null}"#,
+            ),
             ("switch", "Coffee machine", "off", "{}"),
             ("sensor", "Power", "0.4", r#"{"unit_of_measurement":"kW"}"#),
         ],
@@ -324,6 +333,25 @@ impl Known {
         })
     }
 
+    /// A programme says itself how fast, and a speed ends the programme.
+    fn blow(&self, wanted: Fan) -> Result<(), ControlError> {
+        let (state, speed, programme) = match wanted {
+            Fan::Off => ("off", Some(0), None),
+            Fan::Speed(speed) => ("on", Some(speed.get()), None),
+            Fan::Preset(one) => ("on", None, Some(one)),
+            Fan::On { speed, preset } => ("on", speed.map(Percent::get), preset),
+            _ => return Err(ControlError::NotSupported),
+        };
+        self.report(state, |says| {
+            let was_off = says.get("percentage") == Some(&json!(0));
+            let speed = speed.or_else(|| was_off.then_some(33));
+            if let Some(speed) = speed {
+                says.insert("percentage".to_owned(), json!(speed));
+            }
+            says.insert("preset_mode".to_owned(), json!(programme));
+        })
+    }
+
     fn play(&self, wanted: MediaPlayer) -> Result<(), ControlError> {
         let id = self.id.get().map_or("", String::as_str);
         let before = self.home.states().get(id);
@@ -384,6 +412,7 @@ impl Control for Obedient {
                 Command::TurnOff(_) => self.0.report("off", |_| {}),
                 Command::Cover(wanted) => self.0.clone().cover(wanted),
                 Command::Climate(wanted) => self.0.climate(wanted),
+                Command::Fan(wanted) => self.0.blow(wanted),
                 Command::MediaPlayer(wanted) => self.0.play(wanted),
                 Command::Lock(wanted, code) => self.0.clone().lock(wanted, code.as_ref()),
                 _ => Err(ControlError::NotSupported),

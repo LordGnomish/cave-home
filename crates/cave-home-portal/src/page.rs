@@ -829,6 +829,7 @@ const fn hint(domain: Domain) -> Option<Words> {
     match domain {
         Domain::Light
         | Domain::Switch
+        | Domain::Fan
         | Domain::Cover
         | Domain::Climate
         | Domain::Camera

@@ -501,7 +501,10 @@
       event.preventDefault();
       return;
     }
-    if (place.dataset.panel && new FormData(form).has("value")) {
+    // Where there is a field it shows at once what was chosen. The speeds of a
+    // fan are buttons and nothing else, and the panel is a new one afterwards.
+    const control = form.closest(".control");
+    if (control && fieldOf(control) && new FormData(form).has("value")) {
       event.preventDefault();
       pick(form);
       return;
