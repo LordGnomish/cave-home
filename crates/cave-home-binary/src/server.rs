@@ -403,7 +403,9 @@ where
     } = listeners;
     // This program's until everything has stopped.
     let folder = take_folder(&cfg)?;
-    let household = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page).await?;
+    // All that it holds while it looks at files is not needed any more later.
+    let prepared = PreparedHousehold::prepare(&cfg, folder.as_ref(), devices, page);
+    let household = Box::pin(prepared).await?;
     let registry = seeded_registry(&cfg.node);
 
     let order = planned_order(cfg.intent).map_err(|e| {

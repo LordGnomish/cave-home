@@ -324,7 +324,7 @@ ours     = "src/clock/moments.rs::SunTime, src/rules/places.rs — by the one ti
 
 [[mapped]]
 upstream = "homeassistant/components/calendar/trigger.py::{SingleEntityEventTrigger,EventStartedTrigger,EventEndedTrigger}"
-ours     = "src/automation/watch/calendars.rs, src/rules/calendars.rs, src/calendar.rs::Calendars — the calendars themselves are those of the home (cave-home-calendar); they are asked once a minute instead of every fifteen, so an event that is new and begins soon counts too; a clock that is set is noticed as for a time of day"
+ours     = "src/automation/watch/calendars.rs, src/rules/calendars.rs, src/calendar.rs::Calendars — the calendars themselves are those of the home (cave-home-calendar); they are asked once a minute instead of every fifteen, so an event that is new and begins soon counts too; a clock that is set is noticed as for a time of day. As in release 2026.12.3 an offset is time that passes, and `offset_type` is only for older rules"
 
 [[mapped]]
 upstream = "homeassistant/components/sun/condition.py::sun"

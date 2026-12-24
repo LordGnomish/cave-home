@@ -124,7 +124,20 @@ async fn the_start_and_the_end() -> TestResult {
         ),
         (
             "trigger: calendar.event_started\ntarget: { entity_id: calendar.family }\n\
+             options: { offset: { minutes: -5 } }",
+            "09:55:00",
+            "Choir start calendar.family calendar.event_started -1 day, 23:55:00",
+        ),
+        (
+            "trigger: calendar.event_started\ntarget: { entity_id: calendar.family }\n\
              options: { offset: { minutes: 5 } }",
+            "10:05:00",
+            "Choir start calendar.family calendar.event_started 0:05:00",
+        ),
+        // Rules from before 2026.12 have the direction in a field of its own.
+        (
+            "trigger: calendar.event_started\ntarget: { entity_id: calendar.family }\n\
+             options: { offset: { minutes: 5 }, offset_type: before }",
             "09:55:00",
             "Choir start calendar.family calendar.event_started -1 day, 23:55:00",
         ),
