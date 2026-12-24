@@ -2,11 +2,13 @@
 //! What the home does for its rules: it tells them when it starts and stops,
 //! and which rooms and devices there are.
 
+use crate::Home;
 use crate::home::{Inner, PATIENCE};
 use cave_home_automation::template::places::{Area, Device, Entity, Places};
 use cave_home_automation::{Context, EventOrigin};
-use cave_home_core::DeviceEntry;
+use cave_home_core::{DeviceEntry, RegistryEntry};
 use serde_json::{Map, Value, json};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::runtime::Runtime;
@@ -24,6 +26,23 @@ const LOOK: Duration = Duration::from_millis(5);
 /// (`const.py`, release 2026.5.2).
 const START: [&str; 2] = ["homeassistant_start", "homeassistant_started"];
 const STOP: &str = "homeassistant_stop";
+
+impl Home {
+    /// Tell the rules that the home is about to stop, wait for what they do
+    /// then (`trigger: homeassistant`, `event: shutdown`), five seconds at most,
+    /// and take all rules away.
+    ///
+    /// A program calls this while the devices are still connected, and then
+    /// ends its adapters and [stops](Self::stop) the home, which does not tell
+    /// the rules a second time.
+    pub async fn stop_automations(&self) {
+        self.inner.tell_the_stop().await;
+        let automations = self.automations();
+        for rule in automations.list() {
+            let _ = automations.remove(&rule.config.id);
+        }
+    }
+}
 
 impl Inner {
     /// Offer the rules what they need of the home.
@@ -49,8 +68,11 @@ impl Inner {
     }
 
     /// Tell the rules that the home stops, and wait for what they do then, but
-    /// not for ever. What rules were doing before ends.
-    pub fn tell_the_stop(&self, runtime: &Runtime) {
+    /// not for ever. What rules were doing before ends. They are told once.
+    pub async fn tell_the_stop(&self) {
+        if self.is_told.swap(true, Ordering::SeqCst) {
+            return;
+        }
         self.engine.end_runs();
         self.tell(STOP);
         let done = async {
@@ -58,8 +80,7 @@ impl Inner {
                 tokio::time::sleep(LOOK).await;
             }
         };
-        let is_done = runtime.block_on(async { tokio::time::timeout(PATIENCE, done).await });
-        if is_done.is_err() {
+        if tokio::time::timeout(PATIENCE, done).await.is_err() {
             tracing::warn!(
                 target: "cave_home_hub",
                 "a rule for the stop of the home takes too long, and the home stops without it"
@@ -90,12 +111,25 @@ impl Places for Rooms {
     fn entities(&self) -> Vec<Entity> {
         let entities = self.0.upgrade();
         let entities = entities.map(|home| home.known.read().entities.list());
-        let entity = |entity: cave_home_core::RegistryEntry| Entity {
-            entity_id: entity.entity_id,
-            device_id: entity.device_id,
-            area_id: entity.area_id,
-        };
         entities.into_iter().flatten().map(entity).collect()
+    }
+
+    fn device(&self, id: &str) -> Option<Device> {
+        let found = self.0.upgrade()?.known.read().devices.get(id);
+        found.map(device)
+    }
+
+    fn entity(&self, id: &str) -> Option<Entity> {
+        let found = self.0.upgrade()?.known.read().entities.get(id);
+        found.map(entity)
+    }
+}
+
+fn entity(entity: RegistryEntry) -> Entity {
+    Entity {
+        entity_id: entity.entity_id,
+        device_id: entity.device_id,
+        area_id: entity.area_id,
     }
 }
 

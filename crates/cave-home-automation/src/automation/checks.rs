@@ -15,6 +15,7 @@ use super::plan::{Aim, Check, Kind, Length, Limit};
 use crate::clock::time_of_day;
 use crate::error::{HassError, HassResult};
 use crate::num::{is_above, is_below};
+use crate::rules::LONGEST_WAIT;
 use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine, valid_entity_id};
 use crate::template::{self, Template, Variables, states, value};
 
@@ -226,6 +227,26 @@ pub fn has_one_of(state: &State, kind: &Kind, wanted: &[Json]) -> bool {
     wanted.iter().any(|wanted| is_same(&value, wanted))
 }
 
+/// Whether `aim` is about `entity_id`, which is of one of its kinds.
+pub fn is_targeted(aim: &Aim, entity_id: &str, home: &StateMachine) -> bool {
+    let has = |all: &[String], id: Option<&String>| id.is_some_and(|id| all.contains(id));
+    if aim.entity_ids.iter().any(|id| id == entity_id) {
+        return true;
+    }
+    let Some(places) = home.places() else {
+        return false;
+    };
+    let Some(entity) = places.entity(entity_id) else {
+        return false;
+    };
+    if has(&aim.device_ids, entity.device_id.as_ref()) || entity.area_id.is_some() {
+        return has(&aim.device_ids, entity.device_id.as_ref())
+            || has(&aim.area_ids, entity.area_id.as_ref());
+    }
+    let device = entity.device_id.and_then(|id| places.device(&id));
+    device.is_some_and(|device| has(&aim.area_ids, device.area_id.as_ref()))
+}
+
 /// The entities `aim` is about that have a state, each with what it is.
 pub fn targeted(aim: &Aim, home: &StateMachine) -> Vec<(State, Kind)> {
     let mut ids = aim.entity_ids.clone();
@@ -385,7 +406,8 @@ fn number_in(value: &Json) -> Option<f64> {
 /// How long `length` is.
 ///
 /// # Errors
-/// A template in it has no answer, or it is no time.
+/// A template in it has no answer, it is no time, or longer than a rule can
+/// wait.
 pub fn duration(
     length: &Length,
     home: &Arc<StateMachine>,
@@ -397,9 +419,12 @@ pub fn duration(
             let given = template::filled_in(asked, home, variables)?;
             seconds_in(&given)
                 .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+                .filter(|length| *length <= Duration::from_millis(LONGEST_WAIT))
                 .ok_or_else(|| {
                     let kind = value::kind(&given);
-                    HassError::TemplateError(format!("this {kind} is not a time that passes"))
+                    HassError::TemplateError(format!(
+                        "this {kind} is not a time that a rule can wait"
+                    ))
                 })
         }
     }
