@@ -71,7 +71,7 @@ struct Listeners {
 
 async fn listeners() -> Result<Listeners, TestError> {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
-    let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
+    let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.signing_key.serialize_pem())?;
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
     let config = ClientConfig::builder_with_provider(ring_provider())
@@ -151,7 +151,7 @@ async fn round(broker: &Listeners, announced: u32) -> TestResult {
     let tcp = TcpStream::connect(broker.ws).await?;
     let url = format!("ws://{}/mqtt", broker.ws);
     let (mut ws, _response) = tokio_tungstenite::client_async(url, tcp).await?;
-    ws.send(Message::Binary(opening)).await?;
+    ws.send(Message::Binary(opening.into())).await?;
     ws.close(None).await?;
     while let Some(Ok(_)) = timeout(WAIT, ws.next()).await? {}
 

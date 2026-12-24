@@ -225,7 +225,7 @@ impl Link {
                     stream.write_all(bytes).await?;
                     stream.flush().await?;
                 }
-                Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec())).await?,
+                Self::Ws(ws) => ws.send(Message::Binary(bytes.to_vec().into())).await?,
             }
             Ok(())
         })
@@ -241,7 +241,7 @@ impl Link {
                 Self::Tcp(stream) => read_frame(stream).await,
                 Self::Tls(stream) => read_frame(stream).await,
                 Self::Ws(ws) => match ws.next().await {
-                    Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes)),
+                    Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes.to_vec())),
                     Some(Ok(Message::Close(_))) => Ok(None),
                     Some(Ok(other)) => Err(format!("unexpected message {other:?}").into()),
                     Some(Err(error)) => Err(error.into()),
@@ -292,7 +292,7 @@ fn open_broker() -> Broker {
 impl Served {
     async fn start(server: Server) -> Result<Self, TestError> {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
-        let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.key_pair.serialize_pem())?;
+        let acceptor = acceptor_from_pem(&cert.cert.pem(), &cert.signing_key.serialize_pem())?;
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from(cert.cert.der().to_vec()))?;
         let provider = Arc::clone(acceptor.config().crypto_provider());

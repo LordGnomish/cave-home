@@ -82,6 +82,8 @@ own and is not compared here.
 | What | There | Here, and why | Where |
 |---|---|---|---|
 | A rule for every change, and two rules for each other's entities | start themselves without an end | the first does not hear of runs, and what follows from a run does not start the same rule again | `automation/src/automation/{cause,watch}.rs` |
+| A rule that starts itself by what it switches | goes on without an end | rests for a second after twenty starts in a row, and after thirty of these rests for a minute each: a lamp that flickers all night helps nobody. One that waits a second or more is left alone | `automation/src/automation/circles.rs` |
+| A template with very much to do | takes as long as it takes | ends with an error after a million steps, or after two million things in lists: the whole home waits for its answer | `automation/src/template/work.rs` |
 | A slip in one rule | this rule is set aside, the others run | the whole file counts as it was when it was last in order: a home that runs half of what a person wrote does something nobody has written | `automation/src/rules/mod.rs`, `binary/src/automations.rs` |
 | A clock that is set forward | what is due comes late by as much | noticed within a minute; what was due in between is not made up for, unless it is less than a minute late | `automation/src/clock/alarms.rs`, `helpers/src/kinds/schedule.rs`, `presence/src/sun.rs` |
 | A day without a sunrise or a sunset | the condition ends in an error | the bound that is not there is not met; where the clocks are a day ahead of the sun, it is today's sunset and not tomorrow's | `automation/src/automation/places.rs` |
@@ -122,6 +124,8 @@ own and is not compared here.
 | The picture of a camera with a message (there 2026.12.3) | an iPhone shows `entity_id` live; `image` is taken when the phone asks | one picture of the moment the message is made, for three hours, and the message does not wait longer than five seconds: who rang is on it, and not the empty doorstep | `notify/src/runtime/pictures.rs` |
 | `authenticationRequired` at a button (there 2026.12.3) | the iPhone asks for its code | the phone gets a second question, whose button counts once and for two minutes: the ntfy app cannot ask for the code, and one tap in a pocket opens no door | `notify/src/runtime/answers.rs` |
 | Topics of the message server (there ntfy 2.39.0) | open, unless a setting says otherwise | closed: what the home writes is for one person | manifest of `notify` |
+| The energy of a day, a week or a month (there 2026.12.3), and a part of which nothing is known | the part counts as 0, and the sum is shown | the part is named and there is no sum; when one of the counters is new, all of them count from then on: a sum without the roof is not what the home has used | `energy/src/report.rs`, `binary/src/energies.rs` |
+| The same, and a battery behind the inverter of a roof | what it gives counts twice, as sun and as battery | it is taken out of what that inverter gives | `energy/src/report.rs` |
 | Weather without an answer (not in the program yet) | unavailable | the last forecast goes on, and `last_answer` says how old it is | `weather/src/weather.rs` |
 | The forecast of a day (not in the program yet) | the hour behind noon stands for the day | the afternoon does, and four smaller points of rain, extremes and hours | top of `weather/src/forecast.rs` |
 
