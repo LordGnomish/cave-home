@@ -34,9 +34,9 @@ adds records with a checksum instead). One program at a time has the folder
 
 | File | What is in it | Version | A program that finds a newer one | One that finds it damaged |
 |---|---|---|---|---|
-| `names-and-rooms.json` | rooms, devices, entities and the names a person gave them | 2, reads 1 | the start ends, the file stays | the same |
+| `names-and-rooms.json` | rooms, devices, entities and the names a person gave them | 2, reads 1 | the start ends, the file stays | put aside as `names-and-rooms.damaged.json`; the home starts without it, and follows no rules until a person has looked |
 | `what-devices-can-do.json` | what each device has said that it can do | 1 | as if there was none: they say it again | the same |
-| `portal-sign-in.txt`, `device-sign-in.txt` | the two passwords, for a person to read | text, none | — | the start ends; one that is there is never written over |
+| `portal-sign-in.txt`, `device-sign-in.txt` | the two passwords, for a person to read | text, none | — | put aside as `….damaged.txt`, and a new one is made; one that is there is never written over |
 | `portal-sessions.json` | which browsers are signed in | 1 | everybody signs in once more | the same |
 | `configuration.last-good.yaml`, `automations.last-good.yaml` | the two files of the household as they were last in order (ADR-045) | text, none | — | — |
 | `helpers.json` | what the helpers are worth, scenes of `scene.create` | 1 | the helpers do not start, the file stays | put aside, and they begin anew |

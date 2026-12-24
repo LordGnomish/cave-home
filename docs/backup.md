@@ -130,6 +130,23 @@ home away first.
 If the folder of your home is a disk of its own, the home cannot be put in its
 place. The command says so and names a folder in it that works.
 
+## If only one file is damaged
+
+A card that gets old may lose one file and keep the others. Your home starts all
+the same, and its log says which file it was. It keeps that file next to its old
+place, under a name with `damaged` in it.
+
+- **The names and rooms.** Your lamps can be switched, but the names you gave
+  them are gone, and your home does nothing by itself: a rule could switch
+  another device than before. Put your home back from a copy, as above and with
+  `--replace`. Without a copy, give your devices their names again, compare your
+  rules with what `sudo cave-home devices` says, delete the file
+  `/var/lib/cave-home/names-and-rooms.damaged.json`, and start your home again.
+- **A sign-in.** Your home has made a new one, in the place of the old one. Your
+  devices or your family need that now, or you put the old one back.
+
+Other files may be next. This is the moment for a new card.
+
 ## Try it once a year
 
 A copy nobody has ever opened is a hope. Once a year, on the day you change the

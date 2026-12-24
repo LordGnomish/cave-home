@@ -53,6 +53,7 @@
 mod accept;
 mod adapters;
 pub mod apirest;
+mod aside;
 pub mod automations;
 pub mod bootstrap;
 pub mod certificate;

@@ -19,6 +19,7 @@
 
 use crate::Component;
 use crate::adapters::{self, Adapters, AtHome, Part, With};
+use crate::aside;
 use crate::automations;
 use crate::config::ConfigLayer;
 use crate::configuration::{
@@ -31,10 +32,10 @@ use crate::messaging::{Messaging, MessagingConfig, Ports};
 use crate::network::{Addresses, Host, Known, Place};
 use crate::orders::{self, Counter, Orders};
 use crate::server::{RuntimeConfig, bind};
-use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
+use crate::sign_in::{self, FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{
-    DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
+    DeviceAccess, Entrance, HubAddress, Log, People, Portal, PortalConfig, PreparedPortal,
 };
 use std::future::Future;
 use std::io;
@@ -189,11 +190,19 @@ impl PreparedHousehold {
             }
             None => None,
         };
+        // Then nothing stops the start any more but what a person has to decide.
+        if let Some((config, _)) = &devices {
+            aside::damaged_sign_in::<sign_in::Devices>(&config.data_dir, &mut say);
+        }
+        if let Some((config, _)) = &page {
+            aside::damaged_sign_in::<People>(&config.data_dir, &mut say);
+        }
         let devices = devices.map(|(config, ports)| Devices::prepare(config, ports));
         let devices = devices.transpose()?;
         let core = match (&cfg.home_core, folder, written.reading) {
             (Some(core), Some(taken), Some(reading)) => {
-                let home = Home::prepare_in(taken, core.clone()).map_err(io::Error::other)?;
+                let home = aside::prepare_home(taken, core.clone(), &mut say);
+                let home = home.map_err(io::Error::other)?;
                 let page = cfg.page.as_ref();
                 let address = page.map_or("0.0.0.0", |page| &page.bind_addr);
                 Some(Core::prepare(
@@ -299,11 +308,16 @@ impl PreparedHousehold {
         };
         household.adapters = Adapters::start(core.parts, with).await;
         orders.all_are_there();
-        let copy = settings.to_keep();
-        let rules = automations::follow_those(home, &core.folder, settings.rules, log_line);
-        household.adapters.rules_are_there();
-        if let Some(line) = copy.keep(&core.folder, rules) {
-            log_line(&line);
+        if let Some(names) = aside::waits_for(&core.folder) {
+            household.adapters.rules_are_there();
+            log_line(&aside::why_rules_wait(&names));
+        } else {
+            let copy = settings.to_keep();
+            let rules = automations::follow_those(home, &core.folder, settings.rules, log_line);
+            household.adapters.rules_are_there();
+            if let Some(line) = copy.keep(&core.folder, rules) {
+                log_line(&line);
+            }
         }
         let encryption = household.encryption.as_deref();
         household.page = page.map(|page| page.start(home, encryption));

@@ -1036,10 +1036,7 @@ async fn a_damaged_sign_in_is_put_aside_and_the_home_starts() -> TestResult {
         data_dir.path().join(FILE_NAME),
         data_dir.path().join(FAMILY),
     );
-    for (number, content) in ["name: home\n", "name: home\npassword: too-short\n"]
-        .into_iter()
-        .enumerate()
-    {
+    for (number, content) in ["name: home\n", "???"].into_iter().enumerate() {
         std::fs::write(&path, content)?;
         std::fs::write(&family, content)?;
         let home = Home::boot(data_dir.path()).await?;
