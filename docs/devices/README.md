@@ -29,6 +29,7 @@ its name leads there.
 | [Door locks and Openers of Nuki](nuki.md) | nothing for a lock with Wi-Fi or Thread; `nuki:` for a bridge, a code or names |
 | [UniFi](unifi.md): who is at home by their phones, the Wi-Fi for guests, cameras, the doorbell, doors | `unifi:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
+| [The weather](weather.md) outside, and what is to come | `weather:` |
 | [Warnings of the weather](weather-warnings.md), in Germany | `dwd_weather_warnings:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |

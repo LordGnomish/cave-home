@@ -43,6 +43,7 @@ mod tasmota;
 mod unifi;
 mod vacuums;
 mod warnings;
+mod weather;
 mod wled;
 mod zigbee;
 
@@ -71,6 +72,7 @@ const ALL: &[Entry] = &[
     entry::<presence::WhoIsThere>(),
     entry::<calendars::Calendars>(),
     entry::<warnings::WeatherWarnings>(),
+    entry::<weather::Sky>(),
     entry::<tasmota::Tasmota>(),
     entry::<nuki::Nuki>(),
     // Behind them: what both know is found by the one that knows more about it.

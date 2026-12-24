@@ -62,8 +62,8 @@ fn some(most: Duration) -> Duration {
     most.mul_f64(f64::from(u32::try_from(number).unwrap_or(0)) / 1000.0)
 }
 
-/// How long to wait after an answer about `place`.
-pub fn after_an_answer(named: &Named, place: &Place) -> Duration {
+/// How long an answer holds, by what it says itself.
+fn holds(named: &Named) -> Duration {
     let read = |text: &Option<String>| {
         let text = text.as_deref()?;
         OffsetDateTime::parse(text, &Rfc2822).ok()
@@ -72,7 +72,24 @@ pub fn after_an_answer(named: &Named, place: &Place) -> Duration {
     // the home is right.
     let holds = read(&named.expires).zip(read(&named.date));
     let holds = holds.and_then(|(expires, date)| Duration::try_from(expires - date).ok());
-    holds.unwrap_or_default().min(DAY).max(least(place)) + some(SPREAD)
+    holds.unwrap_or_default().min(DAY)
+}
+
+/// How long to wait after an answer about `place`.
+pub fn after_an_answer(named: &Named, place: &Place) -> Duration {
+    holds(named).max(least(place)) + some(SPREAD)
+}
+
+/// How long to wait after so many answers without a forecast. The last of them
+/// holds as well.
+pub fn after_nothing(named: &Named, times: u32) -> Duration {
+    let holds = holds(named);
+    let silence = after_silence(times);
+    if holds > silence {
+        holds + some(SPREAD)
+    } else {
+        silence
+    }
 }
 
 /// How long to wait after an answer about warnings.

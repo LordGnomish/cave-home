@@ -55,7 +55,7 @@ pub use region::Region;
 
 use crate::ask::{self, Failure, Trouble};
 use crate::forecast::moment;
-use crate::kept::write;
+use crate::kept::{delete, write};
 use crate::{WeatherError, pace};
 use cave_home_hub::{Attributes, Clock, DeviceInfo, Home, NewEntity, OwnEntity};
 use message::Warning;
@@ -155,7 +155,7 @@ impl Warnings {
     pub async fn start(config: WarningsConfig, home: Home) -> Result<Self, WeatherError> {
         tokio::runtime::Handle::try_current().map_err(|_| WeatherError::NoRuntime)?;
         let service = ask::service(&config.service)?;
-        let client = ask::client().map_err(|_| WeatherError::NoRuntime)?;
+        let client = ask::client("cave-home").map_err(|_| WeatherError::NoRuntime)?;
         let keys: Vec<String> = config.regions.iter().map(Region::key).collect();
         let file = file(&home);
         let there = file.clone();
@@ -223,13 +223,15 @@ impl Warnings {
             entity.remove()?;
         }
         let file = file(home);
-        let forgotten = spawn_blocking(move || {
-            for file in [&file, &file.with_extension("new")] {
-                // Nearly always there is none.
-                let _ = std::fs::remove_file(file);
-            }
-        });
-        forgotten.await.map_err(|_| WeatherError::Stopped)
+        let forgotten = spawn_blocking(move || delete(&file)).await;
+        if let Err(error) = forgotten.map_err(|_| WeatherError::Stopped)? {
+            tracing::warn!(
+                target: "cave_home_weather",
+                "the regions of your home are still on its disk, in `{FILE}`, and cannot be deleted \
+                 ({error}) — delete it by hand"
+            );
+        }
+        Ok(())
     }
 
     /// Stop, and wait until nothing goes on any more. The sensors are not

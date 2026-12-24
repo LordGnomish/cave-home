@@ -6,6 +6,8 @@ use crate::support::{
     HOME, MORNING, Rig, Scratch, Server, TestError, TestResult, forecast, good, holds, hours,
     istanbul, minutes, oslo, packed, reply, until,
 };
+use cave_home_hub::TestClock;
+use cave_home_weather::{Contact, Weather, WeatherConfig};
 use std::os::unix::fs::PermissionsExt as _;
 use std::time::Duration;
 
@@ -30,8 +32,8 @@ async fn next_after(rig: &Rig, server: &Server, least: u64) -> TestResult {
     Ok(())
 }
 
-/// The place is rounded to about a kilometre. Nothing else about the home is in
-/// the request.
+/// The place is rounded to about a kilometre, and the service hears whom it can
+/// reach. Nothing else about the home is in the request.
 #[tokio::test]
 async fn what_leaves_the_house() -> TestResult {
     let server = Server::new(|_| good("fog")).await?;
@@ -45,7 +47,7 @@ async fn what_leaves_the_house() -> TestResult {
         "get /complete?lat=59.91&lon=10.75 http/1.1",
         "accept: application/json",
         "accept-encoding: gzip",
-        "user-agent: cave-home",
+        "user-agent: cave-home (ada@home.example.org)",
         &host,
     ];
     expected.sort_unstable();
@@ -217,6 +219,91 @@ async fn a_service_that_says_no() -> TestResult {
         rig.hands.pass(minutes(pause / 2 + 11));
         server.until_asked(3).await?;
         rig.stop().await?;
+    }
+    Ok(())
+}
+
+/// A service that has trouble is not asked at each start of a home that starts
+/// again and again. One that nobody got through to is: the internet may be back.
+#[tokio::test]
+async fn many_starts_and_a_service_with_trouble() -> TestResult {
+    for answer in [
+        reply("500 Internal Server Error", "", ""),
+        reply("200 OK", "", "<html>Sign in</html>"),
+    ] {
+        let server = Server::new(move |_| answer.clone()).await?;
+        let rig = Rig::new(&server).await?;
+        server.until_asked(1).await?;
+        let file = rig.scratch.path().join("weather-kept.json");
+        until(|| kept(&file, "next") >= kept(&file, "asked") + 300).await?;
+        let mut scratch = rig.stop().await?;
+        for later in 1..=4 {
+            let rig = again(scratch, &server, later).await?;
+            moment().await;
+            assert_eq!(server.count(), 1, "{later} minutes later");
+            scratch = rig.stop().await?;
+        }
+        let rig = again(scratch, &server, 6).await?;
+        server.until_asked(2).await?;
+        rig.stop().await?;
+    }
+    let server = Server::new(|_| Vec::new()).await?;
+    let rig = Rig::new(&server).await?;
+    server.until_asked(1).await?;
+    moment().await;
+    let rig = again(rig.stop().await?, &server, 1).await?;
+    server.until_asked(2).await?;
+    rig.stop().await?;
+    Ok(())
+}
+
+/// Something that is no forecast can hold for a while as well.
+#[tokio::test]
+async fn an_answer_without_a_forecast_holds() -> TestResult {
+    let nothing = |minutes| reply("200 OK", &holds(MORNING, minutes), "<html>Later</html>");
+    let server = Server::new(move |_| nothing(180)).await?;
+    let rig = Rig::new(&server).await?;
+    server.until_asked(1).await?;
+    next_after(&rig, &server, 180).await?;
+    server.answer(move |_| nothing(0));
+    next_after(&rig, &server, 180).await?;
+    // The third one in a row that has nothing, and holds no longer than that.
+    next_after(&rig, &server, 20).await?;
+    rig.stop().await?;
+    Ok(())
+}
+
+/// A household that was refused and then says whom else the service can reach
+/// does not wait for a day.
+#[tokio::test]
+async fn another_contact_after_a_no() -> TestResult {
+    let server = Server::new(|_| reply("403 Forbidden", "", "")).await?;
+    let rig = Rig::new(&server).await?;
+    server.until_asked(1).await?;
+    let file = rig.scratch.path().join("weather-kept.json");
+    until(|| kept(&file, "next") > kept(&file, "asked")).await?;
+    let rig = again(rig.stop().await?, &server, 1).await?;
+    moment().await;
+    assert_eq!(server.count(), 1, "the same one");
+    let scratch = rig.stop().await?;
+    // The next one is heard, and does not ask at each start either.
+    server.answer(|_| reply("500 Internal Server Error", "", ""));
+    for later in [2, 3] {
+        let home = scratch.home(&TestClock::at(MORNING + minutes(later)), "UTC")?;
+        let config = WeatherConfig {
+            contact: Contact::new("https://home.example.org/ada")?,
+            place: Some(oslo()?),
+            service: server.address("/complete"),
+        };
+        let weather = Weather::start(config, home.clone()).await?;
+        server.until_asked(2).await?;
+        assert!(server.last().contains("(https://home.example.org/ada)"));
+        let asked = (MORNING + minutes(2)).unix_timestamp();
+        until(|| kept(&file, "asked") == asked).await?;
+        moment().await;
+        assert_eq!(server.count(), 2, "{later} minutes later");
+        weather.stop().await;
+        home.stop().await?;
     }
     Ok(())
 }

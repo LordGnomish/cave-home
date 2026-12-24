@@ -106,6 +106,13 @@ pub enum Trouble {
     NoClient,
 }
 
+impl Trouble {
+    /// Whether nobody got through to the service.
+    pub const fn is_silence(&self) -> bool {
+        matches!(self, Self::Slow | Self::Unreachable | Self::NoClient)
+    }
+}
+
 /// A [`Trouble`], and how long the service wants to be left alone.
 #[derive(Debug)]
 pub struct Failure {
@@ -122,9 +129,10 @@ impl From<Trouble> for Failure {
     }
 }
 
-pub fn client() -> Result<Client, Trouble> {
+/// Asks as `name`.
+pub fn client(name: &str) -> Result<Client, Trouble> {
     let client = Client::builder()
-        .user_agent("cave-home")
+        .user_agent(name)
         .connect_timeout(CONNECT)
         .timeout(WHOLE)
         .redirect(Policy::none())

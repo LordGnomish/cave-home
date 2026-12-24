@@ -6,10 +6,10 @@
 
 use crate::ask::{self, Answer, Failure, Trouble};
 use crate::forecast::{Forecast, moment};
-use crate::kept::{Kept, Shelf};
+use crate::kept::{FILE, Kept, Shelf};
 use crate::pace;
 use crate::service::{answer, get_forecasts};
-use crate::{ATTRIBUTION, WeatherConfig, WeatherError};
+use crate::{ATTRIBUTION, Contact, WeatherConfig, WeatherError};
 use cave_home_automation::place::Place;
 use cave_home_hub::service::ServiceHandle;
 use cave_home_hub::{Attributes, Clock, ControlError, Home, NewEntity, OwnEntity};
@@ -77,7 +77,8 @@ impl Weather {
         let place = config.place.or_else(|| home.clock().place());
         let place = place.ok_or(WeatherError::NoPlace)?;
         let url = ask::address(&config.service, &place)?;
-        let client = ask::client().map_err(|_| WeatherError::NoRuntime)?;
+        let client =
+            ask::client(&config.contact.user_agent()).map_err(|_| WeatherError::NoRuntime)?;
         let folder = home.file_path().parent().map(Path::to_owned);
         let shelf = Shelf::below(&folder.unwrap_or_default());
         let clock = home.clock().clone();
@@ -92,7 +93,7 @@ impl Weather {
             (kept, forecast)
         });
         let (kept, forecast) = read.await.map_err(|_| WeatherError::Stopped)?;
-        let pause = first_pause(kept.as_ref(), forecast.is_some(), &clock);
+        let pause = first_pause(kept.as_ref(), forecast.is_some(), &clock, &config.contact);
         let kept = kept.unwrap_or_else(|| Kept {
             address: url.to_string(),
             forecast: None,
@@ -100,6 +101,7 @@ impl Weather {
             asked: 0,
             next: 0,
             answered: None,
+            refused: None,
         });
         let bus = home.bus().clone();
         let mut given = Some((home, forecast.map(Arc::new), kept.answered));
@@ -112,6 +114,7 @@ impl Weather {
         let inner = started?;
         let asker = Asker {
             client,
+            contact: config.contact,
             url,
             place,
             has_one: inner.forecast.lock().is_some(),
@@ -127,6 +130,30 @@ impl Weather {
             tokio::spawn(asker.follow(Arc::downgrade(&inner), begun, pause)),
         ];
         Ok(Self(inner))
+    }
+
+    /// Take everything out of `home` that an earlier start has left there:
+    /// `weather.home`, and the forecast on the disk. This is for a home that does
+    /// not want the weather any more, while none is started. Nobody is asked.
+    ///
+    /// # Errors
+    /// The home has stopped, or there is no Tokio runtime here.
+    pub async fn forget(home: &Home) -> Result<(), WeatherError> {
+        tokio::runtime::Handle::try_current().map_err(|_| WeatherError::NoRuntime)?;
+        for entity in home.own_entities(PLATFORM) {
+            entity.remove()?;
+        }
+        let folder = home.file_path().parent().map(Path::to_owned);
+        let shelf = Shelf::below(&folder.unwrap_or_default());
+        let forgotten = spawn_blocking(move || shelf.forget()).await;
+        if let Err(error) = forgotten.map_err(|_| WeatherError::Stopped)? {
+            tracing::warn!(
+                target: "cave_home_weather",
+                "the forecast for your home is still on its disk, in `{FILE}`, and cannot be \
+                 deleted ({error}) — delete it by hand"
+            );
+        }
+        Ok(())
     }
 
     /// Stop, and wait until nothing goes on any more. `weather.home` is not
@@ -253,10 +280,14 @@ fn units() -> [(&'static str, serde_json::Value); 7] {
 }
 
 /// How long a home that starts waits before it asks.
-fn first_pause(kept: Option<&Kept>, has_one: bool, clock: &Clock) -> Duration {
+fn first_pause(kept: Option<&Kept>, has_one: bool, clock: &Clock, contact: &Contact) -> Duration {
     let Some(kept) = kept else {
         return Duration::ZERO;
     };
+    // The no was for somebody else.
+    if matches!(&kept.refused, Some(refused) if refused != contact.text()) {
+        return Duration::ZERO;
+    }
     let now = clock.now().unix_timestamp();
     let left = kept.next - now;
     // Behind a clock that was put back nobody knows when that was.
@@ -301,6 +332,7 @@ async fn keep(weather: Weak<Inner>, changed: Arc<Notify>) {
 /// Who asks the service.
 struct Asker {
     client: Client,
+    contact: Contact,
     url: Url,
     place: Place,
     kept: Kept,
@@ -323,21 +355,25 @@ impl Asker {
             let second = self.clock.now().unix_timestamp();
             let modified = self.kept.modified.as_deref();
             let answer = ask::ask(&self.client, &self.url, modified).await;
+            let mut is_refused = false;
             // What there is of a new forecast, if this was an answer.
             let (new, is_kept) = match answer {
-                Ok(answer) => match self.read(answer).await {
-                    Ok((new, wait)) => {
-                        pause = wait;
-                        self.succeed();
-                        self.kept.answered = Some(second);
-                        (Some(new), true)
+                Ok(answer) => {
+                    let named = answer.named.clone();
+                    match self.read(answer).await {
+                        Ok((new, wait)) => {
+                            pause = wait;
+                            self.succeed();
+                            self.kept.answered = Some(second);
+                            (Some(new), true)
+                        }
+                        Err(trouble) => {
+                            self.fail(&trouble);
+                            pause = pace::after_nothing(&named, self.failures);
+                            (None, true)
+                        }
                     }
-                    Err(trouble) => {
-                        self.fail(&trouble);
-                        pause = pace::after_silence(self.failures);
-                        (None, false)
-                    }
-                },
+                }
                 Err(Failure { trouble, wait }) => {
                     self.fail(&trouble);
                     let is_a_no = matches!(trouble, Trouble::Unwanted | Trouble::Pause);
@@ -346,10 +382,14 @@ impl Asker {
                     } else {
                         pace::after_silence(self.failures)
                     };
-                    (None, is_a_no)
+                    is_refused = trouble == Trouble::Unwanted;
+                    // Behind a router that starts again, the next start may get
+                    // through.
+                    (None, !trouble.is_silence())
                 }
             };
             if is_kept {
+                self.kept.refused = is_refused.then(|| self.contact.text().to_owned());
                 self.kept.asked = second;
                 let pause = i64::try_from(pause.as_secs()).unwrap_or(i64::MAX);
                 self.kept.next = second.saturating_add(pause);
