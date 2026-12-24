@@ -315,6 +315,8 @@ mod tests {
             fs::write(&file, &there)?;
             let said = put_back(&home, &file).ok_or("nothing was said")?;
             assert!(said.contains(&*copy.to_string_lossy()), "{said}");
+            let is_a_slip = kept.contains("--no-such-option");
+            assert_eq!(said.contains("a slip"), is_a_slip, "{said}");
             assert_eq!(fs::read_to_string(&file)?, there);
             assert_eq!(fs::read_to_string(&copy)?, kept);
         }

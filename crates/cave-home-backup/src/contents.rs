@@ -255,6 +255,8 @@ mod tests {
             ("1.0.0-rc.1", "1.0.0", false),
             ("1.0.0-rc.2", "1.0.0-rc.1", true),
             ("1.0.0+abc", "1.0.0", false),
+            // This is no time.
+            ("1.0.0+2027.abc", "1.0.0", false),
             // Packages of commits: the time in them is the only difference.
             (
                 "0.0.0+20261224100000.abc",
