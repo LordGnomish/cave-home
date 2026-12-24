@@ -124,13 +124,12 @@ async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
     let text = "switch: {name: A, address: 1/1/1, state_address: 1/2/1}";
     let hub = Hub::start_with(config(interface.way(), text)?)?;
     interface.asked(4).await?;
-    assert_eq!(
-        log.lines(),
-        [
-            "there is no connection to the KNX interface at 127.0.0.1: all its connections are in \
-             use; end another program that uses it, or have one more connection set up in it"
-        ]
+    let place = format!("the KNX interface at {}", interface.address.ip());
+    let full = format!(
+        "there is no connection to {place}: all its connections are in use; end another program \
+         that uses it, or have one more connection set up in it"
     );
+    assert_eq!(log.lines(), [full]);
     interface.behaves(|conduct| {
         conduct.refuses = None;
         conduct.wants_key = true;
@@ -138,7 +137,7 @@ async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
     log.line("those who have a key (KNX Secure)").await?;
     interface.behaves(|conduct| conduct.wants_key = false);
     let up = log.line("connected to").await?;
-    assert_eq!(up, "connected to the KNX interface at 127.0.0.1");
+    assert_eq!(up, format!("connected to {place}"));
     interface.hangs_up();
     log.line("it has ended the connection").await?;
     interface.opened(2).await?;
@@ -256,6 +255,23 @@ async fn a_value_of_another_type_is_told_once() -> TestResult {
     hub.stop().await
 }
 
+/// One bit is no number of a scene, and calls none.
+#[tokio::test]
+async fn a_scene_that_is_called_with_something_else_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "scene: {name: Film, address: 8/0/1, scene_number: 2}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("8/0/1", Payload::Small(1))?;
+    assert_eq!(
+        log.line("Film").await?,
+        "what is told about \"Film\" (address 8/0/1, line 1 of the file) is of another kind than \
+         the file says"
+    );
+    assert_eq!(hub.state("scene.film").as_deref(), Some("unknown"));
+    hub.stop().await
+}
+
 /// Groups that are not in the file are nobody's business.
 #[tokio::test]
 async fn a_telegram_that_wants_a_key_is_told_once() -> TestResult {
@@ -347,5 +363,33 @@ async fn a_device_without_a_value_is_told_once() -> TestResult {
     hub.until_it_is("sensor.roof", "21.0").await?;
     assert_eq!(log.count("no value"), 1, "{:?}", log.lines());
     assert_eq!(log.count("of another kind"), 1, "{:?}", log.lines());
+    hub.stop().await
+}
+
+/// The connection is gone until the shutter is at its end.
+#[tokio::test]
+async fn a_blind_that_nobody_could_stop_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "cover: {name: Shutter, move_long_address: 3/0/1, stop_address: 3/1/1, \
+                travelling_time_down: 0.2, travelling_time_up: 0.6}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("3/0/1", Payload::Small(1))?;
+    hub.until_it_is("cover.shutter", "closed").await?;
+    let half = json!({ "position": 50 });
+    hub.call("cover.set_cover_position", "cover.shutter", half)
+        .await?;
+    interface.behaves(|conduct| conduct.refuses = Some(Status::NoMoreConnections));
+    interface.hangs_up();
+    hub.until_it_is("cover.shutter", "unavailable").await?;
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    interface.behaves(|conduct| conduct.refuses = None);
+    hub.until_it_has("cover.shutter", "current_position", json!(100))
+        .await?;
+    assert_eq!(
+        log.line("Shutter").await?,
+        "nobody could stop \"Shutter\" (address 3/1/1, line 1 of the file) without a connection \
+         — it has gone on to its end"
+    );
     hub.stop().await
 }

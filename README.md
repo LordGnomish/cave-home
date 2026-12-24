@@ -45,7 +45,8 @@ Start with:
 As of 24 December 2026. **Nobody has connected a real device yet.** "Simulated"
 is a device that our own tests imitate, made from public documentation or from
 what a project under a permissive licence does. Where both were misread, a real
-one behaves in another way.
+one behaves in another way. "What a real one has said" are recordings that others
+have published; they stand in the tests with their source.
 
 ### In the program
 
@@ -56,10 +57,11 @@ on a page of its own.
 | ------------ | ----------------- | ---------- |
 | Lamps, plugs, switches and blinds with Tasmota | they sign in at your home | simulated devices |
 | Devices that introduce themselves over MQTT | they sign in at your home | simulated devices |
-| A Philips Hue bridge | `cave-home hue pair` | a simulated bridge |
+| Matter | `cave-home matter add`, and the code on the box | a lamp and a bridge made with matter.js; simulated locks with what two real ones have said |
+| A Philips Hue bridge | `cave-home hue pair` | a simulated bridge, also with what a real one has said |
 | Zigbee devices, with a stick | `zigbee:` | a simulated stick and devices |
 | Devices with ESPHome | `esphome:` | simulated devices |
-| KNX | `knx:` | a simulated interface |
+| KNX | `knx:` | a simulated interface, and ten messages of a real house |
 | Busch-Jaeger free@home | `freeathome:` | a simulated system |
 | Robot vacuums with Valetudo | `valetudo:`, or they sign in at your home | simulated robots |
 | Door locks and Openers of Nuki | they sign in at your home, or `nuki:` | simulated ones, some with messages that owners of real ones have published |
@@ -67,6 +69,7 @@ on a page of its own.
 | UniFi: phones, guests, cameras, the doorbell, doors | `unifi:` | a simulated console |
 | Awnings, blinds, gates and garage doors of Somfy | `somfy:` | a simulated box |
 | A garage door with OpenGarage | `opengarage:` | a simulated controller |
+| Heat pumps of Viessmann | `vicare:` | a simulated service and bus, also with what two real ones have said |
 | Garden with OpenSprinkler | `opensprinkler:` | a simulated controller |
 | Inverters, batteries and meters with SunSpec | `sunspec:` | simulated devices |
 | Wallboxes, by way of a running evcc | `evcc:` | a simulated evcc |
@@ -92,9 +95,7 @@ whatever you write into the settings.
 
 | What for | Crate | Can it reach a device? |
 | -------- | ----- | ---------------------- |
-| Matter | `cave-home-matter` | yes; tried with a lamp and a bridge made with matter.js |
 | Shelly | `cave-home-shelly` | yes; tried with simulated ones |
-| Heating, Viessmann heat pumps | `cave-home-hvac` | yes; tried with simulated ones |
 | Weather from MET Norway | `cave-home-weather` | yes; tried with a simulated server |
 | UniFi: calls | `cave-home-unifi-talk` | no |
 | Tesla Powerwall | `cave-home-tesla` | no |
@@ -327,6 +328,8 @@ yet, so nobody is seen for now. `device_class` says what the kitchen has:
 `shutter` and `blind` go down with *All blinds down*. Before anything else
 closes, a `garage` or something that does not say what it is, the page asks. A
 `garage`, a `gate`, a `door` and every lock ask before they open.
+[Where to say it](docs/devices/README.md#what-opens-a-garage-a-gate-a-door)
+for devices that are not on KNX is on the page about devices.
 `recorder` has the home remember what happens, and never where somebody was.
 `!include`, its four relatives for a whole folder and `!secret` work as in Home
 Assistant.
@@ -347,6 +350,10 @@ corrected, that part of the file is as it was before.
 - **A Zigbee stick** is a line there, and `sudo cave-home zigbee join` lets a lamp
   join: [the page about it](docs/devices/zigbee.md) says how. Nobody has tried a
   real stick yet.
+- **A heat pump of Viessmann** is two lines there, and once
+  `sudo cave-home vicare sign-in`: [the page about it](docs/devices/heat-pump.md)
+  says how. It goes over the internet, by way of the maker. Nobody has tried a
+  real one yet.
 - **Messages to the phones** of the family have a file of their own,
   [`notifications.yaml`](crates/cave-home-notify/src/lib.rs).
 - **Everything else** that can be in your home has
@@ -409,8 +416,8 @@ one backup** is worth a full rewrite. Specifically:
 
 1. **Single Rust binary.** Every stack — broker, Zigbee, Matter,
    Z-Wave, automation engine, camera, voice, portal, CLI — is to be
-   one process. No supervisor, no sidecars. Broker, Zigbee, automation
-   engine, portal and CLI are.
+   one process. No supervisor, no sidecars. Broker, Zigbee, Matter,
+   automation engine, portal and CLI are.
 2. **Privacy-first.** Zero cloud dependency in the critical path.
    No telemetry default-on. STT, TTS, object detection all local.
 3. **Sovereign.** Setup, login, recovery work on a network with no

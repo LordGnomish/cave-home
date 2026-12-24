@@ -32,8 +32,8 @@
 //!
 //! # What the home gets
 //!
-//! The sensors of the forecast in Home Assistant (`components/forecast_solar`,
-//! release 2026.5.2), under the same unique ids: `energy_production_today`,
+//! The sensors of the forecast in Home Assistant (`components/forecast_solar`),
+//! under the same unique ids: `energy_production_today`,
 //! `energy_production_today_remaining`, `energy_production_tomorrow`,
 //! `energy_current_hour`, `energy_next_hour`, `power_production_now`,
 //! `power_highest_peak_time_today` and `power_highest_peak_time_tomorrow`. The

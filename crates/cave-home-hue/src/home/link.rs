@@ -7,6 +7,7 @@
 //! (<https://developers.meethue.com/develop/application-design-guidance/hue-system-performance/>).
 
 use super::light::{Abilities, Now, turn_off};
+use super::view::Switched;
 use crate::errors::HueError;
 use crate::v2::controllers::base::V2Request;
 use crate::v2::transport::{ANSWER_LIMIT, ReqwestTransport};
@@ -178,24 +179,24 @@ pub struct Target {
     pub devices: Vec<String>,
 }
 
-/// The switch that turns a sensor on and off.
-pub struct Enabling {
+/// The switch for something of the bridge that is no lamp.
+pub struct Switch {
     pub link: Arc<Link>,
-    /// The type and the id of the sensor.
-    pub kind: &'static str,
+    pub switched: Switched,
+    /// The id of its resource.
     pub id: String,
 }
 
-impl Control for Enabling {
+impl Control for Switch {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
-            let is_enabled = match command {
+            let is_on = match command {
                 Command::TurnOn(_) => true,
                 Command::TurnOff(_) => false,
                 _ => return Err(ControlError::NotSupported),
             };
-            let body = json!({ "enabled": is_enabled });
-            self.link.send(self.kind, &self.id, body).await
+            let body = self.switched.body(is_on);
+            self.link.send(self.switched.kind, &self.id, body).await
         })
     }
 }

@@ -52,6 +52,8 @@ pub struct Entity {
     /// Where a person finds that line.
     pub place: String,
     pub name: String,
+    /// When everything it has an address for is asked.
+    pub sync: Sync,
     pub kind: Kind,
 }
 
@@ -70,7 +72,6 @@ pub enum Kind {
     Sensor {
         state: Groups,
         value: ValueType,
-        sync: Sync,
         unit: Option<String>,
         device_class: Option<&'static str>,
         state_class: Option<&'static str>,
@@ -78,7 +79,6 @@ pub enum Kind {
     BinarySensor {
         state: Groups,
         invert: bool,
-        sync: Sync,
         reset_after: Option<Duration>,
         device_class: Option<&'static str>,
     },

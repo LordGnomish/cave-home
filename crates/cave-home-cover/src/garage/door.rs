@@ -325,7 +325,7 @@ impl Shared {
             (goes, known.problem.take())
         };
         let _wake = Wake(&self.news);
-        let given = self.line.give(order).await;
+        let given = self.line.give(order, said.takes_bodies).await;
         if let Err(Failed::Refused(_)) = given {
             let mut known = self.known.lock();
             (known.goes, known.problem) = before;

@@ -10,14 +10,18 @@ use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
 use cave_home_hub::{Attributes, DeviceInfo, NewEntity, color};
 use serde_json::json;
 
-use super::PLATFORM;
+use super::{PLATFORM, climate, covers, locks};
 use crate::color_control::{COLOR_CONTROL_CLUSTER_ID as COLOUR, attribute_id as colour_attribute};
 use crate::ias_zone::{
     IAS_ZONE_CLUSTER_ID as IAS_ZONE, ZoneStatus, ZoneType, attribute_id as zone_attribute,
 };
 use crate::level_control::LevelCommand;
 use crate::level_control::{LEVEL_CONTROL_CLUSTER_ID as LEVEL, MoveMode, StepMode};
-use crate::mesh::{Colour, Device, Endpoint};
+use crate::mesh::{
+    CLIMATE, COOL_TO, COVER, HEAT_TO, LIFT, LOCAL_TEMPERATURE, LOCK, LOCK_STATE, RUNNING_STATE,
+    SYSTEM_MODE, TILT,
+};
+use crate::mesh::{Colour, Covering, Device, DoorLock, Endpoint, Thermostat};
 use crate::occupancy_sensing::{OCCUPANCY_SENSING_CLUSTER_ID as OCCUPANCY, Occupancy};
 use crate::onoff::{ON_OFF_CLUSTER_ID as ON_OFF, OnOffCommand};
 use crate::zcl::data_type::AttributeValue;
@@ -67,6 +71,9 @@ pub struct Thing {
 pub enum What {
     Light(LightKind),
     Switch,
+    Cover(Covering),
+    Climate(Thermostat),
+    Lock(DoorLock),
     Zone(ZoneType),
     Occupancy,
     Temperature,
@@ -126,6 +133,15 @@ pub fn things(device: &Device, has_battery: bool) -> Vec<Thing> {
                 What::Switch
             });
         }
+        if let Some(cover) = endpoint.cover {
+            add(What::Cover(cover));
+        }
+        if let Some(climate) = endpoint.climate {
+            add(What::Climate(climate));
+        }
+        if let Some(lock) = endpoint.lock.filter(|lock| lock.has_state) {
+            add(What::Lock(lock));
+        }
         if let Some(zone) = endpoint.zone {
             add(What::Zone(ZoneType::from_u16(zone.kind)));
         }
@@ -183,6 +199,9 @@ impl What {
         match self {
             Self::Light(_) => "light",
             Self::Switch => "switch",
+            Self::Cover(_) => "cover",
+            Self::Climate(_) => "climate",
+            Self::Lock(_) => "lock",
             Self::Zone(_) | Self::Occupancy => "binary_sensor",
             Self::Temperature | Self::Humidity | Self::Illuminance | Self::Battery => "sensor",
             Self::Button => "event",
@@ -193,6 +212,9 @@ impl What {
     const fn cluster(&self) -> u16 {
         match self {
             Self::Light(_) | Self::Switch | Self::Button => ON_OFF,
+            Self::Cover(_) => COVER,
+            Self::Climate(_) => CLIMATE,
+            Self::Lock(_) => LOCK,
             Self::Zone(_) => IAS_ZONE,
             Self::Occupancy => OCCUPANCY,
             Self::Temperature => TEMPERATURE,
@@ -222,6 +244,8 @@ impl What {
             Self::Light(_) => "light",
             Self::Switch => "switch",
             Self::Button => "button",
+            Self::Climate(_) => "heating",
+            Self::Lock(_) => "lock",
             other => other.device_class().unwrap_or("sensor"),
         }
     }
@@ -235,6 +259,7 @@ impl What {
             Self::Zone(ZoneType::CarbonMonoxide) => Some("carbon_monoxide"),
             Self::Zone(ZoneType::VibrationMovement) => Some("vibration"),
             Self::Occupancy => Some("occupancy"),
+            Self::Cover(cover) => covers::class(*cover),
             _ => None,
         }
     }
@@ -257,6 +282,15 @@ impl What {
                 _ => false,
             },
             Self::Button => false,
+            Self::Cover(_) => cluster == COVER && matches!(attribute, LIFT | TILT),
+            Self::Climate(_) => {
+                cluster == CLIMATE
+                    && matches!(
+                        attribute,
+                        LOCAL_TEMPERATURE | COOL_TO | HEAT_TO | SYSTEM_MODE | RUNNING_STATE
+                    )
+            }
+            Self::Lock(_) => cluster == LOCK && attribute == LOCK_STATE,
             Self::Battery => cluster == POWER && attribute == BATTERY,
             Self::Zone(_) => cluster == IAS_ZONE && attribute == zone_attribute::ZONE_STATUS,
             other => cluster == other.cluster() && attribute == FIRST,
@@ -307,7 +341,7 @@ pub fn entity(device: &Device, thing: &Thing) -> NewEntity {
 }
 
 /// The values that a device has told, by cluster and attribute.
-type Values<'a> = dyn Fn(u16, u16) -> Option<&'a AttributeValue> + 'a;
+pub type Values<'a> = dyn Fn(u16, u16) -> Option<&'a AttributeValue> + 'a;
 
 /// The state of an entity and its attributes. `None` as long as the device has
 /// not told enough.
@@ -329,6 +363,9 @@ pub fn state(what: &What, value: &Values<'_>) -> Option<(String, Attributes)> {
             attributes.extend(light(*kind, on, value));
             on_off(on)
         }
+        What::Cover(cover) => with(covers::state(*cover, value), &mut attributes),
+        What::Climate(kind) => with(climate::state(*kind, value), &mut attributes),
+        What::Lock(lock) => with(locks::state(*lock, value), &mut attributes),
         What::Zone(_) => {
             let bits = value(IAS_ZONE, zone_attribute::ZONE_STATUS)?.as_u64()?;
             let status = ZoneStatus::from_bits(u16::try_from(bits).ok()?);
@@ -358,6 +395,12 @@ pub fn state(what: &What, value: &Values<'_>) -> Option<(String, Attributes)> {
         }
     };
     Some((state, attributes))
+}
+
+/// The state, with its attributes besides those that are there.
+fn with((state, more): (String, Attributes), attributes: &mut Attributes) -> String {
+    attributes.extend(more);
+    state
 }
 
 /// The number in a value, in the unit of the home. `None` if the device says

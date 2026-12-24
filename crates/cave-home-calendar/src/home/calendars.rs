@@ -5,7 +5,7 @@
 use super::address::{Address, mark};
 use super::fetch::{self, Answer, Failure, Marks};
 use super::kept::{Kept, Shelf};
-use super::service::{answer, get_events, said_to_rules};
+use super::service::{answer, get_events, said_later};
 use super::{CalendarConfig, CalendarError, CalendarsConfig, OFTEN, Source};
 use crate::feed::{Calendar, Event, MAX_BYTES, Problem, Read};
 use cave_home_hub::service::ServiceHandle;
@@ -223,7 +223,7 @@ impl cave_home_hub::Calendars for Rules {
         let event = |event: &Event| CalendarEvent {
             start: event.start,
             end: event.end,
-            said: said_to_rules(event),
+            said: said_later(event),
         };
         Some(events.iter().map(event).collect())
     }
@@ -710,7 +710,7 @@ impl Asker<'_> {
         let (name, clock) = (self.config.name.clone(), self.clock.clone());
         let (had, told) = (self.content.clone(), self.told.clone());
         let read = spawn_blocking(move || {
-            let (bytes, marks, read) = match answer {
+            let (bytes, mut marks, read) = match answer {
                 Answer::Same if has_one => (None, marks, None),
                 Answer::Same => return Err("it does not send it".to_owned()),
                 Answer::New { bytes, marks } => {
@@ -726,6 +726,8 @@ impl Asker<'_> {
                     "the calendar `{name}` cannot be kept for the next start of your home \
                      ({error}) — make room on the disk, and make the folder writable for cave-home"
                 );
+                // The next answer is a whole one, and is written then.
+                marks = Marks::default();
             }
             let Some(Read { calendar, problems }) = read else {
                 return Ok((None, marks, content, told));

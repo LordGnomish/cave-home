@@ -34,8 +34,8 @@ pub struct Writer {
     numbers: Arc<Numbers>,
     dating: Dating,
     known: HashMap<Arc<str>, Known>,
-    /// The entities the state of which is a password. Each stays one until it
-    /// says that it is something else.
+    /// The entities the state of which is a password. Each stays one until the
+    /// next start, also if it says something else meanwhile.
     passwords: HashSet<Arc<str>>,
     /// Nothing since the start is earlier.
     first: i64,
@@ -173,19 +173,20 @@ impl Writer {
         let mut changes: Vec<Change> = Vec::new();
         let mut removed = Ok(());
         for report in reports {
-            if self.is_password(&report) {
-                if self.passwords.insert(report.entity_id.clone()) {
-                    // Nobody knew that before: all of it goes.
-                    let id = &*report.entity_id;
-                    changes.retain(|change| split(&change.entity_id).0 != id);
-                    self.known.retain(|known, _| split(known).0 != id);
-                    let gone = self.history.remove(id);
-                    removed = removed.and(gone);
-                }
-            } else {
-                self.passwords.remove(&report.entity_id);
-                changes.extend(self.changes(report));
+            if self.passwords.contains(&report.entity_id) {
+                continue;
             }
+            if !report.is_password {
+                changes.extend(self.changes(report));
+                continue;
+            }
+            // Nobody knew that before: all of it goes.
+            let id = &*report.entity_id;
+            changes.retain(|change| split(&change.entity_id).0 != id);
+            self.known.retain(|known, _| split(known).0 != id);
+            let gone = self.history.remove(id);
+            removed = removed.and(gone);
+            self.passwords.insert(report.entity_id);
         }
         let lost = self.history.record(&changes);
         let recorded = changes.len() - lost;
@@ -195,11 +196,6 @@ impl Writer {
         self.numbers.lost.fetch_add(lost as u64, Ordering::Relaxed);
         self.history.know_until(self.dating.date(steady()));
         self.history.save().and(removed)
-    }
-
-    fn is_password(&self, report: &Report) -> bool {
-        let is_one = report.is_password;
-        is_one.unwrap_or_else(|| self.passwords.contains(&report.entity_id))
     }
 
     /// What `report` changes about the entity and its attributes.

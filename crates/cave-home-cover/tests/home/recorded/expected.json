@@ -1,0 +1,305 @@
+{
+ "cloud_somfy_connexoon_rts_asia": {
+  "rts://1234-1234-6362/16730022": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "shutter"
+  },
+  "rts://1234-1234-6362/16730044": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 112,
+   "device_class": "blind"
+  },
+  "rts://1234-1234-6362/16747291": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 123,
+   "device_class": "blind"
+  },
+  "rts://1234-1234-6362/16753206": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 123,
+   "device_class": "blind"
+  },
+  "rts://1234-1234-6362/16718220": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": null
+  }
+ },
+ "cloud_somfy_tahoma_switch_sc_europe": {
+  "io://1234-5678-5010/12931361": {
+   "state": "closed",
+   "position": 0,
+   "tilt": 100,
+   "features": 255,
+   "device_class": "shutter"
+  },
+  "io://1234-5678-5010/13149769": {
+   "state": "open",
+   "position": 100,
+   "tilt": null,
+   "features": 15,
+   "device_class": "blind"
+  },
+  "io://1234-5678-5010/13522671": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "window"
+  }
+ },
+ "cloud_somfy_tahoma_v2_europe": {
+  "io://1234-1234-6233/1166863": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "garage"
+  },
+  "io://1234-1234-6233/12184029": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "shutter"
+  },
+  "io://1234-1234-6233/9337336": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "window"
+  },
+  "io://1234-1234-6233/877679": {
+   "state": "closed",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "gate"
+  },
+  "rts://1234-1234-6233/16730717": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 3,
+   "device_class": "gate"
+  },
+  "rts://1234-1234-6233/16721270": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 3,
+   "device_class": "garage"
+  },
+  "io://1234-1234-6233/16730051": {
+   "state": "closed",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "gate"
+  },
+  "io://1234-1234-6233/16730050": {
+   "state": "closed",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "garage"
+  },
+  "ogp://1234-1234-6233/6632544": {
+   "state": "closed",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "garage"
+  },
+  "io://1234-1234-6233/6416929": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 3,
+   "device_class": "garage"
+  },
+  "io://1234-1234-8983/1959462": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 3,
+   "device_class": "gate"
+  },
+  "io://1234-1234-6233/7433515": {
+   "state": "closed",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "garage"
+  },
+  "ogp://1234-1234-6233/10410217": {
+   "state": "open",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "gate"
+  },
+  "ogp://1234-1234-6233/14356699": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "awning"
+  },
+  "io://1234-1234-6233/11447718": {
+   "state": "open",
+   "position": 20,
+   "tilt": null,
+   "features": 15,
+   "device_class": "awning"
+  },
+  "ogp://1234-1234-6233/16730100": {
+   "state": "closed",
+   "position": 0,
+   "tilt": 62,
+   "features": 143,
+   "device_class": "blind"
+  }
+ },
+ "local_somfy_connexoon_europe": {
+  "io://1234-1234-1234/5928357": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "awning"
+  },
+  "io://1234-1234-1234/5928358": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "awning"
+  }
+ },
+ "local_somfy_tahoma_switch_europe": {
+  "io://1234-5678-6508/6380765": {
+   "state": "open",
+   "position": 0,
+   "tilt": 68,
+   "features": 255,
+   "device_class": "blind"
+  }
+ },
+ "local_somfy_tahoma_switch_europe_2": {
+  "io://1234-5678-1516/77700": {
+   "state": "open",
+   "position": 100,
+   "tilt": null,
+   "features": 271,
+   "device_class": "window"
+  },
+  "io://1234-5678-1516/3656107": {
+   "state": "open",
+   "position": 100,
+   "tilt": null,
+   "features": 15,
+   "device_class": "shutter"
+  },
+  "io://1234-5678-1516/4204152": {
+   "state": "closed",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "gate"
+  },
+  "io://1234-5678-1516/3959838": {
+   "state": "open",
+   "position": 100,
+   "tilt": null,
+   "features": 15,
+   "device_class": "blind"
+  }
+ },
+ "local_somfy_tahoma_switch_europe_3": {
+  "io://1234-5678--9373/15097783": {
+   "state": "open",
+   "position": 100,
+   "tilt": null,
+   "features": 15,
+   "device_class": "blind"
+  },
+  "io://1234-5678--9373/3904805": {
+   "state": "open",
+   "position": 86,
+   "tilt": null,
+   "features": 15,
+   "device_class": "blind"
+  },
+  "rts://1234-5678--9373/16757362": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "curtain"
+  },
+  "io://1234-5678--9373/10202865": {
+   "state": "closed",
+   "position": 0,
+   "tilt": null,
+   "features": 15,
+   "device_class": "window"
+  }
+ },
+ "local_somfy_tahoma_v2_europe": {
+  "io://1234-5678-3293/5770898": {
+   "state": "open",
+   "position": 100,
+   "tilt": null,
+   "features": 15,
+   "device_class": "blind"
+  },
+  "io://1234-5678-3293/7614902": {
+   "state": "closed",
+   "position": null,
+   "tilt": 0,
+   "features": 240,
+   "device_class": "awning"
+  },
+  "rts://1234-5678-3293/16757826": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "awning"
+  },
+  "rts://1234-5678-3293/16757362": {
+   "state": "unknown",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "curtain"
+  },
+  "io://1234-5678-3293/12745774": {
+   "state": "closed",
+   "position": null,
+   "tilt": null,
+   "features": 11,
+   "device_class": "garage"
+  },
+  "zigbee://1234-5678-3293/16730099": {
+   "state": "closed",
+   "position": 0,
+   "tilt": 100,
+   "features": 143,
+   "device_class": "blind"
+  }
+ }
+}

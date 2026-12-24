@@ -8,7 +8,9 @@
 
 mod table;
 
-use crate::dpt::{dpt5, dpt6, dpt7, dpt8, dpt9, dpt12, dpt13, dpt14, dpt16, dpt17, dpt29};
+use crate::dpt::{
+    dpt4, dpt5, dpt6, dpt7, dpt8, dpt9, dpt12, dpt13, dpt14, dpt16, dpt17, dpt29, dpt234,
+};
 use crate::error::{KnxError, Result};
 use crate::telegram::Payload;
 use core::fmt;
@@ -39,12 +41,23 @@ pub enum Reading {
     Text(String),
 }
 
-/// As Home Assistant writes it: a decimal number always has its point.
+/// As Home Assistant writes it: a decimal number has fifteen digits at most, and its
+/// point or, if it is far from 1, a power of ten.
 impl fmt::Display for Reading {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Whole(number) => number.fmt(f),
-            Self::Decimal(number) => write!(f, "{number:?}"),
+            Self::Decimal(number) => {
+                let written = format!("{number:.14e}");
+                let (digits, power) = written.split_once('e').unwrap_or((&written, "0"));
+                match power.parse::<i32>() {
+                    Ok(power) if !(-4..14).contains(&power) => {
+                        let digits = digits.trim_end_matches('0').trim_end_matches('.');
+                        write!(f, "{digits}e{power:+03}")
+                    }
+                    _ => write!(f, "{:?}", written.parse().unwrap_or(*number)),
+                }
+            }
             Self::Text(text) => text.fmt(f),
         }
     }
@@ -89,7 +102,7 @@ impl ValueType {
     }
 
     /// The type that `word` names: by its name, or by its number, `9.001`,
-    /// `9` or `DPT-9`.
+    /// `9` or `DPT-9`. In front of a number only that word is passed over.
     #[must_use]
     pub fn named(word: &str) -> Option<Self> {
         let word = word.trim();
@@ -97,13 +110,14 @@ impl ValueType {
         if let Some(kind) = by_name {
             return Some(*kind);
         }
-        let number = word
-            .trim_start_matches(|c| "DPTdpt -".contains(c))
-            .trim_end();
+        let upper = word.to_ascii_uppercase();
+        let number = upper.strip_prefix("DPT").unwrap_or(&upper);
+        let number = number.trim_start_matches('-').trim();
+        let part = |digits: &str| digits.trim().parse().ok();
         let (main, sub) = match number.split_once('.') {
-            Some((main, sub)) => (main.parse().ok()?, Some(sub.parse().ok()?)),
+            Some((main, sub)) => (part(main)?, Some(part(sub)?)),
             // Of the texts, the one without a second part is the plain one.
-            None => match number.parse().ok()? {
+            None => match part(number)? {
                 16 => (16, Some(0)),
                 main => (main, None),
             },
@@ -148,6 +162,9 @@ impl ValueType {
             _ => Err(self.unfit()),
         };
         let reading = match (self.main, self.sub) {
+            (4, _) => Ok(Reading::Text(
+                dpt4::decode(bytes)?.map_or_else(String::new, String::from),
+            )),
             (5, Some(1)) => whole(dpt5::decode_scaling(one()?).round_ties_even() as i64),
             (5, Some(3)) => whole(dpt5::decode_angle(one()?).round_ties_even() as i64),
             (5, _) => whole(i64::from(one()?)),
@@ -155,7 +172,6 @@ impl ValueType {
             (7, sub) => whole(i64::from(dpt7::decode(bytes)?) * steps(sub)),
             (8, Some(10)) => Ok(Reading::Decimal(f64::from(dpt8::decode(bytes)?) / 100.0)),
             (8, sub) => whole(i64::from(dpt8::decode(bytes)?) * steps(sub)),
-            (9, _) if self.is_missing(payload) => Err(self.unfit()),
             (9, _) => Ok(Reading::Decimal(dpt9::decode(bytes)?)),
             (12, _) => whole(i64::from(dpt12::decode(bytes)?)),
             (13, _) => whole(i64::from(dpt13::decode(bytes)?)),
@@ -163,6 +179,9 @@ impl ValueType {
             (16, _) => dpt16::decode_latin1(bytes).map(Reading::Text),
             (17, _) => whole(i64::from(dpt17::decode(bytes)?)),
             (29, _) => whole(dpt29::decode(bytes)?),
+            // A language is written with small letters, a region with large ones.
+            (234, Some(1)) => dpt234::decode(bytes).map(Reading::Text),
+            (234, _) => Ok(Reading::Text(dpt234::decode(bytes)?.to_uppercase())),
             _ => Err(self.unfit()),
         }?;
         let number = match &reading {

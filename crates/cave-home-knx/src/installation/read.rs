@@ -2,8 +2,8 @@
 //! From the tree of the text to the things in the house.
 //!
 //! The fields, their limits and what a missing one means are those of
-//! `components/knx/schema.py` and `validation.py` of Home Assistant, release
-//! 2026.5.2 (Apache-2.0).
+//! `components/knx/schema.py` and `validation.py` of Home Assistant (Apache-2.0),
+//! in the release that `parity.manifest.toml` names.
 
 use super::problem::{Expected, Note, NoteKind, Part, Problem, ProblemKind, ThingName};
 use super::thing::{
@@ -15,6 +15,7 @@ use crate::GroupAddress;
 use crate::dpt::dpt20::{ControllerMode, OperationMode};
 use crate::value::ValueType;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::time::Duration;
 
 const PARTS: [Part; 7] = [
@@ -55,9 +56,20 @@ enum Use {
 }
 
 /// The fields of every kind.
-const COMMON: [(&str, Use); 2] = [("name", Use::Taken), ("entity_category", Use::NoEffect)];
+const COMMON: [(&str, Use); 5] = [
+    ("name", Use::Taken),
+    ("entity_category", Use::NoEffect),
+    // What there is to say about it depends on the other things.
+    ("unique_id", Use::Taken),
+    ("default_entity_id", Use::NotYet),
+    ("device", Use::NotYet),
+];
 
-const CLIMATE: [(&str, Use); 41] = {
+/// `EntityCategory` in `const.py`. What only tells something has no settings.
+const CATEGORIES: &[&str] = &["config", "diagnostic"];
+const CATEGORIES_OF_SENSORS: &[&str] = &["diagnostic"];
+
+const CLIMATE: [(&str, Use); 42] = {
     use Use::{NotYet, Taken};
     [
         ("temperature_address", Taken),
@@ -92,6 +104,7 @@ const CLIMATE: [(&str, Use); 41] = {
         ("active_state_address", Taken),
         ("command_value_state_address", Taken),
         ("humidity_state_address", Taken),
+        ("sync_state", Taken),
         ("fan_speed_address", NotYet),
         ("fan_speed_state_address", NotYet),
         ("fan_max_step", NotYet),
@@ -128,6 +141,7 @@ const fn fields(part: Part) -> &'static [(&'static str, Use)] {
             ("xyy_state_address", Taken),
             ("min_kelvin", Taken),
             ("max_kelvin", Taken),
+            ("sync_state", Taken),
         ],
         Part::Switch => &[
             ("address", Taken),
@@ -135,6 +149,7 @@ const fn fields(part: Part) -> &'static [(&'static str, Use)] {
             ("invert", Taken),
             ("respond_to_read", Taken),
             ("device_class", Taken),
+            ("sync_state", Taken),
         ],
         Part::Cover => &[
             ("move_long_address", Taken),
@@ -150,6 +165,7 @@ const fn fields(part: Part) -> &'static [(&'static str, Use)] {
             ("invert_position", Taken),
             ("invert_angle", Taken),
             ("device_class", Taken),
+            ("sync_state", Taken),
         ],
         Part::Climate => &CLIMATE,
         Part::Sensor => &[
@@ -190,6 +206,7 @@ const BINARY_CLASSES: &[&str] = &[
     "door",
     "garage_door",
     "gas",
+    "glass_break",
     "heat",
     "light",
     "lock",
@@ -256,6 +273,7 @@ const SENSOR_CLASSES: &[&str] = &[
     "precipitation",
     "precipitation_intensity",
     "pressure",
+    "radon",
     "reactive_energy",
     "reactive_power",
     "signal_strength",
@@ -337,8 +355,8 @@ const CONTROLLER_MODES: [&str; 19] = [
 pub struct Reader {
     problems: Vec<Problem>,
     house: Installation,
-    /// The line of each id.
-    seen: HashMap<(Part, String), usize>,
+    /// The line of the first thing at each address, and whether it has a `unique_id`.
+    seen: HashMap<(Part, String), (usize, bool)>,
     /// What is being read.
     thing: Option<ThingName>,
 }
@@ -462,6 +480,11 @@ impl Reader {
         if name(given).is_none() {
             self.missing(given, &["name"]);
         }
+        self.category(given);
+        let sync = match part {
+            Part::Scene => Sync::Never,
+            _ => self.sync(given),
+        };
         let kind = match part {
             Part::Light => Some(self.light(given)),
             Part::Switch => Some(self.switch(given)),
@@ -477,18 +500,44 @@ impl Reader {
         if self.problems.len() > before {
             return;
         }
-        let first = self.seen.entry((part, kind.unique_id())).or_insert(line);
-        if *first != line {
-            let first_line = *first;
-            return self.tell(line, ProblemKind::SameAddress { part, first_line });
+        let id = given.some("unique_id");
+        match self.seen.entry((part, kind.unique_id())) {
+            Entry::Vacant(free) => drop(free.insert((line, id.is_some()))),
+            Entry::Occupied(taken) => {
+                let (first_line, has_id) = *taken.get();
+                return if id.is_some() || has_id {
+                    self.note(line, NoteKind::SameAddress { part, first_line });
+                } else {
+                    self.tell(line, ProblemKind::SameAddress { part, first_line });
+                };
+            }
         }
-        let place = super::in_the_file(line);
+        if let Some(id) = id {
+            let field = "unique_id";
+            self.note(id.line, NoteKind::FieldNotYet { field, part });
+        }
         self.house.entities.push(Entity {
             line,
-            place,
+            place: super::in_the_file(line),
             name,
+            sync,
             kind,
         });
+    }
+
+    /// The home does not show what somebody has things for, but it is one of two.
+    fn category(&mut self, given: Given<'_>) {
+        const NAME: &str = "entity_category";
+        let words = match given.part {
+            Part::Sensor | Part::BinarySensor => CATEGORIES_OF_SENSORS,
+            _ => CATEGORIES,
+        };
+        if given
+            .some(NAME)
+            .is_some_and(|field| !is_empty(&field.value))
+        {
+            self.word(given, NAME, words);
+        }
     }
 
     /// Say which fields there are not, or not yet.
@@ -498,10 +547,9 @@ impl Reader {
             let mut known = fields(part).iter().chain(&COMMON);
             let found = known.find(|(name, _)| *name == field.name);
             let is_off = match &field.value.value {
-                Value::Nothing => true,
                 Value::Text(text) => yes_or_no(text) == Some(false),
                 _ => false,
-            };
+            } || is_empty(&field.value);
             match found {
                 Some((name, Use::NotYet)) if !is_off => {
                     self.note(field.line, NoteKind::FieldNotYet { field: name, part });
@@ -695,11 +743,15 @@ impl Reader {
     }
 
     fn sync(&mut self, given: Given<'_>) -> Sync {
-        let Some((text, node)) = self.text(given, "sync_state", Expected::SyncState) else {
+        // What takes commands needs no address for its state.
+        let or_never = matches!(given.part, Part::Sensor | Part::BinarySensor);
+        let expected = Expected::SyncState { or_never };
+        let Some((text, node)) = self.text(given, "sync_state", expected) else {
             return Sync::DEFAULT;
         };
-        sync(text).unwrap_or_else(|| {
-            self.wrong("sync_state", node, Expected::SyncState);
+        let sync = sync(text).filter(|sync| or_never || *sync != Sync::Never);
+        sync.unwrap_or_else(|| {
+            self.wrong("sync_state", node, expected);
             Sync::DEFAULT
         })
     }
@@ -1016,7 +1068,6 @@ impl Reader {
     fn sensor(&mut self, given: Given<'_>) -> Option<Kind> {
         self.needed(given, &["state_address"]);
         let state = self.groups(given, "state_address");
-        let sync = self.sync(given);
         let unit = self.text(given, "unit_of_measurement", Expected::Text);
         let unit = unit.map(|(text, _)| text.to_owned());
         let device_class = self.word(given, "device_class", SENSOR_CLASSES);
@@ -1031,7 +1082,6 @@ impl Reader {
         Some(Kind::Sensor {
             state,
             value,
-            sync,
             unit: unit.or_else(|| value.unit.map(str::to_owned)),
             device_class: device_class.or(value.device_class),
             state_class: state_class.or(value.state_class),
@@ -1043,7 +1093,6 @@ impl Reader {
         Kind::BinarySensor {
             state: self.groups(given, "state_address"),
             invert: self.flag(given, "invert"),
-            sync: self.sync(given),
             reset_after: self.seconds(given, "reset_after"),
             device_class: self.word(given, "device_class", BINARY_CLASSES),
         }
@@ -1059,11 +1108,24 @@ impl Reader {
     }
 }
 
-/// The name of a thing, if it has one with something in it.
+/// The name of a thing, or that of its device, if there is something in it.
 fn full_name(given: Given<'_>) -> Option<String> {
-    match &given.get("name")?.value.value {
+    let name = |given: Given<'_>| match &given.get("name")?.value.value {
         Value::Text(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
         _ => None,
+    };
+    name(given).or_else(|| match &given.get("device")?.value.value {
+        Value::Fields(fields) => name(Given { fields, ..given }),
+        _ => None,
+    })
+}
+
+/// Whether there is nothing behind a field, or a text with nothing in it.
+fn is_empty(node: &Node) -> bool {
+    match &node.value {
+        Value::Nothing => true,
+        Value::Text(text) => text.trim().is_empty(),
+        _ => false,
     }
 }
 

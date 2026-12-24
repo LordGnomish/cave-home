@@ -46,7 +46,7 @@ mod light;
 mod lock;
 mod media_player;
 mod number;
-mod pattern;
+pub mod pattern;
 mod scene;
 mod select;
 mod siren;

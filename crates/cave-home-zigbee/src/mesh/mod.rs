@@ -10,6 +10,7 @@
 //! The hub is the coordinator and trust centre of a centralised network
 //! (Zigbee R23, 4.6; Base Device Behavior 3.0.1, chapter 6).
 
+mod abilities;
 mod device;
 mod file;
 mod interview;
@@ -31,7 +32,12 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 pub use crate::ezsp::port::Port;
-pub use device::{Colour, Device, Endpoint, Kind, Stage, Zone};
+#[cfg(feature = "home")]
+pub(crate) use abilities::{
+    CLIMATE, COOL_TO, COVER, HEAT_TO, LIFT, LOCAL_TEMPERATURE, LOCK, LOCK_STATE, RUNNING_STATE,
+    SYSTEM_MODE, TILT,
+};
+pub use device::{Colour, Covering, Device, DoorLock, Endpoint, Kind, Stage, Thermostat, Zone};
 pub use file::{DEVICES_FILE, Eui64, NETWORK_FILE, NoAddress};
 
 use crate::ezsp::ncp::{Incoming, Ncp, NcpError};
@@ -115,6 +121,12 @@ pub struct Timing {
     /// doubles each time, up to `retry_most`.
     pub retry: Duration,
     pub retry_most: Duration,
+    /// How long after an order a lock is asked where it is, one time after the
+    /// other.
+    pub lock_looks: [Duration; 4],
+    /// How long nothing has to be heard of a lock that does not report before it
+    /// is asked, and how long it may take to answer that.
+    pub lock_silence: Duration,
     /// How long after a command a device is asked what it has made of it.
     pub settle: Duration,
 }
@@ -129,6 +141,8 @@ impl Default for Timing {
             look: Duration::from_secs(60),
             retry: Duration::from_secs(1),
             retry_most: Duration::from_secs(30),
+            lock_looks: [2, 5, 10, 20].map(Duration::from_secs),
+            lock_silence: Duration::from_secs(5 * 60),
             settle: Duration::from_millis(1500),
         }
     }
@@ -301,6 +315,8 @@ struct Inner {
     is_agreed: AtomicBool,
     /// Told when the stick is to be tried again at once.
     hurry: Notify,
+    /// Held by whoever tells the stick to let devices join, or not to.
+    door: tokio::sync::Mutex<()>,
     lanes: Lanes,
     /// Held by whoever writes to the data folder.
     disk: Arc<tokio::sync::Mutex<()>>,
@@ -437,6 +453,17 @@ impl State {
         self.tell(&MeshEvent::NewNetwork);
     }
 
+    /// Have the month of a lost device begin now, if it had begun by a clock that
+    /// was not set, and that is set by now.
+    fn count_from_now(&mut self) {
+        let now = seconds();
+        for since in self.gone.values_mut().flatten() {
+            if *since < SET && now >= SET {
+                *since = now;
+            }
+        }
+    }
+
     /// Forget those that have joined and never said what they are: after a day,
     /// and the oldest if there are too many. Nobody has seen them, and one that
     /// says something later is a new one.
@@ -491,13 +518,14 @@ impl Mesh {
         let mut state = State::default();
         let kept = folder.devices()?;
         state.gone = kept.gone;
-        for since in state.gone.values_mut().flatten() {
-            // By a clock that had not been set yet. It counts from now on.
-            if *since < SET {
-                *since = seconds();
+        state.count_from_now();
+        for mut device in kept.devices {
+            if device.stage == Stage::Configured
+                && device.endpoints.iter().any(Endpoint::is_to_be_asked)
+            {
+                // It has been set up before anybody asked for that.
+                device.stage = Stage::Described;
             }
-        }
-        for device in kept.devices {
             state.shorts.insert(device.short, device.address);
             state.devices.insert(device.address, Known::new(device));
         }
@@ -515,6 +543,7 @@ impl Mesh {
             is_in_the_way: AtomicBool::new(false),
             is_agreed: AtomicBool::new(false),
             hurry: Notify::new(),
+            door: tokio::sync::Mutex::default(),
             lanes: Lanes::default(),
             disk: Arc::default(),
             changed: Notify::new(),
@@ -554,6 +583,20 @@ impl Mesh {
     #[must_use]
     pub fn devices(&self) -> Vec<(Device, bool)> {
         self.inner.with(|state| state.ready())
+    }
+
+    /// The devices that have joined and have not told yet what they are, in the
+    /// order of their addresses.
+    #[must_use]
+    pub fn newcomers(&self) -> Vec<Eui64> {
+        let is_new = |known: &Known| !known.is_ready() && !known.device.left;
+        let mut found: Vec<_> = self
+            .inner
+            .with(|state| addresses(state, is_new))
+            .into_iter()
+            .collect();
+        found.sort_unstable();
+        found
     }
 
     /// The devices as [`devices`](Self::devices) has them, and everything that
@@ -671,6 +714,52 @@ impl Mesh {
         Ok(())
     }
 
+    #[cfg(feature = "home")]
+    pub(crate) fn timing(&self) -> Timing {
+        self.inner.config.timing
+    }
+
+    /// Send a command of a cluster that is answered with whether the device
+    /// obeys, as those of a lock are. It is not sent again once it has arrived.
+    ///
+    /// # Errors
+    /// [`MeshError::Refused`]: the device says no. [`MeshError::NoReply`]: it has
+    /// the command, and says nothing. Otherwise it cannot be reached.
+    #[cfg(feature = "home")]
+    pub(crate) async fn order(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        command: u8,
+        payload: &[u8],
+    ) -> Result<(), MeshError> {
+        self.inner
+            .order(address, endpoint, cluster, command, payload)
+            .await
+    }
+
+    /// Give attributes of a device other values, all of them or an error. A little
+    /// later the device is asked how it is, as after a [command](Self::command).
+    ///
+    /// # Errors
+    /// The device cannot be reached, or refuses one of them.
+    pub async fn write(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        writes: Vec<(u16, AttributeValue)>,
+    ) -> Result<(), MeshError> {
+        let written = self.inner.write(address, endpoint, cluster, writes).await;
+        // One of them may have been taken all the same.
+        self.inner.with_known(address, |known| {
+            *known.commands.entry(endpoint).or_default() += 1;
+        });
+        self.inner.look_later(address, endpoint, Duration::ZERO);
+        written
+    }
+
     /// Whether nobody expects the device `address` back: somebody has removed
     /// it, or it was lost with its network a month ago. That it is not in the
     /// list does not say so, because the list can be an older copy.
@@ -680,6 +769,8 @@ impl Mesh {
         self.inner.with(|state| match state.gone.get(&address) {
             None => false,
             Some(None) => true,
+            // The clock was not set then, and nobody knows how long that is ago.
+            Some(Some(since)) if *since < SET => false,
             Some(Some(since)) => seconds().saturating_sub(*since) >= MONTH,
         })
     }

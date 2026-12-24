@@ -84,6 +84,14 @@ impl Shown {
         self.remove_missing(view)
     }
 
+    /// The unique ids of the door openers that the home knows, also from before
+    /// this start.
+    pub fn locks(&self) -> HashSet<String> {
+        let own = self.home.own_entities(PLATFORM).into_iter();
+        let locks = own.filter(|own| own.domain() == "lock");
+        locks.map(|own| own.unique_id().to_owned()).collect()
+    }
+
     /// Have the home show how `thing` is, if it knows it.
     ///
     /// # Errors

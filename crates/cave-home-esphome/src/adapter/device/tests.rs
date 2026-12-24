@@ -7,7 +7,7 @@ use super::{Claims, Device, Dial, TARGET};
 use crate::adapter::channel::Channel;
 use crate::adapter::entities::ThingKey;
 use crate::adapter::line::Way;
-use crate::adapter::{DeviceConfig, Key};
+use crate::adapter::{DeviceConfig, FILE_NAME, Key, Password};
 use crate::messages::{
     DeviceInfoRequest, DeviceInfoResponse, DisconnectRequest, DisconnectResponse, FromDevice,
     HelloRequest, HelloResponse, ListEntitiesDoneResponse, ListEntitiesRequest,
@@ -66,6 +66,19 @@ struct Bench {
 
 impl Bench {
     fn new(name: &str, key: Option<Key>) -> Result<Self, TestError> {
+        let config = DeviceConfig {
+            key,
+            ..DeviceConfig::new("plug.example.com")
+        };
+        Self::with(name, config)
+    }
+
+    fn with(name: &str, config: DeviceConfig) -> Result<Self, TestError> {
+        Self::among(name, config, Arc::default())
+    }
+
+    /// The same, with `claims` that others have as well.
+    fn among(name: &str, config: DeviceConfig, claims: Arc<Claims>) -> Result<Self, TestError> {
         everybody_listens();
         let folder = format!("cave-home-esphome-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
@@ -75,11 +88,6 @@ impl Bench {
             data_dir: folder.clone(),
         })?;
         let (sender, attempts) = mpsc::unbounded_channel();
-        let config = DeviceConfig {
-            key,
-            ..DeviceConfig::new("plug.example.com")
-        };
-        let claims = Arc::new(Claims::default());
         let device = Device::new(0, config, Pipes(sender), home.clone(), claims);
         let line = device.line.clone();
         let key = ThingKey::of(&State::Switch(SwitchStateResponse {
@@ -154,25 +162,31 @@ async fn say(channel: &mut Channel<DuplexStream>, message: &impl Numbered) -> Te
     said.map_err(|trouble| format!("{trouble:?}").into())
 }
 
+fn hello() -> HelloResponse {
+    HelloResponse {
+        api_version_major: 1,
+        api_version_minor: 21,
+        ..HelloResponse::default()
+    }
+}
+
+fn info(has_deep_sleep: bool) -> DeviceInfoResponse {
+    DeviceInfoResponse {
+        name: "plug".to_owned(),
+        mac_address: "00:00:5E:00:53:30".to_owned(),
+        has_deep_sleep,
+        ..DeviceInfoResponse::default()
+    }
+}
+
 async fn introduce(channel: &mut Channel<DuplexStream>, has_deep_sleep: bool) -> TestResult {
     loop {
         match next(channel).await? {
             HelloRequest::NUMBER => {
-                let hello = HelloResponse {
-                    api_version_major: 1,
-                    api_version_minor: 14,
-                    ..HelloResponse::default()
-                };
-                say(channel, &hello).await?;
+                say(channel, &hello()).await?;
             }
             DeviceInfoRequest::NUMBER => {
-                let info = DeviceInfoResponse {
-                    name: "plug".to_owned(),
-                    mac_address: "00:00:5E:00:53:30".to_owned(),
-                    has_deep_sleep,
-                    ..DeviceInfoResponse::default()
-                };
-                say(channel, &info).await?;
+                say(channel, &info(has_deep_sleep)).await?;
             }
             ListEntitiesRequest::NUMBER => {
                 let switch = ListEntitiesSwitchResponse {
@@ -187,6 +201,7 @@ async fn introduce(channel: &mut Channel<DuplexStream>, has_deep_sleep: bool) ->
                     key: 1,
                     state: true,
                     device_id: 0,
+                    missing_state: false,
                 };
                 return say(channel, &on).await;
             }
@@ -275,6 +290,37 @@ async fn a_device_that_says_nothing_any_more_is_given_up() -> TestResult {
     bench.end().await
 }
 
+/// It saves power, and wishes for five minutes of quiet. The times are those of
+/// `_keep_alive_interval` and `_keep_alive_timeout` in `connection.py`.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_wishes_for_quiet() -> TestResult {
+    for (wish, first, last) in [
+        (5, 40, 130),
+        (60, 120, 210),
+        (100, 200, 350),
+        (300, 600, 900),
+        // Nobody waits for days to see that it is gone.
+        (u32::MAX, 7200, 7500),
+    ] {
+        let mut bench = Bench::new(&format!("wish-{wish}"), None)?;
+        let mut plug = bench.connection().await?;
+        assert_eq!(next(&mut plug).await?, HelloRequest::NUMBER);
+        let hello = HelloResponse {
+            keepalive_interval: wish,
+            ..hello()
+        };
+        say(&mut plug, &hello).await?;
+        introduce(&mut plug, false).await?;
+        let began = Instant::now();
+        assert_eq!(next(&mut plug).await?, PingRequest::NUMBER);
+        assert_eq!(began.elapsed().as_secs(), first, "{wish}");
+        while next(&mut plug).await.is_ok() {}
+        assert_eq!(began.elapsed().as_secs(), last, "{wish}");
+        bench.end().await?;
+    }
+    Ok(())
+}
+
 /// It answers, late, and has nothing else to say for a day.
 #[tokio::test(start_paused = true)]
 async fn a_device_that_answers_stays() -> TestResult {
@@ -297,7 +343,7 @@ async fn a_device_that_says_goodbye_has_a_moment() -> TestResult {
     let mut bench = Bench::new("goodbye", None)?;
     for _ in 0..3 {
         let mut plug = bench.plug(false).await?;
-        say(&mut plug, &DisconnectRequest {}).await?;
+        say(&mut plug, &DisconnectRequest::default()).await?;
         // The hub knows, and hangs up.
         assert_eq!(next(&mut plug).await?, DisconnectResponse::NUMBER);
         assert!(next(&mut plug).await.is_err());
@@ -316,7 +362,7 @@ async fn a_device_that_says_goodbye_has_a_moment() -> TestResult {
 async fn a_device_that_sleeps_is_found_when_it_wakes_up() -> TestResult {
     let mut bench = Bench::new("sleeps", None)?;
     let mut plug = bench.plug(true).await?;
-    say(&mut plug, &DisconnectRequest {}).await?;
+    say(&mut plug, &DisconnectRequest::default()).await?;
     while next(&mut plug).await.is_ok() {}
     let began = Instant::now();
     let mut last = began;
@@ -335,6 +381,28 @@ async fn a_device_that_sleeps_is_found_when_it_wakes_up() -> TestResult {
     assert_eq!(refused, Err(asleep));
     let _plug = bench.plug(true).await?;
     bench.end().await
+}
+
+/// The home has started again while it slept. It is awake for some seconds only,
+/// so there is no time for long pauses.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_sleeps_is_known_after_a_start() -> TestResult {
+    let mac = "00:00:5E:00:53:30".parse()?;
+    for (sleeps, expected) in [(true, [0, 5, 5, 5, 5, 5]), (false, [0, 2, 3, 6, 10, 19])] {
+        let claims = Arc::new(Claims::default());
+        let claimed = claims.claim(0, [mac, mac], None, sleeps);
+        claimed.map_err(|trouble| format!("{trouble:?}"))?;
+        claims.let_go(0);
+        let config = DeviceConfig::new("plug.example.com");
+        let mut bench = Bench::among(&format!("start-{sleeps}"), config, claims)?;
+        let mut pauses = Vec::new();
+        for _ in 0..6 {
+            pauses.push(bench.pause().await?);
+        }
+        assert_eq!(pauses, expected);
+        bench.end().await?;
+    }
+    Ok(())
 }
 
 /// Each byte is there in time, and all of them together are not.
@@ -368,7 +436,7 @@ async fn an_introduction_has_an_end() -> TestResult {
     let mut channel = bench.connection().await?;
     let hello = HelloResponse {
         api_version_major: 1,
-        api_version_minor: 14,
+        api_version_minor: 21,
         ..HelloResponse::default()
     };
     say(&mut channel, &hello).await?;
@@ -500,7 +568,7 @@ async fn the_log_says_each_reason_once() -> TestResult {
     }
     assert_eq!(log.news(), [ANSWERS]);
     // It sleeps, so nobody wonders where it is.
-    say(&mut plug, &DisconnectRequest {}).await?;
+    say(&mut plug, &DisconnectRequest::default()).await?;
     while next(&mut plug).await.is_ok() {}
     for _ in 0..10 {
         bench.pause().await?;
@@ -532,6 +600,48 @@ async fn the_log_says_a_reason_again_after_a_good_minute() -> TestResult {
     bench.end().await
 }
 
+/// Each connection writes down which device it was, and the disk does not take it.
+/// That is one line, and another one only when it has worked in between.
+#[test]
+fn what_cannot_be_written_down_is_told_once() -> TestResult {
+    everybody_listens();
+    let log = Log::default();
+    let _listening = set_default(log.clone());
+    let name = format!("cave-home-esphome-unwritten-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    // No file can be written where a folder is.
+    let in_the_way = folder.join(format!(".{FILE_NAME}.unfinished"));
+    std::fs::create_dir_all(&in_the_way)?;
+    let claims = Claims::of(&[DeviceConfig::new("plug.example.com")], Some(&folder));
+    for (last, works, lines) in [
+        (1, false, 1),
+        (2, false, 0),
+        (3, true, 0),
+        (4, false, 1),
+        (5, false, 0),
+    ] {
+        if works {
+            std::fs::remove_dir(&in_the_way)?;
+        } else if !in_the_way.exists() {
+            std::fs::create_dir(&in_the_way)?;
+        }
+        // Another one each time, so that there is something to write down.
+        let mac = format!("00:00:5E:00:53:0{last}").parse()?;
+        let claimed = claims.claim(0, [mac, mac], None, false);
+        claimed.map_err(|trouble| format!("{trouble:?}"))?;
+        claims.save();
+        let news = log.news();
+        assert_eq!(news.len(), lines, "{last}: {news:?}");
+        assert!(news.iter().all(|line| line.contains("cannot write down")));
+    }
+    // What was written down is there in full.
+    let text = std::fs::read_to_string(folder.join(FILE_NAME))?;
+    assert!(text.contains("00:00:5E:00:53:03") && !text.contains("00:00:5E:00:53:04"));
+    std::fs::remove_dir_all(&folder)?;
+    Ok(())
+}
+
 /// It answers, and says goodbye each time before it has said who it is.
 #[tokio::test(start_paused = true)]
 async fn a_goodbye_instead_of_a_hello() -> TestResult {
@@ -543,7 +653,7 @@ async fn a_goodbye_instead_of_a_hello() -> TestResult {
     let mut attempt = bench.attempt().await?;
     for _ in 0..8 {
         let mut channel = taken(attempt).await?;
-        say(&mut channel, &DisconnectRequest {}).await?;
+        say(&mut channel, &DisconnectRequest::default()).await?;
         while next(&mut channel).await.is_ok() {}
         let began = Instant::now();
         attempt = bench.attempt().await?;
@@ -664,5 +774,187 @@ async fn the_hub_answers_what_a_device_asks() -> TestResult {
         .map_err(|_| "it has gone")?;
     say(&mut plug, &PingRequest {}).await?;
     assert_eq!(next(&mut plug).await?, PingResponse::NUMBER);
+    bench.end().await
+}
+
+/// Another device is at the address. It hears neither the password nor a
+/// question that only the right one is to answer.
+#[tokio::test(start_paused = true)]
+async fn a_password_is_for_the_right_device_alone() -> TestResult {
+    let right = DeviceConfig {
+        password: Some(Password::from("open please".to_owned())),
+        ..DeviceConfig::new("plug.example.com")
+    };
+    let mac = |mac: &str| mac.parse().ok();
+    for (config, is_right) in [
+        (right.clone(), true),
+        (
+            DeviceConfig {
+                name: Some("plug".to_owned()),
+                mac: mac("00:00:5E:00:53:30"),
+                ..right.clone()
+            },
+            true,
+        ),
+        (
+            DeviceConfig {
+                name: Some("attic".to_owned()),
+                ..right.clone()
+            },
+            false,
+        ),
+        (
+            DeviceConfig {
+                mac: mac("00:00:5E:00:53:99"),
+                ..right
+            },
+            false,
+        ),
+    ] {
+        let mut bench = Bench::with("password", config)?;
+        let mut channel = bench.connection().await?;
+        let mut heard = Vec::new();
+        while let Ok(number) = next(&mut channel).await {
+            heard.push(number);
+            match number {
+                HelloRequest::NUMBER => say(&mut channel, &hello()).await?,
+                DeviceInfoRequest::NUMBER => say(&mut channel, &info(false)).await?,
+                ListEntitiesRequest::NUMBER => break,
+                _ => {}
+            }
+        }
+        let expected = [1, 9, 3, 11];
+        assert_eq!(
+            heard,
+            if is_right {
+                &expected[..]
+            } else {
+                &expected[..2]
+            }
+        );
+        bench.end().await?;
+    }
+    Ok(())
+}
+
+/// It has a loose contact. The home sees the first changes at once and then one
+/// in a second, and in the end how it is.
+#[tokio::test(start_paused = true)]
+async fn what_changes_all_the_time_is_shown_once_a_second() -> TestResult {
+    let mut bench = Bench::new("busy", None)?;
+    let mut plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    let count = Arc::new(Mutex::new(0));
+    let counting = count.clone();
+    let note = move |_: &cave_home_hub::Event| *counting.lock() += 1;
+    let _listening = bench
+        .home
+        .bus()
+        .async_listen_dyn("state_changed", Arc::new(note));
+    let is = |state| SwitchStateResponse {
+        key: 1,
+        state,
+        device_id: 0,
+        missing_state: false,
+    };
+    let mut is_on = true;
+    for _ in 0..10 {
+        for _ in 0..100 {
+            is_on = !is_on;
+            say(&mut plug, &is(is_on)).await?;
+            sleep(Duration::from_millis(9)).await;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    // Ten at the beginning, and ten in as many seconds.
+    let shown = *count.lock();
+    assert!((8..=21).contains(&shown), "{shown}");
+    say(&mut plug, &is(false)).await?;
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(bench.state().as_deref(), Some("off"));
+    // Slowly, every change counts.
+    sleep(Duration::from_secs(20)).await;
+    *count.lock() = 0;
+    for number in 0..30 {
+        say(&mut plug, &is(number % 2 == 0)).await?;
+        sleep(Duration::from_secs(1)).await;
+    }
+    assert_eq!(*count.lock(), 30);
+    bench.end().await
+}
+
+/// It says a lot, goes to sleep, and is not to be shown as it was in between.
+#[tokio::test(start_paused = true)]
+async fn the_last_word_before_a_sleep_counts() -> TestResult {
+    let mut bench = Bench::new("last-word", None)?;
+    let mut plug = bench.plug(true).await?;
+    let is = |state| SwitchStateResponse {
+        key: 1,
+        state,
+        device_id: 0,
+        missing_state: false,
+    };
+    for _ in 0..25 {
+        say(&mut plug, &is(false)).await?;
+    }
+    say(&mut plug, &is(true)).await?;
+    say(&mut plug, &DisconnectRequest::default()).await?;
+    while next(&mut plug).await.is_ok() {}
+    drop(bench.attempt().await?);
+    assert_eq!(bench.state().as_deref(), Some("on"));
+    bench.end().await
+}
+
+/// The network does not say what a name stands for. The runtime, which waits for
+/// its blocking work, does not wait for that.
+#[test]
+fn a_question_to_the_network_holds_up_nobody() -> TestResult {
+    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let (answer, question) = std::sync::mpsc::channel::<()>();
+    let begun = std::time::Instant::now();
+    runtime.block_on(async {
+        let asked = super::aside(move || question.recv_timeout(Duration::from_secs(30)));
+        assert!(asked.now_or_never().is_none());
+    });
+    drop(runtime);
+    assert!(begun.elapsed() < Duration::from_secs(20));
+    drop(answer);
+    Ok(())
+}
+
+/// The device is connected with another entry. If that lasts, a person has to
+/// know; if the two have swapped their addresses, it is over in two minutes.
+#[tokio::test(start_paused = true)]
+async fn a_device_that_is_with_another_entry() -> TestResult {
+    everybody_listens();
+    let log = Log::default();
+    let _listening = set_default(log.clone());
+    let claims = Arc::new(Claims::default());
+    let mac = "00:00:5E:00:53:30".parse()?;
+    let claimed = claims.claim(1, [mac, mac], None, false);
+    claimed.map_err(|trouble| format!("{trouble:?}"))?;
+    let config = DeviceConfig::new("plug.example.com");
+    let mut bench = Bench::among("twice", config, claims.clone())?;
+    let mut lines = Vec::new();
+    for _ in 0..4 {
+        let mut channel = bench.connection().await?;
+        while let Ok(number) = next(&mut channel).await {
+            match number {
+                HelloRequest::NUMBER => say(&mut channel, &hello()).await?,
+                DeviceInfoRequest::NUMBER => say(&mut channel, &info(false)).await?,
+                ListEntitiesRequest::NUMBER => {
+                    say(&mut channel, &ListEntitiesDoneResponse {}).await?;
+                }
+                _ => {}
+            }
+        }
+        sleep(Duration::from_secs(1)).await;
+        lines.push(log.news().len());
+    }
+    assert_eq!(lines, [0, 0, 1, 0]);
+    claims.let_go(1);
+    let _plug = bench.plug(false).await?;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(bench.state().as_deref(), Some("on"));
     bench.end().await
 }

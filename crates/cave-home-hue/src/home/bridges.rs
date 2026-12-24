@@ -70,7 +70,11 @@ impl HueDevices {
             let mut marked = pairing::marked(&config.data_dir);
             if found.is_empty() && home.own_entities(PLATFORM).is_empty() {
                 // That was done before the last stop.
-                marked.retain(|id| pairing::unmark(&config.data_dir, id).is_err());
+                let folder = &config.data_dir;
+                marked.retain(|id| {
+                    let gone = pairing::no_longer_known(folder, id);
+                    gone.and_then(|()| pairing::unmark(folder, id)).is_err()
+                });
             }
             let is_forgotten = !marked.is_empty();
             match found.pop() {
@@ -98,6 +102,8 @@ impl HueDevices {
         for paired in found.into_iter().flatten() {
             keeper.connect(paired);
         }
+        let folder = &keeper.config.data_dir;
+        keeper.miss(&pairing::known(folder), &pairing::marked(folder));
         keeper.list();
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
@@ -207,9 +213,9 @@ impl Keeper {
                 () = self.ended.notified() => return,
             }
             let folder = self.config.data_dir.clone();
-            // The files come first: a mark is there before its file goes.
-            let look = move || (PairedBridge::all(&folder), pairing::marked(&folder));
-            if let Ok((found, marked)) = spawn_blocking(look).await {
+            // The marks come first: a file goes before its mark is there.
+            let look = move || (pairing::marked(&folder), PairedBridge::all(&folder));
+            if let Ok((marked, found)) = spawn_blocking(look).await {
                 self.see(found, &marked).await;
             }
         }
@@ -248,7 +254,10 @@ impl Keeper {
             has_changed = true;
         }
         let is_there = |id: &String| found.iter().any(|paired| paired.bridge_id() == id);
-        let to_forget: Vec<String> = marked.iter().filter(|id| !is_there(id)).cloned().collect();
+        let (outdated, to_forget): (Vec<String>, Vec<String>) =
+            marked.iter().cloned().partition(is_there);
+        // An earlier version pairs a bridge again and leaves the mark there.
+        self.unmark(outdated, false).await;
         let order: Vec<String> = found.iter().map(|one| one.bridge_id().to_owned()).collect();
         for paired in found {
             let id = paired.bridge_id();
@@ -281,10 +290,25 @@ impl Keeper {
                 return;
             }
         }
+        self.all_look();
+        self.unmark(ids, true).await;
+    }
+
+    /// Remove the marks that the bridges `ids` are to be forgotten, and with
+    /// `are_gone` also those that they are a part of the home.
+    async fn unmark(&self, ids: Vec<String>, are_gone: bool) {
+        if ids.is_empty() {
+            return;
+        }
         let folder = self.config.data_dir.clone();
         let unmark = move || {
             for id in ids {
-                if let Err(error) = pairing::unmark(&folder, &id) {
+                let gone = if are_gone {
+                    pairing::no_longer_known(&folder, &id)
+                } else {
+                    Ok(())
+                };
+                if let Err(error) = gone.and_then(|()| pairing::unmark(&folder, &id)) {
                     tracing::warn!(
                         target: "cave_home_hue",
                         "what is left of a bridge that is gone cannot be removed ({error}) — make \
@@ -294,6 +318,24 @@ impl Keeper {
             }
         };
         let _ = spawn_blocking(unmark).await;
+    }
+
+    /// Say which bridges are missing: they are a part of the home, and their
+    /// files are lost. Their lamps stay until a person says something else.
+    fn miss(&self, known: &BTreeSet<String>, marked: &BTreeSet<String>) {
+        for id in known {
+            let is_running = self.running.iter().any(|one| one.paired.bridge_id() == id);
+            let is_forgotten = marked.iter().any(|digits| id.ends_with(digits.as_str()));
+            if !is_running && !is_forgotten {
+                self.claims.add(id);
+                if !self.unusable.is_empty() {
+                    // Its file may be there and damaged, and that has been said.
+                    continue;
+                }
+                let digits = pairing::digits(id);
+                tracing::warn!(target: "cave_home_hue", "nobody can say how to reach the bridge {digits}: its file is missing. Pair it again, or have the home forget it");
+            }
+        }
     }
 
     /// Note which files cannot be used, and say so once.
@@ -322,6 +364,9 @@ impl Keeper {
     fn connect(&mut self, paired: PairedBridge) -> bool {
         // Also if that fails: the bridge has lamps in the home.
         self.claims.add(paired.bridge_id());
+        if let Err(error) = pairing::remember(&self.config.data_dir, paired.bridge_id()) {
+            tracing::warn!(target: "cave_home_hue", "a bridge cannot be remembered: {error}");
+        }
         let config = &self.config;
         let (home, scenes, claims) = (&self.home, &self.scenes, &self.claims);
         let made = Connection::new(&paired, config, home, scenes, claims, self.pace);
@@ -359,7 +404,7 @@ impl Keeper {
     fn remove_the_rest(&self) {
         for own in self.home.own_entities(PLATFORM) {
             let key = (own.domain().to_owned(), own.unique_id().to_owned());
-            if self.claims.fate(&key, self.pace.look_again) == Fate::Goes {
+            if self.claims.fate(None, &key, self.pace.look_again) == Fate::Goes {
                 let _ = own.remove();
             }
         }
