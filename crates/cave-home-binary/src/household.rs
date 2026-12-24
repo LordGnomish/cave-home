@@ -553,9 +553,9 @@ impl Page {
         let sign_in = self.portal.sign_in();
         let is_new = sign_in.is_new();
         let where_it_is = sign_in_is_in("family", is_new, sign_in.path());
-        let energy = Arc::new(Energies::new(memory, home.clock().clone()));
+        let energy = Arc::new(Energies::new(memory.clone(), home.clock().clone()));
         let portal = self.portal.with_entrance(self.entrance);
-        let portal = portal.with_energy(energy);
+        let portal = portal.with_energy(energy).with_past(Arc::new(memory));
         let page = portal.start(self.listener, home.clone());
         log_line(&where_it_is);
         // At the first start of all there is no phone yet.

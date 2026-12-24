@@ -10,7 +10,7 @@ use super::history::{DAMAGED, History, Unfinished, day_of, set_aside};
 use super::hot::Hot;
 use super::log::{Op, UNFINISHED, log_name};
 use super::segment::{About, DAY, Entity, FIVE_MINUTES, HOUR, Kind, Listed, Segment};
-use super::segment::{SegmentWriter, Unreadable};
+use super::segment::{NotNow, SegmentWriter, Unreadable};
 use super::value::Move;
 use super::value::{Description, Entry, Value};
 use super::window::{Meter, Rule, Standing, Sum, Window, windows_of};
@@ -386,6 +386,7 @@ impl History {
             return false;
         }
         view.move_entity(&it);
+        view.moves.push(it.clone());
         drop(view);
         log.tell(Op::Move(it.clone()));
         drop(log);
@@ -404,41 +405,13 @@ impl History {
         self.log.lock().write_out(self.settings.keep_free)?;
         let moves = unfinished.moves.clone();
         let segments = self.view.read().segments.clone();
-        for old in segments {
-            if !is_due(&moves, &old) {
-                continue;
+        let mut result = Ok(());
+        for old in segments.iter().filter(|old| is_due(&moves, old)) {
+            match self.write_moved(unfinished, &moves, old) {
+                // One that has to wait does not hold up the others.
+                Err(error) if NotNow::is(&error) => result = result.and(Err(error)),
+                done => done?,
             }
-            self.room_for(old.size, 4)?;
-            let mut about = About {
-                number: self.next_number(),
-                written_at: self.known_until(),
-                ..old.about.clone()
-            };
-            about.replaces.push(old.about.number);
-            about.replaces.extend(unfinished.left.keys());
-            // The same attribute of two entities may meet.
-            let mut entities: BTreeMap<Arc<str>, Vec<&Listed>> = BTreeMap::new();
-            for listed in old.entities() {
-                if let Some(id) = id_now(&moves, old.about.number, &listed.id) {
-                    // Last the one that had the id already, which counts.
-                    let place = if id == listed.id { usize::MAX } else { 0 };
-                    let parts = entities.entry(id).or_default();
-                    parts.insert(place.min(parts.len()), listed);
-                }
-            }
-            let is_day = about.is_sealed && about.kind == Kind::Detail;
-            if is_day && entities.values().any(|parts| parts.len() > 1) {
-                // Averages of two do not add up to those of one: they are
-                // made again.
-                about.replaces.push(about.source);
-                about.source = about.number;
-            }
-            let entities = entities.into_iter().map(|(id, parts)| {
-                let parts = parts.into_iter().map(|listed| whole(&old, listed));
-                together(id, parts)
-            });
-            let new = self.write(about, std::slice::from_ref(&old), entities)?;
-            self.replace(unfinished, vec![new], std::slice::from_ref(&old))?;
         }
         if unfinished.is_in_logs {
             let removes = moves.iter().any(|it| it.to.is_none());
@@ -455,8 +428,52 @@ impl History {
             }
             unfinished.is_in_logs = false;
         }
-        unfinished.moves = needed(&moves, &[], &unfinished.unread);
-        Ok(())
+        let mut view = self.view.write();
+        // Those that a file waits for that could not be written anew stay.
+        unfinished.moves = needed(&moves, &view.segments, &unfinished.unread);
+        view.moves.clone_from(&unfinished.moves);
+        drop(view);
+        result
+    }
+
+    /// Write `old` anew with the ids of after `moves`.
+    fn write_moved(
+        &self,
+        unfinished: &mut Unfinished,
+        moves: &[Move],
+        old: &Arc<Segment>,
+    ) -> Result<()> {
+        self.room_for(old.size, 4)?;
+        let mut about = About {
+            number: self.next_number(),
+            written_at: self.known_until(),
+            ..old.about.clone()
+        };
+        about.replaces.push(old.about.number);
+        about.replaces.extend(unfinished.left.keys());
+        // The same attribute of two entities may meet.
+        let mut entities: BTreeMap<Arc<str>, Vec<&Listed>> = BTreeMap::new();
+        for listed in old.entities() {
+            if let Some(id) = id_now(moves, old.about.number, &listed.id) {
+                // Last the one that had the id already, which counts.
+                let place = if id == listed.id { usize::MAX } else { 0 };
+                let parts = entities.entry(id).or_default();
+                parts.insert(place.min(parts.len()), listed);
+            }
+        }
+        let is_day = about.is_sealed && about.kind == Kind::Detail;
+        if is_day && entities.values().any(|parts| parts.len() > 1) {
+            // Averages of two do not add up to those of one: they are
+            // made again.
+            about.replaces.push(about.source);
+            about.source = about.number;
+        }
+        let entities = entities.into_iter().map(|(id, parts)| {
+            let parts = parts.into_iter().map(|listed| whole(old, listed));
+            together(id, parts)
+        });
+        let new = self.write(about, std::slice::from_ref(old), entities)?;
+        self.replace(unfinished, vec![new], std::slice::from_ref(old))
     }
 
     fn remove_set_aside(&self) -> Result<()> {
@@ -863,7 +880,12 @@ impl History {
         }
         for segment in old {
             let about = &segment.about;
-            self.disk.remove(&about.name())?;
+            let removed = self.disk.remove(&about.name());
+            // Somebody else may have done it.
+            removed.or_else(|error| match error.kind() {
+                ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            })?;
             let mut view = self.view.write();
             view.segments.retain(|s| s.about.number != about.number);
         }

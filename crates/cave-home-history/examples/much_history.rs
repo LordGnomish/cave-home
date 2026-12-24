@@ -11,9 +11,11 @@
 //!
 //! `year` writes a year of so many sensors, half as many lamps and a tenth as
 //! many doors: a number every ten minutes, and every minute in the last twelve
-//! days, from which on there are details. `ask` opens a folder with that and
+//! days, from which on there are details; and somebody walks past one sensor
+//! each time. `ask` opens a folder with that and
 //! asks what the pages ask, so many times, and says the longest of each; it
-//! can run where the processor is slow.
+//! can run where the processor is slow. `recent` in it is what the page of a
+//! device asks.
 //!
 //! `states` writes so many states of 200 sensors in 30 days, and asks for
 //! them. `seconds` writes for so many seconds as a home with 200 sensors does
@@ -235,6 +237,9 @@ fn year(folder: &Path, sensors: i64) -> Result<(), Box<dyn Error>> {
                 value: Value::Number(Number::decimal(n, 2)),
                 description: Some(meter.clone()),
             });
+            for (after, state) in [(0, "on"), (20_000, "off")] {
+                changes.push(word("binary_sensor.motion", at + after, state));
+            }
             if minute % 180 == 0 {
                 let state = if minute % 360 == 0 { "on" } else { "off" };
                 for lamp in 0..sensors / 2 {
@@ -280,6 +285,13 @@ fn work() -> Duration {
     begin.elapsed()
 }
 
+/// What the kernel says about the memory of this process.
+fn memory(what: &str) -> Option<String> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = text.lines().find_map(|line| line.strip_prefix(what))?;
+    Some(line.trim().to_owned())
+}
+
 fn ask(folder: &Path, times: u32) -> Result<(), Box<dyn Error>> {
     println!("a fixed amount of work: {:?}", work());
     let begin = Instant::now();
@@ -317,6 +329,31 @@ fn ask(folder: &Path, times: u32) -> Result<(), Box<dyn Error>> {
             });
         }
     }
+    let before = memory("VmHWM:");
+    for (name, span) in [
+        ("day", Span::Day),
+        ("week", Span::Week),
+        ("month", Span::Month),
+        ("year", Span::Year),
+    ] {
+        for id in [
+            "sensor.number_017",
+            "sensor.energy",
+            "light.lamp_003",
+            "binary_sensor.motion",
+        ] {
+            let is_on = |state: &str| Some(state == "on");
+            time(&format!("recent, {name}, {id}"), &|| {
+                let recent = history.recent(id, None, span, now, &is_on);
+                recent.map_or(0, |recent| recent.parts.len())
+            });
+        }
+    }
+    println!(
+        "memory, the most until then: {}, and with these: {}",
+        before.unwrap_or_default(),
+        memory("VmHWM:").unwrap_or_default()
+    );
     time("a door that was never opened", &|| {
         usize::from(
             history

@@ -13,9 +13,9 @@ use std::collections::HashSet;
 const VOID: [&str; 3] = ["input", "link", "meta"];
 
 /// Elements that hold words, and what may stand between the words.
-const HOLDS_WORDS: [&str; 14] = [
+const HOLDS_WORDS: [&str; 16] = [
     "a", "bdi", "button", "code", "dt", "h1", "h2", "h3", "label", "option", "p", "span", "strong",
-    "summary",
+    "summary", "td", "th",
 ];
 const BETWEEN_WORDS: [&str; 8] = [
     "a", "bdi", "button", "code", "label", "span", "strong", "svg",
@@ -273,9 +273,15 @@ impl Element {
             "select" => name == "option",
             "head" => ["link", "meta", "script", "title"].contains(&name),
             "title" => false,
+            "table" => ["thead", "tbody"].contains(&name),
+            "thead" | "tbody" => name == "tr",
+            "tr" => ["td", "th"].contains(&name),
             _ if HOLDS_WORDS.contains(&parent) => BETWEEN_WORDS.contains(&name),
             "details" => !["dd", "dt", "li", "option"].contains(&name),
-            _ => !["dd", "dt", "li", "option", "summary"].contains(&name),
+            _ => {
+                let parts = ["dd", "dt", "li", "option", "summary", "tbody", "td", "th"];
+                !parts.contains(&name) && !["thead", "tr"].contains(&name)
+            }
         };
         if !fits {
             return Err(format!("a <{name}> in a <{parent}>"));
@@ -295,7 +301,8 @@ impl Element {
             }
         }
         let only_elements = [
-            "body", "details", "dl", "form", "head", "html", "main", "ol", "select", "ul",
+            "body", "details", "dl", "form", "head", "html", "main", "ol", "select", "table",
+            "tbody", "thead", "tr", "ul",
         ];
         let has_text = self
             .children
@@ -354,6 +361,10 @@ fn the_reader_refuses_what_a_browser_would_repair() -> Result<(), String> {
         "<summary><button></button></summary>",
         "<div><summary></summary></div>",
         "<form><div><form></form></div></form>",
+        "<table><tr></tr></table>",
+        "<table><tbody><tr>text</tr></tbody></table>",
+        "<table><tbody><tr><td><p></p></td></tr></tbody></table>",
+        "<div><td></td></div>",
         "<div/>",
         "text",
         "",
