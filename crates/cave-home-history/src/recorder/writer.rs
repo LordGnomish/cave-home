@@ -6,7 +6,7 @@ use super::choice::{AWAY, HOME, PRESENCE};
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
 use super::{Numbers, Order, is_private, steady, wall};
-use crate::store::{Change, Description, Entity, History, LAST_RESET, Number, Value, part, split};
+use crate::store::{Change, Description, History, LAST_RESET, Number, Value, part, split};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
@@ -117,10 +117,18 @@ impl Writer {
     ///
     /// What an earlier program has written down although it is private goes.
     pub fn begin(&mut self) {
+        // Who was in a group is not written down, but what it said.
+        let is_group = |id: &str| id.starts_with("group.");
+        let mut private = self.history.have_been(AWAY, |_| true);
+        private.extend(self.history.have_been(HOME, is_group));
         for entity in self.history.entities() {
-            if self.was_private(&entity) {
-                self.history.take_out(&entity.entity_id);
+            let class = entity.description.device_class.as_deref();
+            if is_private(&entity.entity_id) || class == Some(PRESENCE) {
+                private.insert(entity.entity_id);
             }
+        }
+        for id in private {
+            self.history.take_out(&id);
         }
         self.trouble.hear(&self.history.finish());
         for entity in self.history.entities() {
@@ -133,21 +141,6 @@ impl Writer {
         }
         self.history.break_off(self.first);
         self.trouble.hear(&self.history.begin());
-    }
-
-    /// Whether what is written down about `entity` is private.
-    fn was_private(&self, entity: &Entity) -> bool {
-        let id = &*entity.entity_id;
-        let class = entity.description.device_class.as_deref();
-        // Who was in a group is not written down, but what it said.
-        let is_about_people = || {
-            let states = self.history.states(&[id], 0, i64::MAX);
-            let mut states = states.iter().flat_map(|states| &states.changes);
-            states.any(
-                |state| matches!(&state.value, Value::Word(word) if matches!(&**word, HOME | AWAY)),
-            )
-        };
-        is_private(id) || class == Some(PRESENCE) || (id.starts_with("group.") && is_about_people())
     }
 
     /// Have the history of `from` go on under `to`, or take it out.
