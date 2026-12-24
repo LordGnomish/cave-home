@@ -7,7 +7,7 @@ use cave_home_energy::{Address, Lang};
 use cave_home_solar_evcc::home::{Evcc, EvccConfig};
 use serde_json::json;
 
-const HOUSE: [(&str, &str); 22] = [
+const HOUSE: [(&str, &str); 23] = [
     ("sensor.home_grid_power", "-320.4"),
     ("sensor.home_energy_from_the_grid", "1200.5"),
     ("sensor.home_energy_to_the_grid", "3400.25"),
@@ -24,6 +24,7 @@ const HOUSE: [(&str, &str); 22] = [
     ("sensor.garage_total_energy", "2100.75"),
     ("sensor.garage_car_state_of_charge", "54"),
     ("select.garage_mode", "smart"),
+    ("select.garage_always_charge", "off"),
     ("number.garage_charge_limit", "80"),
     ("number.garage_minimum_current", "6"),
     ("number.garage_maximum_current", "16"),
@@ -46,6 +47,8 @@ async fn a_house_and_its_charge_points() -> TestResult {
     assert_eq!(has("sensor.garage_status", "vehicle"), json!("Blue car"));
     let options = has("select.garage_mode", "options");
     assert_eq!(options, json!(["off", "smart", "now"]));
+    let options = has("select.garage_always_charge", "options");
+    assert_eq!(options, json!(["off", "on", "once"]));
     let limit = "number.garage_charge_limit";
     assert_eq!(has(limit, "min"), json!(0.0));
     assert_eq!(has(limit, "max"), json!(100.0));
@@ -62,7 +65,7 @@ async fn a_house_and_its_charge_points() -> TestResult {
         devices.find(|device| device.name.as_deref() == Some(name))
     };
     let house = named("Home").ok_or("no house")?;
-    assert_eq!(house.sw_version.as_deref(), Some("0.310.0"));
+    assert_eq!(house.sw_version.as_deref(), Some("0.321.1"));
     let garage = named("Garage").ok_or("no garage")?;
     for device in [house, garage] {
         assert_eq!(device.manufacturer.as_deref(), Some("evcc"));
@@ -156,6 +159,8 @@ async fn an_older_evcc_is_asked() -> TestResult {
     .await?;
     let options = home.attribute("select.sarj_noktasi_1_mod", "options");
     assert_eq!(options, json!(["off", "pv", "minpv", "now"]));
+    // There it is a mode, and no setting of its own.
+    assert!(!home.shown().iter().any(|(id, _)| id.contains("her_zaman")));
     evcc.becomes(state(290));
     home.until_it_is("sensor.ev_sebeke_gucu", "290").await?;
     adapter.stop().await;
@@ -218,6 +223,28 @@ async fn a_counter_that_is_not_read_stays_as_it_is() -> TestResult {
     home.until_it_is("sensor.home_solar_power", "0").await?;
     let made = home.state("sensor.home_solar_energy");
     assert_eq!(made.as_deref(), Some("9000.5"));
+    adapter.stop().await;
+    home.stop().await
+}
+
+/// Somebody has switched it off in the settings of evcc: it keeps its place, so
+/// that the others keep theirs, and says nothing.
+#[tokio::test]
+async fn a_charge_point_that_is_switched_off_is_not_there() -> TestResult {
+    let mut state = noon();
+    state["loadpoints"][0] = json!({ "title": "Garage", "disabled": true });
+    let evcc = SmallEvcc::start(state, Lines::Open).await?;
+    let home = home()?;
+    let adapter = listen(&home, &evcc)?;
+    home.until_it_is("select.carport_mode", "off").await?;
+    let shown = home.shown();
+    assert!(
+        !shown.iter().any(|(id, _)| id.contains("garage")),
+        "{shown:?}"
+    );
+    let entity = home.home.entities().get("select.carport_mode");
+    let unique_id = entity.map(|entity| entity.unique_id);
+    assert_eq!(unique_id.as_deref(), Some("evcc_loadpoint_2_mode"));
     adapter.stop().await;
     home.stop().await
 }

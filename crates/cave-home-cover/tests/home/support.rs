@@ -86,9 +86,12 @@ pub fn quick() -> Pace {
         ask_soon: Duration::from_millis(10),
         first_pause: Duration::from_millis(20),
         longest_pause: Duration::from_millis(200),
+        refused_soon: Duration::from_millis(20),
+        refused_patience: Duration::from_millis(100),
         refused_pause: Duration::from_millis(200),
         first_word: WAIT,
         busy_pause: Duration::from_millis(10),
+        settle: Duration::from_secs(3600),
         ..Pace::default()
     }
 }
