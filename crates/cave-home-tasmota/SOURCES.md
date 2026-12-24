@@ -8,17 +8,23 @@ of its messages were not opened. What the pages say is said in our own words
 here, and the messages in the tests are our own: they share with the pages the
 names of topics, commands and fields, and the form.
 
+The tests of `cave-home-devices` compare a home here with Home Assistant.
+HATasmota (MIT) was read for the program that asks it, and for what its releases
+have changed. Nothing of it is in this crate.
+
 If you want to change this crate: work from these pages, add what you take to
 the table, and do not look anything up in the firmware. If you have read the
 firmware, choose another crate (CONTRIBUTING.md, "The clean-room rule").
 
 ## Pages, all read on 2026-12-23
 
-Addresses are relative to `https://tasmota.github.io/docs/`.
+Addresses are relative to `https://tasmota.github.io/docs/`. `upstream_release`
+in `parity.manifest.toml` says which release the pages were about on that day,
+and when they had been changed last.
 
 | Page | What was taken from it |
 |---|---|
-| `MQTT/` | A topic is made of `FullTopic` and the name of the message; the tokens `%prefix%` and `%topic%`, the default and the examples of other layouts, at most 100 characters. The three prefixes and what each is for. An empty payload asks for the current value. A power command is answered twice, in JSON on `RESULT` and as a word on `POWER`; the numbered form for devices with several relays; `SetOption4` moves the JSON to a topic named after the command. `LWT` says `Online` and `Offline`, `Online` is retained. The default topic and the fallback topic are made of the last six characters of the MAC address, the group topic is `tasmotas`, and every device should have a topic of its own. A retained power message is the usual reason for lamps that switch by themselves. `POWER_LOW` is a warning, not an output. The largest message named there is a part of a file, up to 4 kB. |
+| `MQTT/` | A device speaks MQTT 3.1.1 unless somebody has built its firmware for 5.0; topics, commands and answers are the same with both. A topic is made of `FullTopic` and the name of the message; the tokens `%prefix%` and `%topic%`, the default and the examples of other layouts, at most 100 characters. The three prefixes and what each is for. An empty payload asks for the current value. A power command is answered twice, in JSON on `RESULT` and as a word on `POWER`; the numbered form for devices with several relays; `SetOption4` moves the JSON to a topic named after the command. `LWT` says `Online` and `Offline`, `Online` is retained. The default topic and the fallback topic are made of the last six characters of the MAC address, the group topic is `tasmotas`, and every device should have a topic of its own. A retained power message is the usual reason for lamps that switch by themselves. `POWER_LOW` is a warning, not an output. The largest message named there is a part of a file, up to 4 kB. |
 | `Commands/` | What `Power<x>`, `Dimmer`, `CT`, `HSBColor`, `White`, `Color`, `Status`, `DeviceName`, `FriendlyName<x>`, `StateText<x>`, `Template` and `Module` do, and the ranges of their values. Numbers mean the same as the words `on`, `off` and `toggle`. `Power` and `Power1` are the same output. What each number of `Status` shows; `Status 11` shows what the regular report shows. Relays are numbered before the channels of a light. Up to 32 relays. The options `SetOption10`, `17`, `20`, `26`, `37`, `68` and `104`. A household can have the broker keep reports, states and answers to `Status` (`StateRetain`, `PowerRetain`, `InfoRetain`, `StatusRetain`). All text settings together have at most 698 characters. The regular report comes every 300 seconds unless that is changed. |
 | `JSON-Status-Responses/` | The names of the objects in the answers to `Status` and what is in them: `Status` with the number of the module and the friendly name, `StatusFWR` with the version, `StatusNET` with the MAC address, `StatusSTS` with the outputs. All of them can come in one message. The words for on and off can be the household's own. |
 | `Lights/` | The five types of light by number of channels, and which commands each has. The ranges of brightness, hue, saturation and white temperature. A light goes on when a value is set and off at brightness 0. |

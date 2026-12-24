@@ -170,13 +170,17 @@ async fn a_lamp_has_effects_of_its_own() -> TestResult {
         asked(&house, "turn_on", LAMP, json!({"effect": "off"})).await?,
         one("light/l1", json!({ "on": on }))
     );
-    // The effect has colours of its own.
+    // The effect is in the colour that somebody wants, and begins at once.
+    let red = json!({"xy": {"x": 0.701, "y": 0.299}});
     let data = json!({"effect": "candle", "brightness": 255, "color_name": "red", "transition": 2});
     assert_eq!(
         asked(&house, "turn_on", LAMP, data).await?,
         one(
             "light/l1",
-            json!({"on": on, "dimming": {"brightness": 100.0}, "effects": {"effect": "candle"}})
+            json!({
+                "on": on, "dimming": {"brightness": 100.0}, "color": red,
+                "effects_v2": {"action": {"effect": "candle", "parameters": {"color": red}}},
+            })
         )
     );
     has(&house, "effect", json!("candle")).await?;

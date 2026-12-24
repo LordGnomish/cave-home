@@ -858,8 +858,8 @@ impl Reader {
     }
 }
 
-/// The address `text` up to the name of its server. That is enough to find it in
-/// the file.
+/// The address `text` up to the name of its server, if there is one that looks like
+/// a name. That is enough to find it in the file, and there is its line.
 fn shown(text: &str) -> String {
     const ENDS: [char; 4] = ['/', '\\', '?', '#'];
     let scheme = text.find("://").filter(|at| !text[..*at].contains(ENDS));
@@ -868,11 +868,12 @@ fn shown(text: &str) -> String {
         return "…".to_owned();
     };
     let start = scheme + 3;
-    let end = text[start..].find(ENDS);
-    end.map_or_else(
-        || text.to_owned(),
-        |end| format!("{}/…", &text[..start + end]),
-    )
+    let end = text[start..].find(ENDS).map(|end| start + end);
+    // A single word can be anything that somebody has put there by mistake.
+    if !text[start..end.unwrap_or(text.len())].contains('.') {
+        return "…".to_owned();
+    }
+    end.map_or_else(|| text.to_owned(), |end| format!("{}/…", &text[..end]))
 }
 
 /// The names in one line.
@@ -1073,6 +1074,11 @@ no_repeats_within: 1m
             ("webhook", "abc", nothing),
             ("webhook", "abc:1", nothing),
             ("webhook", "/a/b", nothing),
+            // Nor is a word in the place of the server one for sure.
+            ("ntfy", "https://abc", nothing),
+            ("ntfy", "https://abc/a/b", nothing),
+            ("webhook", "ftp://abc:1/a/b", nothing),
+            ("ntfy", "https://example.com", "`https://example.com`"),
             ("webhook", "a:b/c@example.com/d", nothing),
             ("webhook", "ftp://a:abc@example.com/d", nothing),
         ];

@@ -10,7 +10,9 @@ use cave_home_portal::serving::PAGE_HEADERS;
 use cave_home_portal::words;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
+use std::os::unix::fs::PermissionsExt;
 use tokio::time::Instant;
 
 const COOKIE: &str = "cave-home-session";
@@ -267,6 +269,52 @@ async fn it_makes_no_difference_how_a_phone_writes_it() -> TestResult {
         let answer = browser.try_to_sign_in(name, &password).await?;
         assert_eq!(answer.leads_to(), Some("/"), "{name:?} {password:?}");
     }
+    hub.stop().await
+}
+
+/// Somebody has written another name into the file, and a password that the
+/// family can keep in mind. A phone writes that in its own way as well, and on a
+/// Turkish keyboard there are two letters i, each with a capital of its own.
+#[tokio::test]
+async fn a_family_can_sign_in_with_a_password_of_its_own() -> TestResult {
+    let folder = Scratch::new()?;
+    let file = folder.path().join("portal-sign-in.txt");
+    let own = "İki kırmızı bisiklet, 1 Çan";
+    fs::write(&file, format!("name: Ev \"<Şirin>\"\npassword: {own}\n"))?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    let hub = Hub::start(folder.path()).await?;
+    let its_name = "value=\"Ev &quot;&lt;Şirin&gt;&quot;\"";
+    let mut browser = hub.browser("tr");
+    let page = browser.get("/sign-in").await?.body;
+    assert!(page.contains(its_name), "{page}");
+
+    // Another word is another password.
+    for password in [
+        "",
+        "–",
+        "iki kirmizi bisiklet 1 can",
+        "iki yeşil bisiklet, 1 çan",
+    ] {
+        let answer = browser.try_to_sign_in("family", password).await?;
+        assert_eq!(answer.leads_to(), Some("/sign-in"), "{password:?}");
+        let page = browser.get("/sign-in").await?.body;
+        assert!(page.contains(its_name), "{page}");
+    }
+    for password in [
+        own,
+        "iki kırmızı bisiklet, 1 çan",
+        "Iki Kirmizi Bisiklet, 1 Çan ",
+        "İKİ KIRMIZI – BİSİKLET,1ÇAN",
+    ] {
+        let mut browser = hub.browser("tr");
+        let answer = browser.try_to_sign_in("", password).await?;
+        assert_eq!(answer.leads_to(), Some("/"), "{password:?}");
+    }
+
+    // A browser that keeps no cookies has the page as the answer to the form.
+    let answer = hub.browser("tr").post("/sign-in", &[]).await?;
+    assert_eq!(answer.status, 403);
+    assert!(answer.body.contains(its_name), "{}", answer.body);
     hub.stop().await
 }
 

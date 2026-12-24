@@ -2,8 +2,7 @@
 //! The file in which a household describes its roofs.
 //!
 //! It is YAML, and its fields have the names that users of Home Assistant know
-//! from its forecast (`components/forecast_solar/strings.json`, release
-//! 2026.5.2):
+//! from its forecast (`components/forecast_solar/strings.json`):
 //!
 //! ```yaml
 //! latitude: 52.5

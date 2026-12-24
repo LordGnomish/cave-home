@@ -88,7 +88,7 @@ impl Drop for Guest {
 /// IPv6 socket shows it. With IPv6 a computer gives itself as many addresses
 /// as it likes in the network it is in (RFC 4291, section 2.5.1: the last 64
 /// bits), so the network counts.
-const fn counted_as(address: IpAddr) -> IpAddr {
+pub const fn counted_as(address: IpAddr) -> IpAddr {
     match address.to_canonical() {
         IpAddr::V4(address) => IpAddr::V4(address),
         IpAddr::V6(address) => {

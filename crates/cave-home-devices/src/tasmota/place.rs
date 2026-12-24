@@ -13,6 +13,7 @@
 //! that says that nobody is there it may be about somebody else, so whoever is
 //! there is asked before the home believes it ([`Presence::InDoubt`]).
 
+use super::MAX_DEVICES;
 use super::control::{Order, Outlet};
 use super::entities::{
     LIGHT, PLATFORM, attributes, belongs_to, entities, mireds, on_the_wheel, one_line, percent,
@@ -301,7 +302,10 @@ impl Place {
         anybody.receive(message);
         let first = self.says_it_is();
         let other = anybody.address().filter(|other| first != Some(*other));
-        self.others.extend(other);
+        // As many of them as the home has room for.
+        if self.others.len() < MAX_DEVICES {
+            self.others.extend(other);
+        }
         if !self.is_said_shared {
             self.is_said_shared = true;
             tracing::warn!(
@@ -583,5 +587,34 @@ fn unless_stopped(told: Result<(), Refused>) -> Result<(), Refused> {
     match told {
         Err(stopped @ Refused::Stopped) => Err(stopped),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Place;
+    use crate::tasmota::MAX_DEVICES;
+    use cave_home_tasmota::FullTopic;
+    use std::time::Instant;
+
+    /// Somebody answers at one topic with another address each time. The place
+    /// knows as many of these others as the home has room for.
+    #[test]
+    fn a_topic_knows_as_many_others_as_the_home_has_room_for()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let full_topic = FullTopic::default();
+        let topic = "stat/lamp/STATUS5";
+        let lamp = full_topic.incoming(topic, b"{}", false)?.device().clone();
+        let mut place = Place::new(&full_topic, &lamp, "tele/lamp/LWT".to_owned());
+        let now = Instant::now();
+        place.starts(now);
+        // All of those for documents (RFC 9542, section 2.1.2).
+        for number in 0..=u8::MAX {
+            let answer = format!(r#"{{"StatusNET":{{"Mac":"00:00:5E:00:53:{number:02X}"}}}}"#);
+            let answer = full_topic.incoming(topic, answer.as_bytes(), false)?;
+            place.hears(&answer, now);
+        }
+        assert_eq!(place.others.len(), MAX_DEVICES);
+        Ok(())
     }
 }
