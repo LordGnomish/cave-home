@@ -272,6 +272,7 @@ impl Drawer<'_> {
             features |= can::TURN_OFF | can::TURN_ON;
         }
         say("hvac_modes", json!(modes));
+        say("temperature_unit", json!("°C"));
         say("current_temperature", json!(current));
         if let Some((point, limits)) = target {
             features |= can::TARGET_TEMPERATURE;
