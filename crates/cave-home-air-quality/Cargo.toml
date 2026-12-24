@@ -13,5 +13,22 @@ upstream    = "home-assistant/core (airgradient, awair, ikea_vindriktning, airth
 port-method = "line-by-line (vendor adapters) + spec-based (AQI engine)"
 adr         = "ADR-019"
 
+[dependencies]
+# Sensors as Home Assistant has them, and HTTP.
+cave-home-energy = { path = "../cave-home-energy" }
+cave-home-hub    = { path = "../cave-home-hub" }
+serde_json  = "1"
+thiserror   = "2"
+tokio       = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+# Rules from the text of a page.
+cave-home-automation = { path = "../cave-home-automation" }
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+parking_lot = "0.12"
+time  = { version = "0.3", features = ["macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
 [lints]
 workspace = true
