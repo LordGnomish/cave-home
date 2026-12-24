@@ -45,6 +45,8 @@ pub struct Shown {
     rooms: BTreeMap<String, String>,
     /// Since when something has been missing.
     missing: HashMap<Key, Instant>,
+    /// Whether the home has only just told two devices apart that were one.
+    is_told_apart: bool,
 }
 
 struct Entity {
@@ -92,6 +94,7 @@ impl Shown {
             places: HashMap::new(),
             rooms: BTreeMap::new(),
             missing: HashMap::new(),
+            is_told_apart: false,
         }
     }
 
@@ -102,12 +105,17 @@ impl Shown {
     /// [`Refused::Stopped`]
     pub fn show(&mut self, view: &View, deleted: &HashSet<String>) -> Result<Outcome, Refused> {
         let mut outcome = Outcome::default();
-        if self.entities.is_empty() {
-            // An earlier version has taken two devices with one address for one.
+        // An earlier version has taken two devices with one address for one, and the
+        // bridge may name the second one later than the first.
+        let is_new = |thing: &Thing| {
+            let key = (thing.domain.to_owned(), thing.id.clone());
+            !self.entities.contains_key(&key)
+        };
+        self.is_told_apart = view.things.iter().any(is_new) && {
             let devices = view.things.iter();
             let devices = devices.flat_map(|thing| thing.device.identifiers.iter().cloned());
-            self.home.devices().tell_apart(&devices.collect())?;
-        }
+            self.home.devices().tell_apart(&devices.collect())?
+        };
         let to_place = self.rename_rooms(&view.rooms)?;
         for thing in &view.things {
             match self.show_one(thing, &view.rooms, &to_place) {
@@ -241,7 +249,8 @@ impl Shown {
                 && entity.switched == thing.switched
                 && entity.choices == thing.choices
         });
-        if !is_as_before {
+        // What was shown before may belong to the device that is a new one now.
+        if !is_as_before || self.is_told_apart {
             self.add(&key, thing)?;
             has_changed = true;
         }

@@ -6,13 +6,39 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-alarm — alarm panels (AlarmDecoder for Honeywell/DSC + Bosch + ELK-M1 + HA alarm_control_panel domain); port method: spec-based (alarm state machine) + first-party (safety/code/delay logic) (ADR-018)"
+description = "cave-home-alarm — the alarm of the house: armed at home, away, at night or on holiday, with times for leaving and entering and a code, as the platform `manual` of Home Assistant (ADR-018)"
 
 [package.metadata.cave-home]
-upstream    = "home-assistant/core (alarmdecoder, alarm_control_panel domain, vendor panel integrations)"
-# Upstream referenced for the alarm_control_panel state contract only.
-port-method = "spec-based (alarm state machine) + first-party (safety/code/delay logic)"
+upstream    = "home-assistant/core"
+port-method = "behavioural-reimplementation"
 adr         = "ADR-018"
+
+# The release whose source (Apache-2.0) the behaviour was read from, and which
+# `tools/compare.py` asks.
+[package.metadata.upstream]
+repo    = "home-assistant/core"
+release = "2026.12.3"
+subpath = "homeassistant/components/manual"
+
+[dependencies]
+# The section of a file, with the place of everything in it.
+cave-home-configuration = { path = "../cave-home-configuration" }
+# The way ids are made.
+cave-home-core          = { path = "../cave-home-core" }
+# Files that only the owner of the home can read.
+cave-home-files         = { path = "../cave-home-files" }
+# The home the alarm is in.
+cave-home-hub           = { path = "../cave-home-hub" }
+parking_lot = "0.12"
+serde       = { version = "1", features = ["derive"] }
+serde_json  = "1"
+thiserror   = "2"
+time        = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tokio       = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

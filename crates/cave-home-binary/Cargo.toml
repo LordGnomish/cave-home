@@ -81,6 +81,7 @@ cave-home-configuration       = { path = "../cave-home-configuration" }
 # people, what the roof gives and the house takes, timers, scenes and scripts, and
 # that the home remembers what happens; and in a file of its own, who gets messages.
 # Ids are made of names as everywhere else.
+cave-home-alarm               = { path = "../cave-home-alarm" }
 cave-home-cover               = { path = "../cave-home-cover" }
 cave-home-energy              = { path = "../cave-home-energy" }
 cave-home-solar-evcc          = { path = "../cave-home-solar-evcc" }

@@ -117,9 +117,14 @@ fn missing(folder: &Path) -> Option<String> {
     let digits = lost.iter().map(|id| digits(id));
     let commands = digits.map(|digits| format!("`cave-home hue forget {digits}`"));
     let commands: Vec<String> = commands.collect();
+    let [them, files] = if lost.len() == 1 {
+        ["it", "its file is"]
+    } else {
+        ["them", "their files are"]
+    };
     Some(format!(
-        "nobody can say how to reach it any more, because its file is missing. Pair it again \
-         with `cave-home hue pair`, or have your home forget it with {}",
+        "nobody can say how to reach {them} any more, because {files} missing. Pair {them} again \
+         with `cave-home hue pair`, or have your home forget {them} with {}",
         commands.join(" and ")
     ))
 }
@@ -241,6 +246,15 @@ mod tests {
         assert!(one.contains("`cave-home hue pair`"), "{one}");
         assert!(one.contains("`cave-home hue forget aa0001`"), "{one}");
         assert!(two.contains("aa0001") && two.contains("aa0002"), "{two}");
+        // One is "it", and two are "them".
+        assert!(
+            one.contains("its file is") && !one.contains("their"),
+            "{one}"
+        );
+        assert!(
+            two.contains("their files are") && !two.contains(" it "),
+            "{two}"
+        );
         Ok(())
     }
 

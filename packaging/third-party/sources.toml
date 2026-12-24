@@ -116,6 +116,7 @@ data      = [
     "crates/cave-home-shelly/tests/recordings/home-assistant/*.json",
 ]
 read_for  = [
+    "cave-home-alarm",
     "cave-home-automation",
     "cave-home-binary",
     "cave-home-calendar",

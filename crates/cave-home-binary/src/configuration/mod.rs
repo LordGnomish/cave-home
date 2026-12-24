@@ -79,7 +79,8 @@ const SAYS_NOTHING: &str = "default_config";
 
 /// Sections that only hold what stands in them. An empty one, as Home Assistant
 /// makes some of them for everybody, is no news.
-const HOLDERS: [&str; 19] = [
+const HOLDERS: [&str; 20] = [
+    "alarm_control_panel",
     "binary_sensor",
     "climate",
     "counter",
