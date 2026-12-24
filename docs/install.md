@@ -141,9 +141,9 @@ sudo nano /etc/default/cave-home
 ```
 
 The first of these lines shows what your devices are called in a rule. The
-second looks for mistakes in the rules, in `configuration.yaml` and in how your
-home is started. After a change in any of these files, the third line starts
-your home again.
+second looks for mistakes in the rules, in `configuration.yaml`, in the two
+files with the passwords and in how your home is started. After a change in any
+of these files, the third line starts your home again.
 
 ```sh
 sudo cave-home devices

@@ -378,8 +378,16 @@ fn a_log_that_nobody_reads_for_a_while_holds_up_no_home() -> TestResult {
 /// which other services read their settings again. For a home it is a stop.
 #[test]
 fn a_home_that_is_hung_up_stops_in_order() -> TestResult {
-    let data_dir = Scratch::new()?;
-    Home::start(data_dir.path())?.stop_by("HUP")?;
+    let (here, data_dir) = (own_address(), Scratch::new()?);
+    let home = Home::start_as(data_dir.path(), here, here, |api, devices| {
+        let home = start_at("run", data_dir.path(), api, devices);
+        // Also when the tests themselves are started with `nohup`.
+        let mut command = Command::new("env");
+        command.arg("--default-signal=HUP");
+        command.arg(home.get_program()).args(home.get_args());
+        command
+    })?;
+    home.stop_by("HUP")?;
     Ok(())
 }
 
@@ -747,6 +755,12 @@ fn a_password_that_is_too_short_ends_the_program_with_what_to_do() -> TestResult
         assert!(message.contains(&expected), "{message}");
         assert!(message.contains("15 to 64 characters"), "{message}");
         assert!(!message.contains("12345678"), "{message}");
+        // The check says so before somebody starts the home again.
+        let mut check = Command::new(env!("CARGO_BIN_EXE_cave-home"));
+        check.args(["check-config", "--data-dir"]);
+        let output = output_of(check.arg(data_dir.path()))?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(refused(&output).contains(&expected), "{output:?}");
     }
     Ok(())
 }

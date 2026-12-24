@@ -833,7 +833,8 @@ cave-home check-config — look for mistakes in the settings of your home
   your home, put `sudo` in front.
 
   It also looks at the options with which the system starts your home, in
-  /etc/default/cave-home. With a mistake there your home does not start.
+  /etc/default/cave-home, and at the two files with the passwords. With a
+  mistake in one of these your home does not start.
 
   Any other mistake does not stop your home: until you have corrected it, your
   home goes on with what stood there before.

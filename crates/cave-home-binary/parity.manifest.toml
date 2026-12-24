@@ -196,7 +196,7 @@ spec = "A mistake in `configuration.yaml` never stops the home and takes nothing
 ours = "src/configuration/mod.rs::{Reading,Settings,Copy}, src/kept.rs"
 
 [[mapped]]
-spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the settings, the rules and `notifications.yaml` as a start does and says the same about them, also in a home without configuration.yaml: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1"
+spec = "`check-config [--data-dir <path>]`, also as `config check`, reads the settings, the rules, `notifications.yaml` and the two sign-ins as a start does and says the same about them, also in a home without configuration.yaml: it starts nothing, changes nothing, works while the home runs, and ends with exit code 0 or 1"
 ours = "src/configuration/mod.rs::check, src/automations.rs::look"
 
 [[mapped]]

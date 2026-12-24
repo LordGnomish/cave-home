@@ -218,6 +218,25 @@ fn a_person_can_choose_the_name_and_the_password() -> TestResult {
     Ok(())
 }
 
+/// A computer with another system writes a mark in front of a text and ends its
+/// lines in another way, and a tablet begins them with a capital letter.
+#[test]
+fn what_an_editor_does_by_itself_makes_no_difference() -> TestResult {
+    let folder = Scratch::new()?;
+    assert!(SignIn::<Boats>::look(folder.path())?.is_none());
+    assert_eq!(fs::read_dir(folder.path())?.count(), 0);
+    for content in [
+        "\u{feff}name: harbour\r\npassword: Seven Seas, one lake\r\n",
+        "\u{feff}# Ours.\nName: harbour\nPassword: Seven Seas, one lake",
+    ] {
+        put::<Boats>(folder.path(), content.as_bytes())?;
+        let boats = SignIn::<Boats>::look(folder.path())?.ok_or("it is not there")?;
+        let is = (boats.name(), boats.password());
+        assert_eq!(is, ("harbour", "Seven Seas, one lake"), "{content:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_password_that_a_person_has_chosen_is_neither_short_nor_endless() -> TestResult {
     let folder = Scratch::new()?;
@@ -317,8 +336,9 @@ fn every_message_says_whose_sign_in_it_is_about() -> TestResult {
     let message = refusal::<Kites>(damaged.path())?;
     let path = damaged.path().join("kite-sign-in.txt");
     let expected = format!(
-        "the sign-in for your kites in `{}` is damaged — put a saved copy back, or delete the \
-         file: the next start makes a new sign-in, which every kite then needs",
+        "the sign-in for your kites in `{}` is damaged: it needs one line `name: …` and one line \
+         `password: …`, and a `#` in front of everything else — correct that, put a saved copy \
+         back, or delete the file: the next start makes a new sign-in, which every kite then needs",
         path.display()
     );
     assert_eq!(message, expected);
