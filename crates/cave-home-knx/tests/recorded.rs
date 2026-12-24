@@ -5,6 +5,7 @@
 #![cfg(feature = "runtime")]
 
 use cave_home_knx::Payload;
+use cave_home_knx::dpt::dpt1;
 use cave_home_knx::value::{Reading, ValueType};
 use serde_json::{Value, json};
 
@@ -14,12 +15,22 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn a_telegram_says_what_home_assistant_reads_in_it() -> TestResult {
     let text = include_str!("recordings/home-assistant/telegrams.json");
     let telegrams: Vec<Value> = serde_json::from_str(text)?;
-    let mut read = 0;
+    let (mut read, mut bits, mut questions) = (0, 0, 0);
     for telegram in &telegrams {
-        // Somebody asks for a value, or it is one bit, which is no measured value.
-        let Some(payload) = telegram["payload"].as_array() else {
+        if telegram["telegramtype"] == "GroupValueRead" {
+            // Somebody asks, and says nothing.
+            assert_eq!(telegram["payload"], Value::Null);
+            questions += 1;
             continue;
-        };
+        }
+        if let Some(bit) = telegram["payload"].as_u64() {
+            assert_eq!(telegram["dpt_name"], "switch");
+            let is_on = dpt1::decode(u8::try_from(bit)?)?;
+            assert_eq!(json!(if is_on { "on" } else { "off" }), telegram["value"]);
+            bits += 1;
+            continue;
+        }
+        let payload = telegram["payload"].as_array().ok_or("no bytes")?;
         let bytes = payload.iter().map(|byte| byte.as_u64().map(u8::try_from));
         let bytes = bytes.collect::<Option<Result<Vec<u8>, _>>>();
         let payload = Payload::Bytes(bytes.ok_or("no bytes")??);
@@ -36,6 +47,6 @@ fn a_telegram_says_what_home_assistant_reads_in_it() -> TestResult {
         assert_eq!(ours, telegram["value"], "{telegram}");
         read += 1;
     }
-    assert_eq!((telegrams.len(), read), (10, 8));
+    assert_eq!((read, bits, questions), (8, 1, 1));
     Ok(())
 }

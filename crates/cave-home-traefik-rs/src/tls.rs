@@ -11,7 +11,9 @@
 
 use std::sync::Arc;
 
+use cave_home_tls_provider::provider;
 use rustls::ServerConfig;
+use rustls::pki_types::pem::{self, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
@@ -47,8 +49,7 @@ impl std::error::Error for TlsError {}
 /// # Errors
 /// [`TlsError::NoCerts`] if empty, [`TlsError::BadPem`] on a malformed block.
 pub fn load_certs(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, TlsError> {
-    let mut reader = std::io::BufReader::new(pem);
-    let certs = rustls_pemfile::certs(&mut reader)
+    let certs = CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| TlsError::BadPem(e.to_string()))?;
     if certs.is_empty() {
@@ -62,10 +63,10 @@ pub fn load_certs(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, TlsError> 
 /// # Errors
 /// [`TlsError::NoKey`] if none found, [`TlsError::BadPem`] on a malformed block.
 pub fn load_private_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, TlsError> {
-    let mut reader = std::io::BufReader::new(pem);
-    rustls_pemfile::private_key(&mut reader)
-        .map_err(|e| TlsError::BadPem(e.to_string()))?
-        .ok_or(TlsError::NoKey)
+    PrivateKeyDer::from_pem_slice(pem).map_err(|error| match error {
+        pem::Error::NoItemsFound => TlsError::NoKey,
+        error => TlsError::BadPem(error.to_string()),
+    })
 }
 
 /// Build a rustls [`CertifiedKey`] (chain + signing key) from PEM material.
@@ -88,7 +89,7 @@ pub fn certified_key(cert_pem: &[u8], key_pem: &[u8]) -> Result<Arc<CertifiedKey
 pub fn self_signed(hosts: &[String]) -> Result<(String, String), TlsError> {
     let ck = rcgen::generate_simple_self_signed(hosts.to_vec())
         .map_err(|e| TlsError::BadPem(e.to_string()))?;
-    Ok((ck.cert.pem(), ck.key_pair.serialize_pem()))
+    Ok((ck.cert.pem(), ck.signing_key.serialize_pem()))
 }
 
 /// An SNI certificate resolver: exact + wildcard host match over a default.
@@ -160,27 +161,13 @@ impl ResolvesServerCert for SniResolver {
 /// # Errors
 /// [`TlsError::Sign`] if the protocol-version set is rejected by the provider.
 pub fn server_config(resolver: Arc<SniResolver>) -> Result<ServerConfig, TlsError> {
-    let mut cfg = ServerConfig::builder_with_provider(ring_provider())
+    let mut cfg = ServerConfig::builder_with_provider(provider())
         .with_safe_default_protocol_versions()
         .map_err(|e| TlsError::Sign(e.to_string()))?
         .with_no_client_auth()
         .with_cert_resolver(resolver);
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(cfg)
-}
-
-/// The crypto provider every rustls configuration of this crate is built
-/// with: the ring provider of rustls.
-///
-/// rustls marks this constructor as deprecated since 0.23.48 ("no support for
-/// post-quantum algorithms") and has no other constructor for the ring
-/// provider before 0.24, where the provider moves to a crate of its own.
-#[expect(
-    deprecated,
-    reason = "the only constructor of the ring provider in rustls 0.23"
-)]
-fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 #[cfg(test)]

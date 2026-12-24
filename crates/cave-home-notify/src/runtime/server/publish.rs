@@ -16,9 +16,14 @@ use hyper::body::Incoming;
 use hyper::http::request::Parts;
 use reqwest::Url;
 use serde::Deserialize;
+use serde::de::Error as _;
+use serde_json::Value;
 
 /// The longest body with a message in JSON.
 const LONGEST_JSON: usize = 16 * 1024;
+
+/// The text of a message that has none.
+const WITHOUT_TEXT: &str = "triggered";
 
 /// The bytes of all tags of a message together.
 const LONGEST_TAGS: usize = 512;
@@ -28,50 +33,127 @@ const SOONEST: u64 = 10;
 const LATEST: u64 = 3 * 24 * 60 * 60;
 
 /// What a request says about a message, whichever way it says it.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[derive(Debug)]
 struct Draft {
-    #[serde(deserialize_with = "or_none")]
     topic: String,
     message: Option<String>,
     title: Option<String>,
-    #[serde(deserialize_with = "text_or_number")]
     priority: Option<String>,
-    #[serde(deserialize_with = "or_none")]
     tags: Vec<String>,
     click: Option<String>,
     icon: Option<String>,
     attach: Option<String>,
     filename: Option<String>,
-    #[serde(deserialize_with = "or_none")]
     actions: Vec<Action>,
-    #[serde(deserialize_with = "or_none")]
     markdown: bool,
-    #[serde(deserialize_with = "text_or_number")]
     delay: Option<String>,
     sequence_id: Option<String>,
     email: Option<String>,
     call: Option<String>,
-    cache: Option<String>,
-    #[serde(skip)]
+    is_kept: bool,
     template: Option<String>,
-    #[serde(skip)]
     poll_id: Option<String>,
 }
 
-/// A text, or a number as one.
-fn text_or_number<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Either {
-        Text(String),
-        Number(i64),
+/// A message that is JSON as a whole. What it does not say can stand in a header.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Written {
+    #[serde(deserialize_with = "or_none")]
+    topic: String,
+    #[serde(deserialize_with = "or_none")]
+    message: String,
+    #[serde(deserialize_with = "or_none")]
+    title: String,
+    #[serde(deserialize_with = "or_none")]
+    priority: i64,
+    #[serde(deserialize_with = "or_none")]
+    tags: Vec<String>,
+    #[serde(deserialize_with = "or_none")]
+    click: String,
+    #[serde(deserialize_with = "or_none")]
+    icon: String,
+    #[serde(deserialize_with = "or_none")]
+    attach: String,
+    #[serde(deserialize_with = "or_none")]
+    filename: String,
+    #[serde(deserialize_with = "or_none")]
+    actions: Vec<Action>,
+    #[serde(deserialize_with = "or_none")]
+    markdown: bool,
+    #[serde(deserialize_with = "or_none")]
+    delay: String,
+    #[serde(deserialize_with = "or_none")]
+    sequence_id: String,
+    #[serde(deserialize_with = "or_none")]
+    email: String,
+    #[serde(deserialize_with = "or_none")]
+    call: String,
+    #[serde(deserialize_with = "or_none")]
+    cache: String,
+}
+
+impl Written {
+    /// The message in `text`, whatever comes after it.
+    fn read(text: &[u8]) -> serde_json::Result<Self> {
+        let mut values = serde_json::Deserializer::from_slice(text).into_iter();
+        let mut value: Value = values
+            .next()
+            .ok_or_else(|| serde_json::Error::custom("there is nothing"))??;
+        if value.is_null() {
+            return Ok(Self::default());
+        }
+        if !value.is_object() {
+            return Err(serde_json::Error::custom("it has no fields"));
+        }
+        in_small_letters(&mut value);
+        let actions = value.get_mut("actions").and_then(Value::as_array_mut);
+        actions.into_iter().flatten().for_each(in_small_letters);
+        serde_json::from_value(value)
     }
-    let given = Option::<Either>::deserialize(from)?;
-    Ok(given.map(|given| match given {
-        Either::Text(text) => text,
-        Either::Number(number) => number.to_string(),
-    }))
+
+    /// Let what stands here count before the headers of the request.
+    fn say(self, params: &mut Params<'_>) -> Result<(), Refusal> {
+        let or_nothing = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+        let actions = (!self.actions.is_empty()).then(|| serde_json::to_string(&self.actions));
+        let actions = actions.transpose().map_err(|_| Refusal::broken())?;
+        for (name, value) in [
+            ("x-title", or_nothing(&self.title)),
+            (
+                "x-priority",
+                (self.priority != 0).then(|| self.priority.to_string()),
+            ),
+            ("x-tags", or_nothing(&self.tags.join(","))),
+            ("x-click", or_nothing(&self.click)),
+            ("x-icon", or_nothing(&self.icon)),
+            ("x-attach", or_nothing(&self.attach)),
+            ("x-filename", or_nothing(&self.filename)),
+            ("x-actions", actions),
+            ("x-markdown", self.markdown.then(|| "yes".to_owned())),
+            ("x-delay", or_nothing(&self.delay)),
+            ("x-sequence-id", or_nothing(&self.sequence_id)),
+            ("x-email", or_nothing(&self.email)),
+            ("x-call", or_nothing(&self.call)),
+            ("x-cache", or_nothing(&self.cache)),
+        ] {
+            if let Some(value) = value {
+                params.set(name, value);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The names of the fields of `value` in small letters.
+fn in_small_letters(value: &mut Value) {
+    if let Value::Object(fields) = value {
+        let given = std::mem::take(fields);
+        fields.extend(
+            given
+                .into_iter()
+                .map(|(name, it)| (name.to_lowercase(), it)),
+        );
+    }
 }
 
 impl Server {
@@ -103,22 +185,24 @@ impl Server {
     /// A message that is JSON as a whole.
     pub(super) async fn publish_json(
         &self,
+        request: &Parts,
         body: Incoming,
         caller: &Caller,
     ) -> Result<Reply, Refusal> {
         let body = self.read(body, LONGEST_JSON).await?;
-        // A list would be read as the fields in their order.
-        if !body.trim_ascii_start().starts_with(b"{") {
-            return Err(Refusal::bad(40017, "this is no message"));
-        }
-        let mut draft: Draft = serde_json::from_slice(&body)
-            .map_err(|error| Refusal::bad(40017, format!("this is no message: {error}")))?;
-        if Topic::new(draft.topic.as_str()).is_err() {
+        let mut written = Written::read(&body)
+            .map_err(|error| Refusal::bad(40024, format!("this is no message: {error}")))?;
+        let topic = std::mem::take(&mut written.topic);
+        if Topic::new(topic.as_str()).is_err() {
             return Err(Refusal::bad(40009, "the topic is missing, or is none"));
         }
-        self.may_write(caller, &draft.topic)?;
-        draft.actions = actions::checked(std::mem::take(&mut draft.actions))
-            .map_err(|error| Refusal::bad(40018, error))?;
+        self.may_write(caller, &topic)?;
+        let message = std::mem::take(&mut written.message);
+        let mut params = Params::of(request);
+        written.say(&mut params)?;
+        let mut draft = Draft::of(&params, &topic)?;
+        let message = some(Some(message)).unwrap_or_else(|| WITHOUT_TEXT.to_owned());
+        draft.message = Some(message);
         self.deliver(draft).await
     }
 
@@ -149,6 +233,10 @@ impl Server {
     }
 }
 
+fn some(text: Option<String>) -> Option<String> {
+    text.filter(|text| !text.is_empty())
+}
+
 /// The name of a message has the form of a topic.
 fn checked_sequence(text: &str) -> Result<String, Refusal> {
     Topic::new(text)
@@ -168,7 +256,7 @@ impl Draft {
             topic: topic.to_owned(),
             // A header has one line.
             message: message.map(|text| text.replace("\\n", "\n")),
-            title: params.get(&["x-title", "title", "ti", "t"]),
+            title: params.get(&["x-title", "title", "t"]),
             priority: params.get(&["x-priority", "priority", "prio", "p"]),
             tags: params.list(&["x-tags", "tags", "tag", "ta"]),
             click: params.get(&["x-click", "click"]),
@@ -184,7 +272,7 @@ impl Draft {
             sequence_id: params.get(&["x-sequence-id", "sequence-id", "sid"]),
             email: params.get(&["x-email", "x-e-mail", "email", "e-mail", "mail", "e"]),
             call: params.get(&["x-call", "call"]),
-            cache: params.get(&["x-cache", "cache"]),
+            is_kept: params.is(&["x-cache", "cache"], true),
             template: params.get(&["x-template", "template", "tpl"]),
             poll_id: params.get(&["x-poll-id", "poll-id"]),
         })
@@ -192,7 +280,6 @@ impl Draft {
 
     /// The message, written at `now`.
     fn into_message(self, now: u64) -> Result<Message, Refusal> {
-        let some = |text: Option<String>| text.filter(|text| !text.is_empty());
         // Whoever counts on one of these is to know that it does not happen.
         if some(self.email).is_some() {
             return Err(Refusal::bad(
@@ -214,16 +301,13 @@ impl Draft {
             message.poll_id = Some(id);
             return Ok(message);
         }
-        let is_kept = self
-            .cache
-            .is_none_or(|text| actions::yes_or_no(&text) != Some(false));
         if let Some(delay) = some(self.delay) {
             message.time = time_of(&delay, now)?;
-            if !is_kept {
+            if !self.is_kept {
                 return Err(Refusal::bad(40002, "a message for later has to be kept"));
             }
         }
-        message.expires = is_kept.then_some(message.time + KEPT_FOR);
+        message.expires = self.is_kept.then_some(message.time + KEPT_FOR);
         if let Some(sequence) = some(self.sequence_id) {
             message.sequence_id = Some(checked_sequence(&sequence)?);
         }
@@ -236,7 +320,6 @@ impl Draft {
             return Err(Refusal::bad(40057, "the title is longer than 1024 bytes"));
         }
         message.priority = some(self.priority)
-            .filter(|text| text != "0")
             .map(|text| {
                 settings::priority(&text)
                     .ok_or_else(|| Refusal::bad(40007, "the priority is 1 to 5, or its name"))
@@ -259,7 +342,14 @@ impl Draft {
         if text.len() > LONGEST_MESSAGE {
             return Err(Refusal::too_long());
         }
-        message.text = some(Some(text)).or_else(|| Some("triggered".to_owned()));
+        let text = some(Some(text)).unwrap_or_else(|| {
+            let file = message.attachment.as_ref();
+            file.map_or_else(
+                || WITHOUT_TEXT.to_owned(),
+                |file| format!("You received a file: {}", file.name),
+            )
+        });
+        message.text = Some(text);
         Ok(message)
     }
 }
@@ -267,6 +357,7 @@ impl Draft {
 /// When a message that is written at `now` is to be delivered.
 fn time_of(delay: &str, now: u64) -> Result<u64, Refusal> {
     let time = times::moment(delay, now)
+        .filter(|time| *time >= now)
         .ok_or_else(|| Refusal::bad(40004, "a time is `30m`, `2 days`, a date, or a number"))?;
     if time < now + SOONEST {
         return Err(Refusal::bad(
@@ -295,11 +386,27 @@ fn attachment(attach: Option<String>, name: Option<String>) -> Result<Option<Att
         // With a name alone the body is a file.
         return name.map_or(Ok(None), |_| Err(Refusal::too_long()));
     };
-    let name = name.unwrap_or_else(|| {
-        let url = Url::parse(&url).ok();
-        let last = url.and_then(|url| Some(url.path_segments()?.next_back()?.to_owned()));
-        let last = last.filter(|name| !name.is_empty());
-        last.unwrap_or_else(|| "attachment".to_owned())
-    });
+    let name = name.or_else(|| last_name(&url));
+    let name = name.unwrap_or_else(|| "attachment".to_owned());
     Ok(Some(Attachment { name, url }))
+}
+
+/// The last name in the path of the address `url`, as people write it.
+fn last_name(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    let mut bytes = Vec::new();
+    let mut rest = url.path().as_bytes();
+    while let [first, after @ ..] = rest {
+        rest = after;
+        bytes.push(if *first == b'%' {
+            let digits = std::str::from_utf8(after.get(..2)?).ok()?;
+            rest = &after[2..];
+            u8::from_str_radix(digits, 16).ok()?
+        } else {
+            *first
+        });
+    }
+    let path = String::from_utf8_lossy(&bytes);
+    let name = path.trim_end_matches('/').rsplit('/').next()?;
+    some(Some(name.to_owned()))
 }

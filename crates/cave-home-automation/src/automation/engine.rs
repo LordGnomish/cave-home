@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Automation engine — port of
 //! `homeassistant/components/automation/__init__.py`.
 //!
@@ -212,12 +213,16 @@ impl Shared {
             let nobody = [("platform".to_owned(), Value::from(()))];
             let nobody: Value = nobody.into_iter().collect();
             started.entry("trigger".to_owned()).or_insert(nobody);
+            let behind = self.sm.switched().behind_context(&self.sm, &context);
+            if rule.is_behind_itself(&behind) {
+                begun = Err(error("the automation triggers itself while it runs"));
+                return;
+            }
             let Some(variables) = rule.variables(started) else {
                 begun = Err(error("a variable has no answer"));
                 return;
             };
             begun = if skip_condition || rule.is_met(&variables) {
-                let behind = self.sm.switched().behind_context(&self.sm, &context);
                 let context = Context::with_links(None, Some(context.id.clone()));
                 let begun = rule.begin(context, variables, tell.take(), &behind);
                 begun.map(|()| true).map_err(|no| match no {

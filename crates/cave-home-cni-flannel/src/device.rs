@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of flannel (Apache-2.0): copyright 2015-2024 flannel authors
 //! The `flannel.<vni>` VXLAN device — port of `pkg/backend/vxlan/device.go`.
 //!
 //! [`VxlanDevice`] drives a [`Datapath`] to bring up and program the kernel

@@ -69,12 +69,16 @@ a meter counts the other way around, and `inverted: true` puts that right.
 your home has used and how much of that did not come from the grid, what the roof
 has made, what came from the grid and went there, the battery and the car. A
 column for each hour or each day says where it came from, sun, battery or grid.
-The numbers are the ones you would see in Home Assistant with the same meters.
+The numbers are the ones you would see in Home Assistant with the same meters, but
+for [two things](../adr/ADR-040-otherwise-than-home-assistant.md) that are
+otherwise on purpose.
 
 It needs the counters, `energy` and `energy_from` and `energy_to`, and a home that
-[remembers](history.md) them. If it began to do so within the week or the month, the page says since when. A part
-without a counter is named there, and without
-the grid, the roof or the battery nobody can say what your home has used.
+[remembers](history.md) them. If one of them is new within the week or the month,
+all of them count from then on, and the page says since when. A part without a
+counter is named there, and so is one whose sensor does not say that it counts:
+its `state_class` has to be `total` or `total_increasing`. Without the grid, the
+roof or the battery nobody can say what your home has used.
 
 ## The washing machine runs on sun
 

@@ -56,6 +56,11 @@ impl Refusal {
         Self::new(StatusCode::NOT_FOUND, 40401, "there is nothing here")
     }
 
+    /// The topic would have the name of a page.
+    pub fn page() -> Self {
+        Self::bad(40010, "a topic cannot have this name")
+    }
+
     /// Name, password or token are wrong.
     pub fn wrong_sign_in() -> Self {
         Self::new(StatusCode::UNAUTHORIZED, 40101, "the sign-in is not right")

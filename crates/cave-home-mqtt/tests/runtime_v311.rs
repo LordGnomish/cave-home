@@ -1082,7 +1082,7 @@ async fn tls_serves_v311_clients() -> TestResult {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
     let acceptor = cave_home_mqtt::runtime::tls::acceptor_from_pem(
         &cert.cert.pem(),
-        &cert.key_pair.serialize_pem(),
+        &cert.signing_key.serialize_pem(),
     )?;
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -1138,7 +1138,7 @@ async fn ws_client(addr: SocketAddr) -> Result<Ws, TestError> {
 /// The next binary message, or `None` for a Close frame.
 async fn ws_next(ws: &mut Ws) -> Result<Option<Vec<u8>>, TestError> {
     match timeout(WAIT, ws.next()).await? {
-        Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes)),
+        Some(Ok(Message::Binary(bytes))) => Ok(Some(bytes.to_vec())),
         Some(Ok(Message::Close(_))) => Ok(None),
         Some(Ok(other)) => Err(format!("unexpected message {other:?}").into()),
         Some(Err(error)) => Err(error.into()),
@@ -1155,9 +1155,9 @@ async fn websocket_serves_v311_clients() -> TestResult {
     let hello = connect(CLEAN_SESSION, "ws", &[]);
     let request = subscribe(1, &[("ws/#", 0)]);
     let (head, tail) = request.split_at(4);
-    ws.send(Message::Binary([hello.as_slice(), head].concat()))
+    ws.send(Message::Binary([hello.as_slice(), head].concat().into()))
         .await?;
-    ws.send(Message::Binary([tail, PINGREQ.as_slice()].concat()))
+    ws.send(Message::Binary([tail, PINGREQ.as_slice()].concat().into()))
         .await?;
     // Each answer is one binary message holding one packet.
     assert_eq!(ws_next(&mut ws).await?, Some(CONNACK_ACCEPTED.to_vec()));
@@ -1174,8 +1174,10 @@ async fn websocket_serves_v311_clients() -> TestResult {
         ws_next(&mut ws).await?,
         Some(publish(0x00, "ws/in", None, b"to ws"))
     );
-    ws.send(Message::Binary(publish(0x00, "tcp/in", None, b"to tcp")))
-        .await?;
+    ws.send(Message::Binary(
+        publish(0x00, "tcp/in", None, b"to tcp").into(),
+    ))
+    .await?;
     expect(&mut tcp, &publish(0x00, "tcp/in", None, b"to tcp")).await
 }
 
@@ -1185,22 +1187,22 @@ async fn websocket_refuses_and_closes_like_tcp() -> TestResult {
     // [MQTT-3.1.2-2] an unsupported level: return code 1, then Close.
     let mut ws = ws_client(ws_addr).await?;
     let hello = connect_as("MQTT", 3, CLEAN_SESSION, "c", &[]);
-    ws.send(Message::Binary(hello)).await?;
+    ws.send(Message::Binary(hello.into())).await?;
     assert_eq!(ws_next(&mut ws).await?, Some(vec![0x20, 0x02, 0x00, 0x01]));
     assert_eq!(ws_next(&mut ws).await?, None);
     // [MQTT-3.1.3-8] no client identifier with Clean Session 0.
     let mut ws = ws_client(ws_addr).await?;
-    ws.send(Message::Binary(connect(0, "", &[]))).await?;
+    ws.send(Message::Binary(connect(0, "", &[]).into())).await?;
     assert_eq!(ws_next(&mut ws).await?, Some(vec![0x20, 0x02, 0x00, 0x02]));
     assert_eq!(ws_next(&mut ws).await?, None);
     // [MQTT-4.8.0-1] a protocol violation after CONNECT: SUBSCRIBE with
     // reserved flags 0000.
     let mut ws = ws_client(ws_addr).await?;
-    ws.send(Message::Binary(connect(CLEAN_SESSION, "c", &[])))
+    ws.send(Message::Binary(connect(CLEAN_SESSION, "c", &[]).into()))
         .await?;
     assert_eq!(ws_next(&mut ws).await?, Some(CONNACK_ACCEPTED.to_vec()));
     let bad = vec![0x80, 0x06, 0x00, 0x01, 0x00, 0x01, b't', 0x00];
-    ws.send(Message::Binary(bad)).await?;
+    ws.send(Message::Binary(bad.into())).await?;
     assert_eq!(ws_next(&mut ws).await?, None);
     Ok(())
 }
@@ -1212,15 +1214,15 @@ async fn websocket_closes_a_v311_client_that_sends_a_text_frame() -> TestResult 
     // A well-formed PUBLISH whose bytes happen to be valid UTF-8.
     let text = String::from_utf8(publish(0x00, "t", None, b"x"))?;
     let mut ws = ws_client(ws_addr).await?;
-    ws.send(Message::Binary(connect(CLEAN_SESSION, "c", &[])))
+    ws.send(Message::Binary(connect(CLEAN_SESSION, "c", &[]).into()))
         .await?;
     assert_eq!(ws_next(&mut ws).await?, Some(CONNACK_ACCEPTED.to_vec()));
-    ws.send(Message::Text(text)).await?;
+    ws.send(Message::Text(text.into())).await?;
     assert_eq!(ws_next(&mut ws).await?, None);
     // The CONNECT itself in a text frame.
     let hello = String::from_utf8(connect(CLEAN_SESSION, "c", &[]))?;
     let mut ws = ws_client(ws_addr).await?;
-    ws.send(Message::Text(hello)).await?;
+    ws.send(Message::Text(hello.into())).await?;
     assert_eq!(ws_next(&mut ws).await?, None);
     Ok(())
 }
