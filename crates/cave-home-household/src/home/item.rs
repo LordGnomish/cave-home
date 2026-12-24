@@ -13,8 +13,10 @@ use uuid::Uuid;
 /// The version of the file. One with a newer number is from a newer home.
 const VERSION: u32 = 1;
 
-/// The most entries of a list.
-pub const MOST: usize = 5000;
+/// The most entries of a list, and the most bytes of their texts. The whole list is
+/// written with each change.
+const MOST: usize = 5000;
+const MOST_TEXT: usize = 8 * 1024 * 1024;
 
 /// One list, in the order in which its entries came.
 #[derive(Clone, Default)]
@@ -171,8 +173,13 @@ impl List {
             .count()
     }
 
+    /// Whether there is no room for one more entry.
     pub fn is_full(&self) -> bool {
-        self.items.len() >= MOST
+        let text = |item: &Item| {
+            let description = item.description.as_ref().map_or(0, String::len);
+            item.summary.len() + description
+        };
+        self.items.len() >= MOST || self.items.iter().map(text).sum::<usize>() >= MOST_TEXT
     }
 
     /// Put one more at the end.

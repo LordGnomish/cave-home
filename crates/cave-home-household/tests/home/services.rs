@@ -295,3 +295,49 @@ async fn everybody_can_write_at_once() -> TestResult {
     rig.stop().await?;
     Ok(())
 }
+
+/// With two of the same name it is the first one, and the time at which something
+/// was done is that of the first time.
+#[tokio::test]
+async fn two_entries_with_one_name() -> TestResult {
+    let rig = Rig::new().await?;
+    for about in ["first", "second"] {
+        rig.call("add_item", json!({ "item": "Milk", "description": about }))
+            .await?;
+    }
+    let done = json!({ "item": "Milk", "status": "completed" });
+    rig.call("update_item", done.clone()).await?;
+    let before = rig.items().await?;
+    assert_eq!(before[0]["description"], "first");
+    assert_eq!(before[0]["status"], "completed");
+    assert_eq!(before[1]["status"], "needs_action");
+    rig.hands.pass(std::time::Duration::from_secs(3600));
+    rig.call("update_item", done).await?;
+    assert_eq!(rig.items().await?, before);
+    rig.stop().await?;
+    Ok(())
+}
+
+/// In the hour that there is twice it is the first one, and in the one that
+/// is left out the clock has gone on.
+#[tokio::test]
+async fn a_time_is_by_the_clock_of_the_home() -> TestResult {
+    let lists = vec![list("shopping", "Shopping")];
+    let rig = Rig::in_zone("Europe/Berlin", Scratch::new()?, lists).await?;
+    for (said, expected) in [
+        ("2027-03-27 12:00:00", "2027-03-27T12:00:00+01:00"),
+        ("2027-03-28 12:00:00", "2027-03-28T12:00:00+02:00"),
+        ("2027-10-30 12:00:00", "2027-10-30T12:00:00+02:00"),
+        ("2027-10-31 12:00:00", "2027-10-31T12:00:00+01:00"),
+        ("2027-10-31 02:30:00", "2027-10-31T02:30:00+02:00"),
+        ("2027-03-28 02:30:00", "2027-03-28T03:30:00+02:00"),
+    ] {
+        rig.call("add_item", json!({ "item": said, "due_datetime": said }))
+            .await?;
+        let items = rig.items().await?;
+        let due = items.last().map(|item| item["due"].clone());
+        assert_eq!(due, Some(json!(expected)), "{said}");
+    }
+    rig.stop().await?;
+    Ok(())
+}

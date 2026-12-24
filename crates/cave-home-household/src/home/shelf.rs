@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 /// The folder below that of the home.
 const FOLDER: &str = "lists";
 
-/// The longest file that is read. A list of a family has a thousandth of that.
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
-
 #[derive(Debug, Clone)]
 pub struct Shelf(PathBuf);
 
@@ -29,14 +26,7 @@ impl Shelf {
     /// # Errors
     /// Why nobody can read it.
     pub fn read(&self, id: &str) -> Result<List, String> {
-        let file = self.file(id);
-        let bytes = fs::metadata(&file).and_then(|about| {
-            if about.len() > MAX_BYTES {
-                return Err(io::Error::other("it is too long"));
-            }
-            fs::read(&file)
-        });
-        match bytes {
+        match fs::read(self.file(id)) {
             Ok(bytes) => List::read(&bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(List::default()),
             Err(error) => Err(error.to_string()),

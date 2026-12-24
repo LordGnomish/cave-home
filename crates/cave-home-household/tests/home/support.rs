@@ -54,6 +54,7 @@ pub fn list(id: &str, name: &str) -> ListConfig {
 pub struct Rig {
     pub home: Home,
     pub lists: Lists,
+    pub hands: TestClock,
     /// The last one: the home is gone when its folder goes.
     pub scratch: Scratch,
 }
@@ -64,11 +65,20 @@ impl Rig {
     }
 
     pub async fn with(scratch: Scratch, lists: Vec<ListConfig>) -> Result<Self, TestError> {
-        let home = home_in(&scratch)?;
+        Self::in_zone("Europe/Istanbul", scratch, lists).await
+    }
+
+    pub async fn in_zone(
+        zone: &str,
+        scratch: Scratch,
+        lists: Vec<ListConfig>,
+    ) -> Result<Self, TestError> {
+        let (home, hands) = home_by(zone, &scratch)?;
         let lists = Lists::start(ListsConfig { lists }, home.clone()).await?;
         Ok(Self {
             home,
             lists,
+            hands,
             scratch,
         })
     }
@@ -122,11 +132,15 @@ impl Rig {
     }
 }
 
-pub fn home_in(scratch: &Scratch) -> Result<Home, TestError> {
+pub fn home_in(zone: &str, scratch: &Scratch) -> Result<Home, TestError> {
+    home_by(zone, scratch).map(|(home, _)| home)
+}
+
+fn home_by(zone: &str, scratch: &Scratch) -> Result<(Home, TestClock), TestError> {
     let config = HomeConfig {
         data_dir: scratch.path().to_owned(),
     };
     let hands = TestClock::at(datetime!(2027-01-05 6:00 UTC));
-    let clock = hands.clock().in_zone("Europe/Istanbul")?;
-    Ok(Home::prepare(config)?.with_clock(clock).start())
+    let clock = hands.clock().in_zone(zone)?;
+    Ok((Home::prepare(config)?.with_clock(clock).start(), hands))
 }

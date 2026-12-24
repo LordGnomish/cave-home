@@ -4,6 +4,7 @@
 use crate::client::{Answer, Browser, for_a_page};
 use crate::serving::has_headers;
 use crate::support::{Hub, Scratch, TestError, TestResult};
+use cave_home_automation::event_bus::{EVENT_CALL_SERVICE, Event};
 use cave_home_household::home::{ListConfig, Lists, ListsConfig};
 use cave_home_hub::TestClock;
 use cave_home_portal::label::Lang;
@@ -11,6 +12,8 @@ use cave_home_portal::serving::{LONGEST_ENTRY, PAGE_HEADERS};
 use cave_home_portal::words;
 use serde_json::{Value, json};
 use std::fs;
+use std::sync::Arc;
+use std::sync::mpsc::channel;
 use time::macros::datetime;
 
 const SHOPPING: &str = "/list/shopping";
@@ -122,6 +125,8 @@ async fn what_is_on_the_list_is_not_added_again() -> TestResult {
     let mut browser = hub.signed_in("en").await?;
     for name in ["Milk", "milk", " MILK", "", "   "] {
         send(&mut browser, &[("action", "add"), ("name", name)]).await?;
+        let page = browser.get(SHOPPING).await?.body;
+        assert!(!page.contains("role=\"alert\""), "{name:?}: {page}");
     }
     assert_eq!(names(&hub).await?, [("Milk".to_owned(), false)]);
     // What was bought last week is needed once more.
@@ -140,7 +145,7 @@ async fn an_entry_says_until_when() -> TestResult {
     let (hub, lists) = start(&folder).await?;
     for (name, field, due) in [
         ("a", "due_date", "2026-12-24"),
-        ("b", "due_date", "2026-12-20"),
+        ("b", "due_date", "2026-12-23"),
         ("c", "due_datetime", "2026-12-25 15:30:00"),
     ] {
         let mut data = json!({ "entity_id": "todo.shopping", "item": name, "description": "Two" });
@@ -151,12 +156,7 @@ async fn an_entry_says_until_when() -> TestResult {
             .await?;
     }
     let page = hub.signed_in("en").await?.get(SHOPPING).await?.body;
-    for says in [
-        "by today<",
-        "by 20 December<",
-        "by tomorrow, 15:30<",
-        ">Two<",
-    ] {
+    for says in ["by today<", "by yesterday<", "by tomorrow, 15:30<", ">Two<"] {
         assert!(page.contains(says), "{says}: {page}");
     }
     lists.stop().await;
@@ -211,7 +211,13 @@ async fn a_list_that_cannot_be_read_or_is_not_there() -> TestResult {
     fs::write(folder.path().join("lists/shopping.json"), "{")?;
     let (hub, lists) = start(&folder).await?;
     let mut browser = hub.signed_in("en").await?;
+    let (sender, asked) = channel();
+    let note = move |event: &Event| drop(sender.send(event.data["service"].clone()));
+    let bus = hub.home.bus();
+    let _listening = bus.async_listen_dyn(EVENT_CALL_SERVICE, Arc::new(note));
     let page = browser.get(SHOPPING).await?;
+    // The log would have a line for it at every visit.
+    assert_eq!(asked.try_iter().count(), 0);
     assert_eq!(page.status, 200);
     assert!(page.body.contains(words::SILENT_LIST.text(Lang::En)));
     for path in ["/list/jobs", "/list/", "/list/a.b"] {

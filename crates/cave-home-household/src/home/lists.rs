@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! From the start to the stop: the lists in the home, and who changes them.
 
-use super::item::{List, MOST, Missing};
+use super::item::{List, Missing};
 use super::service::{
     FEATURES, add_item, get_items, remove_completed_items, remove_item, update_item,
 };
@@ -192,8 +192,8 @@ impl Inner {
             home.add_service(add_item(), move |asked, new| {
                 change(&adds, asked.entity.unique_id, move |list, clock| {
                     if list.is_full() {
-                        let why = format!("there are {MOST} entries in the list, and no more fit");
-                        return Err(ControlError::Unsuitable(why));
+                        let why = "the list is full — take out what is done";
+                        return Err(ControlError::Unsuitable(why.to_owned()));
                     }
                     list.add(new.item.clone(), new.due(clock), new.description());
                     Ok(true)

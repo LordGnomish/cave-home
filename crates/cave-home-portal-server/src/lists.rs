@@ -217,4 +217,13 @@ mod tests {
             assert_eq!((done, is_all), (1, is_everything));
         }
     }
+
+    /// Some programs write a blank where nothing is.
+    #[test]
+    fn a_description_without_a_word_is_none() {
+        let mut item = item("a", None);
+        item["description"] = json!(" \n");
+        let (entries, _) = sorted(&[item], &Clock::system());
+        assert_eq!(entries.first().map(|entry| entry.about.clone()), Some(None));
+    }
 }

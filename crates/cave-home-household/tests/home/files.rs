@@ -49,7 +49,7 @@ async fn a_list_that_is_taken_out_keeps_its_file() -> TestResult {
     let rig = Rig::with(scratch, vec![list("jobs", "Jobs")]).await?;
     assert_eq!(rig.state("todo.shopping"), None);
     let scratch = rig.stop().await?;
-    let home = home_in(&scratch)?;
+    let home = home_in("Europe/Istanbul", &scratch)?;
     Lists::forget(&home)?;
     assert_eq!(
         home.states().get("todo.jobs").map(|state| state.state),
@@ -69,8 +69,10 @@ async fn a_file_that_nobody_can_read_is_left_alone() -> TestResult {
     let newer = r#"{ "version": 2, "items": [] }"#;
     let strange =
         r#"{ "version": 1, "items": [{ "uid": "1", "summary": "Milk", "due": "soon" }] }"#;
+    let half =
+        r#"{ "version": 1, "items": [{ "uid": "1", "summary": "Milk", "due": "2027-01-05T25" }] }"#;
     let twice = r#"{ "version": 1, "items": [{ "uid": "1", "summary": "a" }, { "uid": "1", "summary": "b" }] }"#;
-    for text in ["", "{", newer, strange, twice] {
+    for text in ["", "{", newer, strange, half, twice] {
         let scratch = Scratch::new()?;
         fs::create_dir_all(scratch.path().join("lists"))?;
         fs::write(scratch.file(), text)?;
@@ -134,7 +136,7 @@ async fn nothing_changes_after_the_stop() -> TestResult {
 #[tokio::test]
 async fn settings_that_make_no_sense_are_refused() -> TestResult {
     let scratch = Scratch::new()?;
-    let home = home_in(&scratch)?;
+    let home = home_in("Europe/Istanbul", &scratch)?;
     for (lists, expected) in [
         (
             vec![list("Shopping", "a")],
@@ -142,6 +144,11 @@ async fn settings_that_make_no_sense_are_refused() -> TestResult {
         ),
         (vec![list("../a", "a")], ListsError::Id("../a".to_owned())),
         (vec![list("", "a")], ListsError::Id(String::new())),
+        (vec![list("a__b", "a")], ListsError::Id("a__b".to_owned())),
+        (
+            vec![list(&"a".repeat(65), "a")],
+            ListsError::Id("a".repeat(65)),
+        ),
         (vec![list("a", " ")], ListsError::NoName),
         (
             vec![list("a", "a"), list("a", "b")],
@@ -152,5 +159,38 @@ async fn settings_that_make_no_sense_are_refused() -> TestResult {
         assert_eq!(started.err(), Some(expected));
     }
     home.stop().await?;
+    Ok(())
+}
+
+/// The whole list is written with each change, so it has an end.
+#[tokio::test]
+async fn a_full_list_takes_no_more() -> TestResult {
+    let entry = |number: usize, about: &str| json!({ "uid": number.to_string(), "summary": "a", "description": about });
+    let long = "x".repeat(16 * 1024 - 1);
+    for (count, about) in [(5000, ""), (512, &*long)] {
+        let scratch = Scratch::new()?;
+        fs::create_dir_all(scratch.path().join("lists"))?;
+        let items: Vec<_> = (0..count).map(|number| entry(number, about)).collect();
+        let text = json!({ "version": 1, "items": items });
+        fs::write(scratch.file(), text.to_string())?;
+        let rig = Rig::with(scratch, shopping()).await?;
+        let full = rig.call("add_item", json!({ "item": "b" })).await;
+        assert!(full.is_err_and(|error| error.contains("full")));
+        rig.call("remove_item", json!({ "item": "0" })).await?;
+        rig.call("add_item", json!({ "item": "b" })).await?;
+        assert_eq!(rig.items().await?.len(), count);
+        rig.stop().await?;
+    }
+    Ok(())
+}
+
+/// There is nothing to be written.
+#[tokio::test]
+async fn a_call_that_changes_nothing_writes_nothing() -> TestResult {
+    let rig = Rig::new().await?;
+    rig.call("remove_completed_items", json!({})).await?;
+    rig.call("remove_item", json!({ "item": [] })).await?;
+    assert!(!rig.scratch.file().exists());
+    rig.stop().await?;
     Ok(())
 }
