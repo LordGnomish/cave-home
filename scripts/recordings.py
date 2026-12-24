@@ -3,6 +3,7 @@
 """Take recordings of real devices out of Home Assistant core (Apache-2.0).
 
     python3 -I scripts/recordings.py matter <core> <out> aqara_u200 ...
+    python3 -I scripts/recordings.py hue <core> <out>
 
 `<core>` is the unpacked source of a release, `<out>` the folder
 `tests/recordings/home-assistant` of a crate. For each recording it writes what
@@ -89,9 +90,27 @@ def matter(core, out, names):
         write(out / f"shown/{name}.json", states(tests / "snapshots", name, of_the_network))
 
 
+def hue(core, out, _):
+    """What a bridge knows. Home Assistant has no snapshots for it: what it shows
+    stands in its tests."""
+    tests = core / "tests/components/hue"
+    known = json.loads((tests / "fixtures/v2_resources.json").read_text(encoding="utf-8"))
+    radios = 0
+    for one in known:
+        if "mac_address" in one:
+            radios += 1
+            one["mac_address"] = f"00:00:5e:00:53:00:00:{radios:02x}"
+        if one["type"] == "bridge":
+            one["bridge_id"] = "00005efffe005301"
+        if one["type"] == "time" or one["type"] == "bridge":
+            zone = one.get("time", one.get("time_zone"))
+            zone["time_zone"] = "UTC"
+    write(out / "devices/v2_resources.json", known)
+
+
 def main():
     family, core, out, *names = sys.argv[1:]
-    {"matter": matter}[family](Path(core), Path(out), names)
+    {"hue": hue, "matter": matter}[family](Path(core), Path(out), names)
 
 
 if __name__ == "__main__":
