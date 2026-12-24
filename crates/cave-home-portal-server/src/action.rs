@@ -27,7 +27,7 @@ use tokio::time::timeout;
 /// it either.
 pub async fn carry_out(home: &Home, id: &str, word: &str, is_sure: bool) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
-    let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
+    let (device, reported) = view::tile(home, &state).ok_or(Problem::NoDevice)?;
     if is_silent(&device, &reported) {
         return Err(Problem::SilentDevice.into());
     }

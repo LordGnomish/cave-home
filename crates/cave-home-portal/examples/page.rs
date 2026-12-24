@@ -153,7 +153,10 @@ fn usual_state(id: &str) -> EntityState {
     match id {
         "light.ceiling" => EntityState::on_off("on"),
         "media.speaker" => EntityState::on_off("playing").with_number("supported_features", 384.0),
-        "cover.window" => EntityState::on_off("open").with_number("position", 60.0),
+        "cover.window" => EntityState::on_off("open")
+            .with_number("position", 60.0)
+            .with_string("device_class", "blind"),
+        "scene.evening" => EntityState::on_off("unknown").with_list("opens", ["Garage"]),
         "sensor.power" => EntityState::on_off("")
             .with_number("value", 0.4)
             .with_string("unit", "kW"),

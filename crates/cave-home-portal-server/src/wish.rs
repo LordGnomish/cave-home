@@ -35,7 +35,7 @@ pub async fn carry_out(
     is_sure: bool,
 ) -> Result<(), Refusal> {
     let state = home.states().get(id).ok_or(Problem::NoDevice)?;
-    let (device, reported) = view::tile(&state).ok_or(Problem::NoDevice)?;
+    let (device, reported) = view::tile(home, &state).ok_or(Problem::NoDevice)?;
     let Some(wish) = Wish::read(device.domain, &reported, word, value) else {
         if device.domain == Domain::Cover && !action::is_silent(&device, &reported) {
             // A cover says itself which buttons it has.
@@ -186,7 +186,11 @@ mod tests {
     /// Every one that says what it can do, and two that do not.
     fn covers() -> Vec<Said> {
         let covers = (0..=255).flat_map(|features| {
-            let half = json!({ "supported_features": features, "current_position": 40 });
+            let half = json!({
+                "supported_features": features,
+                "current_position": 40,
+                "device_class": "blind",
+            });
             let bare = json!({ "supported_features": features });
             [half, bare]
         });
@@ -256,7 +260,7 @@ mod tests {
                 .report(&id, state, serde_json::from_value(attributes)?)?;
             for (word, value) in WISHES {
                 let state: State = hub.home.states().get(&id).ok_or("it is gone")?;
-                let (entity, reported) = view::tile(&state).ok_or("no tile")?;
+                let (entity, reported) = view::tile(&hub.home, &state).ok_or("no tile")?;
                 let wish = Wish::read(entity.domain, &reported, word, value);
                 let before = *device.0.lock();
                 let done = carry_out(&hub.home, &id, word, value, CODE, true).await;

@@ -9,7 +9,7 @@
 use cave_home_hub::{Home, State, color};
 use cave_home_portal::area::{self, Area, Domain, Entity};
 use cave_home_portal::palette::Colour;
-use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::viewmodel::{self, EntityState, OPENS};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -75,7 +75,7 @@ pub fn places(home: &Home) -> Places {
 
 /// [`tile`] with the room of the device, for a page.
 pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
-    let (mut device, reported) = tile(state)?;
+    let (mut device, reported) = tile(home, state)?;
     if let Some(room) = home.entities().area_of(&device.id) {
         device.area = Some(room.id);
         device.area_name = Some(room.name);
@@ -85,10 +85,27 @@ pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
 
 /// The device behind `state` and what it has reported, `None` if there is no
 /// tile for its kind. The room is not in it.
-pub fn tile(state: &State) -> Option<(Entity, EntityState)> {
+pub fn tile(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
     let domain = kind(&state.entity_id)?;
     let device = Entity::new(&state.entity_id, state.name(), domain, None::<String>);
-    Some((device, reported(domain, state)))
+    let mut reported = reported(domain, state);
+    if domain == Domain::Scene {
+        reported = reported.with_list(OPENS, lets_in(home, state));
+    }
+    Some((device, reported))
+}
+
+/// The names of what people come in by and `scene` opens.
+fn lets_in(home: &Home, scene: &State) -> Vec<String> {
+    let opens = scene.attributes.get("opens").and_then(Value::as_array);
+    let ids = opens.into_iter().flatten().filter_map(Value::as_str);
+    ids.filter_map(|id| {
+        let domain = kind(id)?;
+        let state = home.states().get(id)?;
+        viewmodel::is_an_entrance(domain, &reported(domain, &state))
+            .then(|| state.name().to_owned())
+    })
+    .collect()
 }
 
 /// The kind of tile for the device `id`.

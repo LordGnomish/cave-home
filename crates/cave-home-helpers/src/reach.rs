@@ -147,6 +147,20 @@ pub fn calls(
     }
 }
 
+/// Whether `wanted` opens an entity of `domain`: a cover, by however little, or a
+/// lock.
+pub fn opens(domain: &str, wanted: &Shown) -> bool {
+    let state = wanted.state.as_str();
+    match domain {
+        "cover" => {
+            let position = wanted.get(WHOLE.attribute).and_then(Value::as_f64);
+            matches!(state, "open" | "opening") || position.is_some_and(|open| open > 0.0)
+        }
+        "lock" => matches!(state, "unlocked" | "unlocking" | "open" | "opening"),
+        _ => false,
+    }
+}
+
 /// The colour that stands for a `color_mode`: the attribute with it, and what
 /// the service calls it.
 fn colour_of(mode: &str) -> Option<(&'static str, &'static str)> {

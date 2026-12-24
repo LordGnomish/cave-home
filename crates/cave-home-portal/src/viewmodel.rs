@@ -326,19 +326,22 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
     }
 }
 
-/// The covers that people come in by, of the device classes of Home Assistant
+/// The covers that nobody comes in by, of the device classes of Home Assistant
 /// (`homeassistant/components/cover/const.py`, `CoverDeviceClass`, release
-/// 2026.12.3).
-const ENTRANCES: [&str; 3] = ["door", "garage", "gate"];
+/// 2026.12.3). The others are door, garage and gate.
+const NO_ENTRANCES: [&str; 7] = [
+    "awning", "blind", "curtain", "damper", "shade", "shutter", "window",
+];
 
-/// Whether people come in by a device: every lock, and a cover that has said it
-/// is one of these.
-pub(crate) fn is_an_entrance(domain: Domain, state: &EntityState) -> bool {
+/// Whether people come in by a device: every lock, and every cover that has not
+/// said it is one of these. A garage door on a relay often says nothing.
+#[must_use]
+pub fn is_an_entrance(domain: Domain, state: &EntityState) -> bool {
     match domain {
         Domain::Lock => true,
         Domain::Cover => {
             let class = state.text("device_class");
-            class.is_some_and(|class| ENTRANCES.contains(&class))
+            class.is_none_or(|class| !NO_ENTRANCES.contains(&class))
         }
         _ => false,
     }
@@ -347,11 +350,19 @@ pub(crate) fn is_an_entrance(domain: Domain, state: &EntityState) -> bool {
 /// Whether a page asks before a device of `domain` does `kind`: it would let
 /// people in, or move a heavy door above them.
 ///
-/// To close, to lock and to stop is always one press.
+/// To close, to lock and to stop is always one press. A scene does several
+/// things at once, and asks if one of them is that ([`OPENS`]).
 #[must_use]
 pub fn asks_first(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
-    matches!(kind, ActionKind::Open | ActionKind::Unlock) && is_an_entrance(domain, state)
+    match kind {
+        ActionKind::Open | ActionKind::Unlock => is_an_entrance(domain, state),
+        ActionKind::Run => !state.list(OPENS).is_empty(),
+        _ => false,
+    }
 }
+
+/// The list of a scene with the names of what it opens that people come in by.
+pub const OPENS: &str = "opens";
 
 /// Whether a light, a switch, a player or a thermostat is on.
 fn is_on(domain: Domain, state: &EntityState) -> bool {

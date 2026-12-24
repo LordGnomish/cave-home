@@ -230,7 +230,11 @@ fn furnished() -> (Home, States) {
             "Ding-6",
             Domain::Cover,
             "living",
-            Some(EntityState::on_off("open").with_number("position", 40.0)),
+            Some(
+                EntityState::on_off("open")
+                    .with_number("position", 40.0)
+                    .with_string("device_class", "blind"),
+            ),
         ),
         ("scene.a", "Ding-7", Domain::Scene, "living", Some(off())),
         (

@@ -16,7 +16,7 @@ use crate::label::{Lang, Phrase};
 use crate::moment::Moment;
 use crate::palette::Colour;
 use crate::serving::{Address, field};
-use crate::viewmodel::{self, ActionKind, EntityState};
+use crate::viewmodel::{self, ActionKind, EntityState, OPENS};
 use crate::words::{self, Words};
 use std::collections::HashMap;
 
@@ -203,7 +203,7 @@ impl Pages<'_> {
                 }
                 for one in tile.actions.iter().map(|action| action.kind) {
                     if asks(one) {
-                        self.question(div, device, one, &forms.address, true);
+                        self.question(div, device, one, &forms.address, state.list(OPENS), true);
                         continue;
                     }
                     forms.form(div, &[], one.word(), |form| {
@@ -509,7 +509,7 @@ impl Pages<'_> {
         };
         self.moves(markup, forms, Part::Cover, others);
         if moves.open == Some(true) {
-            self.question(markup, door, ActionKind::Open, &forms.address, true);
+            self.question(markup, door, ActionKind::Open, &forms.address, &[], true);
         } else {
             let open = Moves {
                 stop: None,

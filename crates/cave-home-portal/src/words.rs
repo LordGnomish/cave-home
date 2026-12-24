@@ -845,6 +845,20 @@ pub const YES_UNLOCK: Words = Words {
     tr: "Evet, kilidi aç",
 };
 
+/// Before a scene that opens one of these. The names of all of them are in it.
+pub const ASK_RUN: Words = Words {
+    en: "This also opens {}. Run it?",
+    de: "Das öffnet auch {}. Starten?",
+    tr: "Bu şunları da açar: {}. Başlatılsın mı?",
+};
+
+/// The answer.
+pub const YES_RUN: Words = Words {
+    en: "Yes, run",
+    de: "Ja, starten",
+    tr: "Evet, başlat",
+};
+
 /// The field for the code that a lock wants.
 pub const CODE: Words = Words {
     en: "Code",
@@ -1299,6 +1313,8 @@ pub const ALL: &[Words] = &[
     YES_OPEN,
     ASK_UNLOCK,
     YES_UNLOCK,
+    ASK_RUN,
+    YES_RUN,
     CODE,
     SET,
     SAME_DEVICE,

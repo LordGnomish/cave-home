@@ -40,7 +40,7 @@ use crate::serving::{self, Address, field};
 use crate::theme::{Mode, Theme};
 use crate::together::Kinds;
 use crate::view_mode::ViewMode;
-use crate::viewmodel::{self, EntityState, Tile};
+use crate::viewmodel::{self, ActionKind, EntityState, OPENS, Tile};
 use crate::words::{self, Words};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -592,8 +592,10 @@ impl Pages<'_> {
             });
         };
 
-        // A scene is one large button.
-        if let (Domain::Scene, [run]) = (entity.domain, tile.actions.as_slice()) {
+        let asks = |kind| viewmodel::asks_first(entity.domain, state, kind);
+        let is_a_scene = entity.domain == Domain::Scene;
+        // A scene is one large button, unless it has a question.
+        if let (true, [run], false) = (is_a_scene, &*tile.actions, asks(ActionKind::Run)) {
             let attributes = [
                 ("class", "tile scene"),
                 ("method", "post"),
@@ -622,7 +624,6 @@ impl Pages<'_> {
                 });
                 self.status(about, entity, state, &tile);
             });
-            let asks = |kind| viewmodel::asks_first(entity.domain, state, kind);
             for one in tile.actions.iter().filter(|one| !asks(one.kind)) {
                 let attributes = [("method", "post"), ("action", action)];
                 div.element("form", &attributes, |form| {
@@ -639,7 +640,7 @@ impl Pages<'_> {
                 });
             }
             for one in tile.actions.iter().filter(|one| asks(one.kind)) {
-                self.question(div, entity, one.kind, action, false);
+                self.question(div, entity, one.kind, action, state.list(OPENS), false);
             }
         });
     }

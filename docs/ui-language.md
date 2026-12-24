@@ -204,6 +204,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … the answer | Evet, aç | Yes, open | Ja, öffnen |
 | Lock: before it is unlocked, with its name and its room | {} kilidi açılsın mı? | Unlock {}? | {} entriegeln? |
 | … the answer | Evet, kilidi aç | Yes, unlock | Ja, entriegeln |
+| Scene that opens one of these: before it runs, with the names of what it opens | Bu şunları da açar: {}. Başlatılsın mı? | This also opens {}. Run it? | Das öffnet auch {}. Starten? |
+| … the answer | Evet, başlat | Yes, run | Ja, starten |
 | Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |

@@ -11,7 +11,7 @@ use crate::kinds::{
     service,
 };
 use crate::problem::{Findings, cut};
-use crate::reach::Shown;
+use crate::reach::{self, Shown};
 use crate::reader::{Block, has_tag};
 use crate::value;
 use crate::when::{Now, iso};
@@ -243,6 +243,16 @@ impl Helper for Scene {
         let mut attributes = Attributes::from([("entity_id".to_owned(), json!(entities))]);
         if let Some(id) = &self.settings.id {
             attributes.insert("id".to_owned(), json!(id));
+        }
+        // Not in Home Assistant. A page asks before it lets people in.
+        let opens = |(id, wanted): &(&String, &Shown)| {
+            id.split_once('.')
+                .is_some_and(|(domain, _)| reach::opens(domain, wanted))
+        };
+        let opened = self.settings.wanted.iter().filter(opens);
+        let opened: Vec<&String> = opened.map(|(id, _)| id).collect();
+        if !opened.is_empty() {
+            attributes.insert("opens".to_owned(), json!(opened));
         }
         Saved {
             state: self.turned_on.clone().unwrap_or_else(|| UNKNOWN.to_owned()),

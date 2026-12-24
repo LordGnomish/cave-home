@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The question before something opens that people come in by: a garage, a gate,
-//! a door, and every lock. It is behind the button, and it works without a
-//! script.
+//! a door, every lock, and a scene that opens one of these. It is behind the
+//! button, and it works without a script.
 
 use super::{Pages, hidden, name_in, shown};
 use crate::area::{Domain, Entity};
@@ -14,16 +14,18 @@ use crate::words;
 impl Pages<'_> {
     /// The button for `kind` on a tile of `entity`, or on its page if
     /// `is_its_page`. It opens the question, and the button in there sends the
-    /// answer to `action`.
+    /// answer to `action`. A scene has the names of what it `opens` in it.
     pub(super) fn question(
         &self,
         markup: &mut Markup,
         entity: &Entity,
         kind: ActionKind,
         action: &str,
+        opens: &[String],
         is_its_page: bool,
     ) {
-        let name = shown(&entity.name, words::DEVICE_WITHOUT_NAME.text(self.lang));
+        let without_name = words::DEVICE_WITHOUT_NAME.text(self.lang);
+        let name = shown(&entity.name, without_name);
         let mut place = vec![("class", "ask")];
         if is_its_page {
             place.push(("id", ASK));
@@ -31,10 +33,10 @@ impl Pages<'_> {
                 place.push(("open", ""));
             }
         }
-        let (asks, yes) = if entity.domain == Domain::Lock {
-            (words::ASK_UNLOCK, words::YES_UNLOCK)
-        } else {
-            (words::ASK_OPEN, words::YES_OPEN)
+        let (asks, yes) = match entity.domain {
+            Domain::Lock => (words::ASK_UNLOCK, words::YES_UNLOCK),
+            Domain::Scene => (words::ASK_RUN, words::YES_RUN),
+            _ => (words::ASK_OPEN, words::YES_OPEN),
         };
         markup.element("details", &place, |details| {
             details.element("summary", &[], |summary| {
@@ -51,6 +53,14 @@ impl Pages<'_> {
                     let sentence = asks.text(self.lang);
                     let (before, after) = sentence.split_once("{}").unwrap_or((sentence, ""));
                     p.text(before);
+                    if entity.domain == Domain::Scene {
+                        for (number, opened) in opens.iter().enumerate() {
+                            p.text(if number == 0 { "" } else { ", " });
+                            name_in(p, shown(opened, without_name));
+                        }
+                        p.text(after);
+                        return;
+                    }
                     name_in(p, name);
                     if let Some(room) = &entity.area_name {
                         p.text(" (");
