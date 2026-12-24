@@ -472,10 +472,11 @@ async fn search(
     network: SocketAddr,
     time: Duration,
 ) -> Option<(PairedBridge, ReqwestTransport, Arc<BridgeCertificate>)> {
-    let mut heard = mdns::ask(network, time).await.ok()?;
-    heard.retain(|bridge| {
+    let is_wanted = |bridge: &finding::Heard| {
         bridge.id().as_deref() == Some(paired.bridge_id()) && bridge.host() != paired.host()
-    });
+    };
+    let mut heard = mdns::ask(network, time, is_wanted).await.ok()?;
+    heard.retain(is_wanted);
     let mut asking = JoinSet::new();
     for bridge in heard.into_iter().take(finding::MOST) {
         let moved = paired.at(bridge.host());
