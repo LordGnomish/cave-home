@@ -16,13 +16,15 @@
 //! # Upstream: `homeassistant/components/calendar/trigger.py`
 //!   (`CalendarEventListener`)
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use minijinja::value::Value;
+use serde_json::{Map, Value as Json};
 use time::OffsetDateTime;
 use tokio::runtime::Handle;
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, spawn_blocking};
 
 use super::super::checks::targeted;
 use super::super::plan::Aim;
@@ -56,7 +58,8 @@ impl Edge {
         }
     }
 
-    /// When `event` starts the rule.
+    /// When `event` starts the rule. The offset is time that passes, also when
+    /// the clocks are turned in between.
     const fn moment(&self, event: &CalendarEvent) -> OffsetDateTime {
         let edge = if self.is_end { event.end } else { event.start };
         edge.saturating_add(self.offset)
@@ -89,13 +92,23 @@ impl Reader {
 
 async fn keep(watch: Weak<Watch>, mut course: Course) {
     loop {
-        let next = watch.upgrade().and_then(|watch| {
-            let pause = course.look(&watch)?;
-            // Counted from the look at the clock, and not from now.
-            let next = course.running + pause;
-            Some(watch.around.sm.clock().sleep_until(next))
+        let Some(watch) = watch.upgrade() else { return };
+        let now = course.look(&watch);
+        let since = course.since;
+        // A calendar can have much in it. Everything else in the home goes on
+        // while it is searched.
+        let asked = spawn_blocking(move || {
+            let mut found = None;
+            watch.safely(|| found = Some(starts(&watch, since, now + LOOK)));
+            (found, watch)
         });
-        let Some(next) = next else { return };
+        let Ok((found, watch)) = asked.await else {
+            return;
+        };
+        let pause = found.map_or(LOOK, |starts| course.hear(&watch, now, starts));
+        // Counted from the look at the clock, and not from now.
+        let next = watch.around.sm.clock().sleep_until(course.running + pause);
+        drop(watch);
         next.await;
     }
 }
@@ -115,8 +128,9 @@ struct Course {
     /// running.
     shown: OffsetDateTime,
     running: Duration,
-    /// The events of the last day that have started the rule.
-    begun: Vec<(OffsetDateTime, String, CalendarEvent)>,
+    /// The events of the last day that have started the rule, each with the hash
+    /// of what it says.
+    begun: Vec<(OffsetDateTime, String, u64)>,
     /// The log says already that there is no such calendar.
     is_told: bool,
 }
@@ -133,12 +147,9 @@ impl Course {
         }
     }
 
-    /// Starts the rule for everything that is due, and says when to look
-    /// again. `None` if this trigger is none of a calendar.
-    fn look(&mut self, watch: &Watch) -> Option<Duration> {
-        let Eye::Calendar(edge) = &watch.eye else {
-            return None;
-        };
+    /// What the clock shows. What has begun since then has not started the rule
+    /// yet.
+    fn look(&mut self, watch: &Watch) -> OffsetDateTime {
         let clock = watch.around.sm.clock();
         let (now, running) = clock.look();
         let elapsed = running.saturating_sub(self.running);
@@ -153,14 +164,20 @@ impl Course {
             self.begun.clear();
         }
         self.since = self.since.max(now - elapsed.max(LOOK));
-        let Some(starts) = starts(edge, watch, self.since, now + LOOK) else {
+        now
+    }
+
+    /// Starts the rule for everything of `starts` that is due at `now`, and says
+    /// when to look again.
+    fn hear(&mut self, watch: &Watch, now: OffsetDateTime, starts: Option<Vec<Start>>) -> Duration {
+        let Some(starts) = starts else {
             if !self.is_told && watch.around.follower.is_on() {
                 self.is_told = true;
                 watch.around.warn(&HassError::msg(
                     "your home does not know the calendar of this rule yet",
                 ));
             }
-            return Some(LOOK);
+            return LOOK;
         };
         self.is_told = false;
         self.since = now + time::Duration::NANOSECOND;
@@ -177,27 +194,29 @@ impl Course {
                 entity_id,
                 event,
             } = start;
-            let key = (moment, entity_id, event);
+            let mut said = None;
+            watch.safely(|| said = Some(event.said.say()));
+            let Some(said) = said else { continue };
+            let mut hash = DefaultHasher::new();
+            (event.start, event.end, &said).hash(&mut hash);
+            let key = (moment, entity_id, hash.finish());
             if self.begun.contains(&key) {
                 continue;
             }
-            let (_, entity_id, event) = &key;
-            let fire = || watch.begins(edge, entity_id, event);
-            watch.around.bus.in_turn(&mut { fire });
+            let fire = || watch.begins(&key.1, &said);
+            watch.safely(|| watch.around.bus.in_turn(&mut { fire }));
             self.begun.push(key);
         }
-        Some(pause)
+        pause
     }
 }
 
 /// What starts the rule from `since` until `to`, in this order. `None` if there
 /// is no calendar.
-fn starts(
-    edge: &Edge,
-    watch: &Watch,
-    since: OffsetDateTime,
-    to: OffsetDateTime,
-) -> Option<Vec<Start>> {
+fn starts(watch: &Watch, since: OffsetDateTime, to: OffsetDateTime) -> Option<Vec<Start>> {
+    let Eye::Calendar(edge) = &watch.eye else {
+        return None;
+    };
     let calendars = watch.around.sm.calendars()?;
     // An event that ends at the first moment counts, and is over then.
     let from = since.saturating_sub(edge.offset + SECOND);
@@ -228,7 +247,10 @@ fn starts(
 }
 
 impl Watch {
-    fn begins(&self, edge: &Edge, entity_id: &str, event: &CalendarEvent) {
+    fn begins(&self, entity_id: &str, event: &Map<String, Json>) {
+        let Eye::Calendar(edge) = &self.eye else {
+            return;
+        };
         if self.memory.lock().is_over {
             return;
         }
@@ -239,10 +261,7 @@ impl Watch {
             ("event".to_owned(), Value::from(kind)),
             ("offset".to_owned(), Value::from_object(Span(edge.offset))),
             ("entity_id".to_owned(), Value::from(entity_id)),
-            (
-                "calendar_event".to_owned(),
-                Value::from_serialize(&event.said),
-            ),
+            ("calendar_event".to_owned(), Value::from_serialize(event)),
             (
                 "description".to_owned(),
                 Value::from("calendar event state change"),

@@ -5,13 +5,14 @@
 //! The home counts in degrees Celsius. A device that counts in Fahrenheit is
 //! told and heard in Fahrenheit.
 
-use super::{Around, Kind, Look, NOTHING, Told, heard, worded};
+use super::part::{self, Degrees, Part, Power};
+use super::{Around, Kind, Look, NOTHING, Told, heard};
 use crate::fields::{Fields, Problem};
-use crate::template::{Said, Template};
+use crate::template::Said;
 use crate::text;
 use crate::wish::{AskError, Wish};
 use minijinja::Value;
-use serde_json::{Value as Json, json};
+use serde_json::json;
 use std::array;
 
 /// What it can be asked for.
@@ -135,17 +136,6 @@ const NAMES: [[&str; 4]; PARTS] = [
     ],
 ];
 
-/// One part of a heating, with its topics and templates.
-#[derive(Clone)]
-struct Part {
-    heard_on: Option<String>,
-    template: Option<Template>,
-    told_on: Option<String>,
-    command_template: Option<Template>,
-    /// Whether the home assumes that the device did what it was told.
-    is_assumed: bool,
-}
-
 /// What a part says.
 #[derive(Clone, Default)]
 enum Heard {
@@ -162,7 +152,7 @@ pub struct Climate {
     /// [`NAMES`] say whether it is a number or a word.
     says: [Heard; PARTS],
     is_assumed: bool,
-    is_in_fahrenheit: bool,
+    degrees: Degrees,
     modes: Vec<String>,
     presets: Vec<String>,
     fan_modes: Vec<String>,
@@ -172,20 +162,10 @@ pub struct Climate {
     least: f64,
     most: f64,
     step: f64,
-    precision: f64,
     least_humidity: f64,
     most_humidity: f64,
     power: Option<Power>,
     features: u32,
-}
-
-/// A device that is switched on and off by itself, next to its mode.
-#[derive(Clone)]
-struct Power {
-    told_on: String,
-    template: Option<Template>,
-    on: String,
-    off: String,
 }
 
 impl Kind for Climate {
@@ -214,7 +194,7 @@ impl Kind for Climate {
     ];
 
     fn read(fields: Fields<'_>) -> Result<Self, Problem> {
-        let parts = Part::read_all(fields)?;
+        let parts = read_parts(fields)?;
         let words = |name, default: &[&str]| {
             let given = fields.texts(name)?;
             Ok(given.unwrap_or_else(|| default.iter().map(|word| (*word).to_owned()).collect()))
@@ -241,33 +221,8 @@ impl Kind for Climate {
         if parts[TARGET_HUMIDITY].heard_on.is_some() && parts[TARGET_HUMIDITY].told_on.is_none() {
             return Err(Problem::Missing("target_humidity_command_topic"));
         }
-        let is_in_fahrenheit = match fields.text("temperature_unit")?.as_deref() {
-            None | Some("C" | "c") => false,
-            Some("F" | "f") => true,
-            Some(_) => return Err(Problem::Value("temperature_unit")),
-        };
-        let own = |celsius: f64| {
-            if is_in_fahrenheit {
-                to_fahrenheit(celsius)
-            } else {
-                celsius
-            }
-        };
-        let precision = fields.number("precision")?;
-        if precision.is_some_and(|precision| ![0.1, 0.5, 1.0].contains(&precision)) {
-            return Err(Problem::Value("precision"));
-        }
-        let power = fields
-            .told_on("power_command_topic")?
-            .map(|told_on| {
-                Ok(Power {
-                    told_on,
-                    template: fields.template("power_command_template")?,
-                    on: fields.text_or("payload_on", "ON")?,
-                    off: fields.text_or("payload_off", "OFF")?,
-                })
-            })
-            .transpose()?;
+        let degrees = Degrees::read(fields)?;
+        let own = |celsius: f64| degrees.of_the_device(celsius);
         let start = fields.number("initial")?.unwrap_or_else(|| own(21.0));
         let says = array::from_fn(|part| match part {
             PRESET_MODE => Heard::Word(NO_PRESET.to_owned()),
@@ -281,7 +236,7 @@ impl Kind for Climate {
         Ok(Self {
             features: features(&parts),
             is_assumed: fields.is("optimistic", false)?,
-            is_in_fahrenheit,
+            degrees,
             modes: words("modes", &["auto", "off", "cool", "heat", "dry", "fan_only"])?,
             presets,
             fan_modes: words("fan_modes", &["auto", "low", "medium", "high"])?,
@@ -290,20 +245,16 @@ impl Kind for Climate {
             least: fields.number("min_temp")?.unwrap_or_else(|| own(7.0)),
             most: fields.number("max_temp")?.unwrap_or_else(|| own(35.0)),
             step: fields.number("temp_step")?.unwrap_or(1.0),
-            precision: precision.unwrap_or(0.1),
             least_humidity,
             most_humidity,
-            power,
+            power: Power::read(fields)?,
             parts,
             says,
         })
     }
 
     fn topics(&self) -> Vec<(&str, u8)> {
-        let parts = (0_u8..).zip(&self.parts);
-        parts
-            .filter_map(|(number, part)| Some((part.heard_on.as_deref()?, number)))
-            .collect()
+        part::topics(&self.parts)
     }
 
     fn hear(&mut self, part: u8, said: &Said<'_>, around: &Around<'_>) -> Option<()> {
@@ -327,11 +278,11 @@ impl Kind for Climate {
 
     fn look(&self) -> Look {
         let has = |feature: u32| self.features & feature != 0;
-        let degrees = |part: usize| json!(self.number(part).map(|value| self.shown(value)));
+        let degrees = |part: usize| json!(self.number(part).map(|value| self.degrees.shown(value)));
         let mut look = Look::new(self.word(MODE))
             .with("hvac_modes", self.modes.clone())
-            .with("min_temp", self.shown(self.least))
-            .with("max_temp", self.shown(self.most))
+            .with("min_temp", self.degrees.shown(self.least))
+            .with("max_temp", self.degrees.shown(self.most))
             .with("target_temp_step", self.step)
             .with("current_temperature", degrees(CURRENT_TEMPERATURE))
             .with("supported_features", self.features)
@@ -388,7 +339,7 @@ impl Kind for Climate {
             Wish::TurnOff { .. } => self.turn_off(around),
             Wish::Mode(mode) => self.choose(MODE, mode, around),
             Wish::Preset(preset) => self.choose(PRESET_MODE, preset, around),
-            Wish::Fan(mode) => self.choose(FAN_MODE, mode, around),
+            Wish::FanMode(mode) => self.choose(FAN_MODE, mode, around),
             Wish::Swing(mode) => self.choose(SWING_MODE, mode, around),
             Wish::SwingHorizontal(mode) => self.choose(SWING_HORIZONTAL_MODE, mode, around),
             Wish::Humidity(percent) => {
@@ -415,11 +366,7 @@ impl Kind for Climate {
                     let Some(degrees) = *degrees else {
                         continue;
                     };
-                    let degrees = if self.is_in_fahrenheit {
-                        to_fahrenheit(degrees)
-                    } else {
-                        degrees
-                    };
+                    let degrees = self.degrees.of_the_device(degrees);
                     if !(self.least..=self.most).contains(&degrees) {
                         return Err(AskError::Value);
                     }
@@ -445,24 +392,16 @@ impl Kind for Climate {
     }
 }
 
-impl Part {
-    fn read_all(fields: Fields<'_>) -> Result<[Self; PARTS], Problem> {
-        let is_assumed = fields.is("optimistic", false)?;
-        // The template for every part that has none of its own.
-        let all = fields.template("value_template")?;
-        let mut parts = Vec::with_capacity(PARTS);
-        for [heard_on, template, told_on, command_template] in NAMES {
-            let heard_on = fields.heard_on(heard_on)?;
-            parts.push(Self {
-                is_assumed: is_assumed || heard_on.is_none(),
-                heard_on,
-                template: fields.template(template)?.or_else(|| all.clone()),
-                told_on: fields.told_on(told_on)?,
-                command_template: fields.template(command_template)?,
-            });
+/// The template for every part that has none of its own goes to those.
+fn read_parts(fields: Fields<'_>) -> Result<[Part; PARTS], Problem> {
+    let all = fields.template("value_template")?;
+    let mut parts = Part::read_all(fields, NAMES)?;
+    for part in &mut parts {
+        if part.template.is_none() {
+            part.template.clone_from(&all);
         }
-        parts.try_into().map_err(|_| Problem::NotReadable)
     }
+    Ok(parts)
 }
 
 /// What a device with these parts can be asked for.
@@ -513,23 +452,6 @@ impl Climate {
         }
     }
 
-    /// `degrees` of the device as the home shows them.
-    fn shown(&self, degrees: f64) -> Json {
-        let celsius = if self.is_in_fahrenheit {
-            (degrees - 32.0) / 1.8
-        } else {
-            degrees
-        };
-        let shown = if self.precision >= 1.0 {
-            celsius.round_ties_even()
-        } else if self.precision >= 0.5 {
-            (celsius * 2.0).round_ties_even() / 2.0
-        } else {
-            text::rounded(celsius, 1)
-        };
-        json!(shown)
-    }
-
     /// Tell the device `value` for the part `part`, which is then `then`
     /// unless the device says that itself.
     fn tell(
@@ -539,13 +461,11 @@ impl Climate {
         then: Heard,
         around: &Around<'_>,
     ) -> Result<Vec<Told>, AskError> {
-        let parts = &self.parts[part];
-        let topic = parts.told_on.clone().ok_or(AskError::NotSupported)?;
-        let payload = worded(parts.command_template.as_ref(), value, around, [])?;
-        if parts.is_assumed {
+        let told = self.parts[part].tell(value, around)?;
+        if self.parts[part].is_assumed {
             self.says[part] = then;
         }
-        Ok(vec![(topic, payload)])
+        Ok(vec![told])
     }
 
     fn choose(
@@ -565,8 +485,7 @@ impl Climate {
 
     fn turn_on(&mut self, around: &Around<'_>) -> Result<Vec<Told>, AskError> {
         if let Some(power) = &self.power {
-            let payload = worded(power.template.as_ref(), &*power.on, around, [])?;
-            return Ok(vec![(power.told_on.clone(), payload)]);
+            return Ok(vec![power.tell(true, around)?]);
         }
         let has_off = self.modes.iter().any(|mode| mode == "off");
         // The only one there is besides off, or the first of these it has.
@@ -586,16 +505,10 @@ impl Climate {
         let Some(power) = &self.power else {
             return self.choose(MODE, "off", around);
         };
-        let payload = worded(power.template.as_ref(), &*power.off, around, [])?;
-        let told = (power.told_on.clone(), payload);
+        let told = power.tell(false, around)?;
         if self.is_assumed {
             self.says[MODE] = Heard::Word("off".to_owned());
         }
         Ok(vec![told])
     }
-}
-
-fn to_fahrenheit(celsius: f64) -> f64 {
-    let scaled = celsius * 1.8;
-    scaled + 32.0
 }

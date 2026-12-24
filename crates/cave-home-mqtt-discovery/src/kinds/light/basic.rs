@@ -2,7 +2,7 @@
 //! A light that says each part of its state on a topic of its own
 //! (`components/mqtt/light/schema_basic.py`).
 
-use super::super::{Around, Look, NOTHING, Told, heard, heard_if_there, worded};
+use super::super::{Around, LONGEST, Look, NOTHING, Told, heard, heard_if_there, worded};
 use super::{Abilities, EFFECT, Mode, State, byte};
 use crate::fields::{Fields, Problem, needed};
 use crate::template::{Said, Template};
@@ -245,6 +245,7 @@ impl Basic {
                 });
                 self.shows(Mode::ColorTemp);
             }
+            EFFECTS if text.len() > LONGEST => return None,
             EFFECTS => self.state.effect = Some(text),
             HS => {
                 self.state.hs = Some(floats(&text)?);

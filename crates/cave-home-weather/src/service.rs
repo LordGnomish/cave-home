@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The service `weather.get_forecasts`.
 //!
-//! # Upstream: `homeassistant/components/weather/__init__.py`
-//!   (`SERVICE_GET_FORECASTS_SCHEMA`, `async_get_forecasts_service`), release
-//!   2026.5.2
+//! # Upstream: `homeassistant/components/weather/services.py`
+//!   (`async_setup_services`)
 
 use crate::forecast::Forecast;
 use crate::weather::{DOMAIN, PLATFORM};

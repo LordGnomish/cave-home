@@ -95,13 +95,15 @@ impl Refusal {
 /// Only the home itself says for sure that it was the code. What a lock says is
 /// about the code, the bolt, its batteries or the way to it, and there is no
 /// other mode or number that somebody could ask it for. A kind of [`ControlError`]
-/// for "asked, and not done", and one for a code that the device does not take,
-/// belong here when the home has them.
+/// for a code that the device does not take belongs here when the home has one.
 fn meant(id: &str, said: &str) -> Problem {
     let is = |error: ControlError| said == error.to_string();
+    let begins_with = |error: &ControlError| said.starts_with(&error.to_string());
     let is_a_lock = id.starts_with("lock.");
-    if said.starts_with(&NO_WAY.to_string()) {
+    if begins_with(&NO_WAY) {
         Problem::SilentDevice
+    } else if begins_with(&NOT_DONE) {
+        Problem::NotDone
     } else if said == Code::UNSUITABLE {
         Problem::WrongCode
     } else if is_a_lock && said != Code::UNREADABLE_FORMAT && !is(ControlError::NotSupported) {
@@ -113,6 +115,9 @@ fn meant(id: &str, said: &str) -> Problem {
 
 /// There is no way to a device, for a reason that is still to come.
 const NO_WAY: ControlError = ControlError::Unreachable(String::new());
+
+/// It was asked, and has not done it, for a reason that is still to come.
+const NOT_DONE: ControlError = ControlError::NotDone(String::new());
 
 /// Tells the log why something was not done, now and then.
 pub struct Refusals {
@@ -193,6 +198,10 @@ mod tests {
             (
                 of_the_device(ControlError::Unsuitable("too bright".to_owned())),
                 Problem::NotPossible,
+            ),
+            (
+                of_the_device(ControlError::NotDone("it is stuck".to_owned())),
+                Problem::NotDone,
             ),
             // Nothing in the home does this.
             (nobody_there, Problem::NotPossible),

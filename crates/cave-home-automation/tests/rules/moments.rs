@@ -10,7 +10,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use cave_home_automation::automation::{Action, Condition, Trigger, Weekday};
-use cave_home_automation::clock::TestClock;
+use cave_home_automation::clock::{Clock, TestClock};
+use cave_home_automation::rules::from_text;
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 use time::macros::datetime;
 use tokio::runtime::Handle;
@@ -168,6 +170,140 @@ async fn times_that_follow_a_pattern() -> TestResult {
     let start = datetime!(2026-12-24 9:58:30 +1);
     let mut home = hens(start, "Europe/Berlin", vec![pattern(["-", "-", "*"])])?;
     assert_eq!(home.moments(90).await.len(), 91, "every second");
+    Ok(())
+}
+
+/// Somebody has set up the computer with the time of Greenwich, and puts that
+/// right. From this moment on "at seven" is seven on the clock at the wall:
+/// what has been by that clock is not made up for, and what is still to come by
+/// it comes, also when the rule has run by the other one already.
+#[tokio::test(start_paused = true)]
+async fn a_rule_goes_by_the_zone_that_somebody_has_put_right() -> TestResult {
+    for (zone, expected) in [
+        // It is just before half past ten there.
+        (
+            "Europe/Istanbul",
+            [
+                "2026-12-24 10:30:00 +03:00",
+                "2026-12-24 19:30:00 +03:00",
+                "2026-12-25 02:30:00 +03:00",
+                "2026-12-25 07:00:00 +03:00",
+            ],
+        ),
+        // It is just before half past two there.
+        (
+            "America/New_York",
+            [
+                "2026-12-24 02:30:00 -05:00",
+                "2026-12-24 07:00:00 -05:00",
+                "2026-12-24 10:30:00 -05:00",
+                "2026-12-24 19:30:00 -05:00",
+            ],
+        ),
+    ] {
+        let hands = TestClock::at(datetime!(2026-12-24 6:59:58 UTC));
+        let clock = hands.clock();
+        let mut home = Home::by(clock.clone(), &["cover.open"])?;
+        let times = vec![at("2:30"), at("7:00"), at("10:30"), at("19:30")];
+        let open = vec![call("cover", "open")];
+        home.add(rule("hens", times, vec![], open))?;
+        assert_eq!(
+            home.moments(30 * MINUTE).await,
+            ["2026-12-24 07:00:00 +00:00"]
+        );
+        hands.set_zone(zone)?;
+        assert!(clock.refresh_zone());
+        assert_eq!(home.moments(DAY).await, expected, "{zone}");
+    }
+    Ok(())
+}
+
+/// A home that goes by `clock` and opens the hen house `at` the time that the
+/// entity with this id says, which is in `state` and these attributes.
+fn hens_at_the_time_of(
+    (entity, at): (&str, &str),
+    state: &str,
+    attributes: &Value,
+    clock: Clock,
+) -> Result<Home, Box<dyn std::error::Error>> {
+    let mut home = Home::by(clock, &["cover.open"])?;
+    let attributes = attributes.as_object().into_iter().flatten();
+    let attributes: Vec<(&str, Value)> = attributes
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect();
+    home.set_with(entity, state, &attributes)?;
+    let text = format!(
+        "- id: hens\n  triggers: [{{trigger: time, at: {at}}}]\n  actions: [{{action: \
+         cover.open}}]"
+    );
+    let file = from_text(&text).map_err(|problems| format!("{problems:?}"))?;
+    for rule in file.rules {
+        home.add(rule.config)?;
+    }
+    Ok(home)
+}
+
+/// A sensor says when the ferry leaves. That is one moment for everybody,
+/// whatever the clock at the wall shows then, also when somebody puts its time
+/// zone right in the meantime. What a person has written down is by that clock,
+/// also if it has a date.
+#[tokio::test(start_paused = true)]
+async fn the_moment_that_a_sensor_says_is_the_same_in_every_zone() -> TestResult {
+    let ferry = json!({ "device_class": "timestamp" });
+    let visit = json!({
+        "has_date": true, "year": 2026, "month": 12, "day": 24,
+        "has_time": true, "hour": 12, "minute": 30, "second": 0,
+    });
+    let leaves = "2026-12-24T09:00:00+00:00";
+    let early = "{entity_id: sensor.next_ferry, offset: \"-00:10:00\"}";
+    for (entity, at, state, attributes, expected) in [
+        (
+            "sensor.next_ferry",
+            "sensor.next_ferry",
+            leaves,
+            &ferry,
+            "2026-12-24 12:00:00 +03:00",
+        ),
+        (
+            "sensor.next_ferry",
+            early,
+            leaves,
+            &ferry,
+            "2026-12-24 11:50:00 +03:00",
+        ),
+        (
+            "input_datetime.visit",
+            "input_datetime.visit",
+            "2026-12-24 12:30:00",
+            &visit,
+            "2026-12-24 12:30:00 +03:00",
+        ),
+    ] {
+        let hands = TestClock::at(datetime!(2026-12-24 6:30:00 UTC));
+        let clock = hands.clock();
+        let mut home = hens_at_the_time_of((entity, at), state, attributes, clock.clone())?;
+        hands.set_zone("Europe/Istanbul")?;
+        assert!(clock.refresh_zone());
+        assert_eq!(home.moments(2 * DAY).await, [expected], "{at}");
+    }
+    Ok(())
+}
+
+/// In the night in which the clocks are turned back they show half past two
+/// twice, and the ferry leaves once.
+#[tokio::test(start_paused = true)]
+async fn the_moment_that_a_sensor_says_comes_once() -> TestResult {
+    for (state, expected) in [
+        ("2026-10-25T00:30:00+00:00", "2026-10-25 02:30:00 +02:00"),
+        ("2026-10-25T01:30:00+00:00", "2026-10-25 02:30:00 +01:00"),
+    ] {
+        let clock = TestClock::at(datetime!(2026-10-24 12:00:00 UTC));
+        let clock = clock.clock().in_zone("Europe/Berlin")?;
+        let ferry = json!({ "device_class": "timestamp" });
+        let entity = "sensor.next_ferry";
+        let mut home = hens_at_the_time_of((entity, entity), state, &ferry, clock)?;
+        assert_eq!(home.moments(2 * DAY).await, [expected]);
+    }
     Ok(())
 }
 

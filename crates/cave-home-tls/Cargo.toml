@@ -1,0 +1,43 @@
+[package]
+name              = "cave-home-tls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-tls — the encrypted connections of a home: the certificate a household brings, the one its home makes for itself, and which of them is shown (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+
+[dependencies]
+# Whose the files in the data folder are.
+cave-home-files = { path = "../cave-home-files" }
+
+parking_lot = "0.12"
+# Makes certificates (RFC 5280); of the rustls project, and in the tests of
+# three crates here already.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+# Hashes, and the random numbers of the system.
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Reads PEM files.
+rustls-pemfile = "2"
+# The signatures that the provider in `src/provider.rs` can check; rustls itself
+# has it.
+rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+thiserror = "2"
+# Dates in a calendar, for rcgen and for the sentences.
+time = { version = "0.3", default-features = false, features = ["std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# Reads from a certificate for whom it is and when it ends, which rustls does not
+# tell.
+x509-parser = "0.18"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "macros"] }
+
+[lints]
+workspace = true
