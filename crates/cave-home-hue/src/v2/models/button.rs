@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aiohue@v4.8.1 aiohue/v2/models/button.py
+// Source: home-assistant-libs/aiohue aiohue/v2/models/button.py
 //! v2 Button (dimmer switch buttons, smart-button single button, ...).
 //! Mirrors `aiohue.v2.models.button`.
 

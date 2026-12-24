@@ -2,11 +2,12 @@
 //! Motion, temperature, light, battery, doors and buttons, and the rules that
 //! go by them.
 
-use super::house::{House, group, house, sensors, until, watched};
+use super::house::{House, connect, group, house, quick, sensors, until, watched};
 use super::support::{TestError, TestResult, within};
-use cave_home_hub::Event;
+use cave_home_hub::{DeviceInfo, Event, Home, HomeConfig, NewEntity};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::mpsc::channel;
 
 fn with_sensors(lamps: u8) -> Vec<Value> {
     let mut known = house(lamps, &["Kitchen"]);
@@ -270,8 +271,8 @@ async fn whatever_notices_somebody_is_a_sensor() -> TestResult {
             &json!({"device_class": "tamper"}),
         ),
         (
-            "binary_sensor.film_night",
-            "Film night",
+            "binary_sensor.hue_bridge_entertainment_area_film_night",
+            "Hue Bridge Entertainment area Film night",
             "off",
             &json!({"device_class": "running"}),
         ),
@@ -301,8 +302,8 @@ async fn whatever_notices_somebody_is_a_sensor() -> TestResult {
         house.room("binary_sensor.at_the_stove").as_deref(),
         Some("Kitchen")
     );
-    // One of a kind is a group for nobody, and the easy half of a motion area
-    // says nothing by itself.
+    // One of a kind is a group for nobody, and a motion area is one sensor
+    // with both of its halves.
     let sensors = house.home.states().all(Some("binary_sensor"));
     assert_eq!(sensors.len(), 7);
     let levels = house.home.states().all(Some("sensor"));
@@ -317,7 +318,7 @@ async fn whatever_notices_somebody_is_a_sensor() -> TestResult {
         "update",
         &json!([
             {"id": "camera", "type": "camera_motion", "motion": moves},
-            {"id": "area-safe", "type": "security_area_motion", "motion": moves},
+            {"id": "area-easy", "type": "convenience_area_motion", "motion": moves},
             {"id": "outside-motion", "type": "grouped_motion", "motion": moves},
             {"id": "films", "type": "entertainment_configuration", "status": "active"},
             {"id": "tamper", "type": "tamper", "tamper_reports": [
@@ -329,7 +330,7 @@ async fn whatever_notices_somebody_is_a_sensor() -> TestResult {
         "porch_motion",
         "at_the_stove",
         "outside_motion",
-        "film_night",
+        "hue_bridge_entertainment_area_film_night",
         "porch_tamper",
     ] {
         house.is(&format!("binary_sensor.{id}"), "on").await?;
@@ -417,5 +418,161 @@ async fn a_sensor_can_be_switched_off_and_not_with_its_room() -> TestResult {
     house
         .is("binary_sensor.hall_sensor_motion", "unknown")
         .await?;
+    house.stop().await
+}
+
+/// What newer bridges can switch off as well: a place in which lamps notice who
+/// moves, and what somebody has set up in the Hue app.
+#[tokio::test]
+async fn a_motion_area_and_an_automation_can_be_switched_off() -> TestResult {
+    let mut known = house(1, &["Kitchen"]);
+    known.extend(watched());
+    let script = |id: &str, category: &str| json!({"id": id, "type": "behavior_script", "metadata": {"name": id, "category": category}});
+    let instance = |id: &str, name: &str, script: &str| {
+        json!({
+            "id": id, "type": "behavior_instance", "enabled": true, "script_id": script,
+            "metadata": {"name": name},
+        })
+    };
+    let mut away = instance("away", "Somebody is at home", "wishes");
+    away["state"] = json!({"pm_state": "stopped"});
+    known.extend([
+        script("wishes", "automation"),
+        script("devices", "accessory"),
+        instance("wake", "Wake up", "wishes"),
+        instance("dimmer", "Dimmer switch", "devices"),
+        away,
+    ]);
+    let house = House::start(known).await?;
+    let area = "switch.kitchen_motionaware";
+    let (wake, away) = (
+        "switch.automation_wake_up",
+        "switch.automation_somebody_is_at_home",
+    );
+    let names: Vec<String> = [area, wake, away]
+        .iter()
+        .map(|id| house.state(id).map(|state| state.name()))
+        .collect::<Result<_, _>>()?;
+    let expected = [
+        "Kitchen MotionAware",
+        "Automation: Wake up",
+        "Automation: Somebody is at home",
+    ];
+    assert_eq!(names, expected);
+    // How a dimmer is set up is no business of a rule.
+    assert_eq!(house.home.states().all(Some("switch")).len(), 3);
+    assert!(house.home.states().is_state(away, "off"));
+    let services = house.home.services().clone();
+    for (service, id) in [("turn_off", area), ("turn_off", wake), ("turn_on", away)] {
+        let data = json!({ "entity_id": id });
+        within(services.call("switch", service, Some(data), None, false)).await??;
+    }
+    house.is(area, "off").await?;
+    house.is(wake, "off").await?;
+    let sent = house.bridge.commands().into_iter();
+    let sent: Vec<Value> = sent.map(|sent| json!([sent.path, sent.body])).collect();
+    let of = "/clip/v2/resource/behavior_instance";
+    let expected = json!([
+        ["/clip/v2/resource/motion_area_configuration/area", {"enabled": false}],
+        [format!("{of}/wake"), {"enabled": false}],
+        [format!("{of}/away"), {"trigger": {"start": {}}}],
+    ]);
+    assert_eq!(json!(sent), expected);
+    // Nobody is noticed where nobody looks.
+    house.is("binary_sensor.at_the_stove", "unknown").await?;
+    house.stop().await
+}
+
+/// A module with two outputs is two devices with one address.
+#[tokio::test]
+async fn two_devices_with_one_address_are_two() -> TestResult {
+    let mut known = house(2, &["Kitchen", "Bath"]);
+    for resource in &mut known {
+        if resource["type"] == json!("zigbee_connectivity") {
+            resource["mac_address"] = json!("00:00:5e:00:53:00:00:01");
+        }
+    }
+    let house = House::start(known).await?;
+    let device = |id: &str| {
+        let entity = house.home.entities().get(id);
+        entity.and_then(|entity| entity.device_id)
+    };
+    assert_ne!(device("light.lamp_1"), device("light.lamp_2"));
+    assert_eq!(house.room("light.lamp_1").as_deref(), Some("Kitchen"));
+    assert_eq!(house.room("light.lamp_2").as_deref(), Some("Bath"));
+    house.stop().await
+}
+
+/// A home from before that has taken both outputs of a module for one device.
+#[tokio::test]
+async fn two_devices_that_were_one_are_told_apart() -> TestResult {
+    let mut house = House::start(house(2, &["Kitchen", "Bath"])).await?;
+    within(house.devices.stop()).await?;
+    let identity = |id: &str| ("hue".to_owned(), id.to_owned());
+    let one = NewEntity {
+        platform: "hue".to_owned(),
+        unique_id: "l2".to_owned(),
+        domain: "light".to_owned(),
+        name: "Lamp 2".to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![identity("d1"), identity("d2")],
+            ..DeviceInfo::default()
+        }),
+    };
+    // The home knows two devices by now.
+    for own in house.home.own_entities("hue") {
+        if own.unique_id() == "l2" {
+            own.forget()?;
+        }
+    }
+    house.home.add(one, None)?;
+    let device = |home: &Home, id: &str| {
+        let entity = home.entities().get(id);
+        entity.and_then(|entity| entity.device_id)
+    };
+    assert_eq!(
+        device(&house.home, "light.lamp_1"),
+        device(&house.home, "light.lamp_2")
+    );
+    house.devices = connect(&house.folder, &house.home, quick())?;
+    house.is("light.lamp_2", "off").await?;
+    assert_ne!(
+        device(&house.home, "light.lamp_1"),
+        device(&house.home, "light.lamp_2")
+    );
+    house.stop().await
+}
+
+/// The switches of a sensor without a battery were away before the start and are
+/// away now: nothing has happened to them.
+#[tokio::test]
+async fn a_switch_that_cannot_be_reached_has_not_changed_at_the_start() -> TestResult {
+    let mut house = House::start(with_sensors(0)).await?;
+    let id = "switch.hall_sensor_motion_sensor_enabled";
+    let radio = json!([
+        {"id": "s1-radio", "type": "zigbee_connectivity", "status": "connectivity_issue"},
+    ]);
+    house.bridge.happens("update", &radio)?;
+    house.is(id, "unavailable").await?;
+    within(house.devices.stop()).await?;
+    within(house.home.stop()).await??;
+
+    let data_dir = house.folder.path().to_owned();
+    house.home = Home::start(HomeConfig { data_dir })?;
+    let (sender, heard) = channel();
+    let listener = move |event: &Event| {
+        if event.data["entity_id"] == id {
+            let _ = sender.send(event.data["new_state"]["state"].clone());
+        }
+    };
+    let bus = house.home.bus();
+    let _listening = bus.async_listen_dyn("state_changed", Arc::new(listener));
+    house.devices = connect(&house.folder, &house.home, quick())?;
+    house.is("light.kitchen", "off").await?;
+    let heard: Vec<Value> = heard.try_iter().collect();
+    assert!(
+        heard.iter().all(|state| state == "unavailable"),
+        "{heard:?}"
+    );
     house.stop().await
 }

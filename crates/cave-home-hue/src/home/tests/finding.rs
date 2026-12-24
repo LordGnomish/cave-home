@@ -123,7 +123,7 @@ async fn a_bridge_in_the_home_network_is_found() -> TestResult {
         announcement(nobody, "00005EFFFE005303", "BSB001"),
     ])
     .await?;
-    let heard = within(mdns::ask(network.address, LISTEN)).await??;
+    let heard = within(mdns::ask(network.address, LISTEN, |_| false)).await??;
     let round = FoundBridge {
         host: nobody.to_string(),
         bridge_id: "00005e005303".to_owned(),
@@ -158,6 +158,59 @@ async fn a_bridge_in_the_home_network_is_found() -> TestResult {
     // Nobody has been asked for a key.
     assert!(bridge.seen().iter().all(|request| request.method == "GET"));
     assert!(bridge.seen().iter().all(|request| request.key.is_none()));
+    Ok(())
+}
+
+/// One device tells of many places, and the bridge comes after it.
+#[tokio::test]
+async fn a_bridge_is_heard_beside_somebody_who_says_a_lot() -> TestResult {
+    let mut answers = Vec::new();
+    for port in 1000..1200 {
+        let place = SocketAddr::from(([192, 0, 2, 1], port));
+        answers.push(announcement(place, "00005EFFFE005301", "BSB002"));
+    }
+    let network = Network::of(answers).await?;
+    let heard = within(mdns::ask(network.address, LISTEN, |_| false)).await??;
+    assert_eq!(heard.len(), 4);
+    Ok(())
+}
+
+/// The home looks for a bridge that it knows, and many devices tell of others.
+#[tokio::test]
+async fn the_bridge_that_is_looked_for_is_heard_beside_all_others() -> TestResult {
+    let place = |port: u16| SocketAddr::from(([192, 0, 2, 1], port));
+    let socket = UdpSocket::bind("127.0.0.1:0").await?;
+    let address = socket.local_addr()?;
+    let answering = tokio::spawn(async move {
+        let mut question = [0; 1500];
+        let (_, from) = socket.recv_from(&mut question).await?;
+        for device in 2..42 {
+            let device = UdpSocket::bind(SocketAddr::from(([127, 0, 0, device], 0))).await?;
+            for port in 1000..1004 {
+                let answer = announcement(place(port), "00005EFFFE005302", "BSB002");
+                device.send_to(&answer, from).await?;
+            }
+        }
+        // One says several places for it, before it speaks itself.
+        for (device, ports) in [(50, 1..5), (51, 5..6)] {
+            let device = UdpSocket::bind(SocketAddr::from(([127, 0, 0, device], 0))).await?;
+            for port in ports {
+                let answer = announcement(place(port), "00005EFFFE005301", "BSB002");
+                device.send_to(&answer, from).await?;
+            }
+        }
+        Ok::<_, std::io::Error>(())
+    });
+    let is_wanted = |heard: &Heard| heard.id().as_deref() == Some("00005e005301");
+    let heard = within(mdns::ask(address, LISTEN, is_wanted)).await??;
+    answering.await??;
+    let ports: Vec<u16> = heard
+        .iter()
+        .filter(|one| is_wanted(one))
+        .map(|one| one.port)
+        .collect();
+    // What each device says first comes before what others say in addition.
+    assert_eq!(ports, [1, 5, 2, 3, 4]);
     Ok(())
 }
 
@@ -214,7 +267,7 @@ async fn a_bridge_is_not_looked_for_where_it_is() -> TestResult {
 #[tokio::test]
 async fn a_network_without_a_bridge_says_so() -> TestResult {
     let network = Network::of(vec![b"nonsense".to_vec()]).await?;
-    let heard = within(mdns::ask(network.address, LISTEN)).await??;
+    let heard = within(mdns::ask(network.address, LISTEN, |_| false)).await??;
     let none = within(among(heard)).await?;
     assert!(matches!(none, Err(FindError::NothingFound)), "{none:?}");
     // What is there is a printer.
@@ -222,7 +275,7 @@ async fn a_network_without_a_bridge_says_so() -> TestResult {
     printer.behave(|manners| manners.config = Some("{}".to_owned()));
     let answer = announcement(printer.host().parse()?, "00005EFFFE005301", "BSB002");
     network.answers.lock().push(answer);
-    let heard = within(mdns::ask(network.address, LISTEN)).await??;
+    let heard = within(mdns::ask(network.address, LISTEN, |_| false)).await??;
     let none = within(among(heard)).await?;
     assert!(matches!(none, Err(FindError::NothingFound)), "{none:?}");
     Ok(())

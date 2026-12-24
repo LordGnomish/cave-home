@@ -78,6 +78,15 @@ impl OwnEntity {
         &self.unique_id
     }
 
+    /// What its device calls it, as its adapter has said last, also before the
+    /// last start. A person may call it something else. `None` if somebody has
+    /// removed it.
+    #[must_use]
+    pub fn name(&self) -> Option<String> {
+        let id = self.id()?;
+        self.home.inner.known.read().own_name(&id)
+    }
+
     /// Write down what the device has reported: `state`, `on` say, and all of
     /// its `attributes`. Those that are left out are gone, also those that say
     /// what it can do ([`feature`](crate::feature)). So an adapter that does not
@@ -245,10 +254,29 @@ impl Home {
         // Nobody finds it through its room in between.
         let _turn = self.inner.turn()?;
         let own = self.add(entity, control)?;
+        self.is_a_setting(&own);
+        Ok(own)
+    }
+
+    /// As [`add_setting`](Self::add_setting), for a device that cannot be reached
+    /// at the moment ([`add_unavailable`](Self::add_unavailable)).
+    ///
+    /// # Errors
+    /// As for [`add`](Self::add).
+    pub fn add_unavailable_setting(
+        &self,
+        entity: NewEntity,
+        control: Option<Arc<dyn Control>>,
+    ) -> Result<OwnEntity, Refused> {
+        let _turn = self.inner.turn()?;
+        let own = self.add_unavailable(entity, control)?;
+        self.is_a_setting(&own);
+        Ok(own)
+    }
+
+    fn is_a_setting(&self, own: &OwnEntity) {
         let known = self.inner.known.write();
         known.set_category(&own.id_then, Some(EntityCategory::Config));
-        drop(known);
-        Ok(own)
     }
 
     /// The entities of `platform` that the home knows, in the order of their

@@ -207,7 +207,7 @@ async fn nobody_else_gets_in_by_calling() -> TestResult {
     ] {
         let mut line = guest.calls(door).await?;
         // The hub may hang up while it is being told.
-        let _ = line.send(Message::Text(text)).await;
+        let _ = line.send(Message::Text(text.into())).await;
     }
     // And many who say nothing at all.
     let mut silent = Vec::new();
@@ -855,7 +855,7 @@ async fn what_answers_at_its_address_comes_first() -> TestResult {
     let params = guest.with(|model| model.status.clone());
     let id = "shellyplus1pm-00005e005301";
     let call = json!({"src": id, "method": "NotifyFullStatus", "params": params});
-    line.send(Message::Text(call.to_string())).await?;
+    line.send(Message::Text(call.to_string().into())).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(hub.state("switch.boiler").as_deref(), Some("on"));
     assert_eq!(hub.state("sensor.guest_humidity"), None);

@@ -96,22 +96,17 @@ async fn a_plug_measures_power_and_energy() -> TestResult {
     assert_eq!(
         shown(&house),
         expected(&[
-            (
-                "sensor.example_lamp_active_current",
-                "0.180",
-                "current",
-                "A"
-            ),
+            ("sensor.example_lamp_active_current", "0.18", "current", "A"),
             ("sensor.example_lamp_energy", "12.345678", "energy", "kWh"),
-            ("sensor.example_lamp_power", "41.250", "power", "W"),
-            ("sensor.example_lamp_voltage", "230.100", "voltage", "V"),
+            ("sensor.example_lamp_power", "41.25", "power", "W"),
+            ("sensor.example_lamp_voltage", "230.1", "voltage", "V"),
             ("switch.example_lamp", "on", "outlet", ""),
         ])
     );
     let class = house.attribute("sensor.example_lamp_energy", "state_class");
     assert_eq!(class, json!("total_increasing"));
     device.set(at(2, 0x90, 8), signed(-500)).await;
-    house.is("sensor.example_lamp_power", "-0.500").await?;
+    house.is("sensor.example_lamp_power", "-0.5").await?;
     // What it cannot measure at the moment is not known.
     device.set(at(2, 0x90, 8), Value::Null).await;
     house.is("sensor.example_lamp_power", "unknown").await?;
