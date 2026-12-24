@@ -453,10 +453,10 @@ impl Pump {
     ///
     /// Extra heat has half of all, so that the sun leaves something for people.
     /// People have what is left but the last tenth: that is for a circuit that
-    /// somebody switches on again or makes warmer. Nobody stays in the cold because
-    /// it was made colder once too often. Of that tenth the last half is for a
-    /// circuit that is off or cold and is not any more, however many steps somebody
-    /// takes to a warmer room.
+    /// somebody switches on again or makes warmer, and for hot water. Nobody stays in
+    /// the cold because it was made colder once too often. Of that tenth the last half
+    /// is for a circuit that is off or cold and is not any more, and for water that was
+    /// too cold for a shower, however many steps somebody takes to a warmer room.
     ///
     /// # Errors
     /// It was told so much that its memory is to be spared.

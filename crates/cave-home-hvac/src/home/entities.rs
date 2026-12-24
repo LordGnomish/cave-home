@@ -471,19 +471,22 @@ fn in_order(words: &[String]) -> impl Iterator<Item = &str> {
     sorted.into_iter()
 }
 
-/// How a value makes a circuit warmer than it is set now.
+/// How a value makes a circuit or the hot water warmer than it is set now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Warmer {
     /// It is off, or cools, and goes on or heats. Or it was cold, and is not any more.
     OnAgain,
-    /// It gets more degrees, or a programme with more of them.
+    /// It gets more degrees, or a programme with more of them. Of the hot water: it is
+    /// heated once.
     MoreDegrees,
 }
 
 /// Nobody wants to live in a room that is colder than this, in degrees.
 const COLD: f64 = 18.0;
+/// Nor have a shower with water that is colder than this.
+const COLD_WATER: f64 = 40.0;
 
-/// Whether `value` for `point` makes a circuit warmer, and how. If it `is_doubtful`
+/// Whether `value` for `point` makes a circuit or the hot water warmer, and how. If it `is_doubtful`
 /// how it is now, because the last command got no answer, the same as now counts as
 /// well.
 pub fn warmer(
@@ -504,6 +507,17 @@ pub fn warmer(
             _ => is_doubtful && is_warm(then),
         };
         return is_on_again.then_some(Warmer::OnAgain);
+    }
+    if point.what == What::HotWaterTarget {
+        // Water that is warm enough for a shower can wait for a few degrees more.
+        value.number().filter(|then| *then >= COLD_WATER)?;
+        return match number(readings, point) {
+            Some(now) if now < COLD_WATER => Some(Warmer::OnAgain),
+            _ => is_doubtful.then_some(Warmer::MoreDegrees),
+        };
+    }
+    if point.what == What::HotWaterOnce {
+        return (*value == Value::Yes(true)).then_some(Warmer::MoreDegrees);
     }
     let (now, then) = match point.what {
         What::WantedTemperature
