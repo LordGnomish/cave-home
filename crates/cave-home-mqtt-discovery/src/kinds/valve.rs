@@ -242,14 +242,12 @@ impl Valve {
         let percent = number.and_then(|number| self.scale.percent(number));
         if let Some(percent) = percent.map(|percent| percent.clamp(0.0, 100.0)) {
             self.position = text::whole(percent).and_then(|percent| u8::try_from(percent).ok());
-            // It has got to where it can go no further.
-            if percent <= 0.0 || percent >= 100.0 {
-                self.movement = None;
-            }
         }
-        if movement.is_some() {
+        // One that says where it is, and not that it moves, has stopped there.
+        let is_told = percent.is_some() || movement.is_some() || state.is_none();
+        if is_told {
             self.movement = movement;
         }
-        (percent.is_some() || movement.is_some()).then_some(())
+        is_told.then_some(())
     }
 }

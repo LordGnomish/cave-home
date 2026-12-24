@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Colors in the forms Home Assistant shows them in.
 //!
-//! The formulas are those of `homeassistant/util/color.py`, release 2026.5.2
-//! (Apache-2.0), with the names of the functions there. The approximation of
-//! a white by its temperature is by Tanner Helland
+//! The formulas are those of `homeassistant/util/color.py` (Apache-2.0), with
+//! the names of the functions there. The approximation of a white by its
+//! temperature is by Tanner Helland
 //! (<http://www.tannerhelland.com/4435/convert-temperature-rgb-algorithm-code/>).
 
 /// Hue from 0 to 360 and saturation from 0 to 100.
