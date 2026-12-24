@@ -316,18 +316,32 @@ automation:
 /// either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_home_with_the_weather() -> TestResult {
-    let weather = "weather: {service: met.no, contact: ada@example.org}\n";
+    let weather = "weather: {service: met.no, contact: ada@home.example.org}\n";
     let folder = home_with(&[(FILE, weather)])?;
     let folder = folder.path();
+    // The check says it as well, and it is no mistake in the section.
+    let expected = "configuration.yaml, line 1: your home does not know where it is, and so not \
+                    which weather it has — give it its latitude and longitude in `homeassistant`";
     let (told, code) = check(folder)?;
     assert_eq!(code, 0, "{told:?}");
-    let expected = "your home starts without the weather: your home does not know where it is, and \
-                    so not which weather it has — give it its latitude and longitude";
+    assert!(told.iter().any(|line| line == expected), "{told:?}");
+    let kept = folder.join("weather-kept.json");
+    fs::write(&kept, "{}")?;
     let first = said(folder).await?;
-    assert!(first.iter().any(|line| line == expected), "{first:?}");
+    assert_eq!(
+        first.iter().filter(|line| *line == expected).count(),
+        1,
+        "{first:?}"
+    );
+    assert!(
+        !first
+            .iter()
+            .any(|line| line.contains("without the weather")),
+        "{first:?}"
+    );
+    assert!(kept.exists());
     // Without the section nothing of it stays, and with a slip in its name
     // nobody knows.
-    let kept = folder.join("weather-kept.json");
     for (settings, stays) in [("wether: {}\n", true), ("{}\n", false)] {
         fs::write(&kept, "{}")?;
         fs::write(folder.join(FILE), settings)?;

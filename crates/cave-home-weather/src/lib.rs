@@ -14,7 +14,7 @@
 //! # async fn run(home: Home) -> Result<(), Box<dyn std::error::Error>> {
 //! let config = WeatherConfig {
 //!     place: Some(Place::new(59.9139, 10.7522, 20.0)?),
-//!     ..WeatherConfig::new(Contact::new("ada@example.org")?)
+//!     ..WeatherConfig::new(Contact::new("ada@home.example.org")?)
 //! };
 //! let weather = Weather::start(config, home).await?;
 //! // … and before the home stops:

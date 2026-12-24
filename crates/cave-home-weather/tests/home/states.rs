@@ -314,9 +314,9 @@ async fn a_home_that_forgets_the_weather() -> TestResult {
 fn whom_the_service_can_reach() -> TestResult {
     let long = format!("{}@example.org", "a".repeat(300));
     for good in [
-        "ada@example.org",
+        "ada@home.example.org",
         " ada.l+home@mail.example.org ",
-        "https://example.org/about",
+        "https://home.example.org/about",
     ] {
         Contact::new(good).map_err(|error| format!("{good}: {error}"))?;
     }
@@ -343,6 +343,19 @@ fn whom_the_service_can_reach() -> TestResult {
             told.to_string(),
             "a weather service wants to know whom it can reach about your home: a mail address, \
              or the address of a page"
+        );
+    }
+    // Somebody has copied it from a page, and nobody can be reached there.
+    for example in [
+        "somebody@example.org",
+        "ada@EXAMPLE.com",
+        "https://example.net/ada",
+    ] {
+        let told = Contact::new(example).err().ok_or(example)?;
+        assert_eq!(
+            told.to_string(),
+            "nobody can be reached at an address of `example.org`, which is only an example — \
+             write your own mail address, or the address of your own page"
         );
     }
     assert_eq!(format!("{:?}", contact()?), "Contact(..)");

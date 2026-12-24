@@ -207,7 +207,7 @@ pub fn add_rules(home: &Home, text: &str) -> TestResult {
 
 /// Whom the service can reach.
 pub fn contact() -> Result<Contact, TestError> {
-    Ok(Contact::new("ada@example.org")?)
+    Ok(Contact::new("ada@home.example.org")?)
 }
 
 /// A home at work.

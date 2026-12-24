@@ -86,8 +86,9 @@ mod tests {
 
     #[test]
     fn a_household_that_asks_for_the_weather() -> TestResult {
-        let (settings, told) = read("weather:\n  service: met.no\n  contact: ada@example.org\n")?;
-        let expected = WeatherConfig::new(Contact::new("ada@example.org")?);
+        let (settings, told) =
+            read("weather:\n  service: met.no\n  contact: ada@home.example.org\n")?;
+        let expected = WeatherConfig::new(Contact::new("ada@home.example.org")?);
         assert_eq!((settings, told), (Some(Some(expected)), Vec::new()));
         Ok(())
     }
@@ -109,7 +110,7 @@ mod tests {
                 &["line 1: the weather needs `contact`"][..],
             ),
             (
-                "weather: {contact: ada@example.org}\n",
+                "weather: {contact: ada@home.example.org}\n",
                 &["line 1: the weather needs `service`"],
             ),
             (

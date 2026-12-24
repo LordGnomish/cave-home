@@ -47,7 +47,7 @@ async fn what_leaves_the_house() -> TestResult {
         "get /complete?lat=59.91&lon=10.75 http/1.1",
         "accept: application/json",
         "accept-encoding: gzip",
-        "user-agent: cave-home (ada@example.org)",
+        "user-agent: cave-home (ada@home.example.org)",
         &host,
     ];
     expected.sort_unstable();
@@ -257,6 +257,22 @@ async fn many_starts_and_a_service_with_trouble() -> TestResult {
     Ok(())
 }
 
+/// Something that is no forecast can hold for a while as well.
+#[tokio::test]
+async fn an_answer_without_a_forecast_holds() -> TestResult {
+    let nothing = |minutes| reply("200 OK", &holds(MORNING, minutes), "<html>Later</html>");
+    let server = Server::new(move |_| nothing(180)).await?;
+    let rig = Rig::new(&server).await?;
+    server.until_asked(1).await?;
+    next_after(&rig, &server, 180).await?;
+    server.answer(move |_| nothing(0));
+    next_after(&rig, &server, 180).await?;
+    // The third one in a row that has nothing, and holds no longer than that.
+    next_after(&rig, &server, 20).await?;
+    rig.stop().await?;
+    Ok(())
+}
+
 /// A household that was refused and then says whom else the service can reach
 /// does not wait for a day.
 #[tokio::test]
@@ -275,13 +291,13 @@ async fn another_contact_after_a_no() -> TestResult {
     for later in [2, 3] {
         let home = scratch.home(&TestClock::at(MORNING + minutes(later)), "UTC")?;
         let config = WeatherConfig {
-            contact: Contact::new("https://example.org/ada")?,
+            contact: Contact::new("https://home.example.org/ada")?,
             place: Some(oslo()?),
             service: server.address("/complete"),
         };
         let weather = Weather::start(config, home.clone()).await?;
         server.until_asked(2).await?;
-        assert!(server.last().contains("(https://example.org/ada)"));
+        assert!(server.last().contains("(https://home.example.org/ada)"));
         let asked = (MORNING + minutes(2)).unix_timestamp();
         until(|| kept(&file, "asked") == asked).await?;
         moment().await;
