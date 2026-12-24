@@ -10,7 +10,7 @@
 //! other K3s-style roles. `run --plan` prints the bring-up plan and boots
 //! nothing.
 
-use std::io;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -137,13 +137,20 @@ fn dispatch(command: &Command) -> ExitCode {
         ),
         Command::Backup { flags, .. }
         | Command::BackupCheck { flags, .. }
-        | Command::BackupNewKey { flags }
+        | Command::BackupNewKey { flags, .. }
+        | Command::BackupKeep { flags, .. }
         | Command::BackupStatus { flags }
         | Command::Restore { flags, .. } => match resolve(Some(flags)) {
             Ok(cfg) => say(about_copies(command, &cfg)),
             Err(code) => code,
         },
     }
+}
+
+/// Where a new key is shown: a person sees it on a terminal, or `is_wanted`.
+fn screen(out: &mut io::Stdout, is_wanted: bool) -> copies::Screen<'_> {
+    let is_seen = is_wanted || out.is_terminal();
+    copies::Screen { out, is_seen }
 }
 
 /// Do what `command` says about the Hue bridges of the home with its data in
@@ -168,12 +175,23 @@ fn about_copies(command: &Command, cfg: &Config) -> Result<String, String> {
     let (data_dir, home) = (Path::new(&cfg.data_dir), &cfg.node_name);
     match command {
         Command::BackupCheck { file, .. } => copies::check(file, &mut io::stdin().lock()),
-        Command::BackupNewKey { .. } => copies::new_key(data_dir, home),
+        Command::BackupKeep { keep, .. } => copies::keep(data_dir, home, *keep),
+        Command::BackupNewKey { print_key, .. } => {
+            copies::new_key(data_dir, home, screen(&mut io::stdout(), *print_key))
+        }
         Command::Restore { src, replace, .. } => {
             copies::restore(data_dir, src, *replace, &mut io::stdin().lock())
         }
-        Command::Backup { dest, .. } => {
-            copies::make(data_dir, home, dest.as_deref(), &mut io::stdout())
+        Command::Backup {
+            dest, print_key, ..
+        } => {
+            let mut out = io::stdout();
+            copies::make(
+                data_dir,
+                home,
+                dest.as_deref(),
+                screen(&mut out, *print_key),
+            )
         }
         _ => copies::status(data_dir, home),
     }
