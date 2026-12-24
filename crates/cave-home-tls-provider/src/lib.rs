@@ -18,6 +18,7 @@ use rustls::pki_types::PrivateKeyDer;
 use rustls::sign::SigningKey;
 use std::sync::Arc;
 use webpki::ring as algorithms;
+use zeroize::Zeroizing;
 
 #[derive(Debug)]
 struct Ring;
@@ -33,7 +34,8 @@ impl KeyProvider for Ring {
         &self,
         key: PrivateKeyDer<'static>,
     ) -> Result<Arc<dyn SigningKey>, rustls::Error> {
-        parts::sign::any_supported_type(&key)
+        // Nothing of it is left in the memory but the key that signs.
+        parts::sign::any_supported_type(&Zeroizing::new(key))
     }
 }
 
