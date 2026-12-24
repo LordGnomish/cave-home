@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Causal `Context` — ported from `homeassistant/core.py`.
 //!
 //! # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Context`

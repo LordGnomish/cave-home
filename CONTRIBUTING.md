@@ -78,6 +78,20 @@ Crates currently under the clean-room rule are listed in
 [`docs/upstream/REFERENCES.md`](docs/upstream/REFERENCES.md) under
 `Port method = clean-room` (or `hybrid` for mixed-licence upstreams).
 
+## What is from others is written down
+
+An upstream with a permissive licence may be read and ported, and it wants its
+notice to be kept. [`packaging/third-party/sources.toml`](packaging/third-party/sources.toml)
+is the one list of such upstreams: the release, the licence, who has the
+copyright, and which of our files have something of it.
+
+- Whoever takes over code, a table or a formula, or writes a crate after
+  reading an upstream, adds it there in the same pull request.
+- `python3 packaging/sources.py --write` puts the line with the copyright into
+  the files. `python3 packaging/sources.py` checks the list; CI runs it, and it
+  also refuses a library whose licence is not on the list of allowed ones.
+- The list is printed into the package.
+
 ## Always-latest mandate
 
 Upstream stays current. We don't pin an integration to an old

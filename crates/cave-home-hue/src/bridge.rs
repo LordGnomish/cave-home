@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 // Copyright 2026 cave-home contributors
 // Source: home-assistant/core@2026.5.2 homeassistant/components/hue/bridge.py
 //! `HueBridge` — the high-level wrapper that ties either a v1 or a v2 bridge

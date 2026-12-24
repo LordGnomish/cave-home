@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! The colours that have a name: those of CSS 3 and one of Home Assistant's own
 //! (`COLORS`, `util/color.py`, release 2026.5.2).
 

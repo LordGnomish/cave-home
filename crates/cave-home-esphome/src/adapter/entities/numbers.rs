@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aioesphomeapi (MIT): copyright 2018 Otto Winter
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Numbers as Home Assistant has them in its states and attributes, down to
 //! the last digit: automations compare them as text.
 //!

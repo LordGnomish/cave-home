@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Portions of metrics-server (Apache-2.0): copyright 2018-2021 The Kubernetes Authors
 //! Prometheus metric-name constants and the exported pipeline snapshot.
 //!
 //! Scrape latency, scrape error rate, and storage memory footprint.

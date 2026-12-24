@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
 //! Colours, from one way of writing them to another.
 //!
 //! The arithmetic is that of Home Assistant 2026.5.2 (`util/color.py`,
