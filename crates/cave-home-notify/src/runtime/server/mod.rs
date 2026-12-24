@@ -13,7 +13,7 @@ mod sign_in;
 use super::accounts::Accounts;
 use super::limits::Limits;
 use super::post::Post;
-use crate::{Access, RateLimiter, Topic};
+use crate::{Access, Lang, RateLimiter, Topic};
 use connection::{Patient, Seat, Seats, device};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -59,6 +59,14 @@ pub const ANSWER_PATH: &str = "/v1/answer";
 /// whether it did.
 pub type Answered = Box<dyn Fn(Value) -> bool + Send + Sync>;
 
+/// What the household has said about the server.
+pub struct Wanted {
+    /// Where the phones find it.
+    pub address: String,
+    pub access: Access,
+    pub language: Lang,
+}
+
 pub struct Server {
     pub address: String,
     pub post: Arc<Post>,
@@ -66,6 +74,7 @@ pub struct Server {
     pub access: Access,
     pub limits: Limits,
     pub answered: Answered,
+    pub language: Lang,
     connections: Arc<Seats<IpAddr>>,
     streams: Arc<Seats<String>>,
     requests: Mutex<RateLimiter>,
@@ -81,19 +90,19 @@ type Held = Arc<Seat<IpAddr>>;
 
 impl Server {
     pub fn new(
-        address: String,
+        wanted: Wanted,
         post: Arc<Post>,
         accounts: Arc<Accounts>,
-        access: Access,
         limits: Limits,
         answered: Answered,
         closing: watch::Receiver<bool>,
     ) -> Self {
         Self {
-            address,
+            address: wanted.address,
             post,
             accounts,
-            access,
+            access: wanted.access,
+            language: wanted.language,
             connections: Arc::new(Seats::new(limits.connections, limits.connections_of_one)),
             streams: Arc::new(Seats::new(limits.connections, limits.streams_of_one)),
             requests: Mutex::new(RateLimiter::new(limits.requests, REQUEST_EVERY)),

@@ -523,6 +523,18 @@ screen, before and after signing in, says so in all three languages at once.
 | ------- | ------- | ------ |
 | Bu bir taslak. Burada gördüğün ev uydurma, kendi evinle bağlantısı yok. | This is a mock-up. The home shown here is made up and not connected to yours. | Das ist ein Entwurf. Das Zuhause hier ist erfunden und nicht mit deinem verbunden. |
 
+## What the home writes to the phones by itself
+
+Proposed 2026-12-24, together with the messages (`crates/cave-home-notify`). The
+same texts are in `src/label.rs` there; a test compares them. `{}` is the name of
+the file. What a rule, a program or a person writes is shown as they wrote it.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Message without a text | Yeni bir şey var | triggered | Es gibt etwas Neues |
+| Message with a file and without a text | Bir dosya geldi: {} | You received a file: {} | Eine Datei ist da: {} |
+| Phone, until it has fetched the message | Yeni mesaj | New message | Neue Nachricht |
+
 ## Error-message style
 
 Every user-visible error must:
