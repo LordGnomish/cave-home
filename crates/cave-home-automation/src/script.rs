@@ -12,16 +12,17 @@ pub(crate) mod scope;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::automation::conditions::Condition;
-use crate::automation::plan::Step;
+use crate::automation::plan::{Plan, Step};
 use crate::automation::triggers::Trigger;
 use crate::context::Context;
 use crate::error::HassResult;
 use crate::event_bus::EventBus;
 use crate::service::ServiceRegistry;
 use crate::state::StateMachine;
+use crate::template::{self, Variables};
 
 /// Sequence of [`Action`]s.
 ///
@@ -30,6 +31,10 @@ use crate::state::StateMachine;
 pub struct Script {
     pub name: String,
     pub sequence: Vec<Action>,
+    /// The steps with everything a person can write in them. They are run
+    /// instead of the `sequence` if they are there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<Plan>>,
 }
 
 /// One step inside a [`Script`] sequence.
@@ -136,6 +141,18 @@ impl Script {
         Self {
             name: name.into(),
             sequence,
+            plan: None,
+        }
+    }
+
+    /// The steps of `plan`, with its variables. Its triggers and conditions, and
+    /// how often it can run at a time, are for whoever starts it.
+    #[must_use]
+    pub fn of_plan(name: impl Into<String>, plan: Plan) -> Self {
+        Self {
+            name: name.into(),
+            sequence: Vec::new(),
+            plan: Some(Box::new(plan)),
         }
     }
 
@@ -143,10 +160,36 @@ impl Script {
     ///
     /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/script.py::Script.async_run`
     pub async fn run(&self, ctx: &ScriptContext, context: Option<Context>) -> HassResult<()> {
-        let run = run::Run::new(ctx.clone(), context.unwrap_or_default(), &self.name);
-        let steps: Vec<Step> = self.sequence.iter().map(Step::from).collect();
-        run.to_the_end(&steps, crate::template::Variables::new())
-            .await
+        self.run_with(ctx, context, &Map::new()).await
+    }
+
+    /// [`run`](Self::run) with values that whoever starts it gives. One of
+    /// these takes the place of a variable of the script with the same name.
+    ///
+    /// # Errors
+    /// Those of [`run`](Self::run), or a variable has no answer. No step has been
+    /// done then.
+    pub async fn run_with(
+        &self,
+        ctx: &ScriptContext,
+        context: Option<Context>,
+        given: &Map<String, Value>,
+    ) -> HassResult<()> {
+        let context = context.unwrap_or_default();
+        let rules = ctx.sm.switched().rules_of(&ctx.sm, &context);
+        let mut run = run::Run::new(ctx.clone(), context, &self.name);
+        run.rules = rules;
+        let value = |(name, value): (&String, &Value)| {
+            (name.clone(), minijinja::Value::from_serialize(value))
+        };
+        let given: Variables = given.iter().map(value).collect();
+        let Some(plan) = &self.plan else {
+            let steps: Vec<Step> = self.sequence.iter().map(Step::from).collect();
+            return run.to_the_end(&steps, given).await;
+        };
+        let ask = |value: &Value, known: &Variables| template::filled_in(value, &ctx.sm, known);
+        let variables = run::asked(&plan.variables, given, ask)?;
+        run.to_the_end(&plan.steps, variables).await
     }
 }
 

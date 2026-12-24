@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rules that start themselves by way of what they switch.
+//!
+//! Two rules make one lamp follow another, and two more the other way around.
+//! Somebody presses twice, or the lamps begin in different states, and from
+//! then on each answer of a lamp starts the next rule, for ever. In Home
+//! Assistant, release 2026.5.2, nothing ends that.
+//!
+//! Here such a rule rests for a while. What counts are starts by something that
+//! was switched because of the rule itself, by it or by another that follows
+//! it. A knob, a meter or a lamp that another rule switches start a rule as
+//! often as they like, also while it rests. Each lamp counts by itself, and
+//! what a lamp has said last while the rule did not listen starts it when the
+//! rest is over, if the lamp is still so.
+//!
+//! The way back is known through lamps, groups, rooms, events and scripts, for
+//! ten seconds each. It is not known through a scene.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
+
+use minijinja::value::Value;
+use parking_lot::Mutex;
+use serde_json::{Map, Value as Json};
+
+use super::cause::Cause;
+use super::engine::EVENT_AUTOMATION_TRIGGERED;
+use super::watch::Firing;
+use crate::context::Context;
+use crate::event_bus::EVENT_STATE_CHANGED;
+use crate::state::StateMachine;
+use crate::template::Variables;
+
+/// So many starts of a rule by itself, in this time, are a circle.
+const MOST: usize = 20;
+const SPAN: Duration = Duration::from_secs(10);
+/// How long a rule rests then.
+const REST: Duration = Duration::from_secs(60);
+/// The rests of the rules of a circle end one after the other, so that the
+/// second finds what the first has done.
+const APART: Duration = Duration::from_secs(2);
+
+/// What only says something, and is not switched with the room it is in.
+const SENSES: [&str; 4] = ["binary_sensor", "device_tracker", "event", "sensor"];
+
+/// Something that a rule does and another hears of.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum What {
+    Entity(String),
+    Event(String),
+    /// What is done in a script, by the id of its context.
+    Context(String),
+}
+
+/// What rules have done, when, by how long the clock has been running, and
+/// which rules have led to it.
+#[derive(Default)]
+pub struct Switched {
+    done: Mutex<HashMap<What, (Duration, Cause)>>,
+    /// When the last of the rests ends.
+    last_end: Mutex<Duration>,
+}
+
+impl Switched {
+    /// `rules` have led to the call of an action of `domain` with `data`.
+    pub fn note(
+        &self,
+        home: &StateMachine,
+        (domain, data): (&str, &Map<String, Json>),
+        context: &Context,
+        rules: &Cause,
+    ) {
+        let ids = |name: &str| -> Vec<&str> {
+            match data.get(name) {
+                Some(Json::String(id)) => vec![id.as_str()],
+                Some(Json::Array(ids)) => ids.iter().filter_map(Json::as_str).collect(),
+                _ => Vec::new(),
+            }
+        };
+        let mut entities = Vec::new();
+        for id in ids("entity_id") {
+            entities.extend(members(home, id));
+            entities.push(id.to_owned());
+        }
+        entities.extend(in_rooms(home, domain, &ids("area_id"), &ids("device_id")));
+        let context = What::Context(context.id.clone());
+        let all = entities.into_iter().map(What::Entity).chain([context]);
+        self.add(home, all, rules);
+    }
+
+    /// `rules` have led to an event.
+    pub fn note_event(&self, home: &StateMachine, event_type: &str, rules: &Cause) {
+        self.add(home, [What::Event(event_type.to_owned())], rules);
+    }
+
+    fn add(&self, home: &StateMachine, what: impl IntoIterator<Item = What>, rules: &Cause) {
+        let now = home.clock().running();
+        let mut done = self.done.lock();
+        done.retain(|_, (at, _)| now.saturating_sub(*at) < SPAN);
+        done.extend(what.into_iter().map(|what| (what, (now, rules.clone()))));
+        drop(done);
+    }
+
+    /// The rules that have led to what is done with `context`.
+    pub fn rules_of(&self, home: &StateMachine, context: &Context) -> Cause {
+        self.rules_behind(home, &What::Context(context.id.clone()))
+    }
+
+    /// The rules that have lately led to something, or to a part of it.
+    pub fn rules_behind(&self, home: &StateMachine, what: &What) -> Cause {
+        let now = home.clock().running();
+        let parts = match what {
+            What::Entity(id) => members(home, id),
+            _ => Vec::new(),
+        };
+        let done = self.done.lock();
+        let lately = |what: &What| {
+            let (at, rules) = done.get(what)?;
+            (now.saturating_sub(*at) < SPAN).then(|| rules.clone())
+        };
+        let mut rules = lately(what).unwrap_or_default();
+        for part in parts {
+            if let Some(others) = lately(&What::Entity(part)) {
+                rules = rules.with(&others);
+            }
+        }
+        drop(done);
+        rules
+    }
+
+    /// When a rest that begins now is over.
+    fn end_of_rest(&self, now: Duration) -> Duration {
+        let soonest = now.saturating_add(REST);
+        let mut last = self.last_end.lock();
+        let next = last.saturating_add(APART);
+        // With very many of them some end together.
+        let end = if next <= soonest.saturating_add(REST) {
+            soonest.max(next)
+        } else {
+            soonest
+        };
+        *last = end;
+        drop(last);
+        end
+    }
+}
+
+/// The lamps of a group, none for anything else.
+fn members(home: &StateMachine, id: &str) -> Vec<String> {
+    let group = home.get(id);
+    let ids = group.as_ref().and_then(|group| {
+        let ids = group.attributes.get("entity_id")?.as_array()?;
+        Some(ids.iter().filter_map(Json::as_str).map(str::to_owned))
+    });
+    ids.into_iter().flatten().collect()
+}
+
+/// What an action of `domain` switches in these rooms and of these devices.
+fn in_rooms(home: &StateMachine, domain: &str, rooms: &[&str], devices: &[&str]) -> Vec<String> {
+    let places = home.places();
+    let Some(places) = places.filter(|_| !rooms.is_empty() || !devices.is_empty()) else {
+        return Vec::new();
+    };
+    let is_one = |all: &[&str], id: &Option<String>| {
+        id.as_ref().is_some_and(|id| all.contains(&id.as_str()))
+    };
+    let mut found = places.entities();
+    found.retain(|entity| {
+        let kind = entity
+            .entity_id
+            .split_once('.')
+            .map_or("", |(kind, _)| kind);
+        let is_switched = kind == domain || (domain == "homeassistant" && !SENSES.contains(&kind));
+        let device = || places.device(entity.device_id.as_deref()?);
+        is_switched
+            && (is_one(devices, &entity.device_id)
+                || is_one(rooms, &entity.area_id)
+                || (entity.area_id.is_none()
+                    && device().is_some_and(|device| is_one(rooms, &device.area_id))))
+    });
+    found.into_iter().map(|entity| entity.entity_id).collect()
+}
+
+/// A start that waits for the end of a rest.
+pub struct Held {
+    pub firing: Firing,
+    /// The rules that have led to it.
+    pub behind: Cause,
+    /// The same for the entities of rules.
+    pub cause: Cause,
+    /// How the entity was then.
+    state: String,
+}
+
+/// The last starts of a rule by itself, for each thing that starts it.
+#[derive(Default)]
+pub struct Starts(Mutex<HashMap<What, Last>>);
+
+#[derive(Default)]
+struct Last {
+    starts: VecDeque<Duration>,
+    rests_until: Option<Duration>,
+    held: Option<Held>,
+    /// The log says already that this is a circle.
+    is_told: bool,
+}
+
+impl Last {
+    fn is_over(&self, now: Duration) -> bool {
+        let is_old = |at: &Duration| now.saturating_sub(*at) >= SPAN;
+        self.rests_until.is_none() && self.starts.back().is_none_or(is_old)
+    }
+}
+
+impl Starts {
+    /// `what` starts the rule, by itself if `is_circle`. Whether the rule rests,
+    /// and it is held back.
+    pub fn is_resting(
+        &self,
+        home: &StateMachine,
+        (what, is_circle): (&What, bool),
+        (firing, behind): (&Firing, &Cause),
+    ) -> bool {
+        let now = home.clock().running();
+        let mut all = self.0.lock();
+        let Some(last) = all.get_mut(what) else {
+            return false;
+        };
+        let is_resting = is_circle && last.rests_until.is_some_and(|until| now < until);
+        // What starts the rule now is newer than what waits.
+        last.held = if is_resting {
+            held(home, what, firing, behind)
+        } else {
+            None
+        };
+        drop(all);
+        is_resting
+    }
+
+    /// Counts a start of `rule` by itself. When its rest is over, if this is one
+    /// too many and is held back.
+    pub fn begin_rest(
+        &self,
+        rule: &str,
+        home: &StateMachine,
+        what: &What,
+        (firing, behind): (&Firing, &Cause),
+    ) -> Option<Duration> {
+        let now = home.clock().running();
+        let mut all = self.0.lock();
+        all.retain(|_, last| !last.is_over(now));
+        let last = all.entry(what.clone()).or_default();
+        last.rests_until = None;
+        last.starts.retain(|at| now.saturating_sub(*at) < SPAN);
+        last.starts.push_back(now);
+        if last.starts.len() <= MOST {
+            return None;
+        }
+        last.starts.clear();
+        let until = home.switched().end_of_rest(now);
+        last.rests_until = Some(until);
+        last.held = held(home, what, firing, behind);
+        let is_told = std::mem::replace(&mut last.is_told, true);
+        drop(all);
+        if !is_told {
+            tracing::warn!(
+                target: "cave_home_automation::engine",
+                automation = %rule,
+                by = %match what {
+                    What::Entity(name) | What::Event(name) | What::Context(name) => name,
+                },
+                "this automation starts itself again and again by what it switches; it does not \
+                 listen to that for a minute — have it look first whether there is still \
+                 something to do"
+            );
+        }
+        Some(until)
+    }
+
+    /// The rest of the rule from `what` is over. What has waited for that, if it
+    /// is still so.
+    pub fn end_rest(&self, home: &StateMachine, what: &What) -> Option<Held> {
+        let now = home.clock().running();
+        let mut all = self.0.lock();
+        let last = all.get_mut(what)?;
+        if last.rests_until.is_none_or(|until| until > now) {
+            return None;
+        }
+        last.rests_until = None;
+        let held = last.held.take().filter(|held| {
+            let What::Entity(id) = what else {
+                return false;
+            };
+            home.is_state(id, &held.state)
+        });
+        if held.is_some() {
+            // If it goes on in a circle, the next one is one too many.
+            last.starts = std::iter::repeat_n(now, MOST).collect();
+        }
+        drop(all);
+        held
+    }
+
+    /// Nothing waits any more.
+    pub fn forget(&self) {
+        for last in self.0.lock().values_mut() {
+            last.held = None;
+        }
+    }
+}
+
+/// Only an entity can still be so later. An event is over.
+fn held(home: &StateMachine, what: &What, firing: &Firing, behind: &Cause) -> Option<Held> {
+    let What::Entity(id) = what else {
+        return None;
+    };
+    Some(Held {
+        firing: firing.clone(),
+        behind: behind.clone(),
+        cause: Cause::now(),
+        state: home.get(id)?.state,
+    })
+}
+
+/// What has started a rule, by what `variables` say about the trigger.
+pub fn started_by(variables: &Variables) -> Option<What> {
+    let text = |value: Value| value.as_str().map(str::to_owned);
+    let trigger = variables.get("trigger")?;
+    if let Some(id) = trigger.get_attr("entity_id").ok().and_then(text) {
+        return Some(What::Entity(id));
+    }
+    let event = trigger.get_attr("event").ok()?;
+    let name = text(event.get_attr("event_type").ok()?)?;
+    if name == EVENT_STATE_CHANGED || name == EVENT_AUTOMATION_TRIGGERED {
+        let data = event.get_attr("data").ok()?;
+        return text(data.get_attr("entity_id").ok()?).map(What::Entity);
+    }
+    Some(What::Event(name))
+}

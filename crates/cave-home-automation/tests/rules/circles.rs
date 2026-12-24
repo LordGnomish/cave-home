@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rules that start each other by way of the devices they switch.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use cave_home_automation::SupportsResponse;
+use cave_home_automation::automation::Action;
+use cave_home_automation::script::Script;
+use cave_home_automation::service::service_handler;
+
+use serde_json::{Value, json};
+
+use crate::forms::read;
+use crate::places::Kitchen;
+use crate::support::{Home, NOTHING, TestResult};
+
+/// A home with two lamps that do what they are asked for and say so 30 ms
+/// later, one on and the other off, and with the rules of `text`.
+fn lamps(text: &str) -> Result<Home, Box<dyn std::error::Error>> {
+    let mut home = with_lamps()?;
+    home.set("light.one", "on")?;
+    home.set("light.two", "off")?;
+    add(&mut home, text)?;
+    Ok(home)
+}
+
+/// A home in which every lamp does what it is asked for and says so 30 ms
+/// later. One that is asked for `steps` says so many times how bright it is.
+fn with_lamps() -> Result<Home, Box<dyn std::error::Error>> {
+    let home = Home::with(&["test.go", "test.other"])?;
+    for state in ["on", "off"] {
+        let states = home.states.clone();
+        let handler = service_handler(move |call| {
+            let states = states.clone();
+            async move {
+                tokio::spawn(async move {
+                    let steps = call.data["steps"].as_u64().unwrap_or(1);
+                    let given = call.data["brightness"].as_u64().unwrap_or(0);
+                    let lamps = call.data["entity_id"].as_array().cloned();
+                    let lamps = lamps.unwrap_or_default();
+                    for step in 0..steps {
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        let bright = json!(given + step);
+                        let said = BTreeMap::from([("brightness".to_owned(), bright)]);
+                        for lamp in lamps.iter().filter_map(Value::as_str) {
+                            let _ = states.async_set(lamp, state, said.clone(), false, None);
+                        }
+                    }
+                });
+                Ok(None)
+            }
+        });
+        let service = format!("turn_{state}");
+        home.services
+            .register("light", &service, handler, None, SupportsResponse::None);
+    }
+    Ok(home)
+}
+
+fn add(home: &mut Home, text: &str) -> TestResult {
+    for rule in read(text)?.rules {
+        home.add(rule.config)?;
+    }
+    Ok(())
+}
+
+fn brightness(home: &Home, lamp: &str) -> Option<u64> {
+    home.states
+        .get(lamp)?
+        .attributes
+        .get("brightness")?
+        .as_u64()
+}
+
+/// `light.l1` to `light.l<number>`, all of them in `state`.
+fn row_of(home: &Home, number: usize, state: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let names: Vec<String> = (1..=number).map(|n| format!("light.l{n}")).collect();
+    for name in &names {
+        home.set(name, state)?;
+    }
+    Ok(names.join(", "))
+}
+
+/// `light.<follower>` does what `light.<leader>` does, if `condition` is met.
+fn follows(follower: &str, leader: &str, condition: &str) -> String {
+    let rule = |state: &str| {
+        format!(
+            "- id: {follower} {state}\n  mode: queued\n  triggers: {{ trigger: state, entity_id: \
+             light.{leader}, to: \"{state}\" }}\n  conditions: \"{condition}\"\n  actions:\n    - \
+             action: light.turn_{state}\n      target: {{ entity_id: light.{follower} }}\n"
+        )
+    };
+    rule("on") + &rule("off")
+}
+
+/// Two lamps follow each other, and begin in different states. The rules find
+/// that out and rest, and later they work again.
+#[tokio::test(start_paused = true)]
+async fn two_lamps_that_follow_each_other_come_to_rest() -> TestResult {
+    let text = follows("one", "two", "{{ true }}") + &follows("two", "one", "{{ true }}");
+    let home = lamps(&text)?;
+    let heard = home.heard_calls();
+    // Both change at once: each of them now runs after the other.
+    home.set("light.one", "off")?;
+    home.set("light.two", "on")?;
+    home.wait(30).await;
+    let calls = heard.calls().len();
+    assert!((20..=100).contains(&calls), "{calls}");
+    home.wait(20).await;
+    assert_eq!(heard.calls().len(), 0);
+    // Then what was said last counts, and the lamps are the same.
+    home.wait(60).await;
+    let calls = heard.calls().len();
+    assert!((1..=8).contains(&calls), "{calls}");
+    let state = |lamp: &str| home.states.get(lamp).map(|lamp| lamp.state);
+    assert_eq!(state("light.one"), state("light.two"));
+    // A press after the rest is followed as ever.
+    let is_on = |lamp: &str| home.states.is_state(lamp, "on");
+    home.wait(60).await;
+    let new = if is_on("light.one") { "off" } else { "on" };
+    home.set("light.one", new)?;
+    home.set("light.two", new)?;
+    home.wait(5).await;
+    assert!(home.states.is_state("light.one", new) && home.states.is_state("light.two", new));
+    Ok(())
+}
+
+/// The way for two lamps to go together: each rule looks first whether there is
+/// still something to do.
+#[tokio::test(start_paused = true)]
+async fn two_lamps_go_together_with_a_look_at_the_other() -> TestResult {
+    let other =
+        |lamp: &str| format!("{{{{ not is_state('light.{lamp}', trigger.to_state.state) }}}}");
+    let text = follows("one", "two", &other("one")) + &follows("two", "one", &other("two"));
+    let home = lamps(&text)?;
+    let heard = home.heard_calls();
+    home.set("light.one", "off")?;
+    home.set("light.one", "on")?;
+    home.wait(5).await;
+    assert!(home.states.is_state("light.two", "on"));
+    assert_eq!(heard.calls().len(), 1);
+    Ok(())
+}
+
+/// Somebody turns a knob, and a meter counts. Both start a rule as often as
+/// they change, also one that switches something else.
+#[tokio::test(start_paused = true)]
+async fn a_knob_starts_a_rule_as_often_as_it_is_turned() -> TestResult {
+    let text = r"
+- id: knob
+  mode: queued
+  max: 200
+  triggers: { trigger: state, entity_id: sensor.knob }
+  actions:
+    - action: test.go
+    - action: light.turn_on
+      target: { entity_id: light.two }
+";
+    let mut home = lamps(text)?;
+    for turned in 0..100 {
+        home.set("sensor.knob", &turned.to_string())?;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(home.called().await.len(), 100);
+    Ok(())
+}
+
+/// A dial stands in the room whose lamps it switches. It is not switched
+/// itself, and starts the rule as often as it is turned.
+#[tokio::test(start_paused = true)]
+async fn a_dial_in_the_room_of_its_lamp_is_not_switched() -> TestResult {
+    for (action, dial) in [
+        ("light.turn_on", "event.dial"),
+        ("homeassistant.turn_on", "sensor.dial"),
+    ] {
+        let mut home = with_lamps()?;
+        let kitchen = Kitchen::default();
+        kitchen.has(&["event.dial", "sensor.dial", "light.two"]);
+        home.states.set_places(kitchen);
+        let text = format!(
+            "- id: dial\n  mode: queued\n  max: 100\n  triggers: {{ trigger: state, entity_id: \
+             {dial} }}\n  actions:\n    - action: test.go\n    - action: {action}\n      \
+             target: {{ area_id: kitchen }}\n      continue_on_error: true\n"
+        );
+        add(&mut home, &text)?;
+        for turned in 0..50 {
+            home.set(dial, &turned.to_string())?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(home.called().await.len(), 50, "{dial}");
+        home.wait(30).await;
+        home.set(dial, "again")?;
+        home.wait(1).await;
+        assert_eq!(home.called().await.len(), 1, "{dial}");
+    }
+    Ok(())
+}
+
+/// A rule switches many lamps, and another hears of each of them. That is no
+/// circle, and a door that opens afterwards is heard as well.
+#[tokio::test(start_paused = true)]
+async fn many_lamps_at_once_are_each_heard() -> TestResult {
+    let every_lamp = |lamps: &str| {
+        format!("{{ trigger: state, entity_id: [{lamps}, binary_sensor.door], to: \"on\" }}")
+    };
+    let every_change = |_: &str| "{ trigger: event, event_type: state_changed }".to_owned();
+    for trigger in [&every_lamp as &dyn Fn(&str) -> String, &every_change] {
+        let mut home = with_lamps()?;
+        home.set("binary_sensor.door", "off")?;
+        home.set("binary_sensor.motion", "off")?;
+        let lamps = row_of(&home, 25, "off")?;
+        let trigger = trigger(&lamps);
+        let text = format!(
+            "- id: hears\n  mode: parallel\n  max: 100\n  triggers: {trigger}\n  actions: [{{ \
+             action: test.go }}]\n"
+        );
+        add(&mut home, &text)?;
+        // By hand, so that a rule for every change hears of the lamps only.
+        let text = format!(
+            "- id: all\n  triggers: {{ trigger: event, event_type: go }}\n  actions:\n    - \
+             action: light.turn_on\n      target: {{ entity_id: [{lamps}] }}\n"
+        );
+        add(&mut home, &text)?;
+        home.send("go", Value::Null);
+        home.wait(5).await;
+        assert_eq!(home.called().await.len(), 25, "{trigger}");
+        home.wait(30).await;
+        home.set("binary_sensor.door", "on")?;
+        home.wait(1).await;
+        assert_eq!(home.called().await.len(), 1, "{trigger}");
+    }
+    Ok(())
+}
+
+/// A dial dims a lamp, and a second lamp follows the first: also over a number
+/// that is kept in between.
+#[tokio::test(start_paused = true)]
+async fn a_lamp_follows_another_that_is_dimmed_by_a_dial() -> TestResult {
+    let dims = |id: &str, leader: &str, asked: &str| {
+        format!(
+            "- id: {id}\n  mode: queued\n  max: 100\n  triggers: {{ trigger: state, entity_id: \
+             {leader} }}\n  actions:\n    - action: light.turn_on\n      target: {{ entity_id: \
+             {id} }}\n      data: {{ brightness: \"{{{{ {asked} }}}}\" }}\n"
+        )
+    };
+    let by_dial = dims("light.one", "sensor.dial", "trigger.to_state.state | int");
+    let of_one = "trigger.to_state.attributes.brightness | int";
+    let after_one = dims("light.two", "light.one", of_one);
+    let kept = dims("light.kept", "sensor.dial", "trigger.to_state.state | int");
+    let by_kept = dims("light.one", "light.kept", of_one);
+    for text in [by_dial + &after_one, kept + &by_kept + &after_one] {
+        let mut home = with_lamps()?;
+        add(&mut home, &text)?;
+        for turned in 1..=40 {
+            home.set("sensor.dial", &turned.to_string())?;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        home.wait(5).await;
+        assert_eq!(brightness(&home, "light.one"), Some(40));
+        assert_eq!(brightness(&home, "light.two"), Some(40));
+    }
+    Ok(())
+}
+
+/// A rule writes down each run of another.
+#[tokio::test(start_paused = true)]
+async fn each_run_of_a_rule_can_be_written_down() -> TestResult {
+    let mut home = with_lamps()?.with_entities();
+    let text = r"
+- id: knob
+  alias: knob
+  mode: queued
+  max: 100
+  triggers: { trigger: state, entity_id: sensor.knob }
+  actions: [{ action: test.other }]
+- id: writes
+  alias: writes
+  mode: queued
+  max: 100
+  triggers:
+    trigger: event
+    event_type: automation_triggered
+    event_data: { name: knob }
+  actions: [{ action: test.go }]
+";
+    add(&mut home, text)?;
+    for turned in 0..50 {
+        home.set("sensor.knob", &turned.to_string())?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    home.wait(1).await;
+    let called = home.called().await;
+    let written = called.iter().filter(|name| *name == "test.go").count();
+    assert_eq!(written, 50);
+    Ok(())
+}
+
+/// A rule that turns its own lamp around, with a button and a smoke sensor
+/// besides.
+const AROUND: &str = r#"
+- id: around
+  mode: queued
+  triggers:
+    - { trigger: state, entity_id: light.one }
+    - { trigger: state, entity_id: binary_sensor.smoke, id: other }
+  actions:
+    - if: "{{ trigger.id == 'other' }}"
+      then: [{ action: test.go }]
+      else: [{ action: light.toggle, target: { entity_id: light.one } }]
+"#;
+
+/// A home with that rule, whose lamp is at rest already.
+async fn around() -> Result<Home, Box<dyn std::error::Error>> {
+    let mut home = with_lamps()?;
+    let states = home.states.clone();
+    let toggle = service_handler(move |_| {
+        let states = states.clone();
+        async move {
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                let is_on = states.is_state("light.one", "on");
+                let next = if is_on { "off" } else { "on" };
+                states.async_set("light.one", next, BTreeMap::new(), false, None)
+            });
+            Ok(None)
+        }
+    });
+    home.services
+        .register("light", "toggle", toggle, None, SupportsResponse::None);
+    home.set("light.one", "off")?;
+    home.set("binary_sensor.smoke", "off")?;
+    add(&mut home, AROUND)?;
+    home.set("light.one", "on")?;
+    home.wait(5).await;
+    Ok(home)
+}
+
+/// While a rule rests, what has nothing to do with the circle starts it.
+#[tokio::test(start_paused = true)]
+async fn a_rest_holds_back_nothing_else() -> TestResult {
+    let mut home = around().await?;
+    let heard = home.heard_calls();
+    home.wait(5).await;
+    assert_eq!(heard.calls().len(), 0);
+    home.set("binary_sensor.smoke", "on")?;
+    home.wait(1).await;
+    assert_eq!(home.called().await, ["test.go"]);
+    Ok(())
+}
+
+/// A circle that nothing can end costs a few starts a minute.
+#[tokio::test(start_paused = true)]
+async fn a_circle_without_an_end_stays_at_rest() -> TestResult {
+    let home = around().await?;
+    let heard = home.heard_calls();
+    home.wait(600).await;
+    let calls = heard.calls().len();
+    assert!((5..=30).contains(&calls), "{calls}");
+    Ok(())
+}
+
+/// Motion switches eight lamps that say in three steps how bright they are. A
+/// rule for the lamps and the smoke sensor hears all of it.
+#[tokio::test(start_paused = true)]
+async fn smoke_is_heard_while_lamps_are_dimmed() -> TestResult {
+    let mut home = with_lamps()?;
+    home.set("binary_sensor.motion", "off")?;
+    home.set("binary_sensor.smoke", "off")?;
+    let lamps = row_of(&home, 8, "off")?;
+    let text = format!(
+        "- id: motion\n  triggers: {{ trigger: state, entity_id: binary_sensor.motion }}\n  \
+         actions:\n    - action: light.turn_on\n      target: {{ entity_id: [{lamps}] }}\n      \
+         data: {{ steps: 3 }}\n- id: hears\n  mode: parallel\n  max: 100\n  triggers: {{ trigger: \
+         state, entity_id: [{lamps}, binary_sensor.smoke] }}\n  actions: [{{ action: test.go }}]\n"
+    );
+    add(&mut home, &text)?;
+    home.set("binary_sensor.motion", "on")?;
+    home.wait(2).await;
+    assert_eq!(home.called().await.len(), 24);
+    home.set("binary_sensor.smoke", "on")?;
+    home.wait(1).await;
+    assert_eq!(home.called().await.len(), 1);
+    Ok(())
+}
+
+/// "Good night" turns off 21 lamps, and the last of them turns off the
+/// amplifier.
+#[tokio::test(start_paused = true)]
+async fn the_last_lamp_is_heard() -> TestResult {
+    let mut home = with_lamps()?;
+    let lamps = row_of(&home, 21, "on")?;
+    let all_off = "{{ states.light | selectattr('state', 'eq', 'on') | list | count == 0 }}";
+    let text = format!(
+        "- id: night\n  triggers: {{ trigger: event, event_type: good_night }}\n  actions:\n    - \
+         action: light.turn_off\n      target: {{ entity_id: [{lamps}] }}\n- id: amplifier\n  mode: \
+         queued\n  max: 100\n  triggers: {{ trigger: state, entity_id: [{lamps}] }}\n  actions:\n    \
+         - condition: template\n      value_template: \"{all_off}\"\n    - action: test.go\n"
+    );
+    add(&mut home, &text)?;
+    home.send("good_night", Value::Null);
+    home.wait(5).await;
+    // Those that follow at once see that all are off as well.
+    assert_eq!(
+        home.called().await.last().map(String::as_str),
+        Some("test.go")
+    );
+    Ok(())
+}
+
+/// A button on the wall is pressed very often, and two lamps go together. In
+/// the end they are the same.
+#[tokio::test(start_paused = true)]
+async fn two_lamps_are_the_same_however_often_somebody_presses() -> TestResult {
+    let other =
+        |lamp: &str| format!("{{{{ not is_state('light.{lamp}', trigger.to_state.state) }}}}");
+    let text = follows("one", "two", &other("one")) + &follows("two", "one", &other("two"));
+    for pause in [10, 40, 90, 320] {
+        let home = lamps(&text)?;
+        for press in 0..31 {
+            home.set("light.one", if press % 2 == 0 { "off" } else { "on" })?;
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+        }
+        home.wait(90).await;
+        let state = |lamp: &str| home.states.get(lamp).map(|lamp| lamp.state);
+        assert_eq!(state("light.one"), state("light.two"), "{pause}");
+    }
+    Ok(())
+}
+
+/// A lamp says in forty steps how bright it is. A rule that has switched it
+/// hears the last of them after its rest, and another hears them all.
+#[tokio::test(start_paused = true)]
+async fn the_last_step_of_a_lamp_is_not_lost() -> TestResult {
+    let mut home = with_lamps()?;
+    home.set("light.one", "off")?;
+    home.set("binary_sensor.motion", "off")?;
+    let text = r#"
+- id: own
+  mode: parallel
+  max: 100
+  triggers:
+    - { trigger: state, entity_id: binary_sensor.motion, id: motion }
+    - { trigger: state, entity_id: light.one }
+  actions:
+    - if: "{{ trigger.id == 'motion' }}"
+      then:
+        - action: light.turn_on
+          target: { entity_id: light.one }
+          data: { steps: 40 }
+      else:
+        - action: test.go
+          data: { bright: "{{ trigger.to_state.attributes.brightness }}" }
+- id: other
+  mode: parallel
+  max: 100
+  triggers: { trigger: state, entity_id: light.one }
+  actions: [{ action: test.other }]
+"#;
+    add(&mut home, text)?;
+    home.set("binary_sensor.motion", "on")?;
+    home.wait(10).await;
+    let (own, other): (Vec<_>, Vec<_>) =
+        (home.calls().await.into_iter()).partition(|call| call.action == "test.go");
+    assert_eq!((own.len(), other.len()), (20, 40));
+    home.wait(70).await;
+    let calls = home.calls().await;
+    let said: Vec<&Value> = calls.iter().map(|call| &call.data["bright"]).collect();
+    assert_eq!(said, [&json!(39)]);
+    Ok(())
+}
+
+/// Nothing is made up for somebody who has turned the rule off in the meantime,
+/// nor when the lamp has changed since.
+#[tokio::test(start_paused = true)]
+async fn what_is_over_is_not_made_up_for() -> TestResult {
+    let text = "- id: flash\n  mode: queued\n  triggers: { trigger: state, entity_id: light.one, \
+                to: \"on\" }\n  actions:\n    - { action: light.turn_off, target: { entity_id: \
+                light.one } }\n    - { action: light.turn_on, target: { entity_id: light.one } }\n";
+    for is_turned_off in [true, false] {
+        let mut home = with_lamps()?;
+        home.set("light.one", "off")?;
+        add(&mut home, text)?;
+        home.set("light.one", "on")?;
+        home.wait(20).await;
+        let heard = home.heard_calls();
+        if is_turned_off {
+            assert!(home.engine.disable("flash") && home.engine.enable("flash"));
+        } else {
+            home.set("light.one", "off")?;
+        }
+        home.wait(90).await;
+        assert_eq!(heard.calls().len(), 0, "{is_turned_off}");
+    }
+    Ok(())
+}
+
+/// Two rules send each other an event.
+#[tokio::test(start_paused = true)]
+async fn rules_that_send_each_other_events_come_to_rest() -> TestResult {
+    let mut home = with_lamps()?;
+    let sends = |id: &str, to: &str| {
+        format!(
+            "- id: {id}\n  triggers: {{ trigger: event, event_type: {id} }}\n  actions:\n    - \
+             action: test.go\n    - delay: {{ milliseconds: 10 }}\n    - event: {to}\n"
+        )
+    };
+    add(&mut home, &(sends("ping", "pong") + &sends("pong", "ping")))?;
+    let heard = home.heard_calls();
+    home.send("ping", Value::Null);
+    let ends = tokio::time::timeout(Duration::from_secs(5), home.wait(1));
+    ends.await?;
+    let calls = heard.calls().len();
+    assert!((20..=60).contains(&calls), "{calls}");
+    home.wait(120).await;
+    assert_eq!(heard.calls().len(), 0);
+    drop(home.called().await);
+    home.send("ping", Value::Null);
+    home.wait(1).await;
+    assert_ne!(home.called().await, NOTHING);
+    Ok(())
+}
+
+/// A rule turns a group of lamps around whenever it changes.
+#[tokio::test(start_paused = true)]
+async fn a_circle_through_a_group_comes_to_rest() -> TestResult {
+    let leader = |entity_id: &str, asked: &str| {
+        format!(
+            "- id: a {asked}\n  mode: queued\n  triggers: {{ trigger: state, entity_id: \
+             {entity_id} }}\n  actions:\n    - action: light.turn_{{{{ 'off' if \
+             trigger.to_state.state == 'on' else 'on' }}}}\n      target: {{ entity_id: {asked} \
+             }}\n"
+        )
+    };
+    for (heard_of, asked) in [("light.one", "light.all"), ("light.all", "light.one")] {
+        let mut home = with_lamps()?;
+        let members = json!(["light.one", "light.two"]);
+        for (id, state) in [("light.one", "off"), ("light.two", "off")] {
+            home.set(id, state)?;
+        }
+        home.set_with("light.all", "off", &[("entity_id", members.clone())])?;
+        // The group does what its lamps do, and they what it is asked for.
+        let states = home.states.clone();
+        let group = home.listen("state_changed", move |event| {
+            if event.data["entity_id"] == "light.one" {
+                let state = event.data["new_state"]["state"].as_str();
+                let said = BTreeMap::from([("entity_id".to_owned(), members.clone())]);
+                let _ = states.async_set("light.all", state.unwrap_or("off"), said, false, None);
+            } else if event.data["entity_id"] == "light.all" {
+                let state = event.data["new_state"]["state"].as_str();
+                let _ = states.async_set(
+                    "light.one",
+                    state.unwrap_or("off"),
+                    BTreeMap::new(),
+                    false,
+                    None,
+                );
+            }
+        });
+        add(&mut home, &leader(heard_of, asked))?;
+        let heard = home.heard_calls();
+        home.set("light.one", "on")?;
+        home.wait(30).await;
+        let calls = heard.calls().len();
+        assert!((20..=60).contains(&calls), "{heard_of}: {calls}");
+        drop(group);
+    }
+    Ok(())
+}
+
+/// A rule runs a script, and that switches the lamp that starts the rule.
+#[tokio::test(start_paused = true)]
+async fn a_circle_through_a_script_comes_to_rest() -> TestResult {
+    let mut home = with_lamps()?;
+    home.set("light.one", "off")?;
+    let run = service_handler({
+        let home = home.script_home();
+        move |call| {
+            let home = home.clone();
+            async move {
+                let state = call.data["state"].as_str().unwrap_or("off");
+                let step = Action::Service {
+                    domain: "light".to_owned(),
+                    service: format!("turn_{state}"),
+                    data: json!({ "entity_id": ["light.one"] }),
+                };
+                let script = Script::new("around", vec![step]);
+                script.run(&home, Some(call.context)).await.map(|()| None)
+            }
+        }
+    });
+    home.services
+        .register("script", "around", run, None, SupportsResponse::None);
+    let text = r#"
+- id: around
+  mode: queued
+  triggers: { trigger: state, entity_id: light.one }
+  actions:
+    - action: script.around
+      data: { state: "{{ 'off' if trigger.to_state.state == 'on' else 'on' }}" }
+"#;
+    add(&mut home, text)?;
+    let heard = home.heard_calls();
+    home.set("light.one", "on")?;
+    home.wait(30).await;
+    let calls = heard.calls().len();
+    assert!((20..=60).contains(&calls), "{calls}");
+    Ok(())
+}

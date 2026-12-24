@@ -89,7 +89,9 @@
 //! They know the states, the variables of the rule, `trigger`, `this`, `wait`,
 //! `repeat` and `context`, and the rooms and devices of a home that has them.
 //! One that a trigger or a wait asks is asked again when what it has looked at
-//! changes, and every minute if it asks for the time.
+//! changes, and every minute if it asks for the time. One that goes through all
+//! lamps or all entities is asked once a second at most (in Home Assistant once
+//! a minute for all entities).
 //!
 //! # Rules that look at rules
 //!
@@ -98,6 +100,30 @@
 //! by the runs of rules, unless it names such an entity in `event_data`, and
 //! what follows from a run never starts the same rule again by way of these
 //! entities. In Home Assistant such rules start each other without an end.
+//!
+//! # Two lamps that go together
+//!
+//! Rules that make each lamp follow the other start each other for ever once
+//! the lamps are in different states. Such a rule has to look first whether the
+//! other lamp is so already:
+//!
+//! ```yaml
+//! - triggers: { trigger: state, entity_id: light.desk, to: ["on", "off"] }
+//!   conditions: "{{ not is_state('light.shelf', trigger.to_state.state) }}"
+//!   actions:
+//!     - action: "light.turn_{{ trigger.to_state.state }}"
+//!       target: { entity_id: light.shelf }
+//! ```
+//!
+//! A rule that starts itself more than twenty times in ten seconds, by a lamp
+//! that it or a rule behind it has switched, does not listen to that lamp for
+//! about a minute, and the log names it. Everything else starts it as ever, and
+//! if the lamp is still as it was last, that starts the rule after the rest.
+//! Home Assistant lets it go on.
+//!
+//! The same is so for a group, for events that rules send each other, and for a
+//! script in between. A circle through a scene goes on, and so does one whose
+//! lamps take longer than half a second for a round.
 //!
 //! # A rule in two forms
 //!
@@ -122,6 +148,8 @@ mod yaml;
 mod zones;
 
 use crate::automation::AutomationConfig;
+
+pub(crate) use values::LONGEST_WAIT;
 
 pub use problem::{
     Expected, Found, NotYet, Note, Part, Problem, ProblemKind, RuleName, Unreadable,
