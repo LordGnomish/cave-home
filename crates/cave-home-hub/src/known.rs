@@ -324,6 +324,11 @@ impl Known {
         })
     }
 
+    /// The name of `entity_id` from its adapter alone, whatever a person calls it.
+    pub fn own_name(&self, entity_id: &str) -> Option<String> {
+        self.names.get(entity_id).cloned()
+    }
+
     /// What the entity `entity_id` can do, as it has said last.
     pub fn abilities(&self, entity_id: &str) -> Attributes {
         self.abilities.get(entity_id).cloned().unwrap_or_default()

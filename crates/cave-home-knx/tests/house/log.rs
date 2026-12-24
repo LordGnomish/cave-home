@@ -113,13 +113,12 @@ async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
     let text = "switch: {name: A, address: 1/1/1, state_address: 1/2/1}";
     let hub = Hub::start_with(config(interface.way(), text)?)?;
     interface.asked(4).await?;
-    assert_eq!(
-        log.lines(),
-        [
-            "there is no connection to the KNX interface at 127.0.0.1: all its connections are in \
-             use; end another program that uses it, or have one more connection set up in it"
-        ]
+    let place = format!("the KNX interface at {}", interface.address.ip());
+    let full = format!(
+        "there is no connection to {place}: all its connections are in use; end another program \
+         that uses it, or have one more connection set up in it"
     );
+    assert_eq!(log.lines(), [full]);
     interface.behaves(|conduct| {
         conduct.refuses = None;
         conduct.wants_key = true;
@@ -127,7 +126,7 @@ async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
     log.line("those who have a key (KNX Secure)").await?;
     interface.behaves(|conduct| conduct.wants_key = false);
     let up = log.line("connected to").await?;
-    assert_eq!(up, "connected to the KNX interface at 127.0.0.1");
+    assert_eq!(up, format!("connected to {place}"));
     interface.hangs_up();
     log.line("it has ended the connection").await?;
     interface.opened(2).await?;
@@ -200,6 +199,23 @@ async fn a_value_of_another_type_is_told_once() -> TestResult {
         "what is told about \"Roof\" (address 6/0/1, line 1 of the file) is of another kind than \
          the file says"
     );
+    hub.stop().await
+}
+
+/// One bit is no number of a scene, and calls none.
+#[tokio::test]
+async fn a_scene_that_is_called_with_something_else_is_told() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "scene: {name: Film, address: 8/0/1, scene_number: 2}";
+    let hub = Hub::start(&interface, text).await?;
+    interface.says("8/0/1", Payload::Small(1))?;
+    assert_eq!(
+        log.line("Film").await?,
+        "what is told about \"Film\" (address 8/0/1, line 1 of the file) is of another kind than \
+         the file says"
+    );
+    assert_eq!(hub.state("scene.film").as_deref(), Some("unknown"));
     hub.stop().await
 }
 

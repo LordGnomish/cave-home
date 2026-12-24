@@ -2,7 +2,7 @@
 //! What all things in the home have in common.
 
 use super::point::{Heard, Say};
-use crate::installation::{Kind, Sync};
+use crate::installation::Kind;
 use crate::{GroupAddress, GroupTelegram};
 use cave_home_hub::command::{Color, HvacMode};
 use cave_home_hub::{Attributes, Clock};
@@ -88,8 +88,8 @@ pub trait Thing: Send {
     /// The groups it wants to hear.
     fn groups(&self) -> Vec<GroupAddress>;
 
-    /// The groups it wants to be asked, and when.
-    fn questions(&self) -> Vec<(GroupAddress, Sync)>;
+    /// The groups it wants to be asked.
+    fn questions(&self) -> Vec<GroupAddress>;
 
     /// `voice` has said `telegram`.
     fn hear(&mut self, telegram: &GroupTelegram, voice: Voice, now: Instant) -> Heard;
@@ -173,7 +173,6 @@ pub fn thing(kind: Kind, clock: &Clock) -> Box<dyn Thing> {
         Kind::Sensor {
             state,
             value,
-            sync,
             unit,
             device_class,
             state_class,
@@ -183,18 +182,16 @@ pub fn thing(kind: Kind, clock: &Clock) -> Box<dyn Thing> {
                 ("device_class", device_class.map(str::to_owned)),
                 ("state_class", state_class.map(str::to_owned)),
             ];
-            Box::new(super::simple::Sensor::new(state, value, sync, words))
+            Box::new(super::simple::Sensor::new(state, value, words))
         }
         Kind::BinarySensor {
             state,
             invert,
-            sync,
             reset_after,
             device_class,
         } => Box::new(super::simple::BinarySensor::new(
             state,
             invert,
-            sync,
             reset_after,
             device_class,
         )),
