@@ -109,8 +109,7 @@ pub const SESSIONS: usize = 64;
 
 /// How long a session lasts without being used. It is as long as Home
 /// Assistant keeps the sign-in of a browser that does not come back
-/// (`REFRESH_TOKEN_EXPIRATION`, `homeassistant/auth/const.py`, release
-/// 2026.5.2).
+/// (`REFRESH_TOKEN_EXPIRATION`, `homeassistant/auth/const.py`).
 pub const LONGEST_ABSENCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
 /// How long a browser keeps the cookie of a session: 400 days, which is as

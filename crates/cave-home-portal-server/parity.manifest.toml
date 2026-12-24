@@ -25,7 +25,7 @@ spec_sources     = [
     "RFC 6265 — 4.1 (cookies); draft-ietf-httpbis-rfc6265bis — 5.5 (400 days at most), SameSite",
     "W3C Fetch Metadata Request Headers (Sec-Fetch-Site); WHATWG Fetch (Origin), HTML (server-sent events), URL (application/x-www-form-urlencoded)",
     "accept(2), listen(2), errno(3)",
-    "home-assistant/core 2026.5.2, homeassistant/auth/const.py — REFRESH_TOKEN_EXPIRATION, 90 days",
+    "home-assistant/core 2026.12.3, homeassistant/auth/const.py — REFRESH_TOKEN_EXPIRATION, 90 days",
     "docs/CHARTER.md §6.3 / ADR-007, docs/ui-language.md — what a person reads is in the words of the home",
 ]
 ported_at        = "2026-12-23"

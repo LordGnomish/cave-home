@@ -305,7 +305,7 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
 }
 
 /// `MediaPlayerEntityFeature.TURN_ON` and `TURN_OFF`
-/// (`homeassistant/components/media_player/const.py`, release 2026.5.2).
+/// (`homeassistant/components/media_player/const.py`).
 const PLAYER_GOES_ON: u32 = 128;
 const PLAYER_GOES_OFF: u32 = 256;
 
@@ -327,8 +327,7 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
 }
 
 /// The covers that people come in by, of the device classes of Home Assistant
-/// (`homeassistant/components/cover/const.py`, `CoverDeviceClass`, release
-/// 2026.12.3).
+/// (`homeassistant/components/cover/const.py`, `CoverDeviceClass`).
 const ENTRANCES: [&str; 3] = ["door", "garage", "gate"];
 
 /// Whether people come in by a device: every lock, and a cover that has said it
@@ -441,8 +440,7 @@ fn lock(token: &str, lang: Lang) -> (&'static str, &'static [ActionKind]) {
 }
 
 /// What a thermostat does at this moment, if it says so, and otherwise whether it
-/// is on (`HVACAction`, `homeassistant/components/climate/const.py`, release
-/// 2026.5.2).
+/// is on (`HVACAction`, `homeassistant/components/climate/const.py`).
 pub(crate) fn does(state: &EntityState, lang: Lang) -> &'static str {
     let on = is_on(Domain::Climate, state);
     match state.text("hvac_action").filter(|_| on) {
@@ -480,7 +478,7 @@ fn cover(state: &EntityState, lang: Lang) -> (&'static str, bool, &'static [Acti
 ///
 /// That depends on its class: a window is open, a battery that is `on` is
 /// nearly empty, and safety that is `on` is danger. The classes and what they
-/// mean are those of Home Assistant 2026.5.2
+/// mean are those of Home Assistant
 /// (`homeassistant/components/binary_sensor/strings.json`); the words are
 /// ours, and fewer.
 fn on_and_off(class: Option<&str>, lang: Lang) -> [&'static str; 2] {
@@ -489,10 +487,9 @@ fn on_and_off(class: Option<&str>, lang: Lang) -> [&'static str; 2] {
     match class.unwrap_or_default() {
         "door" | "garage_door" | "opening" | "window" => phrases([Phrase::Open, Phrase::Closed]),
         "lock" => phrases([Phrase::Unlocked, Phrase::Locked]),
-        "carbon_monoxide" | "cold" | "gas" | "heat" | "light" | "moisture" | "motion"
-        | "moving" | "occupancy" | "problem" | "smoke" | "sound" | "tamper" | "vibration" => {
-            words([words::DETECTED, words::NOTHING_DETECTED])
-        }
+        "carbon_monoxide" | "cold" | "gas" | "glass_break" | "heat" | "light" | "moisture"
+        | "motion" | "moving" | "occupancy" | "problem" | "smoke" | "sound" | "tamper"
+        | "vibration" => words([words::DETECTED, words::NOTHING_DETECTED]),
         "battery" => words([words::NEARLY_EMPTY, words::GOOD]),
         "safety" => words([words::NOT_SAFE, words::SAFE]),
         "presence" => words([words::AT_HOME, words::AWAY]),
@@ -680,7 +677,7 @@ mod tests {
         (tile.status, tile.active, actions)
     }
 
-    /// Home Assistant, frontend 20260429.4: everything but `closed` is active
+    /// Home Assistant, frontend: everything but `closed` is active
     /// (`src/common/entity/state_active.ts`), and what moves can be sent back
     /// (`src/data/cover.ts`: `canOpen`, `canClose`).
     #[test]
@@ -703,8 +700,8 @@ mod tests {
         assert_eq!(stopped, ("Open".to_owned(), true, vec![ActionKind::Close]));
     }
 
-    /// Home Assistant, frontend 20260429.4, src/data/lock.ts: nothing while it
-    /// waits, and otherwise what it is not already (`canLock`, `canUnlock`).
+    /// Home Assistant, frontend, src/data/lock.ts: nothing while it waits, and
+    /// otherwise what it is not already (`canLock`, `canUnlock`).
     #[test]
     fn a_lock_says_what_it_is_doing_and_that_it_is_jammed() {
         use ActionKind::{Lock, Unlock};
@@ -727,8 +724,8 @@ mod tests {
     /// `MediaPlayerEntityFeature` of Home Assistant: `TURN_ON` and `TURN_OFF`.
     const ON_AND_OFF: f64 = 128.0 + 256.0;
 
-    /// Home Assistant, frontend 20260429.4, `state_active.ts`: a player that is
-    /// paused is on.
+    /// Home Assistant, frontend, `state_active.ts`: a player that is paused is
+    /// on.
     #[test]
     fn a_player_is_off_when_it_says_so() {
         for (state, on) in [
@@ -812,8 +809,8 @@ mod tests {
         }
     }
 
-    /// Every class of Home Assistant 2026.5.2
-    /// (`homeassistant/components/binary_sensor/__init__.py`), and what `on` and
+    /// Every class of Home Assistant
+    /// (`homeassistant/components/binary_sensor/const.py`), and what `on` and
     /// `off` mean there (`strings.json` next to it).
     #[test]
     fn a_sensor_that_is_on_or_off_says_what_that_means() {
@@ -821,8 +818,8 @@ mod tests {
             ("door garage_door opening window", "Open", "Closed"),
             ("lock", "Unlocked", "Locked"),
             (
-                "carbon_monoxide cold gas heat light moisture motion moving occupancy problem \
-                 smoke sound tamper vibration",
+                "carbon_monoxide cold gas glass_break heat light moisture motion moving \
+                 occupancy problem smoke sound tamper vibration",
                 "Detected",
                 "Nothing detected",
             ),
@@ -1031,9 +1028,9 @@ mod tests {
     }
 
     /// "1.1 Wh should be rendered as 0.0011 kWh, not 0.0 kWh" is what Home
-    /// Assistant says about it (core 2026.5.2,
-    /// `homeassistant/components/sensor/__init__.py`). Here two digits that say
-    /// something are enough, and nothing is finer than a thousandth.
+    /// Assistant says about it (`homeassistant/components/sensor/entity.py`). Here
+    /// two digits that say something are enough, and nothing is finer than a
+    /// thousandth.
     #[test]
     fn a_small_amount_is_not_nothing() {
         let e = ent(Domain::Sensor);
