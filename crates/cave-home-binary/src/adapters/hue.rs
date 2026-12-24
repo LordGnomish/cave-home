@@ -236,6 +236,15 @@ mod tests {
         assert!(one.contains("`cave-home hue pair`"), "{one}");
         assert!(one.contains("`cave-home hue forget aa0001`"), "{one}");
         assert!(two.contains("aa0001") && two.contains("aa0002"), "{two}");
+        // One is "it", and two are "them".
+        assert!(
+            one.contains("its file is") && !one.contains("their"),
+            "{one}"
+        );
+        assert!(
+            two.contains("their files are") && !two.contains(" it "),
+            "{two}"
+        );
         Ok(())
     }
 
