@@ -5,8 +5,8 @@ use super::entities::{Identity, Thing, ThingKey, describe, is_called, unique_id_
 use super::line::{Line, Way};
 use super::session::Introduction;
 use super::{PLATFORM, TARGET};
-use crate::messages::State;
-use cave_home_hub::{Command, ControlError, Home, OwnEntity, Refused};
+use crate::messages::{Listed, State};
+use cave_home_hub::{Command, ControlError, Home, NewEntity, OwnEntity, Refused};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,10 +41,20 @@ pub struct Place {
     /// are not shown.
     is_said_alike: bool,
     is_said_unknown: bool,
+    locks: Locks,
+}
+
+/// What becomes of the locks of a device.
+struct Locks {
+    /// What somebody has said, `None` if nothing.
+    are_wanted: Option<bool>,
+    /// Whether the log says that one is not shown, and that one from before is.
+    is_said_new: bool,
+    is_said_old: bool,
 }
 
 impl Place {
-    pub fn new(home: Home, line: Arc<Line>) -> Self {
+    pub fn new(home: Home, line: Arc<Line>, locks: Option<bool>) -> Self {
         Self {
             home,
             line,
@@ -53,6 +63,11 @@ impl Place {
             others: BTreeMap::new(),
             is_said_alike: false,
             is_said_unknown: false,
+            locks: Locks {
+                are_wanted: locks,
+                is_said_new: false,
+                is_said_old: false,
+            },
         }
     }
 
@@ -118,6 +133,9 @@ impl Place {
                 || known(&entity.domain, &apart).is_some()
             {
                 entity.unique_id = apart;
+            }
+            if matches!(listed, Listed::Lock(_)) && !self.shows_lock(host, &entity) {
+                continue;
             }
             if unique.insert((entity.domain.clone(), entity.unique_id.clone())) {
                 found.push((entity, Thing::new(listed, version)));
@@ -301,6 +319,36 @@ impl Place {
                  one of them; give them different names"
             );
         }
+    }
+
+    /// Whether `lock` is in the home: if somebody wants it, and if nobody has said
+    /// anything and it was there before. The door that a rule locks in the evening
+    /// would stay open otherwise. The log says what to write.
+    fn shows_lock(&mut self, host: &str, lock: &NewEntity) -> bool {
+        if let Some(is_wanted) = self.locks.are_wanted {
+            return is_wanted;
+        }
+        let known = self.home.own_entities(PLATFORM);
+        let is_old = known
+            .iter()
+            .any(|own| own.domain() == lock.domain && own.unique_id() == lock.unique_id);
+        if is_old && !std::mem::replace(&mut self.locks.is_said_old, true) {
+            tracing::warn!(
+                target: TARGET,
+                "the device at `{host}` has a lock that was in your home before, so it stays: \
+                 locks with ESPHome have not been tried with a real one yet; write `locks: true` \
+                 next to the address of the device if you want it, and `locks: false` if not"
+            );
+        }
+        if !is_old && !std::mem::replace(&mut self.locks.is_said_new, true) {
+            tracing::warn!(
+                target: TARGET,
+                "the device at `{host}` has a lock, and your home does not show it: locks with \
+                 ESPHome have not been tried with a real one yet; if you want it all the same, \
+                 write `locks: true` next to the address of the device"
+            );
+        }
+        is_old
     }
 
     fn note_unknown(&mut self, host: &str, unknown: usize) {

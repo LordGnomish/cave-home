@@ -242,6 +242,33 @@ async fn whoever_signs_out_over_https_is_out_on_the_plain_page_too() -> TestResu
     house.hub.stop().await
 }
 
+/// The disk fails after the plain session was written down. The one over HTTPS never
+/// was, so only the other one would come back with the next start. The page says so.
+#[tokio::test]
+async fn the_page_says_it_when_only_the_plain_session_would_come_back() -> TestResult {
+    let house = House::start(Plain::Answered).await?;
+    let mut phone = house.hub.signed_in("en").await?;
+    let list = house.folder.path().join("portal-sessions.json");
+    within(async {
+        while !list.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    std::fs::remove_file(&list)?;
+    std::fs::create_dir(&list)?;
+    let plain = phone.cookies.get("cave-home-session").ok_or("no cookie")?;
+    let secure = house.sign_in().await?;
+    let answer = house
+        .sign_out(&format!("{secure}; cave-home-session={plain}"))
+        .await?;
+    assert!(answer.contains("location: /sign-in"), "{answer}");
+    let message = cookies_in(&answer).concat();
+    assert!(message.contains("message=out-for-now"), "{answer}");
+    assert_eq!(phone.get("/").await?.leads_to(), Some("/sign-in"));
+    house.hub.stop().await
+}
+
 /// What has been sent over a plain connection could have been read by anybody.
 #[tokio::test]
 async fn a_cookie_of_the_plain_page_opens_nothing_over_https() -> TestResult {

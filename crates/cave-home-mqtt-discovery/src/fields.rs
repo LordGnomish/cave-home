@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fields of an announcement, read as Home Assistant reads them
-//! (`helpers/config_validation.py` and `components/mqtt/util.py`, release
-//! 2026.5.2): a text can be a number, a number a text, and `yes` is true.
+//! (`helpers/config_validation.py` and `components/mqtt/util.py`): a text can
+//! be a number, a number a text, and `yes` is true.
 //!
 //! What cannot be read that way is a [`Problem`], and the announcement is left
 //! out as a whole. A field nobody knows does no harm.
@@ -11,6 +11,7 @@ use crate::text;
 use cave_home_mqtt::broker::topic::{valid_topic_filter, valid_topic_name};
 use serde_json::{Map, Value};
 use std::fmt;
+use std::ops::RangeInclusive;
 
 /// Why an announcement is left out: the rest of a sentence that begins with
 /// what cannot be shown. It names what is ours, a field, and never what the
@@ -23,6 +24,8 @@ pub enum Problem {
     TooLong,
     /// It is a kind of thing the home does not have.
     Kind,
+    /// It is a lock, and nobody has asked for those.
+    Lock,
     /// This field has to be there.
     Missing(&'static str),
     /// This field has a value nobody can use.
@@ -61,6 +64,10 @@ impl fmt::Display for Problem {
             Self::NotReadable => f.write_str("what it says about itself cannot be read"),
             Self::TooLong => f.write_str("it says more about itself than the hub reads"),
             Self::Kind => f.write_str("your home has nothing of this kind yet"),
+            Self::Lock => f.write_str(
+                "locks that introduce themselves have not been tried with a real one yet; if you \
+                 want it all the same, write `locks: true` below `mqtt:` in configuration.yaml",
+            ),
             Self::Missing(field) => write!(f, "it does not say its `{field}`"),
             Self::Value(field) => write!(f, "nobody can use what it says for `{field}`"),
             Self::BrokenTemplate(field) => {
@@ -196,6 +203,18 @@ impl<'a> Fields<'a> {
     pub fn whole(self, name: &'static str, default: i32) -> Result<i32, Problem> {
         let read = |value: &Value| i32::try_from(value.as_i64()?).ok();
         Ok(self.read(name, read)?.unwrap_or(default))
+    }
+
+    /// A whole number in `range` that is written as one, if it is there.
+    pub fn whole_in(
+        self,
+        name: &'static str,
+        range: RangeInclusive<i32>,
+    ) -> Result<Option<i32>, Problem> {
+        self.read(name, |value| {
+            let value = i32::try_from(value.as_i64()?).ok();
+            value.filter(|value| range.contains(value))
+        })
     }
 
     /// One of `known`, in small letters or not.

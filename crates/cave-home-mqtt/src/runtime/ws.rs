@@ -28,12 +28,14 @@ use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error, Message};
 
+/// So much is read from a connection at once, and kept for it as long as it lasts.
+const READ_AT_ONCE: usize = 4 * 1024;
+
 pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, deadline: Deadline) {
-    let config = WebSocketConfig {
-        max_message_size: Some(limits.packet_size()),
-        max_frame_size: Some(limits.packet_size()),
-        ..WebSocketConfig::default()
-    };
+    let config = WebSocketConfig::default()
+        .read_buffer_size(READ_AT_ONCE)
+        .max_message_size(Some(limits.packet_size()))
+        .max_frame_size(Some(limits.packet_size()));
     // The upgrade is part of the wait for CONNECT.
     let upgrade = tokio_tungstenite::accept_async_with_config(sock, Some(config));
     let upgraded = tokio::select! {
@@ -58,7 +60,7 @@ pub(super) async fn serve_ws(hub: Arc<Hub>, sock: TcpStream, limits: Limits, dea
                 }
                 ConnMsg::Packet(p) => match encode_v5(&p) {
                     Ok(buf) => {
-                        if sink.send(Message::Binary(buf.to_vec())).await.is_err() {
+                        if sink.send(Message::Binary(buf.into())).await.is_err() {
                             break;
                         }
                     }

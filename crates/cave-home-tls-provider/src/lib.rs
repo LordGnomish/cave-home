@@ -18,6 +18,7 @@ use rustls::pki_types::PrivateKeyDer;
 use rustls::sign::SigningKey;
 use std::sync::Arc;
 use webpki::ring as algorithms;
+use zeroize::Zeroizing;
 
 #[derive(Debug)]
 struct Ring;
@@ -33,7 +34,8 @@ impl KeyProvider for Ring {
         &self,
         key: PrivateKeyDer<'static>,
     ) -> Result<Arc<dyn SigningKey>, rustls::Error> {
-        parts::sign::any_supported_type(&key)
+        // Nothing of it is left in the memory but the key that signs.
+        parts::sign::any_supported_type(&Zeroizing::new(key))
     }
 }
 
@@ -52,6 +54,11 @@ pub static SIGNATURES: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
         algorithms::RSA_PKCS1_2048_8192_SHA256,
         algorithms::RSA_PKCS1_2048_8192_SHA384,
         algorithms::RSA_PKCS1_2048_8192_SHA512,
+        // The same three when a certificate leaves out an empty field (RFC 4055,
+        // section 5).
+        algorithms::RSA_PKCS1_2048_8192_SHA256_ABSENT_PARAMS,
+        algorithms::RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
+        algorithms::RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
     ],
     // With TLS 1.2 a name of the first two does not say which curve it is.
     mapping: &[
@@ -118,5 +125,6 @@ mod tests {
         assert_eq!(provider.cipher_suites, parts::DEFAULT_CIPHER_SUITES);
         let schemes = provider.signature_verification_algorithms;
         assert_eq!(schemes.supported_schemes().len(), 9);
+        assert_eq!(schemes.all.len(), 14);
     }
 }

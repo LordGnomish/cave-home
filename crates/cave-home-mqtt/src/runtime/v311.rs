@@ -208,7 +208,7 @@ where
         let _ = sink.close().await;
         return false;
     };
-    sink.send(Message::Binary(bytes.to_vec())).await.is_ok()
+    sink.send(Message::Binary(bytes.into())).await.is_ok()
 }
 
 /// Answer a CONNECT at a protocol level the broker does not have with
