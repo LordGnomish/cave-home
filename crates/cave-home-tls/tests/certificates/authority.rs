@@ -43,6 +43,14 @@ fn it_is_made_once_and_only_its_owner_can_read_it() -> TestResult {
     );
     assert_eq!(made.fingerprint(), fingerprint(made.der()));
     assert_eq!(made.fingerprint().len(), 32 * 3 - 1);
+    // Windows shows only the shorter one, in small letters and without a space.
+    let thumbprint = made.thumbprint();
+    assert_eq!(thumbprint.len(), 20 * 2);
+    assert!(
+        thumbprint
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    );
     assert!(!format!("{made:?}").contains("PRIVATE"));
     Ok(())
 }
