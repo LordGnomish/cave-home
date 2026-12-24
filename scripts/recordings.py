@@ -7,6 +7,7 @@
     python3 -I scripts/recordings.py knx <core> <out>
     python3 -I scripts/recordings.py shelly <core> <out> 2pm_gen3 ...
     python3 -I scripts/recordings.py vicare <core> <out> Vitocal250A ...
+    python3 -I scripts/recordings.py wled <core> <out> rgb ...
 
 `<core>` is the unpacked source of a release, `<out>` the folder
 `tests/recordings/home-assistant` of a crate. For each recording it writes what
@@ -246,6 +247,17 @@ def vicare(core, out, names):
         write(out / f"shown/{name}.json", {k: v for k, v in shown.items() if k.startswith("sensor.")})
 
 
+def wled(core, out, names):
+    """What a strip says about itself, and the lights that Home Assistant shows."""
+    tests = core / "tests/components/wled"
+    for name in names:
+        text = (tests / f"fixtures/{name}.json").read_text(encoding="utf-8")
+        said = json.loads(text.replace("aabbccddeeff", "00005e005301"))
+        write(out / f"devices/{name}.json", without_places(said))
+        shown = states(tests / "snapshots", name)
+        write(out / f"shown/{name}.json", {k: v for k, v in shown.items() if k.startswith("light.")})
+
+
 def knx(core, out, _):
     """Ten telegrams from a bus, each with what it means."""
     tests = core / "tests/components/knx"
@@ -256,7 +268,15 @@ def knx(core, out, _):
 
 def main():
     family, core, out, *names = sys.argv[1:]
-    {"hue": hue, "knx": knx, "matter": matter, "shelly": shelly, "vicare": vicare}[family](Path(core), Path(out), names)
+    families = {
+        "hue": hue,
+        "knx": knx,
+        "matter": matter,
+        "shelly": shelly,
+        "vicare": vicare,
+        "wled": wled,
+    }
+    families[family](Path(core), Path(out), names)
 
 
 if __name__ == "__main__":

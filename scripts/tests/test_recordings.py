@@ -1,9 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""python3 -m unittest discover scripts"""
+"""Tests of scripts/recordings.py.
 
+    python3 -I scripts/tests/test_recordings.py
+"""
+
+import importlib.util
+import pathlib
 import unittest
 
-import recordings
+PATH = pathlib.Path(__file__).parents[1] / "recordings.py"
+SPEC = importlib.util.spec_from_file_location("recordings", PATH)
+recordings = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(recordings)
 
 
 class LeftOver(unittest.TestCase):

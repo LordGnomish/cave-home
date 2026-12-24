@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Strips that somebody has: what they have said about themselves
+//! (`tests/recordings`), in the home, next to the lights that Home Assistant
+//! 2026.12.3 shows for the same recordings.
+
+use crate::strip::{Model, Strip, television};
+use crate::support::{Hub, TestError, TestResult};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+const STRIPS: [&str; 5] = ["cct", "rgb", "rgb_single_segment", "rgb_websocket", "rgbw"];
+
+fn read(folder: &str, name: &str) -> Result<Value, TestError> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/recordings/home-assistant")
+        .join(folder)
+        .join(format!("{name}.json"));
+    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+}
+
+fn recorded(name: &str) -> Result<Model, TestError> {
+    let mut said = read("devices", name)?;
+    let mut model = television();
+    model.state = said["state"].take();
+    model.info = said["info"].take();
+    model.effects = said["effects"].take();
+    model.palettes = said["palettes"].take();
+    if said["presets"].is_object() {
+        model.presets = said["presets"].take();
+    }
+    // Nobody has recorded how the strip is wired.
+    model.config = json!({});
+    Ok(model)
+}
+
+/// The same lights with the same state, and every attribute is the same.
+#[tokio::test]
+async fn a_strip_is_as_home_assistant_shows_it() -> TestResult {
+    for name in STRIPS {
+        let strip = Strip::plug_in(recorded(name)?).await?;
+        let hub = Hub::with(&[&strip])?;
+        let expected = read("shown", name)?;
+        let ours = |hub: &Hub| {
+            let lights = hub.lights().into_iter().map(|(id, state)| {
+                let shown = json!({ "state": state, "attributes": hub.attributes(&id) });
+                (id, shown)
+            });
+            Value::Object(lights.collect())
+        };
+        let count = expected.as_object().ok_or("nothing is shown")?.len();
+        hub.until("the lights are there", |hub| hub.lights().len() >= count)
+            .await?;
+        assert_eq!(ours(&hub), expected, "{name}");
+        hub.stop().await?;
+    }
+    Ok(())
+}
