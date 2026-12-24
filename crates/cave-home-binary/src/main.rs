@@ -114,16 +114,7 @@ fn dispatch(command: &Command) -> ExitCode {
             what,
             flags,
         } => match resolve(Some(flags)) {
-            Ok(cfg) => {
-                let folder = Path::new(&cfg.data_dir);
-                // Nobody types something for a home that is not there.
-                if let Err(why) = orders::is_there(folder) {
-                    return say(Err(why));
-                }
-                let typed = ask(&format!("Type {what}: ")).trim().to_owned();
-                let words = [&words[..], &[typed]].concat();
-                say(orders::give(folder, to, &words, |line| println!("{line}")))
-            }
+            Ok(cfg) => order_after_typing(Path::new(&cfg.data_dir), to, words, what),
             Err(code) => code,
         },
         // The following surfaces are modelled in the pure-logic core but not
@@ -150,6 +141,17 @@ fn dispatch(command: &Command) -> ExitCode {
             Err(code) => code,
         },
     }
+}
+
+/// Give `to` an order that ends with what a person types, which is `what`.
+fn order_after_typing(folder: &Path, to: &str, words: &[String], what: &str) -> ExitCode {
+    // Nobody types something for a home that is not there.
+    if let Err(why) = orders::is_there(folder) {
+        return say(Err(why));
+    }
+    let typed = ask(&format!("Type {what}: ")).trim().to_owned();
+    let words = [words, &[typed]].concat();
+    say(orders::give(folder, to, &words, |line| println!("{line}")))
 }
 
 /// Do what `command` says about the copies of the home.
