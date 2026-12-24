@@ -142,7 +142,7 @@ ours = "src/store/window.rs, src/store/zone.rs"
 
 [[mapped]]
 spec = "Attributes with a history of their own; who is recorded, by id, kind and pattern (helpers/entityfilter.py)"
-ours = "src/recorder/{attributes,choice}.rs"
+ours = "src/recorder/{attributes,choice}.rs. Ours alone: events that are never recorded, by what they can be (RecorderSettings::private_events)"
 
 [[mapped]]
 spec = "The history of an entity taken out of every file, or under another id, also through a power cut"
