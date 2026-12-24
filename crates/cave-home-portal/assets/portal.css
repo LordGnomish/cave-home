@@ -1115,6 +1115,141 @@ html:has(.notice:not(:empty)) {
   }
 }
 
+/* ---- the page about the energy of the home ---- */
+
+.energy > * {
+  max-width: 40rem;
+}
+
+nav a[aria-current] {
+  border-color: var(--ink);
+  font-weight: 600;
+}
+
+.amount {
+  font-size: 2.75rem;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.energy .nothing {
+  margin-top: 0.75rem;
+}
+
+.amounts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin: 1.25rem 0 0;
+  padding: 0.25rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  background: var(--tile);
+}
+
+.amounts dt,
+.amounts dd {
+  margin: 0;
+  padding: 0.625rem 0;
+}
+
+.amounts dt:not(:first-child),
+.amounts dt:not(:first-child) + dd {
+  border-top: 1px solid var(--line);
+}
+
+.amounts dd {
+  padding-left: 1rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  margin-right: 1.25rem;
+}
+
+.legend span {
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: 0.5rem;
+  border-radius: 0.1875rem;
+}
+
+.columns {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0.5rem 0 1rem;
+  stroke: none;
+}
+
+.columns text {
+  fill: var(--quiet);
+  font-size: 11px;
+}
+
+.columns .line {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.columns .field {
+  fill: transparent;
+}
+
+.columns g:hover .field {
+  fill: var(--well);
+}
+
+.of-sun {
+  background: var(--sun);
+  fill: var(--sun);
+}
+
+.of-battery {
+  background: var(--battery);
+  fill: var(--battery);
+}
+
+.of-grid {
+  background: var(--grid);
+  fill: var(--grid);
+}
+
+.energy table {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.energy th,
+.energy td {
+  padding: 0.375rem 0.125rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+
+.energy th:first-child {
+  text-align: left;
+}
+
+/* Without colours the parts are told apart by the table. */
+@media (forced-colors: active) {
+  .legend span,
+  .columns path {
+    forced-color-adjust: none;
+  }
+}
+
 /* ---- a browser that knows `gap` in a grid only ---- */
 
 /* That is Safari before 14.1 and Chrome before 84. There is no question for it,

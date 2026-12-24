@@ -94,6 +94,7 @@
 //!     dashboard: &auto_dashboard(&home, Lang::Tr),
 //!     states: &states,
 //!     mode: ViewMode::default(),
+//!     has_energy: false,
 //!     device_sign_in: DeviceSignIn {
 //!         address: "192.0.2.10",
 //!         name: "home",

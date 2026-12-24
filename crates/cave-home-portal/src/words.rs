@@ -1182,6 +1182,223 @@ pub const HUB_PROBLEM_NEXT: Words = Words {
     tr: "Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat.",
 };
 
+// ---- the energy of the home -------------------------------------------------
+
+/// The page about the energy of the home, and the link to it.
+pub const ENERGY: Words = Words {
+    en: "Energy",
+    de: "Energie",
+    tr: "Enerji",
+};
+
+/// The day until now.
+pub const TODAY: Words = Words {
+    en: "Today",
+    de: "Heute",
+    tr: "Bugün",
+};
+
+/// The week since Monday.
+pub const THIS_WEEK: Words = Words {
+    en: "This week",
+    de: "Diese Woche",
+    tr: "Bu hafta",
+};
+
+/// The month since the first.
+pub const THIS_MONTH: Words = Words {
+    en: "This month",
+    de: "Dieser Monat",
+    tr: "Bu ay",
+};
+
+/// What the three links are, for a screen reader.
+pub const TIMES: Words = Words {
+    en: "Choose the time",
+    de: "Zeitraum wählen",
+    tr: "Zaman seç",
+};
+
+/// What everything in the home has taken together.
+pub const HAS_USED: Words = Words {
+    en: "Used at home",
+    de: "Zuhause verbraucht",
+    tr: "Evde kullanılan",
+};
+
+/// How much of that did not come from the grid. `{}` is a share.
+pub const OF_YOUR_OWN: Words = Words {
+    en: "{} of it was your own",
+    de: "{} davon war dein eigener Strom",
+    tr: "Bunun {} kadarı kendi elektriğindi",
+};
+
+/// What the panels on the roof have made.
+pub const SUN_MADE: Words = Words {
+    en: "Made by the sun",
+    de: "Von der Sonne",
+    tr: "Güneşten üretilen",
+};
+
+/// What came from the grid.
+pub const FROM_GRID: Words = Words {
+    en: "Taken from the grid",
+    de: "Aus dem Netz geholt",
+    tr: "Şebekeden alınan",
+};
+
+/// What went to the grid.
+pub const TO_GRID: Words = Words {
+    en: "Given to the grid",
+    de: "Ins Netz gegeben",
+    tr: "Şebekeye verilen",
+};
+
+/// What the battery gave.
+pub const FROM_BATTERY: Words = Words {
+    en: "Taken from the battery",
+    de: "Aus der Batterie geholt",
+    tr: "Pilden alınan",
+};
+
+/// What went into the battery.
+pub const TO_BATTERY: Words = Words {
+    en: "Stored in the battery",
+    de: "In die Batterie geladen",
+    tr: "Pile yüklenen",
+};
+
+/// What cars have taken. It is a part of what the home has taken.
+pub const INTO_CAR: Words = Words {
+    en: "Of that, for the car",
+    de: "Davon für das Auto",
+    tr: "Bunun arabaya yükleneni",
+};
+
+/// Above the picture with an hour or a day in each column.
+pub const WHERE_FROM: Words = Words {
+    en: "Where it came from",
+    de: "Woher er kam",
+    tr: "Nereden geldi",
+};
+
+/// A part of a column: straight from the roof.
+pub const SUN: Words = Words {
+    en: "Sun",
+    de: "Sonne",
+    tr: "Güneş",
+};
+
+/// A part of a column.
+pub const BATTERY: Words = Words {
+    en: "Battery",
+    de: "Batterie",
+    tr: "Pil",
+};
+
+/// A part of a column.
+pub const GRID: Words = Words {
+    en: "Grid",
+    de: "Netz",
+    tr: "Şebeke",
+};
+
+/// In the list of what is not known.
+pub const CAR: Words = Words {
+    en: "Car",
+    de: "Auto",
+    tr: "Araba",
+};
+
+/// Opens the numbers behind the picture.
+pub const ALL_NUMBERS: Words = Words {
+    en: "All numbers",
+    de: "Alle Zahlen",
+    tr: "Tüm sayılar",
+};
+
+/// Above the hours or the days in the table.
+pub const TIME: Words = Words {
+    en: "When",
+    de: "Wann",
+    tr: "Ne zaman",
+};
+
+/// Above the sums in the table.
+pub const TOGETHER: Words = Words {
+    en: "Together",
+    de: "Zusammen",
+    tr: "Toplam",
+};
+
+/// A part of the home that nobody knows about. `{}` is a list of parts.
+pub const NOT_KNOWN: Words = Words {
+    en: "Not known: {}",
+    de: "Nicht bekannt: {}",
+    tr: "Bilinmiyor: {}",
+};
+
+/// What follows from that.
+pub const NO_USE: Words = Words {
+    en: "Without that, nobody can say how much your home has used.",
+    de: "Ohne das kann niemand sagen, wie viel dein Zuhause verbraucht hat.",
+    tr: "Bu bilinmeden evinin ne kadar kullandığı söylenemez.",
+};
+
+/// Nothing at all is known about the time.
+pub const NOTHING_YET: Words = Words {
+    en: "Nothing is known about this time yet. Look again in an hour.",
+    de: "Über diese Zeit ist noch nichts bekannt. Sieh in einer Stunde noch einmal nach.",
+    tr: "Bu zaman hakkında henüz bir şey bilinmiyor. Bir saat sonra yeniden bak.",
+};
+
+/// The days of the week, in their order.
+pub(crate) const DAYS: [Words; 7] = [
+    MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY,
+];
+
+pub const MONDAY: Words = Words {
+    en: "Mon",
+    de: "Mo",
+    tr: "Pzt",
+};
+
+pub const TUESDAY: Words = Words {
+    en: "Tue",
+    de: "Di",
+    tr: "Sal",
+};
+
+pub const WEDNESDAY: Words = Words {
+    en: "Wed",
+    de: "Mi",
+    tr: "Çar",
+};
+
+pub const THURSDAY: Words = Words {
+    en: "Thu",
+    de: "Do",
+    tr: "Per",
+};
+
+pub const FRIDAY: Words = Words {
+    en: "Fri",
+    de: "Fr",
+    tr: "Cum",
+};
+
+pub const SATURDAY: Words = Words {
+    en: "Sat",
+    de: "Sa",
+    tr: "Cmt",
+};
+
+pub const SUNDAY: Words = Words {
+    en: "Sun",
+    de: "So",
+    tr: "Paz",
+};
+
 /// Every text, in the order of the table in docs/ui-language.md.
 pub const ALL: &[Words] = &[
     OUR_HOME,
@@ -1345,6 +1562,37 @@ pub const ALL: &[Words] = &[
     OTHER_NAME_NEXT,
     HUB_PROBLEM,
     HUB_PROBLEM_NEXT,
+    ENERGY,
+    TODAY,
+    THIS_WEEK,
+    THIS_MONTH,
+    TIMES,
+    HAS_USED,
+    OF_YOUR_OWN,
+    SUN_MADE,
+    FROM_GRID,
+    TO_GRID,
+    FROM_BATTERY,
+    TO_BATTERY,
+    INTO_CAR,
+    WHERE_FROM,
+    SUN,
+    BATTERY,
+    GRID,
+    CAR,
+    ALL_NUMBERS,
+    TIME,
+    TOGETHER,
+    NOT_KNOWN,
+    NO_USE,
+    NOTHING_YET,
+    MONDAY,
+    TUESDAY,
+    WEDNESDAY,
+    THURSDAY,
+    FRIDAY,
+    SATURDAY,
+    SUNDAY,
 ];
 
 #[cfg(test)]
