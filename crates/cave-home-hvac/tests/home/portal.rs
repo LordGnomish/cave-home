@@ -42,6 +42,12 @@ pub struct Model {
     /// Tokens are numbered: only the last ones are good.
     pub tokens: u32,
     pub is_signed_out: bool,
+    /// Those from this one on are good as well, as with several accounts.
+    pub good_from: Option<u32>,
+    /// The one that came with the last question.
+    pub last_access: String,
+    /// What it says instead of handing out tokens (RFC 6749, 5.2).
+    pub token_error: Option<&'static str>,
     /// How often somebody has asked for tokens.
     pub token_requests: u32,
     pub lasts: i64,
@@ -191,6 +197,9 @@ pub fn winter() -> Model {
         status: "Online",
         tokens: 0,
         is_signed_out: false,
+        good_from: None,
+        last_access: String::new(),
+        token_error: None,
         token_requests: 0,
         lasts: 3600,
         is_rotating: true,
@@ -210,6 +219,13 @@ impl Model {
     pub fn set(&mut self, name: &str, property: &str, value: Value) {
         if let Some(feature) = self.find(name) {
             feature["properties"][property]["value"] = value;
+        }
+    }
+
+    /// Have a feature take a command with these words, or numbers.
+    pub fn offer(&mut self, name: &str, command: &str, param: &str, constraints: &Value) {
+        if let Some(feature) = self.find(name) {
+            feature["commands"][command]["params"][param]["constraints"] = constraints.clone();
         }
     }
 
@@ -313,7 +329,7 @@ impl Portal {
         let of = |name: &str| query.get(name).cloned().ok_or_else(|| format!("no {name}"));
         assert_eq!(of("response_type")?, "code");
         assert_eq!(of("client_id")?, CLIENT);
-        assert_eq!(of("scope")?, "IoT User offline_access");
+        assert_eq!(of("scope")?, "IoT offline_access");
         assert_eq!(of("code_challenge_method")?, "S256");
         let code = self.with(|model| {
             let code = format!("code-{}", model.codes.len() + 1);
@@ -415,7 +431,15 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
     if path == "/token" {
         return token(model, body);
     }
-    if access != Some(&format!("access-{}", model.tokens)) || model.tokens == 0 {
+    let number = access.and_then(|access| access.strip_prefix("access-")?.parse().ok());
+    let is_good = number.is_some_and(|number: u32| {
+        number == model.tokens
+            || (model.good_from.is_some_and(|first| number >= first) && number < model.tokens)
+    });
+    access
+        .unwrap_or_default()
+        .clone_into(&mut model.last_access);
+    if !is_good || model.tokens == 0 {
         return says(401, &json!({ "statusCode": 401, "error": "EXPIRED TOKEN" }));
     }
     let Some(path) = path.strip_prefix("/iot/v2") else {
@@ -469,6 +493,9 @@ fn answer(model: &mut Model, method: &str, path: &str, access: Option<&str>, bod
 
 fn token(model: &mut Model, body: &str) -> Mood {
     model.token_requests += 1;
+    if let Some(error) = model.token_error {
+        return says(400, &json!({ "error": error }));
+    }
     let refused = says(400, &json!({ "error": "invalid_grant" }));
     let Ok(form) = reqwest::Url::parse(&format!("http://localhost/?{body}")) else {
         return refused;

@@ -24,7 +24,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 /// What the home wants to be allowed: to look and to set, and to do so without
 /// somebody signing in every hour.
-const SCOPE: &str = "IoT User offline_access";
+const SCOPE: &str = "IoT offline_access";
 
 /// A browser asks with less than this, and quickly.
 const LONGEST_REQUEST: usize = 8 * 1024;
@@ -97,7 +97,7 @@ impl SignIn {
             client_id: settings.client_id.clone(),
             redirect: settings.redirect.clone(),
             token: settings.servers.token.clone(),
-            file: data_dir.join(tokens::FILE_NAME),
+            file: settings.tokens_in(data_dir),
             verifier,
             state,
         })
@@ -204,16 +204,55 @@ impl SignIn {
     }
 }
 
-/// Forget the sign-in in `data_dir`, the data folder of the home.
-///
-/// This is for somebody who does not agree any more that data goes to the maker.
-/// An adapter that runs asks nothing from then on. The client on the maker's page for developers stays,
-/// until somebody removes it there.
-///
-/// # Errors
-/// The file cannot be removed.
-pub fn sign_out(data_dir: &Path) -> io::Result<()> {
-    files::remove(&data_dir.join(tokens::FILE_NAME))
+/// Whether somebody is signed in with the maker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignedIn {
+    /// Nobody has for this client, or somebody has signed out.
+    Never,
+    /// As far as the home knows.
+    Yes,
+    /// The maker does not take the sign-in any more. Somebody has to sign in again.
+    Ended,
+}
+
+impl MakerSettings {
+    /// The file with the sign-in, for a home with its data in `data_dir`.
+    pub(super) fn tokens_in(&self, data_dir: &Path) -> PathBuf {
+        let name = self.token_file.as_deref();
+        data_dir.join(name.unwrap_or_else(|| Path::new(tokens::FILE_NAME)))
+    }
+
+    /// Whether somebody is signed in, by the file in `data_dir`, the data folder of
+    /// the home. The maker is not asked.
+    #[must_use]
+    pub fn signed_in(&self, data_dir: &Path) -> SignedIn {
+        match Tokens::saved(&self.tokens_in(data_dir), &self.client_id) {
+            None => SignedIn::Never,
+            Some(tokens) if tokens.has_ended => SignedIn::Ended,
+            Some(_) => SignedIn::Yes,
+        }
+    }
+
+    /// Forget the sign-in in `data_dir`, the data folder of the home.
+    ///
+    /// This is for somebody who does not agree any more that data goes to the maker.
+    /// An adapter that runs asks nothing from then on. The client on the maker's page
+    /// for developers stays, until somebody removes it there.
+    ///
+    /// Extra heat that is not over stays at the heat pump as well, until somebody
+    /// signs in again or sets it there: whoever signs out switches it off before.
+    ///
+    /// # Errors
+    /// The file cannot be removed, or is something else
+    /// ([`InvalidData`](io::ErrorKind::InvalidData)): then it stays as it is.
+    pub fn sign_out(&self, data_dir: &Path) -> io::Result<()> {
+        let path = self.tokens_in(data_dir);
+        // Somebody may have written the name of another file into the settings.
+        if self.token_file.is_some() && path.exists() && !Tokens::are_in(&path) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        files::remove(&path)
+    }
 }
 
 /// 32 bytes that nobody can guess, in letters that an address can have.

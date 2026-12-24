@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use cave_home_binary::automations;
 use cave_home_binary::bootstrap::Plan;
-use cave_home_binary::cli::{self, Command, ServeRole};
+use cave_home_binary::cli::{self, Command, ServeRole, SignInOrOut};
 use cave_home_binary::config::{Config, ConfigLayer, Layer};
 use cave_home_binary::configuration::{self, HomeSettings, Reading};
 use cave_home_binary::copies;
@@ -98,6 +98,10 @@ fn dispatch(command: &Command) -> ExitCode {
         | Command::FindHue { flags, .. }
         | Command::ForgetHue { flags, .. } => match resolve(Some(flags)) {
             Ok(cfg) => about_bridges(command, Path::new(&cfg.data_dir)),
+            Err(code) => code,
+        },
+        Command::Vicare { what, flags } => match resolve(Some(flags)) {
+            Ok(cfg) => vicare(Path::new(&cfg.data_dir), *what),
             Err(code) => code,
         },
         Command::Order { to, words, flags } => match resolve(Some(flags)) {
@@ -289,6 +293,20 @@ fn at_the_bridge(work: impl AsyncFnOnce(fn(&str)) -> Result<String, String>) -> 
         Ok(runtime) => say(runtime.block_on(work(|words| println!("{words}")))),
         Err(error) => say(Err(format!("cave-home cannot ask the bridge: {error}"))),
     }
+}
+
+/// Sign in with the maker of the heat pump, with somebody at a browser, or out.
+fn vicare(folder: &Path, what: SignInOrOut) -> ExitCode {
+    if what == SignInOrOut::Out {
+        return say(pairing::sign_out_vicare(folder));
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return say(Err(format!("cave-home cannot ask the maker: {error}"))),
+    };
+    let ask = |what: &str| println!("{what}");
+    let typed = pairing::typed_at(io::stdin());
+    say(runtime.block_on(pairing::sign_in_vicare(folder, ask, typed)))
 }
 
 /// Print what a command has found out. What a person has to do something about

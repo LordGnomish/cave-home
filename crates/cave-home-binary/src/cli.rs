@@ -68,6 +68,11 @@ pub enum Command {
         bridge: Option<String>,
         flags: Box<ConfigLayer>,
     },
+    /// Sign in with the maker of the heat pump, or forget the sign-in.
+    Vicare {
+        what: SignInOrOut,
+        flags: Box<ConfigLayer>,
+    },
     /// Give the home that runs an order: `words`, for the part `to`
     /// ([`crate::orders`]).
     Order {
@@ -116,6 +121,13 @@ pub enum Command {
     Version,
     /// Print help. `topic` is `None` for the top-level help.
     Help { topic: Option<String> },
+}
+
+/// What a person wants of the account with the maker of the heat pump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInOrOut {
+    In,
+    Out,
 }
 
 /// What [`Command::Found`] does.
@@ -227,6 +239,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "check-config" => parse_look(rest, Look::Settings),
         "found" => parse_found(rest),
         "hue" => parse_hue(rest),
+        "vicare" => parse_vicare(rest),
         "zigbee" => parse_zigbee(rest),
         "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
@@ -465,6 +478,39 @@ fn parse_hue(rest: &[String]) -> Result<Command, ParseError> {
         }),
         other => Err(ParseError::UnknownCommand(format!("hue {other}"))),
     }
+}
+
+fn parse_vicare(rest: &[String]) -> Result<Command, ParseError> {
+    let Some((sub, tail)) = rest.split_first() else {
+        return Err(ParseError::MissingArgument(
+            "vicare action (sign-in or sign-out)",
+        ));
+    };
+    let help = || Command::Help {
+        topic: Some("vicare".to_string()),
+    };
+    let what = match sub.as_str() {
+        "sign-in" => SignInOrOut::In,
+        "sign-out" => SignInOrOut::Out,
+        other if is_help_flag(other) => return Ok(help()),
+        other => return Err(ParseError::UnknownCommand(format!("vicare {other}"))),
+    };
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut it = tail.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => return Err(ParseError::UnexpectedArgument(other.to_string())),
+        }
+    }
+    Ok(Command::Vicare {
+        what,
+        flags: Box::new(flags),
+    })
 }
 
 /// What a person wants of the Zigbee network. The words are for the adapter in
@@ -977,6 +1023,29 @@ cave-home hue pair — make your Hue bridge a part of your home
                          you say otherwise)
 ";
 
+/// The page about the heat pump.
+const VICARE_PAGE: &str = "\
+cave-home vicare — the account with the maker of your heat pump, Viessmann
+
+  The settings of your home need `vicare:` with your `client_id` first. The
+  page docs/devices/heat-pump.md says how to get it.
+
+  vicare sign-in     sign in once. The command shows an address: open it in
+                     any browser and sign in there. Then the browser goes to
+                     another address. If it cannot show that page, copy the
+                     whole address and paste it here
+  vicare sign-out    forget the sign-in. Your home asks the maker nothing any
+                     more. Switch extra heat off before
+
+  Your home finds the sign-in within a minute, also if it is running. It never
+  sees your password. Its files are for the user it runs as: if the system
+  started your home, put `sudo` in front.
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+";
+
 /// The page about Zigbee devices.
 const ZIGBEE_PAGE: &str = "\
 cave-home zigbee — let Zigbee devices join your home, or remove them
@@ -1057,6 +1126,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("check-config") => settings_page(),
         Some("found") => FOUND_PAGE.to_string(),
         Some("hue") => HUE_PAGE.to_string(),
+        Some("vicare") => VICARE_PAGE.to_string(),
         Some("zigbee") => ZIGBEE_PAGE.to_string(),
         Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
@@ -1109,6 +1179,7 @@ cave-home — your home, in one place
     hue pair           make your Hue bridge a part of your home
     hue find           show the Hue bridges in your network
     hue forget         have your home forget a Hue bridge
+    vicare sign-in     let your home ask the maker of your heat pump
     zigbee join        let a Zigbee device join your home
     zigbee devices     show your Zigbee devices
     zigbee remove      remove a Zigbee device
@@ -1821,6 +1892,7 @@ mod tests {
             "hue pair",
             "hue find",
             "hue forget",
+            "vicare sign-in",
             "config show",
             "backup",
             "restore",
@@ -1845,6 +1917,7 @@ mod tests {
             "check-config",
             "found",
             "hue",
+            "vicare",
             "zigbee",
             "config",
             "version",
@@ -2089,7 +2162,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 26] = [
+        let commands: [(&[&str], &str); 28] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -2100,6 +2173,8 @@ mod tests {
             (&["hue", "pair"], "hue"),
             (&["hue", "find"], "hue"),
             (&["hue", "forget"], "hue"),
+            (&["vicare"], "vicare"),
+            (&["vicare", "sign-in"], "vicare"),
             (&["zigbee"], "zigbee"),
             (&["zigbee", "join"], "zigbee"),
             (&["server"], "server"),
@@ -2146,6 +2221,7 @@ mod tests {
             Some("check-automations"),
             Some("check-config"),
             Some("hue"),
+            Some("vicare"),
             Some("zigbee"),
             Some("server"),
             Some("agent"),
@@ -2291,6 +2367,44 @@ mod tests {
         ] {
             assert!(!lower.contains(word), "`{word}` in: {page}");
         }
+    }
+
+    #[test]
+    fn somebody_signs_in_with_the_maker_and_out_again() -> TestResult {
+        for (word, what) in [("sign-in", SignInOrOut::In), ("sign-out", SignInOrOut::Out)] {
+            let mut flags = ConfigLayer::empty(Layer::Flags);
+            let command = parse(&argv(&["vicare", word]))?;
+            let expected = |flags: &ConfigLayer| Command::Vicare {
+                what,
+                flags: Box::new(flags.clone()),
+            };
+            assert_eq!(command, expected(&flags));
+            flags.data_dir = Some("/srv/ch".to_string());
+            let command = parse(&argv(&["vicare", word, "--data-dir", "/srv/ch"]))?;
+            assert_eq!(command, expected(&flags));
+        }
+        for (arguments, expected) in [
+            (
+                &[][..],
+                ParseError::MissingArgument("vicare action (sign-in or sign-out)"),
+            ),
+            (
+                &["pair"],
+                ParseError::UnknownCommand("vicare pair".to_string()),
+            ),
+            (
+                &["sign-in", "a-name"],
+                ParseError::UnexpectedArgument("a-name".to_string()),
+            ),
+            (
+                &["sign-in", "--password"],
+                ParseError::UnknownFlag("--password".to_string()),
+            ),
+        ] {
+            let line = [&["vicare"], arguments].concat();
+            assert_eq!(parse(&argv(&line)).err(), Some(expected), "{arguments:?}");
+        }
+        Ok(())
     }
 
     #[test]
