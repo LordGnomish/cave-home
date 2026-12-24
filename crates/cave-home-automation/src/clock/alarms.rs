@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -189,7 +190,14 @@ async fn keep(alarms: Arc<Shared>, mut before: Reading) {
         let due = alarms.set.lock().due(before, now, &alarms.face);
         before = now;
         for ring in due {
-            ring();
+            // Whatever goes wrong there is no reason for the others to be late.
+            if catch_unwind(AssertUnwindSafe(|| ring())).is_err() {
+                tracing::error!(
+                    target: "cave_home_automation::clock",
+                    "something that goes by the clock has ended in the middle, and is tried again \
+                     at its next time"
+                );
+            }
         }
         let first = alarms.set.lock().first();
         let Some(first) = first else {
