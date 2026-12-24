@@ -9,11 +9,11 @@
 //! at this moment. So a button on an old page does nothing when the device is
 //! as wanted already, or has said that it cannot do that.
 
-use crate::limits::TIME_FOR_A_DEVICE;
+use crate::limits::{TIME_FOR_A_DEVICE, TIME_FOR_A_MOTOR};
 use crate::refusal::Refusal;
 use crate::view;
 use cave_home_hub::Home;
-use cave_home_portal::area::Entity;
+use cave_home_portal::area::{Domain, Entity};
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::Problem;
 use cave_home_portal::viewmodel::{self, ActionKind, EntityState};
@@ -71,10 +71,15 @@ pub async fn call(
 ) -> Result<(), Refusal> {
     let services = home.services();
     let call = services.call(domain, service, Some(data), None, false);
-    match timeout(TIME_FOR_A_DEVICE, call).await {
+    let time = if view::kind(id).is_some_and(Domain::has_a_motor) {
+        TIME_FOR_A_MOTOR
+    } else {
+        TIME_FOR_A_DEVICE
+    };
+    match timeout(time, call).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(error)) => Err(Refusal::of_a_device(id, &error)),
-        Err(_) => Err(Refusal::no_answer(Problem::SilentDevice, id)),
+        Err(_) => Err(Refusal::no_answer(Problem::SilentDevice, id, time)),
     }
 }
 
@@ -127,12 +132,40 @@ fn is_under_way(kind: ActionKind, state: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::service;
+    use super::{carry_out, service};
+    use crate::limits::{TIME_FOR_A_DEVICE, TIME_FOR_A_MOTOR};
+    use crate::refusal::Refusal;
     use crate::testing::{Hub, TestResult};
     use crate::view;
     use cave_home_portal::area::Domain;
+    use cave_home_portal::page::Problem;
     use cave_home_portal::viewmodel::{EntityState, next_actions};
     use std::collections::HashSet;
+    use tokio::time::Instant;
+
+    /// A lock says that it has unlocked when its bolt has moved, and not before.
+    #[tokio::test(start_paused = true)]
+    async fn what_has_a_motor_may_take_its_time() -> TestResult {
+        let hub = Hub::new()?;
+        for (domain, state, word, time) in [
+            ("light", "off", "turn_on", TIME_FOR_A_DEVICE),
+            ("lock", "locked", "unlock", TIME_FOR_A_MOTOR),
+            ("lock", "unlocked", "lock", TIME_FOR_A_MOTOR),
+            ("cover", "closed", "open", TIME_FOR_A_MOTOR),
+        ] {
+            let id = hub.add_silent(domain, word, state)?;
+            let begun = Instant::now();
+            let done = carry_out(&hub.home, &id, word, true).await;
+            assert_eq!(begun.elapsed(), time, "{id}");
+            let seconds = time.as_secs();
+            let refusal = Refusal {
+                problem: Problem::SilentDevice,
+                reason: Some(format!("{id}: no answer within {seconds} seconds")),
+            };
+            assert_eq!(done, Err(refusal));
+        }
+        Ok(())
+    }
 
     /// A part of the home that has yet to be written cannot be asked for
     /// anything, and a button for it would be there for nobody.

@@ -3,7 +3,7 @@
 //! a door, and every lock. It is behind the button, and it works without a
 //! script.
 
-use super::{Pages, hidden, name_in, shown};
+use super::{MOVES, Pages, hidden, name_in, shown};
 use crate::area::{Domain, Entity};
 use crate::html::Markup;
 use crate::page::Problem;
@@ -59,7 +59,7 @@ impl Pages<'_> {
                     }
                     p.text(after);
                 });
-                let form = [("method", "post"), ("action", action)];
+                let form = [("method", "post"), ("action", action), MOVES];
                 question.element("form", &form, |form| {
                     hidden(form, field::ENTITY, &entity.id);
                     hidden(form, field::ACTION, kind.word());

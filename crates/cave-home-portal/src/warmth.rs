@@ -80,10 +80,10 @@ impl Dial {
     #[must_use]
     pub fn next(self) -> [Degrees; 2] {
         let (now, by) = (self.now.0, self.by().0);
-        let colder = Degrees((now - 1).div_euclid(by) * by).max(self.least);
-        let warmer = Degrees((now.div_euclid(by) + 1) * by).min(self.most);
+        let colder = Degrees((now - 1).div_euclid(by) * by);
+        let warmer = Degrees((now.div_euclid(by) + 1) * by);
         // Somebody may have set it at the device, beyond these limits.
-        let warmer = warmer.max(self.least);
+        let [colder, warmer] = [colder, warmer].map(|to| to.clamp(self.least, self.most));
         [colder.min(self.now), warmer.max(self.now)]
     }
 
@@ -163,17 +163,21 @@ impl Warmth {
         Some(Self { is, wanted })
     }
 
-    /// What a form with this `word` and `value` wants.
-    pub(crate) fn read(self, word: &str, value: &str) -> Option<Warm> {
+    /// What a form with this `word` and `value` wants. `other` is where the
+    /// second one of two temperatures is by the page: the device may not have
+    /// said yet what somebody has set a moment ago.
+    pub(crate) fn read(self, word: &str, value: &str, other: &str) -> Option<Warm> {
         match (self.wanted, word) {
             (Wanted::One(dial), ONE) => dial.read(value).map(Warm::To),
             (Wanted::Between([low, high]), LOW) => {
-                let low = low.read(value)?;
-                Some(Warm::Between(low, high.now))
+                let least = low.read(value)?;
+                let other = Dial { least, ..high }.read(other);
+                Some(Warm::Between(least, other.unwrap_or(high.now)))
             }
             (Wanted::Between([low, high]), HIGH) => {
-                let high = high.read(value)?;
-                Some(Warm::Between(low.now, high))
+                let most = high.read(value)?;
+                let other = Dial { most, ..low }.read(other);
+                Some(Warm::Between(other.unwrap_or(low.now), most))
             }
             _ => None,
         }

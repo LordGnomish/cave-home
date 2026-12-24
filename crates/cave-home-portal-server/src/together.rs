@@ -55,7 +55,11 @@ async fn lights_off(home: &Home, room: Option<&str>) -> Result<(), Refusal> {
         // The home has asked them all, and names those that have failed.
         Ok(Err(error @ HassError::Other(_))) => Err(Refusal::because(Problem::NotAll, &error)),
         Ok(Err(error)) => Err(Refusal::because(Problem::Hub, &error)),
-        Err(_) => Err(Refusal::no_answer(Problem::NotAll, "light.turn_off")),
+        Err(_) => Err(Refusal::no_answer(
+            Problem::NotAll,
+            "light.turn_off",
+            TIME_FOR_A_DEVICE,
+        )),
     }
 }
 
@@ -111,7 +115,7 @@ fn to_close(home: &Home, room: Option<&str>, named: &[&str]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::carry_out;
-    use crate::limits::TIME_FOR_A_DEVICE;
+    use crate::limits::TIME_FOR_A_MOTOR;
     use crate::refusal::Refusal;
     use crate::testing::{Hub, TestResult};
     use cave_home_portal::page::Problem;
@@ -132,9 +136,9 @@ mod tests {
         }
         let begun = Instant::now();
         let answer = carry_out(&hub.home, None, Together::BlindsDown, &[]).await;
-        assert_eq!(begun.elapsed(), TIME_FOR_A_DEVICE);
+        assert_eq!(begun.elapsed(), TIME_FOR_A_MOTOR);
         let reasons = ["one", "three", "two"]
-            .map(|name| format!("cover.{name}: no answer within 8 seconds"))
+            .map(|name| format!("cover.{name}: no answer within 40 seconds"))
             .join("; ");
         let refusal = Refusal {
             problem: Problem::NotAll,
