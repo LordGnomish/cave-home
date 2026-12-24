@@ -440,7 +440,7 @@ async fn a_history_goes_with_its_entity_or_away() -> TestResult {
     recorder.rename(&hall, "light.corridor").await?;
     assert_eq!(told(&history, "light.corridor"), ["unknown", "on"]);
     assert_eq!(told(&history, "light.corridor#brightness"), ["7"]);
-    assert!(told(&history, &hall).is_empty());
+    assert_eq!(told(&history, &hall), [""; 0]);
     let corridor = add(&home, "light", "Corridor")?;
     assert_eq!(corridor, "light.corridor");
     home.report(&corridor, "off", Attributes::new())?;
@@ -448,8 +448,8 @@ async fn a_history_goes_with_its_entity_or_away() -> TestResult {
     let expected = ["unknown", "on", "unknown", "off"];
     assert_eq!(told(&history, &corridor), expected);
     recorder.remove(&corridor).await?;
-    assert!(told(&history, &corridor).is_empty());
-    assert!(history.entities().is_empty());
+    assert_eq!(told(&history, &corridor), [""; 0]);
+    assert_eq!(history.entities(), []);
     // It begins anew, with what it is known to be now.
     home.report(&corridor, "on", Attributes::new())?;
     has(&history, &corridor, 1).await?;
