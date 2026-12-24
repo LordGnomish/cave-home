@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of aiohue (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
 // Source: home-assistant-libs/aiohue aiohue/v2/models/feature.py
 //! v2 feature sub-objects — `dimming`, `color`, `color_temperature`, `on`,

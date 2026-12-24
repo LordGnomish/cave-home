@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of Kubernetes (Apache-2.0): copyright 2014-2025 The Kubernetes Authors
 //! `cave-home-scheduler-rs` — a scheduler that behaves as the Kubernetes
 //! scheduler (`pkg/scheduler/`) is documented to. It is **not** a port by the
 //! line (ADR-034). No program uses it yet: `cave-home` has one node, and puts
