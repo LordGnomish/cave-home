@@ -325,6 +325,25 @@ case("event with a template", "event", V | {"val_tpl": "{ \"event_type\": \"{{ v
 case("event without types", "event", {"name": "Bell", "stat_t": "e"})
 case("event with a class that is none", "event", V | {"dev_cla": "gong"})
 
+# ---- scene, lawn mower ---------------------------------------------------------
+G = {"name": "Evening", "cmd_t": "g/set", "pl_on": "recall"}
+EG = "scene.evening"
+case("scene", "scene", G, call("scene.turn_on", EG))
+case("scene of a bridge", "scene", {"cmd_t": "g/set", "pl_on": "{\"scene_recall\": 1}", "name": "Evening", "uniq_id": "1", "def_ent_id": "scene.hall_evening", "dev": DEVICE, "ret": True, "qos": 1, "avty_t": "there"}, say("there", "online"), call("scene.turn_on", "scene.hall_evening", transition=2), say("there", "offline"))
+case("scene with a template", "scene", G | {"cmd_tpl": "<{{ value }}>"}, call("scene.turn_on", EG))
+case("scene without a word", "scene", {"name": "Evening", "cmd_t": "g/set"}, call("scene.turn_on", EG))
+case("scene without a topic", "scene", {"name": "Evening", "pl_on": "recall"})
+W = {"name": "Mower", "activity_state_topic": "w", "dock_command_topic": "w/dock", "pause_command_topic": "w/pause", "start_mowing_command_topic": "w/start", "stop_command_topic": "w/stop"}
+EW = "lawn_mower.mower"
+MOWS = [call(f"lawn_mower.{service}", EW) for service in ["start_mowing", "pause", "stop", "dock"]]
+case("lawn mower", "lawn_mower", W, *[say("w", word) for word in ["mowing", "paused", "", "returning", "docked", "error", "idle", "None", "NONE", "Mowing", "asleep"]], *MOWS)
+case("lawn mower with templates", "lawn_mower", W | {"activity_value_template": "{{ value_json.a }}", "dock_command_template": "{\"do\": \"{{ value }}\"}", "pause_command_template": "p {{ value }}", "start_mowing_command_template": "s {{ value }}", "stop_command_template": "x {{ value }}"}, say("w", {"a": "mowing"}), say("w", {"b": "paused"}), *MOWS)
+case("lawn mower that only goes home", "lawn_mower", {"name": "Mower", "activity_state_topic": "w", "dock_command_topic": "w/dock"}, say("w", "mowing"), *MOWS)
+case("lawn mower without a state", "lawn_mower", {name: field for name, field in W.items() if name != "activity_state_topic"}, *MOWS)
+case("lawn mower that nobody waits for", "lawn_mower", W | {"opt": True}, say("w", "docked"), *MOWS)
+case("lawn mower with nothing", "lawn_mower", {"name": "Mower"})
+case("lawn mower with a wildcard for a command", "lawn_mower", W | {"stop_command_topic": "w/+"})
+
 # ---- every kind without a name, and announced once more -----------------------
 KINDS = {
     "switch": ({"cmd_t": "c", "stat_t": "state"}, "ON"),
@@ -347,6 +366,8 @@ KINDS = {
     "humidifier": ({"cmd_t": "c", "stat_t": "state", "hum_cmd_t": "h", "hum_stat_t": "state2"}, "ON"),
     "water_heater": ({"mode_stat_t": "state", "temp_cmd_t": "t", "temp_stat_t": "state2"}, "eco"),
     "alarm_control_panel": ({"cmd_t": "c", "stat_t": "state"}, "armed_away"),
+    "scene": ({"cmd_t": "c", "pl_on": "on"}, ""),
+    "lawn_mower": ({"activity_state_topic": "state", "dock_command_topic": "c"}, "mowing"),
 }
 for kind, (config, word) in KINDS.items():
     config = config | {"uniq_id": "k", "avty_t": "there", "json_attr_t": "more"}
