@@ -383,14 +383,14 @@ fn a_number_goes_on_in_the_unit_it_had() -> Result<(), Box<dyn std::error::Error
             let before = first - number * 10;
             say(&inbox, meter, "energy", before, state, unit);
             say(&inbox, plain, "", before, state, unit);
-            result = result.and(writer.write());
+            result = result.and_then(|()| writer.write());
         }
         // These have nothing to do with each other.
         say(&inbox, other, "", 30, "5", "m³");
         say(&inbox, other, "", 20, "7", "kWh");
-        result = result.and(writer.write());
+        result = result.and_then(|()| writer.write());
         history.break_off(i64::MAX / 2);
-        result = result.and(history.save());
+        result = result.and_then(|()| history.save());
     }
     let history = History::open(&folder, &settings)?;
     let numbers = |id: &str| -> Vec<String> {
@@ -404,8 +404,8 @@ fn a_number_goes_on_in_the_unit_it_had() -> Result<(), Box<dyn std::error::Error
         .and_then(|known| known.unit.clone());
     std::fs::remove_dir_all(&folder)?;
     result?;
-    for id in 0..2 {
-        assert_eq!(told[id], ["34000", "34200", "34500", "34600"]);
+    for told in &told[..2] {
+        assert_eq!(told, &["34000", "34200", "34500", "34600"]);
     }
     assert_eq!(told[2], ["5", "7", "5", "7"]);
     assert_eq!(unit.as_deref(), Some("Wh"));
