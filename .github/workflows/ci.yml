@@ -58,19 +58,30 @@ jobs:
   test:
     name: cargo test
     runs-on: ubuntu-latest
+    env:
+      # Nobody debugs the test programs here. Without this they are built faster
+      # and take less room; the line of a panic is told all the same.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       - name: install rust stable
         run: rustup update stable && rustup default stable
-      # All test programs run, also when one of them fails.
+      # cargo starts one test program after the other, and there are more than
+      # three hundred. cargo-nextest runs the tests of all of them side by side;
+      # how, stands in .config/nextest.toml.
+      - name: install cargo-nextest
+        env:
+          VERSION: 0.9.154
+          SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
+        run: |
+          curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/nextest.tar.gz" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/nextest.tar.gz" --directory "$HOME/.cargo/bin"
       - name: cargo test
-        run: cargo test --workspace --all-targets --no-fail-fast
+        run: cargo nextest run --workspace --all-targets
       # The socket tests of the MQTT listeners bind to 127.0.0.1 port 0. The
       # workspace step above runs them as well, since cave-home-binary enables
       # the feature.
       - name: cargo test (cave-home-mqtt, feature runtime)
-        run: cargo test -p cave-home-mqtt --all-targets --features runtime
-
-  # Placeholder: the workspace currently has zero crates, so fmt/clippy/check/test
-  # are all no-ops. They are wired up now so the *first* crate added under
-  # crates/ is automatically gated by them.
+        run: cargo nextest run -p cave-home-mqtt --all-targets --features runtime
