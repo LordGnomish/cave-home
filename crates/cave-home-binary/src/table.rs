@@ -180,6 +180,14 @@ pub fn to_table(gvr: &GroupVersionResource, items: &[Value], now: u64) -> Value 
     ])
 }
 
+/// The row of one object in [`to_table`].
+#[must_use]
+pub fn row_of(gvr: &GroupVersionResource, object: &Value, now: u64) -> Value {
+    let table = to_table(gvr, std::slice::from_ref(object), now);
+    let row = table.get("rows").and_then(Value::as_array);
+    row.and_then(<[Value]>::first).cloned().unwrap_or_default()
+}
+
 /// One Table row: the pre-computed cells plus the full object.
 fn row(cells: Vec<String>, object: &Value) -> Value {
     obj([
