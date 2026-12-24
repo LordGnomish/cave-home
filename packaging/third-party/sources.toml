@@ -124,6 +124,7 @@ read_for  = [
     "cave-home-matter",
     "cave-home-mqtt-discovery",
     "cave-home-notify",
+    "cave-home-portal-server",
     "cave-home-presence",
     "cave-home-shelly",
     "cave-home-vacuum",
@@ -134,10 +135,10 @@ read_for  = [
 [[source]]
 name      = "the frontend of Home Assistant"
 upstream  = "https://github.com/home-assistant/frontend"
-release   = "20260429.0"
+release   = "20260429.0 and 20260429.4"
 licence   = "Apache-2.0"
 copyright = "the authors of Home Assistant"
-read_for  = ["cave-home-history"]
+read_for  = ["cave-home-history", "cave-home-portal"]
 
 [[source]]
 name      = "annotatedyaml"
