@@ -204,6 +204,24 @@ mod tests {
         assert_eq!(hear(&[]), [gone("005304")]);
     }
 
+    /// The only bridge has lost its file: its lamps are away until somebody does
+    /// something about it.
+    #[test]
+    fn a_bridge_without_its_file_is_told() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("cave-home-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        assert_eq!(missing(&folder), None);
+        std::fs::write(folder.join("hue-bridge-02005eaa0001.known"), "")?;
+        let one = missing(&folder).unwrap_or_default();
+        std::fs::write(folder.join("hue-bridge-02005eaa0002.known"), "")?;
+        let two = missing(&folder).unwrap_or_default();
+        std::fs::remove_dir_all(&folder)?;
+        assert!(one.contains("`cave-home hue pair`"), "{one}");
+        assert!(one.contains("`cave-home hue forget aa0001`"), "{one}");
+        assert!(two.contains("aa0001") && two.contains("aa0002"), "{two}");
+        Ok(())
+    }
+
     #[test]
     fn the_names_are_in_the_language_of_the_home_if_the_bridge_has_it() -> std::io::Result<()> {
         for (language, expected) in [
