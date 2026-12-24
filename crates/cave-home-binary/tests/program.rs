@@ -25,6 +25,9 @@ type TestResult = Result<(), TestError>;
 
 /// Words that stay out of what this program says about the devices of the
 /// household (Charter §6.3, ADR-007, docs/ui-language.md).
+/// The folder with what the home makes for its encrypted connections.
+const CERTIFICATES: &str = "certificates";
+
 const TECHNICAL: [&str; 6] = ["mqtt", "broker", "topic", "client", "credential", "token"];
 
 /// The file with the sign-in for the people of the home.
@@ -797,7 +800,8 @@ fn what_a_person_reads_from_the_start_to_the_stop() -> TestResult {
             format!("{sign_in} for your devices is in {}", file(FILE_NAME)),
             format!(
                 "your devices can connect to {devices} — in the settings of a device with \
-                 Tasmota: Host {}, Port {}, User home, and the password from that file",
+                 Tasmota: Host {}, Port {}, User home, and the password from that file; one that can \
+                 encrypt its connection takes port 8883",
                 devices.ip(),
                 devices.port()
             ),
@@ -1356,7 +1360,14 @@ fn the_copy_is_for_its_owner_only_and_written_when_the_text_has_changed() -> Tes
     let start = || -> Result<(u64, u32), TestError> {
         assert_eq!(about_rules(data_dir.path())?.len(), 1);
         assert_eq!(fs::read(&copy)?, fs::read(&path)?);
-        let names = [COPY, RULES, FILE_NAME, cave_home_hub::FILE_NAME, FAMILY];
+        let names = [
+            COPY,
+            RULES,
+            CERTIFICATES,
+            FILE_NAME,
+            cave_home_hub::FILE_NAME,
+            FAMILY,
+        ];
         assert_eq!(names_in(data_dir.path())?, names);
         let found = fs::metadata(&copy)?;
         // Another file has another number.
@@ -1438,7 +1449,13 @@ fn a_copy_that_cannot_be_written_is_a_line_and_stops_no_home() -> TestResult {
     assert!(said[0].contains(COPY), "{said:#?}");
     assert!(said[1].contains("follows 1 rule from"), "{said:#?}");
     // Nothing that looks like the rules is left.
-    let names = [RULES, FILE_NAME, cave_home_hub::FILE_NAME, FAMILY];
+    let names = [
+        RULES,
+        CERTIFICATES,
+        FILE_NAME,
+        cave_home_hub::FILE_NAME,
+        FAMILY,
+    ];
     assert_eq!(names_in(data_dir.path())?, names);
     Ok(())
 }
