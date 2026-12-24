@@ -16,14 +16,14 @@
 [crate]
 name             = "cave-home-notify"
 upstream_repo    = "binwiederhier/ntfy + home-assistant/core"
-upstream_release = "2.39.0 + 2026.5.2"
+upstream_release = "2.39.0 + 2026.12.3"
 port_method      = "behavioural reimplementation (from the documentation, and the source where that is silent; not line-by-line)"
 upstream_license = "Apache-2.0 (ntfy: Apache-2.0 or GPL-2.0, taken under Apache-2.0)"
 adr              = "ADR-021"
 spec_sources     = [
     "https://docs.ntfy.sh/publish/, https://docs.ntfy.sh/subscribe/api/, https://docs.ntfy.sh/config/ — the interface and the limits",
-    "ntfy 2.39.0, server/{server,server_auth,server_web,errors,config,types}.go, action/action.go, model/ — what the documentation leaves open",
-    "home-assistant/core 2026.5.2, homeassistant/components/{notify,group,mobile_app,ntfy} — services, entities, the event of a button",
+    "ntfy, server/{server,server_auth,server_web,errors,config,types}.go, action/action.go, model/ — what the documentation leaves open",
+    "home-assistant/core, homeassistant/components/{notify,group,mobile_app}, homeassistant/helpers/{target,config_validation}.py — services, entities, the event of a button",
     "https://companion.home-assistant.io/docs/ — what the app of Home Assistant understands in `data`",
     "RFC 2045, RFC 2047, RFC 3339, RFC 6455",
     "docs/adr/ADR-021-notification.md, docs/adr/ADR-007-grandma-friendly-ux.md",
@@ -136,12 +136,12 @@ upstream = "homeassistant/components/notify/legacy.py — notify.<name>, notify.
 ours     = "src/runtime/services.rs"
 
 [[mapped]]
-upstream = "homeassistant/components/notify/__init__.py — notify.send_message, to entities and to the rooms they are in; entities whose state is the time of the last message"
-ours     = "src/runtime/services.rs"
+upstream = "homeassistant/components/notify/__init__.py — notify.send_message, to entities and to the rooms they are in, without those in `exclude`; entities whose state is the time of the last message"
+ours     = "src/runtime/services.rs. Other than there, `notify.family` stands for its people, also next to `exclude` and in it. There it is one more entity, which tells all of its own: somebody in `exclude` has the message from it, and with it in `exclude` everybody still has the one of their own"
 
 [[mapped]]
 upstream = "homeassistant/components/group/notify.py — a service that writes to several (notify.family)"
-ours     = "src/runtime/services.rs. Other than there, the call says when somebody could not be told, after all the others have been"
+ours     = "src/runtime/services.rs. The log names whoever could not be told, as there. Other than there, the call fails as well, after all the others have been told"
 
 [[mapped]]
 upstream = "companion.home-assistant.io, Actionable notifications; homeassistant/components/mobile_app/webhook.py::webhook_fire_event — buttons, and the event mobile_app_notification_action with action, tag and action_data"

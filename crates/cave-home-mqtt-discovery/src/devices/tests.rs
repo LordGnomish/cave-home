@@ -105,10 +105,12 @@ struct Room {
 impl Room {
     fn new(home: Home) -> Result<Self, TestError> {
         let (sender, orders) = mpsc::channel(1);
+        let mut devices = Devices::new(home.clone(), "homeassistant".to_owned(), sender);
+        devices.locks = Some(true);
         Ok(Self {
             orders,
             runtime: tokio::runtime::Builder::new_current_thread().build()?,
-            devices: Devices::new(home.clone(), "homeassistant".to_owned(), sender),
+            devices,
             home,
             now: (Instant::now(), OffsetDateTime::now_utc()),
         })

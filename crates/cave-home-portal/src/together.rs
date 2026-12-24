@@ -48,8 +48,8 @@ impl Together {
 }
 
 /// What covers a window, of the device classes of a cover in Home Assistant
-/// (`homeassistant/components/cover/__init__.py`, `CoverDeviceClass`, release
-/// 2026.5.2). The others are awning, damper, door, garage, gate and window.
+/// (`homeassistant/components/cover/const.py`, `CoverDeviceClass`). The others
+/// are awning, damper, door, garage, gate and window.
 const BLINDS: [&str; 4] = ["blind", "curtain", "shade", "shutter"];
 
 /// Whether a cover has said that it is a blind.

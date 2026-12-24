@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A KNX installation and the hub, end to end: an interface on 127.0.0.1 that
+//! A KNX installation and the hub, end to end: an interface on this computer that
 //! keeps to the rules of KNXnet/IP over UDP and TCP, with devices behind it.
 //!
 //! No test waits for a fixed time: it waits until something is heard or the
