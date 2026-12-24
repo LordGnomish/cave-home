@@ -1640,6 +1640,12 @@ pub const NEEDS_THE_BUTTON: Words = Words {
     tr: "Eklemek için birinin üzerindeki düğmeye basması gerekir.",
 };
 
+pub const NEEDS_THE_CODE: Words = Words {
+    en: "To add it, you need the code on its label or in its instructions.",
+    de: "Zum Hinzufügen brauchst du den Code auf seinem Etikett oder in seiner Anleitung.",
+    tr: "Eklemek için etiketindeki ya da kılavuzundaki kod gerekir.",
+};
+
 pub const NEEDS_ITS_PASSWORD: Words = Words {
     en: "To add it, you need the name and the password for its own app.",
     de: "Zum Hinzufügen brauchst du den Namen und das Passwort für seine eigene App.",
@@ -1856,6 +1862,7 @@ pub const ALL: &[Words] = &[
     NETWORK_DEVICE,
     RADIO_STICK,
     NEEDS_THE_BUTTON,
+    NEEDS_THE_CODE,
     NEEDS_ITS_PASSWORD,
     NEEDS_ITS_KEY,
     NEEDS_A_NEWER_HUB,

@@ -83,6 +83,8 @@ pub enum Needs {
     Nothing,
     /// To press the button on it.
     Button,
+    /// The code on its label.
+    Code,
     /// The name and the password that open it.
     SignIn,
     /// The key that whoever has set it up has given it.
@@ -100,6 +102,7 @@ impl Needs {
             // Its link says it.
             Self::Nothing | Self::ItsSettings(_) => None,
             Self::Button => Some(words::NEEDS_THE_BUTTON),
+            Self::Code => Some(words::NEEDS_THE_CODE),
             Self::SignIn => Some(words::NEEDS_ITS_PASSWORD),
             Self::Key => Some(words::NEEDS_ITS_KEY),
             Self::NewerHub => Some(words::NEEDS_A_NEWER_HUB),

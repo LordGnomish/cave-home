@@ -254,6 +254,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … | Wi-Fi cihazı | Device for your Wi-Fi | Gerät für dein WLAN |
 | … | Lambalar ve sensörler için USB çubuğu | USB stick for lamps and sensors | USB-Stick für Lampen und Sensoren |
 | What somebody has to do to add it | Eklemek için birinin üzerindeki düğmeye basması gerekir. | To add it, somebody has to press the button on it. | Zum Hinzufügen muss jemand den Knopf darauf drücken. |
+| … | Eklemek için etiketindeki ya da kılavuzundaki kod gerekir. | To add it, you need the code on its label or in its instructions. | Zum Hinzufügen brauchst du den Code auf seinem Etikett oder in seiner Anleitung. |
 | … | Eklemek için kendi uygulamasındaki kullanıcı adı ve şifre gerekir. | To add it, you need the name and the password for its own app. | Zum Hinzufügen brauchst du den Namen und das Passwort für seine eigene App. |
 | … | Eklemek için cihazın anahtarı gerekir. O, cihazı kuran kişidedir. | To add it, you need its key. Whoever set it up has that. | Zum Hinzufügen brauchst du seinen Schlüssel. Den hat, wer es eingerichtet hat. |
 | … nothing helps | Hub'ın bunu henüz ekleyemiyor. | Your hub cannot take this in yet. | Das kann dein Hub noch nicht aufnehmen. |

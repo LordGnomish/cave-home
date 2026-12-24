@@ -66,7 +66,8 @@ fn needs(found: &Found) -> Needs {
     match Notice::of(found, Language::English, "").step {
         Step::NotYet | Step::Nothing => Needs::NewerHub,
         Step::AtDevice(address) => Needs::ItsSettings(address),
-        // The only one with a command is a bridge, which has a button.
+        // The other one with a command is a bridge, which has a button.
+        Step::Command(_) if found.kind == Kind::MatterToAdd => Needs::Code,
         Step::Command(_) => Needs::Button,
         Step::Line(_) if found.details.contains_key("needs_key") => Needs::Key,
         Step::Line(_) => Needs::Nothing,
