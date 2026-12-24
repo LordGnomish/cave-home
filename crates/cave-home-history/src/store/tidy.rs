@@ -64,21 +64,28 @@ pub fn id_now(moves: &[Move], number: u64, id: &Arc<str>) -> Option<Arc<str>> {
     later.try_fold(id.clone(), |id, it| it.now(&id))
 }
 
-/// Whether `segment` has an entity that is called something else now.
-fn is_due(moves: &[Move], segment: &Segment) -> bool {
-    let now = |listed: &Listed| id_now(moves, segment.about.number, &listed.id);
+/// Whether `it` is about something that is in `segment`.
+fn is_about(it: &Move, segment: &Segment) -> bool {
     let mut entities = segment.entities().iter();
-    entities.any(|listed| now(listed).as_ref() != Some(&listed.id))
+    it.before > segment.about.number && entities.any(|listed| it.concerns(&listed.id))
 }
 
-/// Those of `moves` that are not in every file: some of `segments` need them,
-/// or a file that could not be read may.
+/// Whether `segment` has an entity that got another id, also if it got the
+/// first one back: as long as it is not written anew it needs all of `moves`.
+fn is_due(moves: &[Move], segment: &Segment) -> bool {
+    moves.iter().any(|it| is_about(it, segment))
+}
+
+/// Those of `moves` that are not done yet: from the first one on that some of
+/// `segments` waits for, or a file that could not be read may. None of them is
+/// left out, for the later ones go on from the earlier ones.
 fn needed(moves: &[Move], segments: &[Arc<Segment>], unread: &[u64]) -> Vec<Move> {
-    let due = segments.iter().filter(|segment| is_due(moves, segment));
-    let numbers = due.map(|s| s.about.number).chain(unread.iter().copied());
-    let first = numbers.min().unwrap_or(u64::MAX);
-    let needed = moves.iter().filter(|it| it.before > first);
-    needed.cloned().collect()
+    let is_needed = |it: &Move| {
+        unread.iter().any(|number| *number < it.before)
+            || segments.iter().any(|segment| is_about(it, segment))
+    };
+    let first = moves.iter().position(is_needed);
+    first.map_or_else(Vec::new, |first| moves[first..].to_vec())
 }
 
 /// Whether nothing waits for a file that was not read.
@@ -317,9 +324,16 @@ impl History {
         let mut log = self.log.lock();
         let mut view = self.view.write();
         let is_known = view.entities.keys().any(|id| it.concerns(id));
-        let is_told = |old: &Move| (&old.from, &old.to) == (&it.from, &it.to);
-        // One that nobody knows may be in a file that nobody could read.
-        let is_new = !unfinished.unread.is_empty() && !unfinished.moves.iter().any(is_told);
+        // One that nobody knows may be in a file that nobody could read, unless
+        // the last that was told about it is the same, and later than all those.
+        let is_about_it = |old: &&Move| old.from == it.from || old.to.as_ref() == Some(&it.from);
+        let last = unfinished.moves.iter().rev().find(is_about_it);
+        let newest = unfinished.unread.iter().max();
+        let is_told = last.is_some_and(|last| {
+            let is_same = (&last.from, &last.to) == (&it.from, &it.to);
+            is_same && newest.is_none_or(|newest| *newest < last.before)
+        });
+        let is_new = newest.is_some() && !is_told;
         if !is_known && !is_new {
             return waiting.and_then(|()| all_read(&unfinished));
         }

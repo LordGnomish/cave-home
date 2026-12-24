@@ -276,6 +276,10 @@ impl Writer {
 
     /// What `report` changes, `None` if the state is the same.
     fn change(&mut self, report: Report) -> Option<Change> {
+        if report.state.is_none() && !self.known.contains_key(&report.entity_id) {
+            // It has left the home, and there is no history that could end.
+            return None;
+        }
         let at = self.dating.date(report.steady);
         let Report {
             entity_id,
