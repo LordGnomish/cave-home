@@ -175,7 +175,7 @@ note     = "ADR-023: kept are name, unit, device class, state class, last_reset,
 [[unmapped]]
 area     = "Page in the Portal"
 priority = "phase-1b"
-note     = "ADR-023: the interface is there (store::History::page, and Memory in cave-home-binary); nothing shows it yet."
+note     = "ADR-023: the page of a device shows its last day, week and month (store::History::recent). A list of what happened in the home is not there yet."
 
 [[unmapped]]
 area     = "Averages of a stretch of time taken out alone (recorder.clear_statistics with a time range)"
