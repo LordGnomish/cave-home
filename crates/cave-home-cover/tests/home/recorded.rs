@@ -3,6 +3,8 @@
 //! the same devices. Both are recorded there: see `recorded/README.md`.
 
 use crate::support::{House, TestError, TestResult};
+use cave_home_cover::somfy::Wish;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -24,6 +26,66 @@ const SPEED: u64 = 256;
 fn file(name: &str) -> Result<Value, TestError> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/home/recorded");
     Ok(serde_json::from_slice(&std::fs::read(folder.join(name))?)?)
+}
+
+/// What Home Assistant asks a device for, when somebody calls a service.
+#[derive(Deserialize)]
+struct Asked {
+    setup: String,
+    device: String,
+    service: String,
+    data: Value,
+    command: String,
+    parameters: Value,
+}
+
+#[tokio::test]
+async fn real_devices_are_asked_as_by_home_assistant() -> TestResult {
+    let asked: Vec<Asked> = serde_json::from_value(file("orders.json")?)?;
+    let mut wrong = Vec::new();
+    for one in &asked {
+        let setup = file(&format!("{}.json", one.setup))?;
+        let mut devices = setup["devices"].as_array().ok_or("no devices")?.clone();
+        devices.retain(|device| device["deviceURL"] == *one.device);
+        let mut parameters = one.parameters.clone();
+        if one.device.starts_with("rts:") {
+            // How long the box waits. Home Assistant has its client add that to
+            // each command that takes one more (`default_rts_command_duration`).
+            let commands = devices[0]["definition"]["commands"].as_array();
+            let mut commands = commands.ok_or("no commands")?.iter();
+            let command = commands.find(|command| command["commandName"] == *one.command);
+            let takes = command.and_then(|command| command["nparams"].as_u64());
+            let given = parameters.as_array_mut().ok_or("no parameters")?;
+            if takes == Some(u64::try_from(given.len())? + 1) {
+                given.push(json!(0));
+            }
+        }
+        let house = House::set_up(devices, |config| {
+            // The household has said that it wants that.
+            let wish = Wish {
+                one_button: one.command == "cycle",
+                ..Wish::default()
+            };
+            config.wishes.insert(one.device.clone(), wish);
+        })
+        .await?;
+        let entities = house.home.own_entities("overkiz");
+        let own = entities.iter().find(|one| one.domain() == "cover");
+        let id = own
+            .and_then(cave_home_hub::OwnEntity::id)
+            .ok_or("no cover")?;
+        let service = format!("cover.{}", one.service);
+        let result = house.call(&service, &id, one.data.clone()).await;
+        let given = house.tahoma.orders();
+        let expected = (one.device.clone(), one.command.clone(), parameters);
+        if result.is_err() || given != [expected] {
+            wrong.push(format!("{service} for {id}: {result:?}, {given:?}"));
+        }
+        house.stop().await?;
+    }
+    assert_eq!(wrong, [""; 0]);
+    assert!(asked.len() > 70, "{}", asked.len());
+    Ok(())
 }
 
 #[tokio::test]
@@ -71,7 +133,7 @@ async fn real_devices_look_as_in_home_assistant() -> TestResult {
         }
         house.stop().await?;
     }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(wrong, [""; 0]);
     assert!(seen > 30, "{seen}");
     Ok(())
 }
