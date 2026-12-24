@@ -162,8 +162,12 @@ folder Downloads.
 
 ## Save your home
 
-Everything your home knows is in one folder. These lines put a copy of it into
-one file, `cave-home-backup.tar.gz`, in your own folder. Your home stands still
+The usual way is a USB stick and one command. The home keeps running, each copy
+is locked, and one more command brings the home back on a new card:
+[A copy of your home](backup.md) says how.
+
+Everything your home knows is in one folder. If you have no stick at hand, these
+lines put a copy of it into one file that is not locked, `cave-home-backup.tar.gz`, in your own folder. Your home stands still
 for that moment.
 
 ```sh
@@ -209,6 +213,10 @@ sudo apt remove cave-home
 
 This also deletes your home: the devices, the rules, the settings and the
 passwords. Nothing brings them back except a copy you have saved.
+
+If you have ever put a copy in the place of a home, the home from before is still
+next to it, with its passwords: `ls -d /var/lib/cave-home.before-*` shows it, and
+it is up to you to delete it.
 
 ```sh
 sudo apt purge cave-home

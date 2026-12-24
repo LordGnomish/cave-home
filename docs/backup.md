@@ -19,8 +19,9 @@ Plug the stick into the hub, find out in which folder it appears, and say:
 sudo cave-home backup /media/stick
 ```
 
-The command shows a **key**, once. Write it down, letter by letter; the blanks
-do not matter. Then it makes the first copy, reads it again from the stick, and
+The command shows a **key**, once. Write it down, letter by letter, and the day
+with it; the blanks do not matter. If nobody can see what the command says, in a
+script for example, it makes up no key and changes nothing. Then it makes the first copy, reads it again from the stick, and
 says that it is whole.
 
 Your home keeps running all the time.
@@ -35,7 +36,8 @@ You cannot open a copy without the key either, and nobody can help you then. So:
 
 - Keep the paper where you keep your passport, **not next to the hub** and not
   with the stick. A second sheet with somebody you trust is a good idea.
-- The hub does not keep the key. It cannot show it again.
+- The hub does not keep the key. It cannot show it again. `sudo cave-home backup
+  status` says of which day it is, so that you find the right paper.
 - Have you lost the paper, or did somebody see it? `sudo cave-home backup
   new-key` makes up another one for all copies from then on. The older copies
   still need the older key.
@@ -75,10 +77,14 @@ your rules, the sign-ins, the bridges and devices you have paired, the history,
 and where the copies go.
 
 Not in it are the program itself, what can be made again, and whatever you keep
-in other places on the hub.
+in other places on the hub. One of these is `/etc/default/cave-home`, with the
+options your home starts with: if you have changed that file, write down what is
+in it.
 
 A link in that folder is followed: the copy has what it leads to, and after you
-put the home back it is an ordinary folder.
+put the home back it is an ordinary folder. If a link leads to a disk that is not
+connected, the copy is made without it, and the command, the status and your home
+say what is missing. Only a link to the copies themselves is passed over.
 
 ## The day the card breaks
 
@@ -98,7 +104,10 @@ put the home back it is an ordinary folder.
 
 The new card may have a home on it already, because it has started once. The
 command then says so and changes nothing. Add `--replace` to put the copy in its
-place; the other one is kept next to it, and you can delete it later.
+place; the other one is kept next to it, in a folder like
+`/var/lib/cave-home.before-2027-01-31`. It has all the passwords of that home,
+and nothing deletes it, not even `apt purge`: do that yourself when everything
+works.
 
 All of the home comes back, or nothing: if the power fails in the middle, say the
 same command again.
@@ -111,7 +120,8 @@ place. The command says so and names a folder in it that works.
 A copy nobody has ever opened is a hope. Once a year, on the day you change the
 clocks for example:
 
-1. `sudo cave-home backup status`: is the last good copy a recent one?
+1. `sudo cave-home backup status`: is the last good copy a recent one, and is it
+   still there?
 2. Take the paper, and type the key:
 
    ```sh
@@ -124,7 +134,7 @@ clocks for example:
    and look at what is in it.
 
    ```sh
-   sudo cave-home restore <the copy> --data-dir /var/tmp/my-home
+   sudo cave-home restore <the copy> --data-dir /var/lib/my-home
    ```
 
    Do not start it while your real home runs: your devices would have two. Delete
