@@ -9,12 +9,12 @@
 //! ```no_run
 //! use cave_home_automation::place::Place;
 //! use cave_home_hub::Home;
-//! use cave_home_weather::{Weather, WeatherConfig};
+//! use cave_home_weather::{Contact, Weather, WeatherConfig};
 //!
 //! # async fn run(home: Home) -> Result<(), Box<dyn std::error::Error>> {
 //! let config = WeatherConfig {
 //!     place: Some(Place::new(59.9139, 10.7522, 20.0)?),
-//!     ..WeatherConfig::default()
+//!     ..WeatherConfig::new(Contact::new("ada@home.example.org")?)
 //! };
 //! let weather = Weather::start(config, home).await?;
 //! // … and before the home stops:
@@ -32,7 +32,8 @@
 //!
 //! - The place, rounded to two decimals of a degree, which is about a kilometre,
 //!   and the height, rounded to 50 metres. The forecast is no better with more.
-//! - The name of the program, `cave-home`.
+//! - The name of the program, `cave-home`, and whom the service can reach about
+//!   the home ([`Contact`]).
 //! - As with everything on the internet, the address of the connection. MET
 //!   Norway writes in its terms that it keeps both in its logs.
 //!
@@ -46,11 +47,12 @@
 //! least three hours; to say what they have already; not to come all at the
 //! same minute; and to pause when they are told. All of this is done here.
 //!
-//! **Two things are for a person to decide before a program starts this part**:
-//! MET Norway wants its terms (<https://api.met.no/doc/TermsOfService>) to be
-//! read and accepted by somebody who can do that for the project, and it wants
-//! to know from each request whom it can reach about it, which `cave-home` alone
-//! does not say.
+//! **Two things are for a household to decide before a program starts this
+//! part**: whether it accepts the terms of MET Norway
+//! (<https://api.met.no/doc/TermsOfService>), and whom the service can reach about
+//! the requests of its home. So there is no [`WeatherConfig`] without a
+//! [`Contact`], and `cave-home` starts the weather only when the settings name
+//! the service and one.
 //!
 //! Two other sources were considered. Open-Meteo is only free for uses that earn
 //! no money, and it counts its callers by the address of their connection, which
@@ -69,6 +71,7 @@
 
 mod ask;
 mod condition;
+mod contact;
 mod error;
 mod forecast;
 mod kept;
@@ -76,6 +79,7 @@ mod pace;
 mod service;
 mod weather;
 
+pub use contact::Contact;
 pub use error::WeatherError;
 pub use weather::Weather;
 
@@ -92,6 +96,8 @@ pub const ATTRIBUTION: &str = "Based on data from MET Norway (https://api.met.no
 /// Which weather a home has.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WeatherConfig {
+    /// Whom the service can reach about the home.
+    pub contact: Contact,
     /// Where the home is. `None` for the place that the clock of the home knows
     /// (`cave_home_hub::Clock::place`).
     pub place: Option<Place>,
@@ -100,9 +106,12 @@ pub struct WeatherConfig {
     pub service: String,
 }
 
-impl Default for WeatherConfig {
-    fn default() -> Self {
+impl WeatherConfig {
+    /// The weather at the home, from [`SERVICE`].
+    #[must_use]
+    pub fn new(contact: Contact) -> Self {
         Self {
+            contact,
             place: None,
             service: SERVICE.to_owned(),
         }

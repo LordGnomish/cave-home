@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The file in the folder of the home.
-const FILE: &str = "weather-kept.json";
+pub const FILE: &str = "weather-kept.json";
 
 /// Where the forecast of a home is kept. A clone is the same place.
 #[derive(Debug, Clone)]
@@ -39,6 +39,9 @@ pub struct Kept {
     /// When it has answered last, with a forecast or that nothing has changed.
     #[serde(default)]
     pub answered: Option<i64>,
+    /// Whom the service could reach when it said no, if that was its last word.
+    #[serde(default)]
+    pub refused: Option<String>,
 }
 
 impl Shelf {
@@ -60,6 +63,21 @@ impl Shelf {
         let bytes = fs::read(&self.file).ok()?;
         let kept: Kept = serde_json::from_slice(&bytes).ok()?;
         (kept.address == address).then_some(kept)
+    }
+
+    /// Forget the forecast, and where it is from.
+    ///
+    /// # Errors
+    /// It is still there.
+    pub fn forget(&self) -> io::Result<()> {
+        for file in [&self.file, &self.file.with_extension("new")] {
+            match fs::remove_file(file) {
+                // Nearly always there is none.
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// # Errors
@@ -107,6 +125,7 @@ mod tests {
             asked,
             next: 0,
             answered: None,
+            refused: None,
         };
         let asked = |address| shelf.take(address).map(|kept| kept.asked);
         shelf.put(&kept(1))?;

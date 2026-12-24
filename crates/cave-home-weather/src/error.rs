@@ -18,6 +18,17 @@ pub enum WeatherError {
     NoPlace,
     #[error("the address of a weather service has to begin with `https://`")]
     Service,
+    #[error(
+        "a weather service wants to know whom it can reach about your home: a mail address, or \
+         the address of a page"
+    )]
+    Contact,
+    /// Somebody has copied it from a page.
+    #[error(
+        "nobody can be reached at an address of `{0}`, which is only an example — write your own \
+         mail address, or the address of your own page"
+    )]
+    Example(&'static str),
     /// The program has called it from outside of its Tokio runtime.
     #[error("your home could not begin to look after the weather")]
     NoRuntime,
