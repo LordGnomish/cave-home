@@ -51,3 +51,37 @@ class DependencyTests(unittest.TestCase):
             osv_coverage(report([]),expected)
         with self.assertRaises(ValueError):
             osv_coverage(report([{**p,"vulnerabilities":[{"id":"example"}]}]),expected)
+
+class RedactedFindingsTests(unittest.TestCase):
+    def test_metadata_only(self):
+        from redacted_findings import summarize
+        raw=json.dumps([{"RuleID":"fixture-rule", "File":"src/demo.rs", "StartLine":3,
+                         "Commit":"a"*40, "Secret":"never-print-this", "Match":"never-print-this",
+                         "Message":"never-print-this"}]).encode()
+        rows=summarize(raw,"history",1)
+        self.assertEqual(rows,[{"rule":"fixture-rule","path":"src/demo.rs","line":3,"commit":"a"*40}])
+        self.assertNotIn("never-print-this",json.dumps(rows))
+    def test_status_and_missing_evidence(self):
+        from redacted_findings import summarize
+        self.assertEqual(summarize(b"[]","history",0),[])
+        for raw,mode,code in ((b"[]","history",1),(b"{}","history",0),(b"[]","history",125),(b"[]","unknown",0)):
+            with self.subTest(raw=raw,mode=mode,code=code), self.assertRaises(ValueError):
+                summarize(raw,mode,code)
+    def test_paths_and_metadata(self):
+        from redacted_findings import summarize
+        row={"RuleID":"fixture-rule","File":"/src/src/demo.rs","StartLine":2,"Commit":""}
+        self.assertEqual(summarize(json.dumps([row]).encode(),"worktree",1)[0]["path"],"src/demo.rs")
+        for changes in ({"File":"../secret"},{"File":"x\n::error::"},{"StartLine":True},{"RuleID":"x\n"},{"Commit":"a"*40}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                summarize(json.dumps([{**row,**changes}]).encode(),"worktree",1)
+
+    def test_public_summary_never_locates_findings(self):
+        from redacted_findings import public_summary, summarize
+        raw=json.dumps([{"RuleID":"fixture-rule", "File":"src/unique-location.rs", "StartLine":9876,
+                         "Commit":"a"*40, "Secret":"never-print-this", "Match":"never-print-this"},
+                        {"RuleID":"fixture-rule", "File":"src/other-location.rs", "StartLine":1234,
+                         "Commit":"b"*40}]).encode()
+        shown=public_summary(summarize(raw,"history",1),"history",1)
+        self.assertEqual(shown,"Gitleaks history: 2 finding(s), exit=1\nRule class fixture-rule: 2")
+        for forbidden in ("unique-location","other-location","9876","1234", "a"*40,"b"*40,"never-print-this"):
+            self.assertNotIn(forbidden,shown)

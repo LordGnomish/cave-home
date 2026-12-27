@@ -29,8 +29,21 @@ jobs:
           image=ghcr.io/gitleaks/gitleaks@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb
           common=(--rm --platform linux/amd64 --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 --memory 2g -e HOME=/tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src --tmpfs /tmp:rw,nosuid,nodev,size=128m -v "$GITHUB_WORKSPACE:/src:ro" -w /src)
           docker run "${common[@]}" "$image" version
-          docker run "${common[@]}" "$image" git --config=/src/security/gitleaks-history.toml --redact=100 --no-banner --exit-code=1 --log-opts='--all HEAD' /src
-          docker run "${common[@]}" "$image" dir --config=/src/security/gitleaks-worktree.toml --redact=100 --no-banner --exit-code=1 /src
+          report_dir=$(mktemp -d "$RUNNER_TEMP/gitleaks-report.XXXXXX")
+          chmod 700 "$report_dir"
+          trap 'rm -rf -- "$report_dir"' EXIT
+          # Redacted report is job-local; public output is counts and rule classes only.
+          # Never publish finding locators or upload/print raw reports.
+          report_mount=(--user "$(id -u):$(id -g)" -v "$report_dir:/out:rw")
+          history_status=0
+          worktree_status=0
+          docker run "${common[@]}" "${report_mount[@]}" "$image" git --config=/src/security/gitleaks-history.toml --redact=100 --no-banner --exit-code=1 --log-opts='--all HEAD' --report-format json --report-path /out/history.json /src || history_status=$?
+          docker run "${common[@]}" "${report_mount[@]}" "$image" dir --config=/src/security/gitleaks-worktree.toml --redact=100 --no-banner --exit-code=1 --report-format json --report-path /out/worktree.json /src || worktree_status=$?
+          gate_status=0
+          python3 security/redacted_findings.py "$report_dir/history.json" history "$history_status" || gate_status=1
+          python3 security/redacted_findings.py "$report_dir/worktree.json" worktree "$worktree_status" || gate_status=1
+          # No scanner failure or finding can be transformed into success.
+          test "$history_status" -eq 0 && test "$worktree_status" -eq 0 && test "$gate_status" -eq 0
   codeql:
     needs: secrets
     name: CodeQL ${{ matrix.language }}
