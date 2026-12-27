@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Public source security gates
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate exact public TLS fixture exceptions and guard tooling
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s security -p 'test_*.py' -v
+          python3 security/fixture_keys.py
+      - name: Scan full Git history and worktree (redacted)
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ghcr.io/gitleaks/gitleaks@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb
+          common=(--rm --platform linux/amd64 --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 --memory 2g -e HOME=/tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src --tmpfs /tmp:rw,nosuid,nodev,size=128m -v "$GITHUB_WORKSPACE:/src:ro" -w /src)
+          docker run "${common[@]}" "$image" version
+          docker run "${common[@]}" "$image" git --config=/src/security/gitleaks-history.toml --redact=100 --no-banner --exit-code=1 --log-opts='--all HEAD' /src
+          docker run "${common[@]}" "$image" dir --config=/src/security/gitleaks-worktree.toml --redact=100 --no-banner --exit-code=1 /src
+  codeql:
+    needs: secrets
+    name: CodeQL ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [rust, python]
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Initialize supported analyzer
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+          tools: linked
+      - name: Analyze and publish code scanning results
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          output: ${{ runner.temp }}/codeql-results
+          category: /language:${{ matrix.language }}
+          upload-database: false
+      - name: Fail on missing evidence or findings
+        run: python3 security/sarif_gate.py "$RUNNER_TEMP/codeql-results"
+  dependency-audit:
+    needs: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve current stable Rust dependency graph once
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup update stable && rustup default stable
+          cargo generate-lockfile
+          test -s Cargo.lock
+          mkdir -p "$RUNNER_TEMP/security-evidence/inputs"
+          cp Cargo.lock "$RUNNER_TEMP/security-evidence/inputs/Cargo.lock"
+          cp packaging/build-tools.txt "$RUNNER_TEMP/security-evidence/inputs/requirements.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/security-evidence/source-commit.txt"
+          rustc --version > "$RUNNER_TEMP/security-evidence/rust-version.txt"
+      - name: Audit Rust advisories on exact graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cargo-deny"
+          file="$RUNNER_TEMP/cargo-deny.tar.gz"
+          curl --fail --silent --show-error --location --retry 5 -o "$file" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+          printf '%s  %s\n' f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c "$file" | sha256sum --check
+          tar -xzf "$file" -C "$RUNNER_TEMP/cargo-deny" --strip-components=1 --no-same-owner
+          export PATH="$RUNNER_TEMP/cargo-deny:$PATH"
+          cargo deny --version
+          cargo deny --all-features check --config security/deny-advisories.toml advisories
+          cmp Cargo.lock "$RUNNER_TEMP/security-evidence/inputs/Cargo.lock"
+      - name: Audit pinned Python packaging-tool declarations
+        shell: bash
+        run: |
+          set -euo pipefail
+          scanner="$RUNNER_TEMP/osv-scanner"
+          curl --fail --silent --show-error --location --retry 5 -o "$scanner" https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64
+          printf '%s  %s\n' 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f "$scanner" | sha256sum --check
+          chmod 700 "$scanner"
+          "$scanner" --version
+          "$scanner" scan source --all-packages --format=json --lockfile="requirements.txt:$GITHUB_WORKSPACE/packaging/build-tools.txt" > "$RUNNER_TEMP/security-evidence/python-osv.json"
+          python3 security/dependency_gate.py packaging/build-tools.txt "$RUNNER_TEMP/security-evidence/python-osv.json"
+      - name: Inventory audited dependency declarations (not packaged runtime)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
+        with:
+          path: ${{ runner.temp }}/security-evidence/inputs
+          format: cyclonedx-json
+          output-file: ${{ runner.temp }}/security-evidence/resolved-inputs.cdx.json
+          syft-version: v1.58.0
+          upload-artifact: "false"
+          upload-release-assets: "false"
+          dependency-snapshot: "false"
+      - name: Verify evidence and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp Cargo.lock "$RUNNER_TEMP/security-evidence/inputs/Cargo.lock"
+          cmp packaging/build-tools.txt "$RUNNER_TEMP/security-evidence/inputs/requirements.txt"
+          cd "$RUNNER_TEMP/security-evidence"
+          python3 - <<'PY'
+          import json, pathlib
+          obj=json.loads(pathlib.Path("resolved-inputs.cdx.json").read_text())
+          assert obj.get("bomFormat")=="CycloneDX"
+          assert isinstance(obj.get("components"),list) and obj["components"]
+          purls=[c.get("purl","") for c in obj["components"]]
+          assert any(p.startswith("pkg:cargo/") for p in purls)
+          assert all(any(p.startswith("pkg:pypi/"+name+"@") for p in purls) for name in ("cargo-zigbuild","ziglang"))
+          PY
+          sha256sum inputs/Cargo.lock inputs/requirements.txt resolved-inputs.cdx.json source-commit.txt rust-version.txt python-osv.json > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Upload source-resolution evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-audit-${{ github.sha }}
+          path: ${{ runner.temp }}/security-evidence
+          retention-days: 7
+          if-no-files-found: error

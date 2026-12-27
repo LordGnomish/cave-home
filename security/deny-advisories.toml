@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Existing packaging/sources.py owns the licence gate. This is advisory coverage only.
+[graph]
+all-features = true
+[advisories]
+unmaintained = "all"
+unsound = "all"
+ignore = []

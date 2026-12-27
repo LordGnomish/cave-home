@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+targetRules = ["private-key"]
+description = "Three exact public X.509 test fixture paths only; fixture_keys.py must verify current content before scanning."
+paths = ['''^(?:/src/)?crates/cave-home-apiserver-rs/tests/fixtures/(ca|client|server)\.key$''']
