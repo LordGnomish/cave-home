@@ -243,7 +243,10 @@ impl Wled {
         let _ = stop.send(());
         for strip in running {
             if let Err(error) = strip.await {
-                tracing::error!(target: LOG, "a light strip has ended: {error}");
+                tracing::error!(
+                    target: LOG,
+                    "a light strip has ended: {error} — start your home again"
+                );
             }
         }
     }

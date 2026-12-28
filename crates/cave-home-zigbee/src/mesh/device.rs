@@ -67,6 +67,9 @@ pub struct Endpoint {
     pub climate: Option<Thermostat>,
     #[serde(default)]
     pub lock: Option<DoorLock>,
+    /// Whether its Poll Control cluster was told where the hub is.
+    #[serde(default)]
+    pub checks_in: bool,
 }
 
 /// A blind, a curtain or an awning (ZCL revision 8, 7.4.2.1.2).

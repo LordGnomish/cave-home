@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
-//! What the units of a sensor are worth in one another, written by
-//! `tools/compare.py units` from `util/unit_conversion.py` and
-//! `components/sensor/const.py` of Home Assistant 2026.5.2 (Apache-2.0).
+//! What the units of a number are worth in one another, written by
+//! `tools/compare.py` of cave-home-groups from `util/unit_conversion.py` and
+//! `components/sensor/const.py` of Home Assistant 2026.12.3 (Apache-2.0).
 
 use super::Family;
 
@@ -43,6 +43,7 @@ pub const FAMILIES: &[Family] = &[
         classes: &["atmospheric_pressure", "pressure"],
         units: &[
             ("Pa", 1.0, false),
+            ("atm", 9.869_232_667_160_129e-06, false),
             ("bar", 1.0e-05, false),
             ("cbar", 0.001, false),
             ("hPa", 0.01, false),
@@ -169,6 +170,7 @@ pub const FAMILIES: &[Family] = &[
             ("kWh", 1.0, false),
             ("kcal", 860.420_650_095_602_2, false),
             ("mWh", 1_000_000.0, false),
+            ("thm", 0.034_129_563_407_040_55, false),
         ],
     },
     Family {
@@ -265,6 +267,13 @@ pub const FAMILIES: &[Family] = &[
         ],
     },
     Family {
+        classes: &["radon"],
+        units: &[
+            ("Bq/m³", 1.0, false),
+            ("pCi/L", 0.027_027_027_027_027_03, false),
+        ],
+    },
+    Family {
         classes: &["reactive_energy"],
         units: &[("kvarh", 0.001, false), ("varh", 1.0, false)],
     },
@@ -346,3 +355,6 @@ pub const OTHERS: &[(&str, &[&str])] = &[
     ("sound_pressure", &["dB", "dBA"]),
     ("wind_direction", &["°"]),
 ];
+
+/// The kinds that say nothing about a unit.
+pub const WITHOUT_UNITS: &[&str] = &["date", "enum", "monetary", "timestamp", "uptime"];

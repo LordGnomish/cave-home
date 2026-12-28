@@ -1690,6 +1690,284 @@ pub const SUNDAY: Words = Words {
     tr: "Paz",
 };
 
+// ---- what the hub has found ---------------------------------------------------
+
+/// The heading of what the hub has found, and the link to it.
+pub const NEW_DEVICES: Words = Words {
+    en: "New devices",
+    de: "Neue Geräte",
+    tr: "Yeni cihazlar",
+};
+
+pub const HUE_BRIDGE: Words = Words {
+    en: "Hue bridge",
+    de: "Hue Bridge",
+    tr: "Hue köprüsü",
+};
+
+pub const LIGHTS: Words = Words {
+    en: "LED strip",
+    de: "LED-Streifen",
+    tr: "LED şerit",
+};
+
+/// A device that does not say which of these it is.
+pub const SMALL_DEVICE: Words = Words {
+    en: "Lamp, socket or other device",
+    de: "Lampe, Steckdose oder anderes Gerät",
+    tr: "Lamba, priz ya da başka bir cihaz",
+};
+
+/// What is built into the walls.
+pub const BUILDING: Words = Words {
+    en: "Light switches and blinds of the house",
+    de: "Lichtschalter und Rollläden des Hauses",
+    tr: "Evin ışık anahtarları ve panjurları",
+};
+
+pub const INVERTER: Words = Words {
+    en: "Solar inverter",
+    de: "Wechselrichter der Solaranlage",
+    tr: "Güneş paneli invertörü",
+};
+
+pub const ROBOT_VACUUM: Words = Words {
+    en: "Robot vacuum",
+    de: "Saugroboter",
+    tr: "Robot süpürge",
+};
+
+pub const DOORBELL: Words = Words {
+    en: "Doorbell",
+    de: "Türklingel",
+    tr: "Kapı zili",
+};
+
+pub const CAMERA: Words = Words {
+    en: "Camera",
+    de: "Kamera",
+    tr: "Güvenlik kamerası",
+};
+
+pub const NETWORK_DEVICE: Words = Words {
+    en: "Device for your Wi-Fi",
+    de: "Gerät für dein WLAN",
+    tr: "Wi-Fi cihazı",
+};
+
+pub const RADIO_STICK: Words = Words {
+    en: "USB stick for lamps and sensors",
+    de: "USB-Stick für Lampen und Sensoren",
+    tr: "Lambalar ve sensörler için USB çubuğu",
+};
+
+/// The name that a device has given itself.
+pub const CALLS_ITSELF: Words = Words {
+    en: "It calls itself “{}”.",
+    de: "Es nennt sich „{}“.",
+    tr: "Kendi adı: “{}”.",
+};
+
+pub const NEEDS_THE_BUTTON: Words = Words {
+    en: "To add it, somebody has to press the button on it.",
+    de: "Zum Hinzufügen muss jemand den Knopf darauf drücken.",
+    tr: "Eklemek için birinin üzerindeki düğmeye basması gerekir.",
+};
+
+pub const NEEDS_THE_CODE: Words = Words {
+    en: "To add it, you need the code on its label or in its instructions.",
+    de: "Zum Hinzufügen brauchst du den Code auf seinem Etikett oder in seiner Anleitung.",
+    tr: "Eklemek için etiketindeki ya da kılavuzundaki kod gerekir.",
+};
+
+pub const NEEDS_ITS_PASSWORD: Words = Words {
+    en: "To add it, you need the name and the password for its own app.",
+    de: "Zum Hinzufügen brauchst du den Namen und das Passwort für seine eigene App.",
+    tr: "Eklemek için kendi uygulamasındaki kullanıcı adı ve şifre gerekir.",
+};
+
+pub const NEEDS_ITS_KEY: Words = Words {
+    en: "To add it, you need its key. Whoever set it up has that.",
+    de: "Zum Hinzufügen brauchst du seinen Schlüssel. Den hat, wer es eingerichtet hat.",
+    tr: "Eklemek için cihazın anahtarı gerekir. O, cihazı kuran kişidedir.",
+};
+
+pub const NEEDS_A_NEWER_HUB: Words = Words {
+    en: "Your hub cannot take this in yet.",
+    de: "Das kann dein Hub noch nicht aufnehmen.",
+    tr: "Hub'ın bunu henüz ekleyemiyor.",
+};
+
+/// The link to the settings of a device.
+pub const ITS_SETTINGS: Words = Words {
+    en: "Open its settings",
+    de: "Einstellungen öffnen",
+    tr: "Ayarlarını aç",
+};
+
+pub const WHO_ADDS_THEM: Words = Words {
+    en: "This page only shows what is there. Whoever looks after your hub can add it: the command “sudo cave-home found” on the hub says how.",
+    de: "Diese Seite zeigt nur, was da ist. Hinzufügen kann es, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie.",
+    tr: "Bu sayfa yalnızca neler olduğunu gösterir. Eklemeyi hub'ınla ilgilenen kişi yapabilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler.",
+};
+
+pub const NOTHING_NEW: Words = Words {
+    en: "There is nothing new at home.",
+    de: "Es ist nichts Neues im Zuhause.",
+    tr: "Evde yeni bir şey yok.",
+};
+
+pub const STILL_LOOKING: Words = Words {
+    en: "Your hub is still looking. Open this page again in a minute.",
+    de: "Dein Hub sucht noch. Öffne diese Seite in einer Minute noch einmal.",
+    tr: "Hub'ın hâlâ arıyor. Bir dakika sonra bu sayfayı yeniden aç.",
+};
+
+pub const DOES_NOT_LOOK: Words = Words {
+    en: "Your hub does not look for new devices. Its settings say so.",
+    de: "Dein Hub sucht nicht nach neuen Geräten. So steht es in seinen Einstellungen.",
+    tr: "Hub'ın yeni cihaz aramıyor. Ayarlarında öyle yazıyor.",
+};
+
+// ---- the next days ----------------------------------------------------------
+
+/// The page with what is in the calendars, and the link to it.
+pub const NEXT_DAYS: Words = Words {
+    en: "The next days",
+    de: "Die nächsten Tage",
+    tr: "Önümüzdeki günler",
+};
+
+/// What the link to it is about, for a screen reader, and in place of a name.
+pub const CALENDAR: Words = Words {
+    en: "Calendar",
+    de: "Kalender",
+    tr: "Takvim",
+};
+
+/// In front of the date of today.
+pub const ON_THIS_DAY: Words = Words {
+    en: "Today",
+    de: "Heute",
+    tr: "Bugün",
+};
+
+/// The same for tomorrow.
+pub const ON_THE_NEXT_DAY: Words = Words {
+    en: "Tomorrow",
+    de: "Morgen",
+    tr: "Yarın",
+};
+
+pub(crate) const WHOLE_MONDAY: Words = Words {
+    en: "Monday",
+    de: "Montag",
+    tr: "Pazartesi",
+};
+
+pub(crate) const WHOLE_TUESDAY: Words = Words {
+    en: "Tuesday",
+    de: "Dienstag",
+    tr: "Salı",
+};
+
+pub(crate) const WHOLE_WEDNESDAY: Words = Words {
+    en: "Wednesday",
+    de: "Mittwoch",
+    tr: "Çarşamba",
+};
+
+pub(crate) const WHOLE_THURSDAY: Words = Words {
+    en: "Thursday",
+    de: "Donnerstag",
+    tr: "Perşembe",
+};
+
+pub(crate) const WHOLE_FRIDAY: Words = Words {
+    en: "Friday",
+    de: "Freitag",
+    tr: "Cuma",
+};
+
+pub(crate) const WHOLE_SATURDAY: Words = Words {
+    en: "Saturday",
+    de: "Samstag",
+    tr: "Cumartesi",
+};
+
+pub(crate) const WHOLE_SUNDAY: Words = Words {
+    en: "Sunday",
+    de: "Sonntag",
+    tr: "Pazar",
+};
+
+/// An entry that has no time.
+pub const ALL_DAY: Words = Words {
+    en: "all day",
+    de: "ganztägig",
+    tr: "bütün gün",
+};
+
+/// When something begins that goes on over midnight.
+pub const FROM: Words = Words {
+    en: "from {}",
+    de: "ab {}",
+    tr: "başlangıç {}",
+};
+
+/// When it ends, on its last day.
+pub const UNTIL: Words = Words {
+    en: "until {}",
+    de: "bis {}",
+    tr: "bitiş {}",
+};
+
+/// In place of the name of an entry that has none.
+pub const NO_TITLE: Words = Words {
+    en: "No title",
+    de: "Ohne Titel",
+    tr: "Başlıksız",
+};
+
+/// Whoever has written it down is not sure yet.
+pub const NOT_CERTAIN: Words = Words {
+    en: "not certain yet",
+    de: "noch nicht sicher",
+    tr: "henüz kesin değil",
+};
+
+/// There is no entry.
+pub const NOTHING_PLANNED: Words = Words {
+    en: "Nothing is planned for the next two weeks.",
+    de: "In den nächsten zwei Wochen ist nichts geplant.",
+    tr: "Önümüzdeki iki hafta için bir plan yok.",
+};
+
+/// A calendar that cannot be read at the moment.
+pub const SILENT_CALENDAR: Words = Words {
+    en: "{} cannot be reached right now. Its entries are missing here.",
+    de: "{} ist gerade nicht erreichbar. Die Einträge daraus fehlen hier.",
+    tr: "{} şu anda açılamıyor. İçindekiler burada eksik.",
+};
+
+/// More than fits on the page.
+pub const MORE_PLANNED: Words = Words {
+    en: "There is more in your calendars than fits on this page.",
+    de: "In deinen Kalendern steht mehr, als auf diese Seite passt.",
+    tr: "Takvimlerinde bu sayfaya sığandan fazlası var.",
+};
+
+/// The names of the days, from Monday on.
+pub(crate) const WEEKDAYS: [Words; 7] = [
+    WHOLE_MONDAY,
+    WHOLE_TUESDAY,
+    WHOLE_WEDNESDAY,
+    WHOLE_THURSDAY,
+    WHOLE_FRIDAY,
+    WHOLE_SATURDAY,
+    WHOLE_SUNDAY,
+];
+
 /// Every text, in the order of the table in docs/ui-language.md.
 pub const ALL: &[Words] = &[
     OUR_HOME,
@@ -1861,6 +2139,28 @@ pub const ALL: &[Words] = &[
     SIGN_OUT_HERE,
     SIGN_OUT_EVERYWHERE,
     SIGN_OUT_NOTE,
+    NEW_DEVICES,
+    HUE_BRIDGE,
+    LIGHTS,
+    SMALL_DEVICE,
+    BUILDING,
+    INVERTER,
+    ROBOT_VACUUM,
+    DOORBELL,
+    CAMERA,
+    NETWORK_DEVICE,
+    RADIO_STICK,
+    CALLS_ITSELF,
+    NEEDS_THE_BUTTON,
+    NEEDS_THE_CODE,
+    NEEDS_ITS_PASSWORD,
+    NEEDS_ITS_KEY,
+    NEEDS_A_NEWER_HUB,
+    ITS_SETTINGS,
+    WHO_ADDS_THEM,
+    NOTHING_NEW,
+    STILL_LOOKING,
+    DOES_NOT_LOOK,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,
@@ -1924,6 +2224,25 @@ pub const ALL: &[Words] = &[
     FRIDAY,
     SATURDAY,
     SUNDAY,
+    NEXT_DAYS,
+    CALENDAR,
+    ON_THIS_DAY,
+    ON_THE_NEXT_DAY,
+    WHOLE_MONDAY,
+    WHOLE_TUESDAY,
+    WHOLE_WEDNESDAY,
+    WHOLE_THURSDAY,
+    WHOLE_FRIDAY,
+    WHOLE_SATURDAY,
+    WHOLE_SUNDAY,
+    ALL_DAY,
+    FROM,
+    UNTIL,
+    NO_TITLE,
+    NOT_CERTAIN,
+    NOTHING_PLANNED,
+    SILENT_CALENDAR,
+    MORE_PLANNED,
 ];
 
 #[cfg(test)]

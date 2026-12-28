@@ -18,6 +18,8 @@ ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The signatures that can be checked; rustls itself has it.
 rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
+# A key that has been read is wiped from the memory, as rustls does it.
+zeroize = "1"
 
 [lints]
 workspace = true

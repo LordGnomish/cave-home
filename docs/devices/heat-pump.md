@@ -114,7 +114,8 @@ The names begin with that of your heat pump. For one that the maker calls
 | | |
 | --- | --- |
 | `climate.e3_vitocal_250a_heating` | how warm the rooms are and are to be; off and on, and `comfort`, `eco`, `home` and `sleep` |
-| `number.e3_vitocal_250a_hot_water_target_temperature` | how warm the hot water is to be |
+| `water_heater.e3_vitocal_250a_hot_water` | how warm the hot water is and is to be; `on` or `off` says whether it is made at all |
+| `number.e3_vitocal_250a_hot_water_target_temperature` | the same as a number, for a slider: how warm it is to be |
 | `sensor.e3_vitocal_250a_hot_water_temperature` | how warm it is |
 | `button.e3_vitocal_250a_hot_water_now` | makes hot water once, now |
 | `switch.e3_vitocal_250a_extra_heat` | more heat for a while |
@@ -126,8 +127,8 @@ The names begin with that of your heat pump. For one that the maker calls
 Yours may have more of them, or fewer. What it does not have is not there.
 
 `off` is what the maker calls *standby*. With some heat pumps that ends the hot
-water as well: look at `number.…_hot_water_target_temperature` and at your tap
-before you leave it like that.
+water as well: look at `water_heater.…_hot_water` and at your tap before you leave
+it like that. Your home cannot switch the hot water on and off by itself.
 
 ## More heat while the sun shines
 

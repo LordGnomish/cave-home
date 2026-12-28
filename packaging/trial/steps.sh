@@ -34,13 +34,14 @@ soon() {
     fail "not within 30 seconds: $*"
 }
 
-# The commands in the `sh` blocks below the heading $1 of the instructions.
+# The commands in the `sh` blocks below the heading $1 of the instructions, or
+# of the page $2.
 commands() {
     awk -v heading="## $1" '
         /^```/ { if (inside) inside = 0; else if (here && $0 == "```sh") inside = 1; next }
         inside { print; next }
         /^## / { here = ($0 == heading) }
-    ' install.md
+    ' "${2:-install.md}"
 }
 
 # What anna types in an editor: a line at the top, Ctrl-O and Enter to save,
@@ -107,6 +108,7 @@ phone() {
 # Where the log says that the page is.
 page() { log | sed -n 's/.*the page of your home is at \(http:[^ ]*\).*/\1/p' | tail -n 1; }
 
+the_page_is() { [ "$(page)" = "$1" ]; }
 the_page_has_an_address() { [[ $(page) =~ ^http://[0-9.]+:8123$ ]]; }
 
 # What stands in a hidden field of a form: from the page in the standard input.
@@ -141,6 +143,7 @@ plug_in() {
     ip netns exec home setsid perl tasmota.pl "$host" "$(password)" "$topic" "$@" >/dev/null 2>&1 &
     echo $! > "/trial/$topic.pid"
 }
+porch_is_not() { [ "$(cat /trial/porch.is)" != "$1" ]; }
 is() { [ "$(cat "/trial/$1.is")" = "$2" ]; }
 
 # The devices of the trial, with what the log says that they need.
@@ -170,6 +173,30 @@ tile_fits() {
         OFF) tile_says "$1" Off ;;
         *) return 1 ;;
     esac
+}
+
+# --- A short one, where everything takes ten times as long -------------------
+
+a_short_one() {
+    soon systemctl is-system-running --wait
+    sudo --user anna mkdir /home/anna/Downloads
+    install -o anna -m 644 newer.deb "/home/anna/Downloads/cave-home_1_$(dpkg --print-architecture).deb"
+    follow "Install it"
+    follow "See that it runs"
+    said active
+    the_home_works
+    follow "Open its page"
+    local family
+    family=$(sed -n 's/^password: *//p' "$data/portal-sign-in.txt")
+    said "$family"
+    the_network
+    soon the_page_has_an_address
+    sign_in "$(page)" "$family" > /tmp/page
+    grep --quiet data-events= /tmp/page || fail "the page of the home does not open"
+    step "A stop is a stop in order"
+    systemctl stop cave-home
+    same "$(count "home stopped cleanly")" 1 "the stops in order"
+    same "$(systemctl show --property Result --value cave-home)" success "the end of the program"
 }
 
 # --- Up to the restart of the computer ---------------------------------------
@@ -260,7 +287,8 @@ before_the_restart() {
 
     step "A command of root reaches the home that runs"
     # There is no stick here, and only the home itself can say so.
-    asked() { { cave-home zigbee devices 2>&1 || true; } | grep --quiet "runs without this part"; }
+    # shellcheck disable=SC2329  # `soon` runs it
+    asked() { grep --quiet "runs without this part" <<<"$(cave-home zigbee devices 2>&1 || true)"; }
     soon asked
 
     step "A rule of the household"
@@ -318,17 +346,23 @@ RULE
     # It waits for one, but not for ever.
     [[ " $(systemctl show --property After --value cave-home) " == *" network-online.target "* ]] \
         || fail "the home does not wait for the network"
-    local way
-    way=$(ip route show default)
-    ip route del default
+    local way cable own
+    way=$(ip route show default | sed 's/ src [^ ]*//')
+    cable=${way#* dev }
+    cable=${cable%% *}
+    own=$(ip -4 -oneline address show dev "$cable" | awk '{ print $4; exit }')
+    # The way to the router goes with it.
+    ip address del "$own" dev "$cable"
     systemctl restart cave-home
     soon answers
-    same "$(page)" "http://$(hostname):8123" "the page of a computer without an address"
+    # It says so after it answers.
+    soon the_page_is "http://$(hostname):8123"
     [ "$(ip netns exec home curl --silent --output /dev/null --write-out '%{http_code}' http://198.51.100.1:8123/sign-in)" = 200 ] \
         || fail "the page does not open"
     # The router comes later, and nobody starts the home again.
     local before
     before=$(main_process)
+    ip address add "$own" brd + dev "$cable"
     # shellcheck disable=SC2086  # these are several words
     ip route add $way
     soon the_page_has_an_address
@@ -338,15 +372,15 @@ RULE
     step "Another address, with the old one still there and without it"
     local old new=203.0.113.77 gone
     old=$(page | sed 's|http://||; s|:8123||')
-    gone=$(count "instead of")
-    ip address add "$new/32" dev eth0
+    gone=$(count "this computer has another address")
+    ip address add "$new/24" dev "$cable"
     # shellcheck disable=SC2086  # these are several words
     ip route replace $way src "$new"
     soon grep_log "your devices can connect to $new:1883"
     soon grep_log "the page of your home is at http://$new:8123"
-    same "$(count "instead of")" "$gone" "the lines about an address that is gone"
+    same "$(count "this computer has another address")" "$gone" "the lines about an address that is gone"
     the_home_works
-    ip address del "$new/32" dev eth0
+    ip address del "$new/24" dev "$cable"
     # shellcheck disable=SC2086
     ip route replace $way
     soon grep_log "$old instead of $new"
@@ -434,7 +468,22 @@ after_the_restart() {
     the_family_is_at_home
     local before
     before=$(tr -d '\r' < /tmp/said | sed -n 's/^The home that was there before is in \([^ ]*\)\. .*/\1/p')
+    said "    sudo rm -r $before"
     [ -e "$before/came-later" ] || { cat /tmp/said; fail "the home from before is not in '$before'"; }
+
+    step "docs/backup.md: A copy from before these"
+    systemctl stop cave-home
+    (umask 077; tar -cz -C /var/lib -f /home/anna/cave-home-backup.tar.gz cave-home)
+    chown anna:anna /home/anna/cave-home-backup.tar.gz
+    rm "$data/automations.yaml"
+    touch "$data/came-later"
+    [ -n "$(commands "A copy from before these" backup.md)" ] || fail "no commands for it"
+    commands "A copy from before these" backup.md > /tmp/commands
+    sudo --login --user anna bash -e /tmp/commands || fail "the commands for an archive"
+    the_home_works
+    nothing_is_lost
+    [ ! -e "$data/came-later" ] || fail "the folder is not the saved one"
+    the_family_is_at_home
 
     step "On another computer the user of the home has another number"
     systemctl stop cave-home
@@ -523,13 +572,53 @@ after_the_restart() {
     nothing_is_lost
     systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
 
+    step "Without the internet it is installed, follows its rules, and comes back from a copy"
+    # The way out leads to a router that nobody has.
+    local router cable own
+    router=$(ip route show default)
+    cable=${router#* dev }
+    cable=${cable%% *}
+    own=$(ip -4 -oneline address show dev "$cable" | awk '{ print $4; exit }')
+    systemctl stop cave-home
+    apt-get remove --yes cave-home >/dev/null 2>&1
+    # shellcheck disable=SC2086  # these are several words
+    ip route del $router
+    ip route add default via "${own%.*}.254" dev "$cable"
+    if curl --silent --max-time 5 --output /dev/null https://www.debian.org/; then fail "there is a way out"; fi
+    local file
+    file=cave-home_0.9_$(dpkg --print-architecture).deb
+    install -o anna -m 644 newer.deb "/media/anna/stick/$file"
+    (cd /media/anna/stick && sha256sum "$file" > SHA256SUMS)
+    follow "Without the internet"
+    said "$file: OK"
+    the_home_works
+    nothing_is_lost
+    the_family_is_at_home
+    local porch
+    porch=$(cat porch.is)
+    if is door ON; then kill -USR1 "$(cat door.pid)"; soon is door OFF; soon tile_says Door Off; fi
+    kill -USR1 "$(cat door.pid)"
+    soon is door ON
+    soon porch_is_not "$porch"
+    cave-home backup > /tmp/said || fail "a copy without the internet"
+    rm "$data/automations.yaml"
+    answer=$key
+    follow "Bring it back"
+    answer=y
+    the_home_works
+    nothing_is_lost
+    the_family_is_at_home
+    ip route del default
+    # shellcheck disable=SC2086  # these are several words
+    ip route add $router
+
     # A second home from the same day, what is left when the power fails while a
     # copy is brought back, and two folders that somebody has named themselves.
-    mkdir "$before-2" /var/lib/.cave-home.restoring /var/lib/cave-home.before-the-holidays "$before-2-old-lamps"
-    touch "$before-2/device-sign-in.txt"
+    mkdir "$before-7" /var/lib/.cave-home.restoring /var/lib/cave-home.before-the-holidays "$before-7-old-lamps"
+    touch "$before-7/device-sign-in.txt"
     follow "Remove everything"
     [ -n "$(ls /media/anna/stick)" ] || fail "the copies are gone"
-    rmdir /var/lib/cave-home.before-the-holidays "$before-2-old-lamps" || fail "a folder of the household is gone"
+    rmdir /var/lib/cave-home.before-the-holidays "$before-7-old-lamps" || fail "a folder of the household is gone"
     local left
     left=$(find / -xdev \( -path /trial -o -path /proc -o -path /home -o -path /media -o -path /root -o -path '/var/log' \) -prune \
         -o -name '*cave-home*' -print)
@@ -594,6 +683,17 @@ after_the_restart() {
     soon answers
     purge
 
+    step "With a unit that starts the program of the package a purge deletes the home"
+    apt-get install --yes ./newer.deb </dev/null >/dev/null 2>&1 || fail "the installation"
+    soon answers
+    cp /usr/lib/systemd/system/cave-home.service /etc/systemd/system/
+    systemctl daemon-reload
+    apt-get purge --yes cave-home </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the purge"; }
+    if answers; then fail "the home still runs"; fi
+    [ ! -e "$data" ] || fail "the home is still there"
+    rm /etc/systemd/system/cave-home.service
+    systemctl daemon-reload
+
     step "The start with the computer cannot be set up"
     mount --bind /etc/systemd/system /etc/systemd/system
     mount -o remount,bind,ro /etc/systemd/system
@@ -626,6 +726,15 @@ after_the_restart() {
     [ -L "$data" ] || fail "the trial did not get the folder of such a unit"
     grep --quiet '^cave-home:' /etc/passwd && fail "the user is not one of systemd's own"
     password > /trial/password
+    apt-get install --yes ./newer.deb </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the installation"; }
+    step "A purge while that unit still runs the home deletes nothing"
+    apt-get purge --yes cave-home </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the purge"; }
+    said "Nothing of your home was deleted"
+    the_home_works
+    same "$(password)" "$(cat /trial/password)" "the password"
+    systemctl is-enabled --quiet cave-home || fail "the home does not start with the computer"
+    systemctl restart cave-home
+    the_home_works
     apt-get install --yes ./newer.deb </dev/null >/tmp/said 2>&1 || { cat /tmp/said; fail "the installation"; }
     # The old unit comes before that of the package, and the package says so.
     said "sudo mv /etc/systemd/system/cave-home.service"

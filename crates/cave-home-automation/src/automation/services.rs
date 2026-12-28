@@ -153,7 +153,12 @@ async fn carry_out(home: Weak<Shared>, call: ServiceCall) -> HassResult<ServiceR
     for done in futures::future::join_all(runs).await {
         if let Err(error) = done {
             // The rule has said so itself if a step has failed.
-            tracing::warn!(target: "cave_home_automation::engine", %error);
+            tracing::warn!(
+                target: "cave_home_automation::engine",
+                %error,
+                "an automation that somebody has started did not come to its end — look at its \
+                 steps"
+            );
         }
     }
     Ok(None)

@@ -91,6 +91,7 @@ async fn two_hubs_at_one_device() -> TestResult {
 
 #[tokio::test]
 async fn a_device_without_power_is_not_available() -> TestResult {
+    let (log, _listening) = Log::new();
     let scratch = Scratch::new()?;
     let node = plug().plug_in().await?;
     let hub = Hub::start(&scratch, vec![at(&node)])?;
@@ -100,9 +101,13 @@ async fn a_device_without_power_is_not_available() -> TestResult {
     hub.until_it_is(PLUG, "unavailable").await?;
     // Nobody waits for it, and the home leaves it out.
     hub.call("switch.turn_off", PLUG, json!({})).await?;
+    let gone = log.line(1).await?;
     let mut node = setup.plug_in_at(address).await?;
     hub.until_it_is(PLUG, "on").await?;
     assert_eq!(changes.so_far(PLUG), ["unavailable", "unknown", "on"]);
+    let back = "the device at `127.0.0.1` answers now";
+    assert_eq!(log.line(2).await?, back);
+    assert_eq!(log.warnings(), [gone.as_str(), back]);
     // What was wanted while it was away is over.
     hub.call("switch.toggle", PLUG, json!({})).await?;
     is_told(&mut node, false).await?;

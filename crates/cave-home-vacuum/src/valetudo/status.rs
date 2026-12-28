@@ -112,7 +112,7 @@ impl Statuses {
                 tracing::warn!(target: "cave_home_vacuum", "{address}: {message}");
             }
             None if before != Some(Status::Connecting) => {
-                tracing::info!(target: "cave_home_vacuum", "{address}: your robot vacuum answers again");
+                tracing::warn!(target: "cave_home_vacuum", "{address}: your robot vacuum answers again");
             }
             None => {}
         }

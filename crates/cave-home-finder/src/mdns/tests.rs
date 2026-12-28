@@ -278,6 +278,17 @@ fn addresses_that_lead_nowhere_are_left_out() {
     assert_eq!(names(&listener), [""; 0]);
 }
 
+/// A page has links to these addresses. One of another network at home counts, as
+/// behind a router that passes this on.
+#[test]
+fn an_address_outside_of_the_house_is_left_out() {
+    for (address, count) in [("203.0.113.7", 0), ("10.7.0.9", 1), ("192.0.2.9", 1)] {
+        let (mut listener, start) = listener();
+        hear(&mut listener, &hue("Hall", address), start);
+        assert_eq!(listener.announced().len(), count, "{address}");
+    }
+}
+
 #[test]
 fn what_is_missing_is_asked_for_a_few_times_and_not_for_ever() {
     let (mut listener, start) = listener();

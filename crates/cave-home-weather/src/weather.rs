@@ -400,7 +400,8 @@ impl Asker {
         if let Ok(Err(error)) = put {
             tracing::warn!(
                 target: "cave_home_weather",
-                "the weather cannot be kept for the next start of your home ({error})"
+                "the weather cannot be kept for the next start of your home ({error}) — make \
+                 room on the disk, and make the folder writable for cave-home"
             );
         }
     }

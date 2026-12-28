@@ -131,7 +131,12 @@ impl Shown {
                 },
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
-                    tracing::warn!(target: crate::LOG, "`{}` is left out: {error}", added.name);
+                    tracing::warn!(
+                        target: crate::LOG,
+                        "`{}` is left out: {error} — start your home again, and update it if that \
+                         does not help",
+                        added.name
+                    );
                     return Ok(None);
                 }
             },

@@ -167,7 +167,7 @@ impl Evcc {
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: LOG, "evcc has ended: {error}");
+            tracing::error!(target: LOG, "evcc has ended: {error} — start your home again");
         }
     }
 }
@@ -333,7 +333,9 @@ impl Listener {
         }
         self.shown = now;
         self.misses = 0;
-        self.is_said = false;
+        if std::mem::take(&mut self.is_said) {
+            tracing::warn!(target: LOG, "evcc at {} answers now", self.config.address);
+        }
         Ok(())
     }
 
