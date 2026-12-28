@@ -1829,6 +1829,145 @@ pub const DOES_NOT_LOOK: Words = Words {
     tr: "Hub'ın yeni cihaz aramıyor. Ayarlarında öyle yazıyor.",
 };
 
+// ---- the next days ----------------------------------------------------------
+
+/// The page with what is in the calendars, and the link to it.
+pub const NEXT_DAYS: Words = Words {
+    en: "The next days",
+    de: "Die nächsten Tage",
+    tr: "Önümüzdeki günler",
+};
+
+/// What the link to it is about, for a screen reader, and in place of a name.
+pub const CALENDAR: Words = Words {
+    en: "Calendar",
+    de: "Kalender",
+    tr: "Takvim",
+};
+
+/// In front of the date of today.
+pub const ON_THIS_DAY: Words = Words {
+    en: "Today",
+    de: "Heute",
+    tr: "Bugün",
+};
+
+/// The same for tomorrow.
+pub const ON_THE_NEXT_DAY: Words = Words {
+    en: "Tomorrow",
+    de: "Morgen",
+    tr: "Yarın",
+};
+
+pub(crate) const WHOLE_MONDAY: Words = Words {
+    en: "Monday",
+    de: "Montag",
+    tr: "Pazartesi",
+};
+
+pub(crate) const WHOLE_TUESDAY: Words = Words {
+    en: "Tuesday",
+    de: "Dienstag",
+    tr: "Salı",
+};
+
+pub(crate) const WHOLE_WEDNESDAY: Words = Words {
+    en: "Wednesday",
+    de: "Mittwoch",
+    tr: "Çarşamba",
+};
+
+pub(crate) const WHOLE_THURSDAY: Words = Words {
+    en: "Thursday",
+    de: "Donnerstag",
+    tr: "Perşembe",
+};
+
+pub(crate) const WHOLE_FRIDAY: Words = Words {
+    en: "Friday",
+    de: "Freitag",
+    tr: "Cuma",
+};
+
+pub(crate) const WHOLE_SATURDAY: Words = Words {
+    en: "Saturday",
+    de: "Samstag",
+    tr: "Cumartesi",
+};
+
+pub(crate) const WHOLE_SUNDAY: Words = Words {
+    en: "Sunday",
+    de: "Sonntag",
+    tr: "Pazar",
+};
+
+/// An entry that has no time.
+pub const ALL_DAY: Words = Words {
+    en: "all day",
+    de: "ganztägig",
+    tr: "bütün gün",
+};
+
+/// When something begins that goes on over midnight.
+pub const FROM: Words = Words {
+    en: "from {}",
+    de: "ab {}",
+    tr: "başlangıç {}",
+};
+
+/// When it ends, on its last day.
+pub const UNTIL: Words = Words {
+    en: "until {}",
+    de: "bis {}",
+    tr: "bitiş {}",
+};
+
+/// In place of the name of an entry that has none.
+pub const NO_TITLE: Words = Words {
+    en: "No title",
+    de: "Ohne Titel",
+    tr: "Başlıksız",
+};
+
+/// Whoever has written it down is not sure yet.
+pub const NOT_CERTAIN: Words = Words {
+    en: "not certain yet",
+    de: "noch nicht sicher",
+    tr: "henüz kesin değil",
+};
+
+/// There is no entry.
+pub const NOTHING_PLANNED: Words = Words {
+    en: "Nothing is planned for the next two weeks.",
+    de: "In den nächsten zwei Wochen ist nichts geplant.",
+    tr: "Önümüzdeki iki hafta için bir plan yok.",
+};
+
+/// A calendar that cannot be read at the moment.
+pub const SILENT_CALENDAR: Words = Words {
+    en: "{} cannot be reached right now. Its entries are missing here.",
+    de: "{} ist gerade nicht erreichbar. Die Einträge daraus fehlen hier.",
+    tr: "{} şu anda açılamıyor. İçindekiler burada eksik.",
+};
+
+/// More than fits on the page.
+pub const MORE_PLANNED: Words = Words {
+    en: "There is more in your calendars than fits on this page.",
+    de: "In deinen Kalendern steht mehr, als auf diese Seite passt.",
+    tr: "Takvimlerinde bu sayfaya sığandan fazlası var.",
+};
+
+/// The names of the days, from Monday on.
+pub(crate) const WEEKDAYS: [Words; 7] = [
+    WHOLE_MONDAY,
+    WHOLE_TUESDAY,
+    WHOLE_WEDNESDAY,
+    WHOLE_THURSDAY,
+    WHOLE_FRIDAY,
+    WHOLE_SATURDAY,
+    WHOLE_SUNDAY,
+];
+
 /// Every text, in the order of the table in docs/ui-language.md.
 pub const ALL: &[Words] = &[
     OUR_HOME,
@@ -2085,6 +2224,25 @@ pub const ALL: &[Words] = &[
     FRIDAY,
     SATURDAY,
     SUNDAY,
+    NEXT_DAYS,
+    CALENDAR,
+    ON_THIS_DAY,
+    ON_THE_NEXT_DAY,
+    WHOLE_MONDAY,
+    WHOLE_TUESDAY,
+    WHOLE_WEDNESDAY,
+    WHOLE_THURSDAY,
+    WHOLE_FRIDAY,
+    WHOLE_SATURDAY,
+    WHOLE_SUNDAY,
+    ALL_DAY,
+    FROM,
+    UNTIL,
+    NO_TITLE,
+    NOT_CERTAIN,
+    NOTHING_PLANNED,
+    SILENT_CALENDAR,
+    MORE_PLANNED,
 ];
 
 #[cfg(test)]

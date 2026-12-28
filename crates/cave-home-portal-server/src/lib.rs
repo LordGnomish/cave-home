@@ -113,6 +113,7 @@ mod changes;
 mod codes;
 mod connection;
 mod cookies;
+mod days;
 mod deliveries;
 mod device;
 mod door;

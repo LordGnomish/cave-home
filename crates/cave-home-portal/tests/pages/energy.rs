@@ -197,6 +197,7 @@ fn the_home_leads_there_if_it_has_such_a_page() -> TestResult {
             mode: ViewMode::default(),
             has_energy,
             device_sign_in: DEVICE_SIGN_IN,
+            has_calendars: false,
         }))?;
         let links = page.all("a");
         let is_there = links
