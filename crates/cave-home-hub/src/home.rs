@@ -7,6 +7,7 @@ use crate::bus::HomeBus;
 use crate::entity::Adapter;
 use crate::known::{Known, object_id};
 use crate::saving::Due;
+use crate::services::callers::Callers;
 use crate::storage::HomeFile;
 use crate::views::{Areas, Devices, Entities, States};
 use crate::{DataFolder, HomeError, Refused, services};
@@ -76,6 +77,8 @@ pub struct Inner {
     pub states: Arc<StateMachine>,
     pub services: Arc<ServiceRegistry>,
     pub engine: AutomationEngine,
+    /// Whose the calls are.
+    pub callers: Callers,
     /// What keeps the triggers of each automation alive, by its id.
     pub rules: Mutex<HashMap<String, AutomationHandle>>,
     pub known: RwLock<Known>,
@@ -173,6 +176,7 @@ impl Home {
         let engine = engine(&states, &services, &bus);
         Ok(PreparedHome(Self {
             inner: Arc::new(Inner {
+                callers: Callers::on(&bus),
                 bus,
                 states,
                 services,
@@ -468,6 +472,7 @@ impl Inner {
         self.running.lock().set(false);
         let rules = std::mem::take(&mut *self.rules.lock());
         drop(rules);
+        self.callers.end();
         runtime.shutdown_timeout(PATIENCE);
         let saved = [Which::Names, Which::Abilities].map(|which| self.save(which));
         *self.files.lock() = None;

@@ -58,6 +58,26 @@ pub enum Problem {
     HomeFull,
 }
 
+impl Problem {
+    /// What a person can do about it.
+    pub const fn next_step(&self) -> &'static str {
+        match self {
+            Self::Lock => {
+                "if you want it all the same, write `locks: true` below `mqtt:` in \
+                 configuration.yaml"
+            }
+            Self::Kind | Self::Failed | Self::UnknownInTemplate(_) => {
+                "look for an update of your home"
+            }
+            Self::SameId => "give each of them one of its own",
+            Self::OtherPlace => "take the older one away if it has moved",
+            Self::DeviceFull => "have it introduce fewer of them",
+            Self::HomeFull => "take away what you do not need any more",
+            _ => "look for an update of the device",
+        }
+    }
+}
+
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -65,8 +85,7 @@ impl fmt::Display for Problem {
             Self::TooLong => f.write_str("it says more about itself than the hub reads"),
             Self::Kind => f.write_str("your home has nothing of this kind yet"),
             Self::Lock => f.write_str(
-                "locks that introduce themselves have not been tried with a real one yet; if you \
-                 want it all the same, write `locks: true` below `mqtt:` in configuration.yaml",
+                "locks that introduce themselves have not been tried with a real one yet",
             ),
             Self::Missing(field) => write!(f, "it does not say its `{field}`"),
             Self::Value(field) => write!(f, "nobody can use what it says for `{field}`"),
