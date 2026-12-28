@@ -4,6 +4,7 @@
 //! browser says.
 
 mod actions;
+mod alarms;
 mod client;
 mod connections;
 mod device_page;

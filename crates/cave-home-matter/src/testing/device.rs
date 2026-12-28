@@ -843,7 +843,11 @@ impl Shared {
         for (one, value) in changes {
             let before = self.keep(one, value.clone());
             if before.as_ref() != Some(&value) {
-                reports.push(attribute_report(one, value));
+                let hidden_by = self.state.lock().memory.hides.get(&one).copied();
+                reports.push(hidden_by.map_or_else(
+                    || attribute_report(one, value),
+                    |status| hidden(one, status),
+                ));
             }
         }
         if !reports.is_empty() {

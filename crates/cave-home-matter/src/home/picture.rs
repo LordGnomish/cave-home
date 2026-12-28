@@ -51,13 +51,25 @@ fn is_about_parts(at: Attribute) -> bool {
     }
 }
 
+/// Whether `at` says what there is, how it is called, or what belongs together.
+const fn is_about_all(at: Attribute) -> bool {
+    matches!(at.cluster, DESCRIPTOR | BASIC | BRIDGED) || at.attribute >= COMMANDS
+}
+
 /// Whether `reports` leaves open what the device is made of. Whoever took it for
-/// an answer would remove what the device has. What it can never say, or not
-/// why, leaves nothing open: the rest of it is there.
+/// an answer would remove what the device has. Its parts and their kinds have to
+/// be said, whatever the reason is that they are not. Of the rest, what it can
+/// never say, or not why, leaves nothing open: the others are there.
 pub fn is_incomplete(reports: &[AttributeReport]) -> bool {
     let is_open = |report: &AttributeReport| {
         let status = report.value.as_ref().err();
-        status.is_some_and(|status| NOT_NOW.contains(status))
+        status.is_some_and(|status| {
+            if report.at.cluster == DESCRIPTOR {
+                !IS_NOT_THERE.contains(status)
+            } else {
+                NOT_NOW.contains(status)
+            }
+        })
     };
     let mut reports = reports.iter();
     reports.any(|report| is_about_parts(report.at) && is_open(report))
@@ -80,9 +92,7 @@ pub enum Changes {
 
 impl Changes {
     fn add(&mut self, at: Attribute) {
-        // What there is, how it is called, and what belongs together.
-        let is_about_all = [DESCRIPTOR, BASIC, BRIDGED].contains(&at.cluster);
-        if is_about_all || at.attribute >= COMMANDS {
+        if is_about_all(at) {
             *self = Self::All;
         } else if let Self::Of(endpoints) = self {
             endpoints.insert(at.endpoint);
@@ -155,6 +165,32 @@ impl Picture {
             paths.push(AttributePath::from(*at));
         }
         (paths, true)
+    }
+
+    /// What the device was asked for and still does not say is not known any
+    /// more, whatever it was before: a lock that was locked can be open. Returns
+    /// what is new.
+    pub fn let_go(&mut self) -> Changes {
+        let mut changes = Changes::Of(BTreeSet::new());
+        for (at, _) in self.open.iter().filter(|(_, asked)| **asked > 0) {
+            // What there is does not go by itself.
+            if is_about_all(*at) {
+                continue;
+            }
+            let value = self.all.get_mut(at);
+            if let Some(value) = value.filter(|value| **value != Value::Null) {
+                *value = Value::Null;
+                changes.add(*at);
+            }
+        }
+        changes
+    }
+
+    /// Whether the device has not said what `endpoint` can do, or who has made
+    /// it. Then nobody knows whether something of it has gone.
+    pub fn is_unsure(&self, endpoint: u16) -> bool {
+        let mut open = self.open.keys();
+        open.any(|at| at.endpoint == endpoint && is_about_parts(*at))
     }
 
     /// Whether the device has said nothing yet.
@@ -310,8 +346,10 @@ mod tests {
             for status in NOT_NOW {
                 assert!(is_open(cluster, attribute, status), "{cluster} {status}");
             }
-            // What it says when it does not know itself why.
-            assert!(!is_open(cluster, attribute, 0x01), "{cluster}");
+            // What it says when it does not know itself why. That can be so for
+            // the first minute after a power cut, and nothing goes for it.
+            let decides = cluster == DESCRIPTOR;
+            assert_eq!(is_open(cluster, attribute, 0x01), decides, "{cluster}");
             for status in IS_NOT_THERE {
                 assert!(!is_open(cluster, attribute, status), "{cluster} {status}");
             }

@@ -233,18 +233,18 @@ impl Devices {
         Ok((matter, device.ok_or_else(none)?))
     }
 
-    /// Whether `name` is something of a device from an earlier key.
-    async fn is_left_over(&self, name: &str) -> bool {
-        let matter = self.running().await;
-        matter.is_some_and(|matter| matter.left_over().iter().any(|one| one == name))
+    /// All that is left of a device from an earlier key, if `name` is of one.
+    async fn left_over_with(&self, name: &str) -> Option<Vec<String>> {
+        self.running().await?.left_over_with(name)
     }
 
     /// Says what is lost with a device, and changes nothing.
     async fn would_remove(&self, name: &str) -> Result<String, String> {
-        if self.is_left_over(name).await {
+        if let Some(left) = self.left_over_with(name).await {
             return Ok(format!(
-                "This removes `{name}` from your home, and what else belonged to that device. The \
-                 device itself does not hear that."
+                "This removes what is left of a device from your home. The device itself does not \
+                 hear that:{}",
+                self.lines(&left)
             ));
         }
         let (_, device) = self.find(name).await?;

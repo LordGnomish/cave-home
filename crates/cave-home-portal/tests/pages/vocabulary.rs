@@ -7,14 +7,16 @@ use crate::{
     DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
     page_of_a_room, page_with_a_question, pages,
 };
+use cave_home_portal::alarm::{Alarm, Danger};
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::{Entry, Pages, Problem};
+use cave_home_portal::serving::SIGN_IN_FILE;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
 
 /// The attributes a person gets to read or to hear.
-const READ_BY_PEOPLE: [&str; 9] = [
+const READ_BY_PEOPLE: [&str; 10] = [
     "alt",
     "aria-label",
     "aria-description",
@@ -22,6 +24,7 @@ const READ_BY_PEOPLE: [&str; 9] = [
     "data-back",
     "data-failed",
     "data-lost",
+    "data-unheard",
     "placeholder",
     "title",
 ];
@@ -72,6 +75,14 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         let refused = Some(problem);
         all.push(html::document(&Pages { refused, ..pages }.sign_out())?);
     }
+    let alarms = Danger::ALL.map(|danger| Alarm {
+        danger,
+        id: "binary_sensor.a".to_owned(),
+        name: "Ding-1".to_owned(),
+        room: Some("Zimmer-A".to_owned()),
+    });
+    let alarms = &alarms;
+    all.push(html::fragment(&Pages { alarms, ..pages }.alarm())?);
     for (domain, state) in devices_with_a_page() {
         all.push(page_of_a_device(domain, state, lang)?);
     }
@@ -122,6 +133,7 @@ fn without_names(text: &str) -> String {
         DEVICE_SIGN_IN.address,
         DEVICE_SIGN_IN.name,
         DEVICE_SIGN_IN.password_file,
+        SIGN_IN_FILE,
     ] {
         if text == fact {
             return String::new();

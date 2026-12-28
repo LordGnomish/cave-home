@@ -255,7 +255,7 @@ impl Things {
             before.extend(self.known().map(|one| (name(&one), one)));
         }
         let mut there = BTreeSet::new();
-        for endpoint in endpoints {
+        for endpoint in endpoints.iter().copied() {
             for kind in entities(picture, endpoint) {
                 let key = (endpoint, kind.key);
                 there.insert(key);
@@ -271,18 +271,29 @@ impl Things {
                 self.show_one(picture, endpoint, &kind)?;
             }
         }
-        let gone: Vec<Key> = self.entities.keys().copied().collect();
-        for key in gone.into_iter().filter(|key| !there.contains(key)) {
-            if let Some(entity) = self.entities.remove(&key) {
+        // A lock may not have said what it can do. Then the contact at its door is
+        // still there.
+        let is_unsure = |endpoint| picture.is_unsure(endpoint) && endpoints.contains(&endpoint);
+        let had = self.entities.iter().map(|(key, one)| (*key, one.kind));
+        let others: Vec<(Key, Kind)> = had.filter(|(key, _)| !there.contains(key)).collect();
+        for (key, kind) in others {
+            if is_unsure(key.0) {
+                self.show_one(picture, key.0, &kind)?;
+            } else if let Some(entity) = self.entities.remove(&key) {
                 // A bridge may give its number to another one later.
                 unless_stopped(&entity.own.forget())?;
             }
         }
         if !self.is_tidy {
             self.is_tidy = true;
-            // The device has not got them any more.
-            for gone in before.values() {
-                unless_stopped(&gone.forget())?;
+            for own in before.values() {
+                if endpoint_in(own.unique_id()).is_some_and(is_unsure) {
+                    // It is looked at again when the device has said more.
+                    self.is_tidy = false;
+                } else {
+                    // The device has not got it any more.
+                    unless_stopped(&own.forget())?;
+                }
             }
         }
         Ok(())
@@ -425,6 +436,11 @@ impl Things {
         }
         Ok(())
     }
+}
+
+/// Which endpoint the entity with this [unique id](Things::unique_id) is of.
+fn endpoint_in(unique_id: &str) -> Option<u16> {
+    unique_id.rsplit('-').nth(3)?.parse().ok()
 }
 
 /// Tell the home what an entity shows, if that is something else than before.

@@ -192,7 +192,7 @@ struct Work {
 #[derive(Debug, Clone, Copy)]
 struct Question {
     at: Instant,
-    /// How long was waited for it.
+    /// How long was waited after everything had had its turn.
     pause: Duration,
 }
 
@@ -205,11 +205,11 @@ impl Question {
     /// The one after this. Only when everything has had its turn the device is
     /// left alone for longer.
     fn again(self, had_all_a_turn: bool) -> Self {
-        Self::after(if had_all_a_turn {
-            (self.pause * 2).min(LONGEST_PAUSE)
-        } else {
-            self.pause.min(FIRST_QUESTION)
-        })
+        if had_all_a_turn {
+            return Self::after((self.pause * 2).min(LONGEST_PAUSE));
+        }
+        let at = Instant::now() + self.pause.min(FIRST_QUESTION);
+        Self { at, ..self }
     }
 }
 
@@ -320,8 +320,12 @@ impl Member {
                 Next::Met(met) => self.met(work, met).await?,
                 Next::Ask => work.ask(),
                 Next::Told(session, report) => {
-                    if let Some(report) = report.filter(|_| work.is_with(session)) {
-                        self.show(report, &mut work.picture)?;
+                    if work.is_with(session) {
+                        if let Some(report) = report {
+                            self.show(report, &mut work.picture)?;
+                        }
+                        let changes = work.picture.let_go();
+                        self.things.show(&work.picture, &changes)?;
                     }
                     if !work.picture.is_open() {
                         work.question = None;
@@ -926,6 +930,17 @@ mod tests {
             let wait = one.at - begin;
             assert!(wait >= one.pause && wait < one.pause + Duration::from_secs(5));
         }
+        // The same if it takes three questions until everything has had its turn:
+        // a bridge that is busy for ten minutes has more than nine open values.
+        let turns = [false, false, true].into_iter().cycle().take(24);
+        let mut question = first;
+        let mut wait = Duration::ZERO;
+        for is_last in turns {
+            let asked = Instant::now();
+            question = question.again(is_last);
+            wait += question.at - asked;
+        }
+        assert!(wait > Duration::from_secs(20 * 60), "{wait:?}");
     }
 
     /// Whoever wants something of a device in the moment in which it is called

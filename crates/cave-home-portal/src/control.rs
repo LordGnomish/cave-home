@@ -354,8 +354,7 @@ fn of_a_cover(state: &EntityState) -> Vec<Control> {
     };
     // One that is open and does not say how far may be open a little.
     let opens = position != Some(100.0) && token != "opening";
-    let is_closed = position.map_or(token == "closed", |position| position == 0.0);
-    let closes = !is_closed && token != "closing";
+    let closes = !viewmodel::is_closed(state) && token != "closing";
     // Slats are level in the middle of many blinds, and closed on either side.
     let level = state.number("open_tilt_position").unwrap_or(100.0);
     let shut = state.list("closed_tilt_positions").iter();

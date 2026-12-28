@@ -258,11 +258,21 @@ async fn what_is_left_of_a_lost_key_can_go() -> TestResult {
     let left = does(folder, &["matter", "devices"])?;
     assert!(left.contains(LAMP) && left.contains(DOOR), "{left}");
     assert!(left.contains("saved copy"), "{left}");
+    // Whoever says no has seen all that would go, and keeps it.
+    let output = asked(folder, &["matter", "remove", LAMP], "no\n")?;
+    let said = String::from_utf8(output.stdout)?;
+    assert!(
+        said.contains("This removes") && said.contains(DOOR),
+        "{said}"
+    );
+    assert_eq!(does(folder, &["matter", "devices"])?, left);
     let output = asked(folder, &["matter", "remove", LAMP], "yes\n")?;
     let said = String::from_utf8(output.stdout)?;
     assert!(output.status.success(), "{said}");
-    assert!(said.contains("This removes"), "{said}");
-    assert!(said.contains(DOOR), "{said}");
+    let (_, gone) = said
+        .split_once("Not in your home any more")
+        .ok_or("nothing is gone")?;
+    assert!(gone.contains(LAMP) && gone.contains(DOOR), "{said}");
     let nothing = does(folder, &["matter", "devices"])?;
     assert!(nothing.contains("no Matter device"), "{nothing}");
     // The lamp is reset, and is called as before.

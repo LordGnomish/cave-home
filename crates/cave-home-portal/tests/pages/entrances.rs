@@ -100,8 +100,10 @@ fn what_people_come_in_by_asks_before_it_opens() -> TestResult {
         }
     }
     // Nobody comes in by these.
-    let others = ["blind", "window", "awning"].map(|class| cover("closed", class));
-    for state in others.iter().chain([&EntityState::on_off("closed")]) {
+    let others = [
+        "awning", "blind", "curtain", "damper", "shade", "shutter", "window",
+    ];
+    for state in &others.map(|class| cover("closed", class)) {
         let tile = tile(Domain::Cover, state, Lang::En)?;
         assert_eq!(asked(&tile), (vec!["open"], vec![]), "{state:?}");
         let panel = panel(Domain::Cover, state, Lang::En)?;
@@ -124,6 +126,103 @@ fn what_people_come_in_by_asks_before_it_opens() -> TestResult {
             assert_eq!(asked(&place), expected, "{state:?}");
         }
     }
+    Ok(())
+}
+
+/// Nobody is to read that a door is closed when it does not say so itself. Where it
+/// is may be from before.
+#[test]
+fn a_door_is_closed_only_when_it_says_so() -> TestResult {
+    for (state, position, of_a_door, of_a_blind) in [
+        ("open", 0.0, "Open", "Closed"),
+        ("unknown", 0.0, "Unknown", "Closed"),
+        ("closed", 0.0, "Closed", "Closed"),
+        ("closed", 40.0, "Open", "Open"),
+        ("unknown", 40.0, "Open", "Open"),
+    ] {
+        let classes = [
+            ("garage", of_a_door),
+            ("hatch", of_a_door),
+            ("blind", of_a_blind),
+        ];
+        for (class, says) in classes {
+            let state = cover(state, class)
+                .with_number("position", position)
+                .with_number("supported_features", 15.0);
+            for place in [
+                tile(Domain::Cover, &state, Lang::En)?,
+                panel(Domain::Cover, &state, Lang::En)?,
+            ] {
+                let status = place.all_with_class("status");
+                let status = status.first().ok_or("no status")?;
+                assert_eq!(status.words(), says, "{state:?}");
+            }
+            // It can be closed as long as it is not.
+            let panel = panel(Domain::Cover, &state, Lang::En)?;
+            let forms = panel.all("form").into_iter();
+            let mut forms = forms.filter(|form| sent(form).get("action") == Some(&"close"));
+            let button = forms.next().ok_or("nothing closes it")?.only("button")?;
+            let is_done = button.get("aria-disabled").is_some();
+            assert_eq!(is_done, says == "Closed", "{state:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A garage door on a relay often says nothing. It is not to open with one press
+/// because of that, and neither is one with a word that nobody knows.
+#[test]
+fn what_has_not_said_what_it_is_asks_as_well() -> TestResult {
+    for state in [EntityState::on_off("closed"), cover("closed", "hatch")] {
+        let state = state
+            .with_number("position", 0.0)
+            .with_number("supported_features", 15.0);
+        let tile = tile(Domain::Cover, &state, Lang::En)?;
+        assert_eq!(asked(&tile), (vec![], vec!["open"]), "{state:?}");
+        assert_eq!(tile.get("data-door"), Some("yes"), "{state:?}");
+        let panel = panel(Domain::Cover, &state, Lang::En)?;
+        // Without a slider, which would open it without a question.
+        let at_once = vec!["stop", "close"];
+        let asks = vec!["open", "a_little"];
+        assert_eq!(asked(&panel), (at_once, asks), "{state:?}");
+    }
+    Ok(())
+}
+
+/// A scene is one large button, and it asks if it opens what people come in by.
+#[test]
+fn a_scene_that_opens_a_door_asks_with_the_names_of_the_doors() -> TestResult {
+    let opens = EntityState::on_off("unknown").with_list("opens", ["Garage", "Tür"]);
+    for (lang, asks, yes) in [
+        (Lang::En, "This also opens Garage, Tür. Run it?", "Yes, run"),
+        (
+            Lang::De,
+            "Das öffnet auch Garage, Tür. Starten?",
+            "Ja, starten",
+        ),
+        (
+            Lang::Tr,
+            "Bu şunları da açar: Garage, Tür. Başlatılsın mı?",
+            "Evet, başlat",
+        ),
+    ] {
+        for place in [
+            tile(Domain::Scene, &opens, lang)?,
+            panel(Domain::Scene, &opens, lang)?,
+        ] {
+            assert_eq!(asked(&place), (vec![], vec!["run"]), "{lang:?}");
+            let question = place.only("details")?;
+            assert_eq!(question.only("p")?.words(), asks);
+            assert_eq!(question.only("p")?.all("bdi").len(), 2);
+            let form = question.only("form")?;
+            assert_eq!(form.only("button")?.words(), yes);
+            assert_eq!(sent(form).get("sure"), Some(&"yes"));
+        }
+    }
+    let plain = EntityState::on_off("unknown");
+    let tile = tile(Domain::Scene, &plain, Lang::En)?;
+    assert_eq!(asked(&tile), (vec!["run"], vec![]));
+    assert!(tile.has_class("scene"));
     Ok(())
 }
 

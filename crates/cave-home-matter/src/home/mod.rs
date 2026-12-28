@@ -409,30 +409,28 @@ impl Matter {
     /// the names in a rule. Nobody can reach them any more.
     #[must_use]
     pub fn left_over(&self) -> Vec<String> {
-        let left = self.inner.left_over();
-        let mut ids: Vec<String> = left.iter().filter_map(OwnEntity::id).collect();
-        ids.sort_unstable();
-        ids
+        names_of(&self.inner.left_over())
     }
 
-    /// Remove what is [left over](Self::left_over) of the device that
+    /// All that is [left over](Self::left_over) of the device that `entity_id`
+    /// belonged to: behind a bridge that can be forty lamps. `None` if it is
+    /// nothing of that kind.
+    #[must_use]
+    pub fn left_over_with(&self, entity_id: &str) -> Option<Vec<String>> {
+        Some(names_of(&self.inner.left_over_with(entity_id)?))
+    }
+
+    /// Remove [what is left over](Self::left_over_with) of the device that
     /// `entity_id` belonged to. Returns what that was, `None` if it is nothing
     /// of that kind.
     #[must_use = "it can be that nothing was removed"]
     pub fn forget_left_over(&self, entity_id: &str) -> Option<Vec<String>> {
-        let left = self.inner.left_over();
-        let is_it = |own: &&OwnEntity| own.id().as_deref() == Some(entity_id);
-        let device = member_in(left.iter().find(is_it)?.unique_id())?.to_owned();
-        let mut gone = Vec::new();
+        let left = self.inner.left_over_with(entity_id)?;
+        let gone = names_of(&left);
         for own in left {
-            if member_in(own.unique_id()) == Some(&device) {
-                gone.extend(own.id());
-                // Somebody else has removed it meanwhile, or the home has
-                // stopped.
-                let _ = own.forget();
-            }
+            // Somebody else has removed it meanwhile, or the home has stopped.
+            let _ = own.forget();
         }
-        gone.sort_unstable();
         Some(gone)
     }
 
@@ -534,6 +532,13 @@ const fn known(added: &Added) -> Known {
     }
 }
 
+/// What `all` are called in a rule.
+fn names_of(all: &[OwnEntity]) -> Vec<String> {
+    let mut ids: Vec<String> = all.iter().filter_map(OwnEntity::id).collect();
+    ids.sort_unstable();
+    ids
+}
+
 /// What the device is called in the network that the entity with this unique id
 /// belongs to: its home and its number there.
 fn member_in(unique_id: &str) -> Option<&str> {
@@ -624,18 +629,26 @@ impl Inner {
     /// The entities of devices that have another key than the home.
     fn left_over(&self) -> Vec<OwnEntity> {
         let mut all = self.home.own_entities(things::PLATFORM);
-        let ways = self.ways.lock();
         let authority = &self.shared.hub.authority;
-        let names: Vec<String> = ways
-            .keys()
-            .filter_map(|node| authority.instance(*node).ok())
-            .collect();
-        drop(ways);
+        // Also one that is being removed at the moment, and is still told so.
+        let nodes = self.shared.keeper.nodes().into_iter();
+        let names = nodes.filter_map(|node| authority.instance(node).ok());
+        let names: Vec<String> = names.collect();
         all.retain(|own| {
             let device = member_in(own.unique_id());
             device.is_some_and(|device| !names.iter().any(|name| name == device))
         });
         all
+    }
+
+    /// Those of them that belong to the same device as `entity_id`, if that is
+    /// one of them.
+    fn left_over_with(&self, entity_id: &str) -> Option<Vec<OwnEntity>> {
+        let mut left = self.left_over();
+        let is_it = |own: &&OwnEntity| own.id().as_deref() == Some(entity_id);
+        let device = member_in(left.iter().find(is_it)?.unique_id())?.to_owned();
+        left.retain(|own| member_in(own.unique_id()) == Some(&device));
+        Some(left)
     }
 
     /// The device the entity `entity_id` belongs to.
