@@ -7,7 +7,7 @@ use super::robot::TestRobot;
 use super::support::{House, TestError, TestResult, pace, robot_at, with_robot, within};
 use crate::valetudo::VacuumConfig;
 use crate::valetudo::link::Pace;
-use cave_home_hub::{DeviceInfo, NewEntity};
+use cave_home_hub::{DeviceInfo, Home, NewEntity};
 use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::packet::QoS;
@@ -96,6 +96,10 @@ async fn a_robot_at_the_broker_appears_by_itself() -> TestResult {
         ("binary_sensor.robbie_mop_in_place", "on"),
         ("binary_sensor.robbie_on_its_dock", "on"),
         ("binary_sensor.robbie_water_tank_in_place", "off"),
+        ("button.robbie_clean_bath", "unknown"),
+        ("button.robbie_clean_cocuk_odasi", "unknown"),
+        ("button.robbie_clean_hall", "unknown"),
+        ("button.robbie_clean_kitchen", "unknown"),
         ("button.robbie_empty_the_dust_bin", "unknown"),
         ("button.robbie_filter_is_new", "unknown"),
         ("button.robbie_main_brush_is_new", "unknown"),
@@ -110,9 +114,7 @@ async fn a_robot_at_the_broker_appears_by_itself() -> TestResult {
         ("switch.robbie_more_suction_on_carpets", "off"),
         ("vacuum.robbie", "docked"),
     ];
-    let shown = house.shown();
-    let shown: Vec<(&str, &str)> = shown.iter().map(|(id, state)| (&**id, &**state)).collect();
-    assert_eq!(shown, expected);
+    super::home::expect(&house, &expected);
     assert_eq!(
         house.attributes("vacuum.robbie")["rooms"]["17"],
         "Çocuk odası"
@@ -376,7 +378,7 @@ async fn a_robot_that_is_seen_both_ways_is_one() -> TestResult {
         }
         house.listen(with_robot(&robot)?, &server, pace()).await?;
         let everything = |house: &House| {
-            count(house) == (29, 1)
+            count(house) == (33, 1)
                 && house
                     .state("switch.robbie_quiet_time")
                     .is_some_and(|state| state == "on")
@@ -401,7 +403,7 @@ async fn a_robot_that_is_seen_both_ways_is_one() -> TestResult {
             .call("vacuum.pause", "vacuum.robbie", json!({}))
             .await?;
         assert_eq!(speaker.order().await?.1, "PAUSE");
-        assert_eq!(count(&house), (29, 1), "{name} {is_broker_first}");
+        assert_eq!(count(&house), (33, 1), "{name} {is_broker_first}");
         speaker.says("$state", "lost").await?;
         house.until_it_is("vacuum.robbie", "unavailable").await?;
         house.stop().await?;
@@ -514,7 +516,7 @@ async fn a_robot_whose_name_on_the_broker_is_its_id() -> TestResult {
             .until_it_is("switch.robbie_quiet_time", "unavailable")
             .await?;
         house.until_it_is("vacuum.robbie", "docked").await?;
-        assert_eq!(count(&house), (29, 1), "{is_broker_first}");
+        assert_eq!(count(&house), (33, 1), "{is_broker_first}");
         house.stop().await?;
     }
     Ok(())
@@ -539,7 +541,7 @@ async fn two_that_turn_out_to_be_one() -> TestResult {
     robot.answers(interface, robbie_with_broker("upstairs")[interface].clone());
     robot.hangs_up();
     house
-        .until("there is one", |house| count(house) == (29, 1))
+        .until("there is one", |house| count(house) == (33, 1))
         .await?;
     robot.switch_off().await;
     house
@@ -573,7 +575,7 @@ async fn a_robot_gives_up_its_name_on_the_broker() -> TestResult {
     speaker.says("BatteryStateAttribute/level", "44").await?;
     robot.switch_off().await;
     house.until_it_is("sensor.robbie_battery", "44").await?;
-    assert_eq!(count(&house), (29, 1));
+    assert_eq!(count(&house), (33, 1));
     house.stop().await
 }
 
@@ -730,7 +732,7 @@ async fn a_connected_robot_that_appears_on_the_broker_too() -> TestResult {
         .until("it is one", |house| {
             let name = ("mqtt".to_owned(), "upstairs".to_owned());
             let devices = house.home.devices().list();
-            count(house) == (29, 1) && devices[0].identifiers.contains(&name)
+            count(house) == (33, 1) && devices[0].identifiers.contains(&name)
         })
         .await?;
     assert_eq!(robot.times(stream), opened);
@@ -739,7 +741,7 @@ async fn a_connected_robot_that_appears_on_the_broker_too() -> TestResult {
         .until_it_is("switch.robbie_quiet_time", "unavailable")
         .await?;
     house.until_it_is("vacuum.robbie", "docked").await?;
-    assert_eq!(count(&house), (29, 1));
+    assert_eq!(count(&house), (33, 1));
     house.stop().await
 }
 
@@ -882,7 +884,7 @@ async fn without_alfa(server: &Server) -> Result<House, TestError> {
     let mut house = House::empty()?;
     house.listen(with_robot(&alfa)?, server, pace()).await?;
     house.until_it_is("switch.alfa_quiet_time", "on").await?;
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     house.restart().await
 }
 
@@ -898,7 +900,7 @@ async fn a_new_robot_with_the_name_of_one_that_is_away() -> TestResult {
     let _speaker = speaker(&server, "up", "Zeta", "127.0.0.1").await?;
     house.until_it_is("vacuum.zeta", "docked").await?;
     house.until_it_is("vacuum.alfa", "unavailable").await?;
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     house.call("vacuum.start", "vacuum.zeta", json!({})).await?;
     zeta.order().await?;
 
@@ -937,7 +939,7 @@ async fn a_robot_that_gets_the_name_of_one_that_is_away() -> TestResult {
     zeta.switch_off().await;
     house.until_it_is("sensor.zeta_battery", "44").await?;
     assert_eq!(house.state("vacuum.alfa").as_deref(), Some("unavailable"));
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     let alfa = house.home.states().get("vacuum.alfa").ok_or("no Alfa")?;
     assert_eq!(alfa.name(), "Oldie");
     assert_eq!(house.home.devices().list().len(), 2);
@@ -1194,7 +1196,7 @@ impl Last {
 /// Alfa and Zeta are one robot each, and nothing of a third one is there.
 fn are_two(house: &House) {
     let things = ["alfa", "zeta", "last"].map(|name| things_of(house, name).len());
-    assert_eq!((things[0], things[1]), (29, 29));
+    assert_eq!((things[0], things[1]), (33, 33));
     assert_eq!(house.shown().len(), things.iter().sum::<usize>());
     assert_eq!(house.home.devices().list().len(), 3);
 }
@@ -1252,7 +1254,7 @@ async fn the_first_name_of_a_robot_goes_to_another_one() -> TestResult {
         let page = TestRobot::start(named("PlainBlueFox", "Zeta", first)).await?;
         house.vacuums()?.found(robot_at(&page)?.address).await;
         house.until_it_is("switch.zeta_quiet_time", "on").await?;
-        assert_eq!(count(&house), (58, 2), "{first}");
+        assert_eq!(count(&house), (66, 2), "{first}");
         house.stop().await?;
     }
     Ok(())
@@ -1280,7 +1282,7 @@ async fn a_robot_with_another_name_after_a_start() -> TestResult {
         house.vacuums()?.found(robot_at(&alfa)?.address).await;
         house.until_it_is("switch.alfa_quiet_time", "on").await?;
         house
-            .until("there is one", |house| count(house) == (29, 1))
+            .until("there is one", |house| count(house) == (33, 1))
             .await?;
         house = house.restart().await?;
     }
@@ -1728,7 +1730,7 @@ async fn a_robot_from_before_keeps_its_things() -> TestResult {
     house.until_it_is("vacuum.oldie", "unavailable").await?;
     let is_as_it_was = |house: &House| -> TestResult {
         assert_eq!(things_of(house, "oldie"), things);
-        assert_eq!(things_of(house, "alfa").len(), 29);
+        assert_eq!(things_of(house, "alfa").len(), 33);
         assert_eq!(house.home.devices().list().len(), 3);
         let oldie = house.home.states().get("vacuum.oldie").ok_or("no Oldie")?;
         assert_eq!(
@@ -1770,9 +1772,139 @@ async fn a_robot_from_before_keeps_its_things() -> TestResult {
     old.introduces_itself("Oldie", "").await?;
     house.until_it_is("vacuum.oldie", "docked").await?;
     assert_eq!(things_of(&house, "oldie"), things);
-    assert_eq!(things_of(&house, "alfa").len(), 29);
+    assert_eq!(things_of(&house, "alfa").len(), 33);
     let device_of = |id: &str| house.home.entities().get(id).and_then(|one| one.device_id);
     assert_ne!(device_of("vacuum.oldie"), device_of("vacuum.alfa"));
     assert_eq!(house.home.devices().list().len(), 3);
+    house.stop().await
+}
+
+/// What a person can do with a robot, by the id of its `vacuum`.
+type Deed = fn(&Home, &str) -> TestResult;
+
+fn device_of(home: &Home, id: &str) -> Result<String, TestError> {
+    let entity = home.entities().get(id).ok_or("no entity")?;
+    Ok(entity.device_id.ok_or("no device")?)
+}
+
+/// Robots are named on the day on which they are set up, and the home is not
+/// started again for weeks. One that a person has named or put into a room stays
+/// when another one gets its name on the broker. One that nobody has touched was
+/// only a name.
+#[tokio::test]
+async fn a_robot_that_a_person_has_seen_to_keeps_its_things() -> TestResult {
+    let deeds: [(&str, Option<Deed>); 5] = [
+        ("nothing", None),
+        (
+            "a name",
+            Some(|home, id| {
+                home.entities().rename(id, Some("Rosie"))?;
+                Ok(())
+            }),
+        ),
+        (
+            "a room",
+            Some(|home, id| {
+                let attic = home.areas().create("Attic")?;
+                home.entities().set_area(id, Some(&attic.id))?;
+                Ok(())
+            }),
+        ),
+        (
+            "a name for the device",
+            Some(|home, id| {
+                let device = device_of(home, id)?;
+                home.devices().rename(&device, Some("Rosie"))?;
+                Ok(())
+            }),
+        ),
+        (
+            "a room for the device",
+            Some(|home, id| {
+                let attic = home.areas().create("Attic")?;
+                let device = device_of(home, id)?;
+                home.devices().set_area(&device, Some(&attic.id))?;
+                Ok(())
+            }),
+        ),
+    ];
+    for (what, deed) in deeds {
+        let server = server();
+        let old = speaker(&server, "attic", "Oldie", "").await?;
+        let alfa_first = speaker(&server, "up", "Alfa", "").await?;
+        let last = Last::start(&server).await?;
+        let mut house = House::empty()?;
+        house
+            .listen(VacuumConfig::default(), &server, pace())
+            .await?;
+        house.until_it_is("vacuum.oldie", "docked").await?;
+        let alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+        house.vacuums()?.found(robot_at(&alfa)?.address).await;
+        house.until_it_is("switch.alfa_quiet_time", "on").await?;
+        if let Some(deed) = deed {
+            deed(&house.home, "vacuum.oldie")?;
+        }
+        let entry = || house.home.entities().get("vacuum.oldie");
+        let device = || device_of(&house.home, "vacuum.oldie");
+        let (things, before) = (things_of(&house, "oldie"), (entry(), device()?));
+        let room = house.home.entities().area_of("vacuum.oldie");
+        alfa_first.says("$state", "disconnected").await?;
+        last.is_heard(&house, 1).await?;
+        becomes(&alfa, &house, "attic", "switch.alfa_quiet_time").await?;
+        if deed.is_none() {
+            house
+                .until("Oldie is gone", |house| {
+                    things_of(house, "oldie").is_empty()
+                })
+                .await?;
+            house.stop().await?;
+            continue;
+        }
+        house.until_it_is("vacuum.oldie", "unavailable").await?;
+        assert_eq!(things_of(&house, "oldie"), things, "{what}");
+        assert_eq!((entry(), device()?), before, "{what}");
+        assert_eq!(house.home.entities().area_of("vacuum.oldie"), room);
+        // What the broker says by that name is about Alfa, who has it now.
+        old.says("BatteryStateAttribute/level", "44").await?;
+        last.is_heard(&house, 2).await?;
+        assert_eq!(
+            house.state("sensor.oldie_battery").as_deref(),
+            Some("unavailable"),
+            "{what}"
+        );
+        house.stop().await?;
+    }
+    Ok(())
+}
+
+/// A robot can introduce itself over MQTT as well, and is a device of that
+/// platform then, known by the same name. That is the same robot and not another
+/// one that has its name.
+#[tokio::test]
+async fn a_robot_that_introduces_itself_twice_is_one_device() -> TestResult {
+    let server = server();
+    let mut house = House::empty()?;
+    let introduced = NewEntity {
+        platform: "mqtt".to_owned(),
+        unique_id: "up_battery".to_owned(),
+        domain: "sensor".to_owned(),
+        name: "Alfa Battery level".to_owned(),
+        device: Some(DeviceInfo {
+            identifiers: vec![("mqtt".to_owned(), "up".to_owned())],
+            ..DeviceInfo::default()
+        }),
+    };
+    let id = house.home.add_entity(introduced, None)?;
+    let last = Last::start(&server).await?;
+    let _alfa_there = speaker(&server, "up", "Alfa", "").await?;
+    let alfa = TestRobot::start(named(ROBBIE, "Alfa", "up")).await?;
+    house.listen(with_robot(&alfa)?, &server, pace()).await?;
+    house.until_it_is("switch.alfa_quiet_time", "on").await?;
+    last.is_heard(&house, 1).await?;
+    let device = device_of(&house.home, "vacuum.alfa")?;
+    assert_eq!(device, device_of(&house.home, &id)?);
+    let device = house.home.devices().get(&device).ok_or("no device")?;
+    let known: Vec<&str> = device.identifiers.iter().map(|(kind, _)| &**kind).collect();
+    assert_eq!(known, ["mqtt", "valetudo"]);
     house.stop().await
 }
