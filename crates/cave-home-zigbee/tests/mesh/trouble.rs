@@ -7,6 +7,7 @@ use crate::support::{
 };
 use cave_home_zigbee::ezsp::ncp::{Callback, Ncp};
 use cave_home_zigbee::mesh::{Eui64, Mesh, MeshError, MeshEvent, Port, Stage};
+use cave_home_zigbee_stick::captured;
 use cave_home_zigbee_stick::devices::Device;
 use cave_home_zigbee_stick::stick::{Fault, Noise, Stick, World};
 use std::collections::HashMap;
@@ -1428,6 +1429,114 @@ async fn a_network_that_nobody_waits_for_is_closed() -> TestResult {
     assert!(opened.is_ok() && closed.is_ok());
     assert!(stick.with(|world| world.is_open()));
     mesh.stop().await?;
+    Ok(())
+}
+
+/// Whoever waits has gone when the network is open, and has not heard that it is.
+#[tokio::test]
+async fn a_network_of_which_nobody_hears_is_closed() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    {
+        let mut opening = std::pin::pin!(mesh.permit_join(Duration::from_secs(200)));
+        tokio::select! {
+            biased;
+            opened = &mut opening => return Err(format!("it is quick: {opened:?}").into()),
+            () = std::future::ready(()) => {}
+        }
+        is_so("it is open", || stick.with(|world| world.is_open())).await?;
+        // The stick has said so by now, and nobody has listened.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    is_so("it is closed", || !stick.with(|world| world.is_open())).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// Somebody locks a door at its keypad and opens it again while the hub asks what
+/// has happened. The hub asks once more.
+#[tokio::test]
+async fn what_happens_while_a_lock_is_asked_is_not_missed() -> TestResult {
+    const DOOR: u64 = 0x0200_0000_0000_00e1;
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let lock = Device {
+        reports: false,
+        ..Device::lock(DOOR, false)
+    };
+    add(&stick, &mesh, vec![lock]).await?;
+    let (_, mut events) = mesh.subscribe();
+    let happens = |state: u8, delay: u64| {
+        stick.with(|world| {
+            world.device(DOOR).delay = Duration::ZERO;
+            world.act(DOOR, |lock| {
+                lock.attributes.insert((1, 0x101, 0), (0x30, vec![state]));
+                let event = vec![0x09, 0x70 + state, 0x20, 0, state, 0, 0, 0, 0, 0, 0, 0];
+                vec![(0x0104, 0x101, 1, event)]
+            });
+            world.device(DOOR).delay = Duration::from_millis(delay);
+        });
+    };
+    let asked = stick.with(|world| world.device(DOOR).asked);
+    happens(1, 400);
+    // It is asked, and its answer takes its time.
+    is_so("it is asked", || {
+        stick.with(|world| world.device(DOOR).asked) >= asked + 2
+    })
+    .await?;
+    happens(2, 0);
+    until_value(&mut events, DOOR, 2).await?;
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// A device that sleeps asks now and then whether the hub is there, in one of two
+/// ways. Without an answer it would look for another network.
+#[tokio::test]
+async fn a_device_that_asks_for_the_hub_gets_an_answer() -> TestResult {
+    let scratch = Scratch::new()?;
+    let stick = Stick::new(14).await?;
+    let mesh = start(&stick, &scratch).await?;
+    let lock = captured::locks(LAMP).swap_remove(0);
+    let (address, endpoint) = (lock.device.address, lock.endpoint);
+    add(&stick, &mesh, vec![lock.device]).await?;
+    let is_bound = stick.with(|world| world.device(address).bindings.contains(&(endpoint, 0x20)));
+    assert!(is_bound);
+    stick.with(|world| {
+        world.act(address, |device| {
+            device.answers.clear();
+            let check_in = (0x0104, 0x0020, endpoint, vec![0x09, 0x51, 0x00]);
+            // Both attributes of Keep Alive, and one that there is not.
+            let read = vec![0x00, 0x52, 0x00, 0, 0, 1, 0, 2, 0];
+            vec![check_in, (0x0104, 0x0025, endpoint, read)]
+        })
+    });
+    is_so("both are answered", || {
+        stick.with(|world| {
+            let device = world.device(address);
+            let is_checked = device.commands.contains(&(0x20, 0x00, vec![0, 0, 0]));
+            is_checked && !device.answers.is_empty()
+        })
+    })
+    .await?;
+    let device = stick.with(|world| world.device(address).clone());
+    let expected = [0, 0, 0, 0x20, 10, 1, 0, 0, 0x21, 0x2c, 0x01, 2, 0, 0x86];
+    let (_, command, payload) = &device.answers[0];
+    assert_eq!((*command, payload.as_slice()), (0x01, &expected[..]));
+    assert_eq!(device.open_messages, 0);
+    mesh.stop().await?;
+    Ok(())
+}
+
+/// Wait until a lock says this state.
+async fn until_value(
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<MeshEvent>,
+    from: u64,
+    wanted: u64,
+) -> TestResult {
+    while value(events, from, (0x101, 0)).await?.as_u64() != Some(wanted) {}
     Ok(())
 }
 

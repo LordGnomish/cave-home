@@ -24,6 +24,7 @@ use features::Features;
 use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
@@ -248,6 +249,8 @@ pub struct Account {
     every: Duration,
     pace: MakerPace,
     devices: Vec<Device>,
+    /// The ids of the heat pumps at the bridge, which are not in this account.
+    others: BTreeSet<String>,
     /// When to ask next which there are.
     next: Instant,
     /// Nothing is asked before this, after something has failed.
@@ -263,7 +266,12 @@ pub struct Account {
 }
 
 impl Account {
-    pub fn new(settings: &MakerSettings, folder: &Path, place: Place) -> Result<Self, NoMaker> {
+    pub fn new(
+        settings: &MakerSettings,
+        folder: &Path,
+        place: Place,
+        others: BTreeSet<String>,
+    ) -> Result<Self, NoMaker> {
         settings.check()?;
         let http = client().map_err(|_| NoMaker::NoWay)?;
         Ok(Self {
@@ -273,6 +281,7 @@ impl Account {
             pause: place.pace.first_pause,
             place,
             devices: Vec::new(),
+            others,
             next: Instant::now(),
             from: None,
             is_saving: false,
@@ -679,7 +688,9 @@ impl Account {
                 }
             };
             tracing::warn!(target: LOG, "{what}");
-            let is_warmer = self.devices.iter().any(|one| one.pump.has_extra_heat());
+            // Before the first answer there is no device, and the file knows it.
+            let is_warmer = self.devices.iter().any(|one| one.pump.has_extra_heat())
+                || self.place.records.is_any_but(&self.others);
             if trouble == Trouble::NotSignedIn && is_warmer {
                 tracing::warn!(
                     target: LOG,

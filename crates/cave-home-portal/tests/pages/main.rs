@@ -6,8 +6,10 @@
 //! what a page must not contain. No test compares a whole page letter by
 //! letter.
 
+mod alarms;
 mod browsers;
 mod device;
+mod energy;
 mod entrances;
 mod fan;
 mod home;
@@ -33,7 +35,7 @@ use cave_home_portal::moment::Moment;
 use cave_home_portal::page::{DeviceSignIn, DeviceView, HomeView, Pages, RoomView};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
-use cave_home_portal::viewmodel::EntityState;
+use cave_home_portal::viewmodel::{EntityState, UNHEARD};
 use std::collections::HashMap;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -183,6 +185,14 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
             Domain::Cover,
             Some(EntityState::on_off("closed").with_string("device_class", "garage")),
         ),
+        (
+            Domain::Cover,
+            Some(blind("open").with_string("assumed_state", "yes")),
+        ),
+        (
+            Domain::Light,
+            Some(EntityState::on_off("unknown").with_string(UNHEARD, "yes")),
+        ),
         (Domain::Sensor, None),
         (Domain::Climate, Some(thermostat("heat", 1.0))),
         (Domain::Climate, Some(thermostat("heat_cool", 2.0))),
@@ -204,6 +214,7 @@ const fn pages(theme: &Theme, lang: Lang) -> Pages<'_> {
         theme,
         lang,
         form_token: FORM_TOKEN,
+        alarms: &[],
         refused: None,
     }
 }
@@ -216,6 +227,7 @@ fn page_of(home: &Home, states: &States, lang: Lang) -> Result<html::Element, St
         dashboard: &auto_dashboard(home, lang),
         states,
         mode: ViewMode::resident(Surface::Portal),
+        has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
     };
     html::document(&pages(&theme, lang).home(&view))
@@ -254,7 +266,11 @@ fn furnished() -> (Home, States) {
             "Ding-6",
             Domain::Cover,
             "living",
-            Some(EntityState::on_off("open").with_number("position", 40.0)),
+            Some(
+                EntityState::on_off("open")
+                    .with_number("position", 40.0)
+                    .with_string("device_class", "blind"),
+            ),
         ),
         ("scene.a", "Ding-7", Domain::Scene, "living", Some(off())),
         (

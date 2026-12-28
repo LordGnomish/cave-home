@@ -68,8 +68,8 @@
 //! | `button` | for each room on its map: clean it; for each part that was renewed; and for the dock: empty the bin, wash and dry the mop, stop that |
 //!
 //! A robot counts its rooms anew when it makes its map anew. The button for a room
-//! goes by the name of the room therefore, and by its number only where it has
-//! no name or shares it with another one. A room that is not on the map any more
+//! goes by the name of the room therefore, and by its number as well where it
+//! shares its name with another one. Without a name there is only the number. A room that is not on the map any more
 //! has no button. While there is no map at all the buttons are `unavailable`.
 //!
 //! Platform and unique ids are `valetudo`, and the id of the robot with a word

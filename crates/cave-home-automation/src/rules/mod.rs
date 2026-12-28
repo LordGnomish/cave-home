@@ -115,17 +115,18 @@
 //!       target: { entity_id: light.shelf }
 //! ```
 //!
-//! A rule that starts itself more than twenty times in ten seconds, by a lamp
-//! that it or a rule behind it has switched, does not listen to that lamp for
+//! A rule that starts itself more than twenty times in a row, by a lamp that it
+//! or a rule behind it has switched, each time within ten seconds, does not listen to that lamp for
 //! about a second. Everything else starts it as ever, and if the lamp is still
 //! as it was last, that starts the rule after the rest. If it goes on in this
 //! way for more than thirty rests, one takes a minute from then on, and the log
 //! names the rule. Home Assistant lets it go on.
 //!
 //! The same is so for a group, for events that rules send each other, and for a
-//! script in between. A circle through a scene goes on, or through something that
-//! only follows a lamp, such as a light sensor, and so does one whose lamps take
-//! longer than half a second for a round.
+//! script in between. A rule that waits a second or more before it goes on, or
+//! whose trigger does, is left alone, so that a lamp can blink. A circle through a
+//! scene goes on, or through something that only follows a lamp, such as a light
+//! sensor.
 //!
 //! # A rule in two forms
 //!

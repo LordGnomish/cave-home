@@ -29,6 +29,7 @@ impl Device {
     pub fn of(home: &Home, changes: &Changes, id: &str) -> Option<Self> {
         let state = home.states().get(id)?;
         let (shown, reported) = view::placed(home, &state)?;
+        let reported = view::noted(&shown, reported, changes);
         let mut states = HashMap::from([(shown.id.clone(), reported)]);
         let mut others = Vec::new();
         for entity in home.entities().list() {
@@ -38,6 +39,7 @@ impl Device {
             let state = home.states().get(&entity.entity_id);
             let other = state.and_then(|state| view::placed(home, &state));
             if let Some((other, reported)) = other {
+                let reported = view::noted(&other, reported, changes);
                 states.insert(other.id.clone(), reported);
                 others.push(other);
             }
@@ -74,6 +76,7 @@ pub fn news(
 ) -> Option<String> {
     let state = home.states().get(id)?;
     let (device, reported) = view::placed(home, &state)?;
+    let reported = view::noted(&device, reported, changes);
     if id == shown {
         let when = moment(home.clock(), changes.since(id));
         return Some(panel_changed(pages, &device, Some(&reported), when));

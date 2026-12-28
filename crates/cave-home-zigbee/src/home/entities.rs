@@ -3,7 +3,7 @@
 //! and their attributes.
 //!
 //! The names of attributes and device classes are those of Home Assistant,
-//! release 2026.5.2 (`components/light`, `components/sensor/const.py`,
+//! release 2026.12.3 (`components/light`, `components/sensor/const.py`,
 //! `components/binary_sensor`).
 
 use cave_home_hub::feature::light::{EFFECT, FLASH, TRANSITION};
@@ -258,6 +258,7 @@ impl What {
             Self::Zone(ZoneType::WaterSensor) => Some("moisture"),
             Self::Zone(ZoneType::CarbonMonoxide) => Some("carbon_monoxide"),
             Self::Zone(ZoneType::VibrationMovement) => Some("vibration"),
+            Self::Zone(ZoneType::GlassBreak) => Some("glass_break"),
             Self::Occupancy => Some("occupancy"),
             Self::Cover(cover) => covers::class(*cover),
             _ => None,

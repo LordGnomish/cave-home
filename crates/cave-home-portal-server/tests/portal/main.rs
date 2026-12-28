@@ -4,10 +4,13 @@
 //! browser says.
 
 mod actions;
+mod alarms;
 mod client;
 mod connections;
+mod deliveries;
 mod device_page;
 mod encrypted;
+mod energy;
 mod entrances;
 mod events;
 mod home_page;

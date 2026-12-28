@@ -345,8 +345,8 @@ fn work(facts: &Facts) -> Vec<Thing> {
 
 /// A button for each room. A robot counts its rooms anew when it makes its map
 /// anew, so a room is the one with its name: whoever wants the kitchen clean does
-/// not get the bath. Its number only counts where the name does not say which
-/// room it is.
+/// not get the bath. Its number only counts as well where the name does not say
+/// which room it is.
 fn rooms(facts: &Facts) -> Vec<Thing> {
     if !facts.can.has(Ability::Rooms) {
         return Vec::new();
@@ -363,8 +363,10 @@ fn rooms(facts: &Facts) -> Vec<Thing> {
             Some(name) if is_the_only_one => {
                 (format!("{NAMED}{slug}"), Label::CleanRoom(name.clone()))
             }
+            // With the name as well: when another room gets the number, that is
+            // another button.
             Some(name) => (
-                format!("{NUMBERED}{id}"),
+                format!("{NUMBERED}{id}_{slug}"),
                 Label::CleanRoom(format!("{name} ({id})")),
             ),
             None => (format!("{NUMBERED}{id}"), Label::CleanNumber(id.clone())),

@@ -5,6 +5,7 @@
 use crate::configuration::{HomeSettings, Section};
 use cave_home_configuration::{Block, Findings, Node, Place, Value};
 use cave_home_energy::{Address, Lang, Pace};
+use cave_home_finder::{Kind, Known};
 use cave_home_solar_forecast::Site;
 use std::time::Duration;
 
@@ -59,6 +60,22 @@ pub fn devices<'r>(section: &Section<'r>, name: &str) -> impl Iterator<Item = &'
     }
     let nodes = section.nodes.clone().into_iter();
     nodes.flat_map(Node::items)
+}
+
+/// A device of this kind that the home reaches at `host`, a number or a name, for
+/// the finder.
+pub fn known(kind: Kind, host: &str) -> Known {
+    let bare = host.trim_matches(['[', ']']);
+    let mut known = Known {
+        kind: Some(kind),
+        ..Known::default()
+    };
+    match bare.parse() {
+        Ok(ip) => known.addresses.push(ip),
+        // A device says its own name when it introduces itself.
+        Err(_) => known.id = Some(bare.to_owned()),
+    }
+    known
 }
 
 /// The addresses that have been read, and where they stand. A device that is

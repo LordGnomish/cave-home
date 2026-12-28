@@ -13,7 +13,7 @@
 //! | Window Covering | `cover`, with a position and slats as far as it has them |
 //! | Thermostat | `climate`: `heat`, `cool`, `heat_cool`, as far as it can |
 //! | Door Lock | `lock`, which asks for a code if the lock wants one |
-//! | IAS Zone | `binary_sensor`: `opening`, `motion`, `smoke`, `moisture`, `carbon_monoxide`, `vibration` |
+//! | IAS Zone | `binary_sensor`: `opening`, `motion`, `smoke`, `moisture`, `carbon_monoxide`, `vibration`, `glass_break` |
 //! | Occupancy Sensing | `binary_sensor`: `occupancy` |
 //! | Temperature, Relative Humidity, Illuminance | `sensor` in °C, % and lx |
 //! | Power Configuration | `sensor`: `battery` in %, once the device has told a value |
@@ -35,7 +35,7 @@
 //!
 //! `event_type` is one of [`EVENT_TYPES`]. The state of the entity is the time
 //! it was pressed last, as Home Assistant has it (`components/event`, release
-//! 2026.5.2).
+//! 2026.12.3).
 //!
 //! # Lamps
 //!
@@ -255,6 +255,8 @@ impl Adapter {
                 return Ok(());
             };
             match event {
+                // What it is comes in a moment.
+                MeshEvent::Joined(_) => {}
                 MeshEvent::Device(device) => self.device(device)?,
                 MeshEvent::Available { address, available } => {
                     self.available(address, available)?;

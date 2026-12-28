@@ -107,6 +107,61 @@ async fn a_heat_pump_is_as_home_assistant_shows_it() -> TestResult {
     Ok(())
 }
 
+/// What the integration `vicare` makes of the same recording, by its source
+/// (`components/vicare/climate.py`, `components/climate/entity.py`): there is no
+/// recording of that. The room has no thermometer, so it is the water of the
+/// circuit.
+#[tokio::test]
+async fn the_heating_is_as_home_assistant_makes_it() -> TestResult {
+    let (hub, _portal) = signed_in_to(recorded("Vitocal250A")?).await?;
+    let heating = "climate.e3_vitocal_250a_heating";
+    hub.until_it_is(heating, "auto").await?;
+    for (name, expected) in [
+        ("temperature_unit", json!("°C")),
+        ("temperature", json!(20.0)),
+        ("current_temperature", json!(29.8)),
+        ("target_temp_step", json!(1.0)),
+        ("hvac_modes", json!(["off", "auto"])),
+        ("preset_modes", json!(["comfort", "home", "sleep"])),
+        ("preset_mode", json!("home")),
+        ("heating_curve_slope", json!(0.6)),
+        ("heating_curve_shift", json!(4.0)),
+        ("supported_features", json!(1 | 16 | 128 | 256)),
+    ] {
+        assert_eq!(hub.attribute(heating, name), expected, "{name}");
+    }
+    hub.stop().await
+}
+
+/// The same for the hot water (`components/vicare/water_heater.py`,
+/// `components/water_heater/entity.py`). There it has no temperature that it is to
+/// have while the times of the hot water say that it is off.
+#[tokio::test]
+async fn the_hot_water_is_as_home_assistant_makes_it() -> TestResult {
+    for (name, is_warm) in [("Vitocal250A", 46.8), ("Vitocal222G_Vitovent300W", 45.1)] {
+        let model = recorded(name)?;
+        let main = model.features.iter();
+        let mut main = main.filter(|one| one["feature"] == "heating.dhw.temperature.main");
+        let main = main.next().ok_or("no hot water")?;
+        let is_to_be = main["properties"]["value"]["value"].as_f64();
+        let (hub, _portal) = signed_in_to(model).await?;
+        let water = "water_heater.e3_vitocal_250a_hot_water";
+        hub.until_it_is(water, "on").await?;
+        for (name, expected) in [
+            ("current_temperature", json!(is_warm)),
+            ("temperature", json!(is_to_be)),
+            ("min_temp", json!(10.0)),
+            ("max_temp", json!(60.0)),
+            ("temperature_unit", json!("°C")),
+            ("supported_features", json!(1)),
+        ] {
+            assert_eq!(hub.attribute(water, name), expected, "{name}");
+        }
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
 /// The heat pump of one circuit takes the commands under the names it has given
 /// them itself: `normalHeating` and not `normal`.
 #[tokio::test]

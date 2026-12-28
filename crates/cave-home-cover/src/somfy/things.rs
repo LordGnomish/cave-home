@@ -64,6 +64,8 @@ pub struct Order {
     pub goal: Option<u8>,
     /// Which part of the device it is for.
     pub part: Part,
+    /// Whether it ends a movement.
+    pub is_stop: bool,
 }
 
 /// The part of a device that an order is for. A blind with slats has two, and one
@@ -531,6 +533,7 @@ fn cover(device: &Device, kind: &Kind, beside: &Beside) -> (String, Value) {
         "is_closed": is_closed,
         "current_position": position,
         "current_tilt_position": tilt,
+        "supported_speeds": speeds(device, kind),
         "assumed_state": (!says_how_it_is(device)).then_some(true),
     });
     (state.to_owned(), shown)
@@ -599,6 +602,9 @@ fn features(device: &Device, kind: &Kind) -> u32 {
         | has(opens, can::OPEN_TILT)
         | has(closes, can::CLOSE_TILT)
         | has(turns, can::SET_TILT_POSITION);
+    if speeds(device, kind).is_some() {
+        features |= can::SPEED;
+    }
     if features & can::OPEN != 0 {
         features |= has(Some("stop"), can::STOP);
     }
@@ -702,6 +708,7 @@ pub fn press(device: &Device, button: &Button) -> Result<Order, ControlError> {
         way: None,
         goal: None,
         part: Part::All,
+        is_stop: false,
     };
     ready(device, Some(order))
 }
@@ -726,6 +733,16 @@ pub fn way_of(device: &Device, wish: &Wish, command: &str) -> Option<Way> {
 /// # Errors
 /// `device`, for which the household has this `wish`, cannot do that.
 pub fn order(device: &Device, wish: &Wish, command: &Command) -> Result<Order, ControlError> {
+    let as_usual;
+    let command = match command {
+        Command::CoverAtSpeed(to, speed) if speed == SLOW.0 => return slowly(device, wish, *to),
+        // It is as fast as it can by itself.
+        Command::CoverAtSpeed(to, _) => {
+            as_usual = Command::Cover(*to);
+            &as_usual
+        }
+        command => command,
+    };
     let plain = |step: Option<Step>, way: Option<Way>| {
         let (command, parameters) = step?;
         Some(Order {
@@ -734,6 +751,7 @@ pub fn order(device: &Device, wish: &Wish, command: &Command) -> Result<Order, C
             way,
             goal: None,
             part: Part::All,
+            is_stop: false,
         })
     };
     let to = |axis: Option<&Axis>, percent: u8| {
@@ -749,6 +767,7 @@ pub fn order(device: &Device, wish: &Wish, command: &Command) -> Result<Order, C
             way,
             goal: None,
             part: Part::All,
+            is_stop: false,
         })
     };
     let goes_to = |goal: u8, order: Option<Order>| {
@@ -761,14 +780,21 @@ pub fn order(device: &Device, wish: &Wish, command: &Command) -> Result<Order, C
             let slats = kind.slats.as_ref();
             let raw = |goal: u8| kind.place.as_ref().map(|axis| axis.turned(goal));
             if kind.open == ONE_BUTTON && matches!(command, Cover::Open | Cover::Close) {
-                // Nobody knows which way it goes.
+                // Nobody knows which way it goes. It has no stop: the button would
+                // move it if it stands still already.
                 return ready(device, plain(Some((ONE_BUTTON, &[])), None));
             }
             let whole = |goal: u8, order| for_part(Part::Whole(raw(goal)), goes_to(goal, order));
             match command {
                 Cover::Open => whole(100, plain(Some((kind.open, &[])), Some(Way::Opening))),
                 Cover::Close => whole(0, plain(Some((kind.close, &[])), Some(Way::Closing))),
-                Cover::Stop | Cover::StopTilt => plain(Some(("stop", &[])), None),
+                Cover::Stop | Cover::StopTilt => {
+                    let stop = plain(Some(("stop", &[])), None);
+                    stop.map(|stop| Order {
+                        is_stop: true,
+                        ..stop
+                    })
+                }
                 Cover::Position(percent) => {
                     let percent = percent.get();
                     whole(percent, to(kind.place.as_ref(), percent))
@@ -808,6 +834,39 @@ fn ready(device: &Device, order: Option<Order>) -> Result<Order, ControlError> {
     Ok(order)
 }
 
+/// The command that moves something as slowly as it can, and how that is said.
+const SLOWLY: &str = "setClosureAndLinearSpeed";
+const SLOW: (&str, &str) = ("slow", "lowspeed");
+
+/// The speeds of `device`, `None` if it has only one.
+fn speeds(device: &Device, kind: &Kind) -> Option<[&'static str; 2]> {
+    let takes_closure = kind.place.is_some_and(|axis| axis.set == "setClosure");
+    (kind.moves && takes_closure && device.can(SLOWLY)).then_some(["fast", SLOW.0])
+}
+
+/// The order that brings `device` slowly where `command` says.
+///
+/// # Errors
+/// It cannot do that.
+fn slowly(device: &Device, wish: &Wish, command: Cover) -> Result<Order, ControlError> {
+    let goal = match command {
+        Cover::Open => 100,
+        Cover::Close => 0,
+        Cover::Position(percent) => percent.get(),
+        _ => return Err(ControlError::NotSupported),
+    };
+    let kind = Kind::wished(device, wish).filter(|kind| speeds(device, kind).is_some());
+    let axis = kind.and_then(|kind| kind.place);
+    let closure = axis.ok_or(ControlError::NotSupported)?.turned(goal);
+    let usual = order(device, wish, &Command::Cover(command))?;
+    let order = Order {
+        command: SLOWLY,
+        parameters: vec![json!(closure), json!(SLOW.1)],
+        ..usual
+    };
+    ready(device, Some(order))
+}
+
 /// The command that moves a blind and its slats at once.
 const BOTH: &str = "setClosureAndOrientation";
 
@@ -827,6 +886,7 @@ pub fn both(device: &Device, whole: u8, slats: u8, way: Option<Way>) -> Option<O
         way,
         goal: kind.place.map(|axis| axis.turned(whole)),
         part: Part::Whole(Some(whole)),
+        is_stop: false,
     })
 }
 

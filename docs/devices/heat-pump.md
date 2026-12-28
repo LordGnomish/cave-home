@@ -114,7 +114,8 @@ The names begin with that of your heat pump. For one that the maker calls
 | | |
 | --- | --- |
 | `climate.e3_vitocal_250a_heating` | how warm the rooms are and are to be; off and on, and `comfort`, `eco`, `home` and `sleep` |
-| `number.e3_vitocal_250a_hot_water_target_temperature` | how warm the hot water is to be |
+| `water_heater.e3_vitocal_250a_hot_water` | how warm the hot water is and is to be; `on` or `off` says whether it is made at all |
+| `number.e3_vitocal_250a_hot_water_target_temperature` | the same as a number, for a slider: how warm it is to be |
 | `sensor.e3_vitocal_250a_hot_water_temperature` | how warm it is |
 | `button.e3_vitocal_250a_hot_water_now` | makes hot water once, now |
 | `switch.e3_vitocal_250a_extra_heat` | more heat for a while |
@@ -126,8 +127,8 @@ The names begin with that of your heat pump. For one that the maker calls
 Yours may have more of them, or fewer. What it does not have is not there.
 
 `off` is what the maker calls *standby*. With some heat pumps that ends the hot
-water as well: look at `number.…_hot_water_target_temperature` and at your tap
-before you leave it like that.
+water as well: look at `water_heater.…_hot_water` and at your tap before you leave
+it like that. Your home cannot switch the hot water on and off by itself.
 
 ## More heat while the sun shines
 
@@ -179,7 +180,7 @@ Hot water above 60 °C scalds. Think of small children before you go that far.
 - **Setting.** A heat pump keeps what it is told in a memory that wears out. People
   and rules together set it 27 times in an hour at most, and 90 times in a day. After that a
   call says until when you have to wait. A heating can still be switched on or made
-  warmer.
+  warmer, and hot water that is colder than 40 °C can still be made warm.
 - **Nothing at the start.** When your home starts, it sets nothing. The only thing
   it does is to go back from extra heat that is over.
 

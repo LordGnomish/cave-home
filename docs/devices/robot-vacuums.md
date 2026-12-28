@@ -108,6 +108,10 @@ automation:
 It goes by the name of the room, also if the robot makes its map anew. If you
 give the room another name on the map, it is another button.
 
+Give each room a name of its own on the map before you use its button in a rule.
+Without one, or with one that two rooms have, the button goes by the number of the
+room, and the robot can give that to another room when it makes its map anew.
+
 ## What else a rule can ask for
 
 - `vacuum.start`, `vacuum.pause`, `vacuum.stop`, `vacuum.return_to_base`,

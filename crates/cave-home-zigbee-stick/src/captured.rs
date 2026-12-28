@@ -16,6 +16,8 @@ use crate::devices::{Device, Endpoint};
 pub struct Captured {
     /// The file it is from.
     pub file: &'static str,
+    /// The name it gives itself, which is made up here.
+    pub name: String,
     pub device: Device,
     /// The endpoint with the lock.
     pub endpoint: u8,
@@ -48,6 +50,7 @@ fn captured(
     }
     Captured {
         file,
+        name: name.to_owned(),
         device,
         endpoint: id,
         state,

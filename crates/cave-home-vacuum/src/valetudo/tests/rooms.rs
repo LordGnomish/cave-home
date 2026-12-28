@@ -129,6 +129,34 @@ async fn rooms_that_a_name_does_not_tell_apart_have_their_number() -> TestResult
     house.stop().await
 }
 
+/// There were two kitchens, and now their numbers are those of two baths. The
+/// button for a kitchen, whatever a person calls it, does not clean a bath.
+#[tokio::test]
+async fn a_number_that_another_room_gets_is_another_button() -> TestResult {
+    let mut robot = TestRobot::start(robbie()).await?;
+    let house = House::start(with_robot(&robot)?)?;
+    house.until_it_is("vacuum.robbie", "docked").await?;
+    let two = |name| map_of(&[room("1", name, PLACE), room("2", name, PLACE)]);
+    robot.has_map(&two("Kitchen")).await?;
+    let kitchen = "button.robbie_clean_kitchen_1";
+    house.until_it_is(kitchen, "unknown").await?;
+    house.home.entities().rename(kitchen, Some("Crumbs"))?;
+    robot.has_map(&two("Bath")).await?;
+    let bath = "button.robbie_clean_bath_1";
+    house.until_it_is(bath, "unknown").await?;
+    assert_eq!(rooms(&house).len(), 2);
+    house.call("button.press", kitchen, json!({})).await?;
+    assert_eq!(robot.orders_so_far(), []);
+    assert_eq!(press(&house, &mut robot, bath).await?, json!(["1"]));
+    // It is the same one again, with what a person has called it.
+    robot.has_map(&two("Kitchen")).await?;
+    house.until_it_is(kitchen, "unknown").await?;
+    let state = house.home.states().get(kitchen).ok_or("no kitchen")?;
+    assert_eq!(state.name(), "Crumbs");
+    assert_eq!(press(&house, &mut robot, kitchen).await?, json!(["1"]));
+    house.stop().await
+}
+
 /// A robot that has lost its map for a while has not lost its rooms for good.
 /// Its buttons are not available meanwhile, and are the same ones afterwards.
 #[tokio::test]

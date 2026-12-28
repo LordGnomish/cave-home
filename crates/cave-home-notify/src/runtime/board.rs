@@ -238,7 +238,8 @@ impl Board {
     }
 
     /// The messages on `topics` that `since` asks for, in the order in which
-    /// they were delivered. With `scheduled` those that wait come after them.
+    /// they were delivered. With `scheduled` those that wait come after them,
+    /// but not after the latest.
     pub fn since(
         &self,
         topics: &[String],
@@ -270,7 +271,8 @@ impl Board {
         };
         found.sort_by_key(|kept| kept.number);
         let mut messages: Vec<_> = found.iter().map(|kept| kept.message.clone()).collect();
-        if scheduled {
+        // The latest is one that has been delivered.
+        if scheduled && *since != Since::Latest {
             let mut waiting: Vec<_> = shelves()
                 .flat_map(|shelf| &shelf.waiting)
                 .map(|kept| kept.message.clone())
