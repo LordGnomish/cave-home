@@ -29,6 +29,11 @@ pub fn button_did_not_work(reason: &str) -> String {
     format!("a button on the page of your home did not work: {reason}")
 }
 
+/// Nobody can say what the hub has found, for this `reason`.
+pub fn cannot_say_what_is_new(reason: &str) -> String {
+    format!("the page of your home cannot show what is new: {reason}")
+}
+
 /// What the file at `path` holds is no list of who is signed in.
 pub fn list_is_damaged(path: &Path) -> String {
     format!(
