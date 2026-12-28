@@ -39,12 +39,12 @@ pub mod event;
 pub mod home;
 pub mod metrics;
 pub mod model;
-pub mod reconnect;
 pub mod rest;
 pub mod tls;
 
 pub use auth::Credentials;
 pub use cave_home_free_home::Lang;
+pub use cave_home_tries::pauses as reconnect;
 pub use client::{Events, FreeAtHomeClient};
 pub use config::{ClientConfig, is_address};
 pub use error::{FreeAtHomeError, Result};

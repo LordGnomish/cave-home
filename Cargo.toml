@@ -14,6 +14,7 @@ members = [
     "crates/cave-home-helpers",
     "crates/cave-home-groups",
     "crates/cave-home-files",
+    "crates/cave-home-tries",
     "crates/cave-home-presence",
     "crates/cave-home-weather",
     "crates/cave-home-sign-in",

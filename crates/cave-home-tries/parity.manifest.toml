@@ -1,0 +1,46 @@
+# cave-home-tries — parity manifest.
+#
+# How often somebody may try a code at a door, and how long somebody waits.
+# First-party: there is no upstream for it, and nothing was ported. What is here
+# was in cave-home-lock and cave-home-freeathome before.
+
+[crate]
+name             = "cave-home-tries"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+adr              = "ADR-016, ADR-050"
+spec_sources     = [
+    "docs/adr/ADR-016-lock.md — what opens a door is critical for safety",
+    "docs/adr/ADR-050-rattle-in-steps.md — what decides stands apart from what talks, and is to be proved",
+    "docs/devices/nuki.md — what a household is told about its code",
+]
+ported_at        = "2026-12-28"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 2 entries under [[mapped]], 2 under [[unmapped]].
+fill_ratio          = 0.50
+fill_ratio_basis    = "2 [[mapped]] of 4 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this program
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+
+[[mapped]]
+spec = "A code of 4 to 12 digits that no log shows, compared to the end wherever it differs first; after as many wrong ones in a row as are allowed none is right"
+ours = "src/code.rs"
+
+[[mapped]]
+spec = "Pauses that are twice as long each time, up to a longest one"
+ours = "src/pauses.rs"
+
+[[unmapped]]
+area     = "The pauses after wrong passwords, and the other waits of the home that get longer"
+priority = "deferred"
+note     = "cave-home-portal-server (src/tries.rs) and most adapters have a few lines of their own for it. They can move here one at a time."
+
+[[unmapped]]
+area     = "The proof of what the functions promise"
+priority = "deferred"
+note     = "ADR-050: for now tests hold it. A proof needs the compiler of Rattle in CI."

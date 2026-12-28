@@ -12,16 +12,16 @@
 //! - [`state`] — the [`LockState`] state set and the [`LockCommand`] verbs.
 //! - [`machine`] — the [`Lock`] state machine: optimistic apply, confirm/fail
 //!   settling, jam handling, capability gating, illegal-transition rejection.
-//! - [`code`] — the [`LockCode`] PIN value object and the [`CodeCredential`]
-//!   verification contract (no plaintext at rest, constant-time-ish compare,
-//!   brute-force lock-out).
+//! - [`code`], from `cave-home-tries` — the [`LockCode`] PIN value object and the
+//!   [`CodeCredential`] verification contract (no plaintext at rest,
+//!   constant-time-ish compare, brute-force lock-out).
 //! - [`label`] — EN / DE / TR status label + advice per state (Charter §6.3,
 //!   ADR-007).
 //!
 //! - `home` — locks and Openers of Nuki in the running home, over the message
 //!   broker of the home or behind a bridge. It is a feature that is on by default;
-//!   without it (`--no-default-features`) the crate has no dependency and no
-//!   network.
+//!   without it (`--no-default-features`) the crate has no network, and needs
+//!   nothing but `cave-home-tries`, which has none either.
 //!
 //! The adapters for `SwitchBot`, August/Yale and Aqara and a **cryptographic
 //! hash** for a PIN that is kept are missing. `ESPHome`, Zigbee, Z-Wave and Matter
@@ -47,14 +47,15 @@
 //! assert_eq!(door.state().label(Lang::En), "Door is locked");
 //! ```
 
-pub mod code;
 #[cfg(feature = "home")]
 pub mod home;
 pub mod label;
 pub mod machine;
 pub mod state;
 
-pub use code::{CodeCredential, CodeDigest, CodeError, CodeVerdict, LockCode};
+pub use cave_home_tries::code::{
+    self, CodeCredential, CodeDigest, CodeError, CodeVerdict, LockCode,
+};
 pub use label::Lang;
 pub use machine::{Lock, LockFeatures, TransitionError};
 pub use state::{LockCommand, LockState};
