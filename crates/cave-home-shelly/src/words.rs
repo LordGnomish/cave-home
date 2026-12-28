@@ -29,8 +29,15 @@ pub type Words = [&'static str; 3];
 
 pub const APPARENT_POWER: Words = ["Apparent power", "Scheinleistung", "Görünür güç"];
 pub const BATTERY: Words = ["Battery", "Batterie", "Pil"];
+pub const BOOST: Words = ["Boost", "Stoßlüftung", "Yoğun havalandırma"];
+pub const BREAKER: Words = ["Circuit breaker", "Sicherung", "Sigorta"];
 pub const BRIGHTNESS: Words = ["Brightness level", "Lichtverhältnisse", "Işık durumu"];
 pub const BUTTON: Words = ["Button", "Taste", "Düğme"];
+pub const CABLE: Words = [
+    "Cable unplugged",
+    "Kabel nicht eingesteckt",
+    "Kablo takılı değil",
+];
 pub const CALIBRATION: Words = ["Calibration", "Kalibrierung", "Kalibrasyon"];
 pub const CHANNEL: Words = ["Channel", "Kanal", "Kanal"];
 pub const COVER: Words = ["Blind", "Rollladen", "Panjur"];
@@ -45,6 +52,7 @@ pub const ENERGY_RETURNED: Words = [
 ];
 pub const ENUM: Words = ["Choice", "Auswahl", "Seçim"];
 pub const EXTERNAL_POWER: Words = ["External power", "Externe Stromversorgung", "Harici güç"];
+pub const FAN: Words = ["Fan", "Lüfter", "Fan"];
 pub const FIRMWARE: Words = ["Update", "Aktualisierung", "Güncelleme"];
 pub const FREQUENCY: Words = ["Pulse frequency", "Impulsfrequenz", "Darbe frekansı"];
 pub const FREQUENCY_VALUE: Words = [
@@ -55,6 +63,7 @@ pub const FREQUENCY_VALUE: Words = [
 pub const GAS: Words = ["Gas", "Gas", "Gaz"];
 pub const GAS_CONCENTRATION: Words = ["Gas concentration", "Gaskonzentration", "Gaz yoğunluğu"];
 pub const HUMIDITY: Words = ["Humidity", "Luftfeuchtigkeit", "Nem"];
+pub const HUMIDITY_LEVEL: Words = ["Humidity level", "Feuchtestufe", "Nem düzeyi"];
 pub const ILLUMINANCE: Words = ["Light level", "Helligkeit", "Işık düzeyi"];
 pub const INPUT: Words = ["Input", "Eingang", "Giriş"];
 pub const LEAK: Words = ["Water leak", "Wasser", "Su kaçağı"];
@@ -85,6 +94,17 @@ pub const PULSE_COUNTER_VALUE: Words = [
     "Impulszählerwert",
     "Darbe sayacı değeri",
 ];
+pub const REMOTE_BUTTON: Words = [
+    "Remote control button",
+    "Taste der Fernbedienung",
+    "Kumanda düğmesi",
+];
+pub const REMOTE_DEVICE: Words = [
+    "Remote-controlled device",
+    "Ferngesteuertes Gerät",
+    "Kumandalı cihaz",
+];
+pub const SAFETY_SWITCH: Words = ["Safety switch", "Sicherheitsschalter", "Emniyet anahtarı"];
 pub const SMOKE: Words = ["Smoke", "Rauch", "Duman"];
 pub const SWITCH: Words = ["Switch", "Schalter", "Anahtar"];
 pub const TEMPERATURE: Words = ["Temperature", "Temperatur", "Sıcaklık"];
@@ -98,5 +118,6 @@ pub const VOLTMETER_VALUE: Words = ["Voltage value", "Spannungswert", "Gerilim d
 pub const WATER_FLOW: Words = ["Water flow", "Wasserdurchfluss", "Su akışı"];
 pub const WATER_PRESSURE: Words = ["Water pressure", "Wasserdruck", "Su basıncı"];
 pub const WATER_TEMPERATURE: Words = ["Water temperature", "Wassertemperatur", "Su sıcaklığı"];
+pub const ZONE: Words = ["Zone", "Bereich", "Bölge"];
 pub const COLOR_LIGHT: Words = ["Color light", "Farblicht", "Renkli ışık"];
 pub const WHITE_LIGHT: Words = ["White light", "Weißlicht", "Beyaz ışık"];

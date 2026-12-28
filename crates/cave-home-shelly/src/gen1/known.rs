@@ -299,8 +299,37 @@ impl Known {
         self.remember();
     }
 
-    /// Keep how warm it was to be, for when it is switched on again.
+    /// Which way the blind `block` went last, `None` if it does not know that
+    /// either.
+    pub fn went(&self, block: &Block) -> Option<&str> {
+        let blind = self.status.get("rollers")?.get(block.channel?)?;
+        text(blind, &["last_direction"])
+    }
+
+    /// The blind `channel` goes this `way`. Only `/status` says that, and is not
+    /// asked for each time.
+    fn goes(&mut self, channel: usize, way: &Value) {
+        let blinds = self.status.get_mut("rollers");
+        let blind = blinds.and_then(|blinds| blinds.get_mut(channel));
+        if let Some(blind) = blind.and_then(Value::as_object_mut) {
+            blind.insert("last_direction".to_owned(), way.clone());
+        }
+    }
+
+    /// Keep how warm it was to be, for when it is switched on again, and which
+    /// way a blind went.
     fn remember(&mut self) {
+        let is_way = |way: &&Value| ["open", "close"].iter().any(|known| way == known);
+        let blinds = self.blocks.iter().filter(|block| block.kind == "roller");
+        let moves: Vec<(usize, Value)> = blinds
+            .filter_map(|block| {
+                let way = self.value(block, "roller").filter(is_way)?;
+                Some((block.channel?, way.clone()))
+            })
+            .collect();
+        for (channel, way) in moves {
+            self.goes(channel, &way);
+        }
         let target = self
             .first("targetTemp")
             .and_then(|block| self.number(block, "targetTemp"));
@@ -319,9 +348,14 @@ impl Known {
             .iter()
             .filter_map(|(name, id)| Some((*id, at(said, &[in_answer(name)?])?.clone())))
             .collect();
+        let channel = block.channel.filter(|_| block.kind == "roller");
         for (id, value) in found {
             self.set(id, value);
         }
+        if let (Some(channel), Some(way)) = (channel, at(said, &["last_direction"])) {
+            self.goes(channel, way);
+        }
+        self.remember();
     }
 }
 

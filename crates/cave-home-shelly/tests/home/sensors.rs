@@ -4,7 +4,7 @@
 use crate::modern::{Fault, Model, Modern};
 use crate::support::{Hub, TestResult, impatient, settings};
 use cave_home_shelly::ShellyConfig;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn several_sensors_of_a_kind_are_told_apart() -> TestResult {
@@ -107,8 +107,8 @@ async fn a_thermostat_on_the_wall_is_one() -> TestResult {
         ("current_temperature", json!(20.0)),
         ("current_humidity", json!(44.0)),
         ("hvac_action", json!("heating")),
-        ("min_temp", json!(5.0)),
-        ("max_temp", json!(35.0)),
+        ("min_temp", json!(5)),
+        ("max_temp", json!(35)),
         ("supported_features", json!(385)),
     ] {
         assert_eq!(shown[name], value, "{name}");
@@ -250,5 +250,161 @@ async fn a_valve_takes_its_time() -> TestResult {
         .await?;
     hub.until_it_has("climate.hall", "temperature", json!(21.0))
         .await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_probe_with_the_number_of_another_one_is_a_new_one() -> TestResult {
+    let model = Model::new("shellyplus1", "SNSW-001X16EU", "00005E005356")
+        .called("Cellar")
+        .having("switch:0", json!({"name": null}), json!({"output": false}))
+        .having(
+            "temperature:100",
+            json!({"name": "Freezer"}),
+            json!({"tC": -18.0}),
+        );
+    let cellar = Modern::plug_in(model).await?;
+    let hub = Hub::with(vec![cellar.told()?])?;
+    let freezer = "sensor.cellar_freezer_temperature";
+    hub.until_it_is(freezer, "-18.0").await?;
+    hub.home
+        .entities()
+        .rename(freezer, Some("Is the freezer cold"))?;
+    hub.home
+        .entities()
+        .rename("switch.cellar", Some("Cellar light"))?;
+    // Somebody takes the probe out, and lets the device forget it. The relay
+    // is away as well, for as long as its software is renewed.
+    let mut relay = Vec::new();
+    cellar.is_set_up(|model| {
+        for all in [&mut model.config, &mut model.status] {
+            if let Some(all) = all.as_object_mut() {
+                all.remove("temperature:100");
+                relay.extend(all.remove("switch:0"));
+            }
+        }
+    });
+    hub.until("the probe is gone", |hub| hub.state(freezer).is_none())
+        .await?;
+    assert_eq!(hub.state("switch.cellar"), None);
+    // The next one gets the first number that is free, and that is the same.
+    cellar.is_set_up(|model| {
+        model.config["temperature:100"] = json!({"id": 100, "name": "Garden"});
+        model.status["temperature:100"] = json!({"id": 100, "tC": 4.0});
+        model.status["switch:0"] = relay.pop().unwrap_or_default();
+        model.config["switch:0"] = relay.pop().unwrap_or_default();
+    });
+    let garden = "sensor.cellar_garden_temperature";
+    hub.until_it_is(garden, "4.0").await?;
+    let state = hub.home.states().get(garden).ok_or("no probe")?;
+    assert_eq!(state.name(), "Cellar Garden Temperature");
+    assert_eq!(hub.state(freezer), None);
+    // What is built in is the same one as before.
+    let state = hub.home.states().get("switch.cellar").ok_or("no relay")?;
+    assert_eq!(state.name(), "Cellar light");
+    hub.stop().await
+}
+
+/// A gateway with the valves `names`, whose addresses end with 1, 2 and so on.
+fn gateway(names: &[&str]) -> Model {
+    let mut model = Model::new("shellyblugwg3", "S3GW-1DBT001", "00005E005357").called("Gateway");
+    model.components = (200..)
+        .zip(names)
+        .map(|(id, name)| {
+            let address = format!("00:00:5e:00:53:0{}", id - 199);
+            json!({
+                "key": format!("blutrv:{id}"),
+                "config": {"id": id, "addr": address, "name": name},
+                "status": {"id": id, "target_C": 19.0, "current_C": 18.2, "pos": 40, "battery": 88},
+            })
+        })
+        .collect();
+    model
+}
+
+/// The entities of the home that a valve called `name` has.
+fn of_valve(hub: &Hub, name: &str) -> Vec<String> {
+    let ids = hub.shown().into_iter().map(|(id, _)| id);
+    ids.filter(|id| id.contains(name)).collect()
+}
+
+#[tokio::test]
+async fn a_valve_that_is_taken_away_from_its_gateway_is_gone() -> TestResult {
+    let gateway = Modern::plug_in(gateway(&["Hall", "Attic", "Bath"])).await?;
+    let told = || -> Result<_, crate::support::TestError> { settings(vec![gateway.told()?]) };
+    let mut hub = Hub::set_up(told()?)?;
+    for valve in ["climate.hall", "climate.attic", "climate.bath"] {
+        hub.until_it_is(valve, "heat").await?;
+    }
+    let attic = "climate.attic";
+    let room = hub.home.areas().create("Attic")?;
+    let entity = hub.home.entities().get(attic).ok_or("no valve")?;
+    let device = entity.device_id.ok_or("no device")?;
+    hub.home.devices().set_area(&device, Some(&room.id))?;
+    hub.home.entities().rename(attic, Some("Radiator"))?;
+
+    // Somebody takes it away in the app of the gateway.
+    let mut valve = Value::Null;
+    gateway.is_set_up(|model| valve = model.components.remove(1));
+    hub.until("the valve is gone", |hub| of_valve(hub, "attic").is_empty())
+        .await?;
+    for other in ["climate.hall", "climate.bath"] {
+        assert_eq!(hub.state(other).as_deref(), Some("heat"));
+        assert_eq!(
+            of_valve(&hub, other.trim_start_matches("climate.")).len(),
+            4
+        );
+    }
+    // It is back, and it is the same one: nobody else has its address.
+    gateway.is_set_up(|model| model.components.insert(1, valve.clone()));
+    hub.until_it_is(attic, "heat").await?;
+    let state = hub.home.states().get(attic).ok_or("no valve")?;
+    assert_eq!(state.name(), "Radiator");
+    let area = hub.home.entities().area_of(attic).ok_or("no room")?;
+    assert_eq!(area.id, room.id);
+
+    // The same while the hub is not there.
+    hub.stop_adapter().await?;
+    gateway.with(|model| model.components.remove(1));
+    let mut hub = hub.restart_home().await?;
+    assert_eq!(hub.state(attic).as_deref(), Some("unavailable"));
+    hub.look_after(told()?)?;
+    hub.until("the valve is gone", |hub| of_valve(hub, "attic").is_empty())
+        .await?;
+    hub.until_it_is("climate.hall", "heat").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_valve_that_has_another_gateway_now_stays() -> TestResult {
+    let mut other = gateway(&["Hall"]);
+    other.info["mac"] = json!("00005E005358");
+    other.info["id"] = json!("shellyblugwg3-00005e005358");
+    other.config["sys"]["device"] = json!({"name": "Upstairs", "mac": "00005E005358"});
+    other.components.clear();
+    let [mut old, new] = [
+        Modern::plug_in(gateway(&["Hall"])).await?,
+        Modern::plug_in(other).await?,
+    ];
+    let hub = Hub::set_up(ShellyConfig {
+        pace: impatient(),
+        ..settings(vec![old.told()?, new.told()?])?
+    })?;
+    let hall = "climate.hall";
+    hub.until_it_is(hall, "heat").await?;
+    hub.until_it_is("update.upstairs_update", "off").await?;
+    // The first one has no power, and somebody pairs the valve with the other.
+    old.unplug().await;
+    hub.until_it_is(hall, "unavailable").await?;
+    let valve = old.with(|model| model.components.remove(0));
+    new.is_set_up(|model| model.components.push(valve));
+    hub.until_it_is(hall, "heat").await?;
+    old.plug_in_again().await?;
+    hub.until_it_is("update.gateway_update", "off").await?;
+    hub.until("its battery is not behind the old one", |hub| {
+        hub.state("sensor.hall_battery").as_deref() != Some("unavailable")
+    })
+    .await?;
+    assert_eq!(hub.state(hall).as_deref(), Some("heat"));
     hub.stop().await
 }

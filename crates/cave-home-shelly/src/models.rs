@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of aioshelly (Apache-2.0): copyright 2018 Paulus Schoutsen
 // Copyright 2026 cave-home contributors
-// Source: home-assistant-libs/aioshelly@13.25.0 aioshelly/const.py (DEVICES)
+// Source: home-assistant-libs/aioshelly@14.9.0 aioshelly/const.py (DEVICES)
 //! What the models are called on their boxes.
 
 /// The name of the model a device calls `model`, if it is one of these.
@@ -14,7 +14,8 @@ pub fn name(model: &str) -> Option<&'static str> {
 
 /// In the order of the first column.
 const NAMES: &[(&str, &str)] = &[
-    (" SAWD-5A1XX10EU0", "Shelly Wall Display X2i"),
+    ("S1CM-0DXW00", "Shelly Camera"),
+    ("S1CM-0DXW10", "Shelly Window Camera"),
     ("S3BL-C010007AEU", "Shelly Multicolor Bulb Gen3"),
     ("S3BL-D010009AEU", "Shelly Duo Bulb Gen3"),
     ("S3DM-0010WW", "Shelly Dimmer 0/1-10V PM Gen3"),
@@ -23,7 +24,7 @@ const NAMES: &[(&str, &str)] = &[
     ("S3EM-002CXCEU", "Shelly EM Gen3"),
     ("S3EM-003CXCEU63", "Shelly 3EM-63 Gen3"),
     ("S3GW-1DBT001", "Shelly BLU Gateway Gen3"),
-    ("S3MX-0A", "Shelly X MOD1"),
+    ("S3MX-0A", "Shelly X"),
     ("S3PL-00112EU", "Shelly Plug S Gen3"),
     ("S3PL-10112EU", "Shelly AZ Plug"),
     ("S3PL-20112EU", "Shelly Outdoor Plug S Gen3"),
@@ -42,8 +43,19 @@ const NAMES: &[(&str, &str)] = &[
     ("S3SW-002P16EU", "Shelly 2PM Gen3"),
     ("S3SW-0A1X1EUL", "Shelly 1L Gen3"),
     ("S3SW-0A2X4EUL", "Shelly 2L Gen3"),
+    ("S3XT-0S", "Shelly X"),
+    ("S4CC-0D1XX1WW1", "Shelly IR Controller Gen4"),
+    ("S4DM-0010WW", "Shelly Dimmer 0/1-10V PM Gen4"),
     ("S4DM-0A101WWL", "Shelly Dimmer Gen4"),
+    ("S4DM-0A102US", "Shelly Dimmer Gen4 US"),
+    ("S4EM-001CXCEU63", "Shelly EM-63 Gen4"),
     ("S4EM-001PXCEU16", "Shelly EM Mini Gen4"),
+    ("S4EM-002CXCEU", "Shelly EM Gen4"),
+    ("S4NL-0A11EUB", "Shelly Nolu Bars Gen4"),
+    ("S4NL-0A11EUH", "Shelly Nolu Hexo Gen4"),
+    ("S4NL-0A11EUM", "Shelly Nolu Mosaic Gen4"),
+    ("S4NL-0A11EUT", "Shelly Nolu Trigon Gen4"),
+    ("S4NL-0A12EUF", "Shelly Nolu Floor Gen4"),
     ("S4PB-00CU000002", "Shelly Cury"),
     ("S4PL-00116US", "Shelly Plug US Gen4"),
     ("S4PL-00415US", "Shelly Power Strip 4 US Gen4"),
@@ -58,11 +70,14 @@ const NAMES: &[(&str, &str)] = &[
     ("S4SW-001X16EU", "Shelly 1 Gen4"),
     ("S4SW-001X8EU", "Shelly 1 Mini Gen4"),
     ("S4SW-002P16EU", "Shelly 2PM Gen4"),
+    ("S4SW-002X16EU", "Shelly 2 Gen4"),
     ("S4SW-0A1X1EUL", "Shelly 1L Gen4"),
     ("S4SW-0A2X4EUL", "Shelly 2L Gen4"),
     ("SAWD-0A1XX10EU1", "Shelly Wall Display"),
     ("SAWD-2A1XX10EU1", "Shelly Wall Display X2"),
     ("SAWD-3A1XE10EU2", "Shelly Wall Display XL"),
+    ("SAWD-5A1XX10EU0", "Shelly Wall Display X2i"),
+    ("SAWD-6A1XX10EU0", "Shelly Wall Display X1i"),
     ("SH2LED-1", "Shelly 2LED"),
     ("SHAIR-1", "Shelly Air"),
     ("SHBDUO-1", "Shelly DUO"),
@@ -130,6 +145,10 @@ const NAMES: &[(&str, &str)] = &[
     ("SNSW-002P15UL", "Shelly Plus 2PM UL"),
     ("SNSW-002P16EU", "Shelly Plus 2PM"),
     ("SNSW-102P16EU", "Shelly Plus 2PM"),
+    ("SPCB-01VENEU", "Shelly Pro 1CB"),
+    ("SPCB-02VENEU", "Shelly Pro 2CB"),
+    ("SPCB-03VENEU", "Shelly Pro 3CB"),
+    ("SPCB-04VENEU", "Shelly Pro 4CB"),
     ("SPCC-001PE10EU", "Shelly Pro Dimmer 0/1-10V PM"),
     ("SPDC-0D5PE16EU", "Shelly Pro RGBWW PM"),
     ("SPDM-001PE01EU", "Shelly Pro Dimmer 1PM"),
@@ -147,6 +166,8 @@ const NAMES: &[(&str, &str)] = &[
     ("SPSW-003XE16EU", "Shelly Pro 3"),
     ("SPSW-004PE16EU", "Shelly Pro 4PM"),
     ("SPSW-101PE16EU", "Shelly Pro 1PM"),
+    ("SPSW-101XE16EU", "Shelly Pro 1"),
+    ("SPSW-102PE16EU", "Shelly Pro 2PM"),
     ("SPSW-102XE16EU", "Shelly Pro 2"),
     ("SPSW-104PE16EU", "Shelly Pro 4PM"),
     ("SPSW-201PE15UL", "Shelly Pro 1PM UL"),
@@ -167,6 +188,8 @@ mod tests {
     fn a_model_is_called_as_on_its_box() {
         assert_eq!(name("SHSW-25"), Some("Shelly 2.5"));
         assert_eq!(name("SHHT-1"), Some("Shelly H&T"));
+        assert_eq!(name("SPCB-01VENEU"), Some("Shelly Pro 1CB"));
+        assert_eq!(name("SAWD-5A1XX10EU0"), Some("Shelly Wall Display X2i"));
         assert_eq!(name("SOMETHING-ELSE"), None);
         assert!(NAMES.is_sorted_by(|a, b| a.0 < b.0));
     }
