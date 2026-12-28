@@ -63,9 +63,15 @@ impl Messages {
         Some(Self { name: name?, to })
     }
 
-    /// The actions it calls, without `notify.`
-    pub fn names(&self) -> Vec<String> {
-        self.to.iter().map(|(action, _)| action.clone()).collect()
+    /// The action, `notify.family` say.
+    pub fn id(&self) -> String {
+        format!("{NOTIFY}.{}", self.name)
+    }
+
+    /// The actions it calls.
+    pub fn members(&self) -> Vec<String> {
+        let actions = self.to.iter().map(|(action, _)| action);
+        actions.map(|action| format!("{NOTIFY}.{action}")).collect()
     }
 
     /// What `data` is for the one that adds `more` to it. What the message says

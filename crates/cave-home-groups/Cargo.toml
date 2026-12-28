@@ -17,7 +17,7 @@ adr         = "ADR-035"
 # `tools/compare.py` asks.
 [package.metadata.upstream]
 repo    = "home-assistant/core"
-release = "2026.5.2"
+release = "2026.12.3"
 subpath = "homeassistant/components/group"
 
 [dependencies]
