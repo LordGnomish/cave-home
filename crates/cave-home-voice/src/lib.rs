@@ -6,8 +6,8 @@
 //! typed command the rest of the house executes, and generates the assistant's
 //! grandma-friendly spoken reply — all on-device, in English, German or Turkish
 //! (Charter §6.3). It is the same sentence-template approach Rhasspy and Home
-//! Assistant's "Assist" use, implemented clean-room and std-only (no regex
-//! crate, no network, no cloud — Charter §9).
+//! Assistant's "Assist" use, implemented clean-room and without a regex
+//! crate, a network or a cloud (Charter §9).
 //!
 //! # Scope (Phase-1 MVP)
 //!
@@ -27,6 +27,8 @@
 //! - [`response`] — generate the localised spoken reply.
 //! - [`config`] — the wake-word + assistant configuration model (settings
 //!   only, validated).
+//! - [`home`] — the sentences meet the running home: its own names and rooms,
+//!   and what each of its devices can do. The modules above do without a home.
 //! - [`label`] — the supported-language tag.
 //!
 //! # Deferred to Phase-1b (ML / audio / network-bound — see `parity.manifest.toml`)
@@ -59,6 +61,7 @@
 //! ```
 
 pub mod config;
+pub mod home;
 pub mod intents;
 pub mod label;
 pub mod matcher;

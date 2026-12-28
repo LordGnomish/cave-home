@@ -24,6 +24,18 @@ class LeftOver(unittest.TestCase):
             ({"ip": ["10.1.2.3"]}, "address 10.1.2.3"),
             ({"server": "10.1.2.3:80"}, "address 10.1.2.3"),
             ({"a": {"serial": "X1"}}, "serial number X1"),
+            ({"mac": "02-00-00-12-34-AB"}, "hardware address 02-00-00-12-34-AB"),
+            ({"topic": "example/one-0200001234AB/online"}, "hardware address 0200001234AB"),
+            ({"ieee": "00124b0012345678"}, "hardware address 00124b0012345678"),
+            ({"ieee": "0x00124b0012345678"}, "hardware address 00124b0012345678"),
+            ({"ieee": "0000000000001234"}, "hardware address 0000000000001234"),
+            ({"ip": "fd12:3456:789a::1"}, "address fd12:3456:789a::1"),
+            ({"ip": "[fe80::1234]:80"}, "address fe80::1234"),
+            ({"ip": "fe80::1234%eth0/64"}, "address fe80::1234"),
+            ({"serialNumber": "ABC123"}, "serial number ABC123"),
+            ({"serial_number": "ABC123"}, "serial number ABC123"),
+            ({"sn": "ABC123"}, "serial number ABC123"),
+            ({"serial": 12345678}, "serial number 12345678"),
         ]:
             self.assertEqual(list(recordings.left_over(said)), [f"the {what}"])
 
@@ -34,6 +46,11 @@ class LeftOver(unittest.TestCase):
             "id": "example-00005e005301",
             "addresses": ["192.0.2.20", "224.0.23.12", "255.255.255.0"],
             "serial": "SN-0001",
+            "ieee": ["0x00005efffe005301", "0000000000000000"],
+            "ipv6": ["2001:db8::1", "::1", "::", "fe80::200:5eff:fe00:5301"],
+            "at": ["10:11:12", "2026-12-24T10:11:12+00:00"],
+            "sn": None,
+            "serial_number": "",
             "resource": "8015b17f-8336-415b-966a-b364bd082397",
         }
         self.assertEqual(list(recordings.left_over(said)), [])

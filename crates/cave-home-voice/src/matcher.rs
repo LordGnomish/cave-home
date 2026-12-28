@@ -144,18 +144,12 @@ pub fn match_intent(utterance: &str, intents: &[CompiledIntent]) -> MatchOutcome
 /// backtracks to a shorter span. This is why "turn the kitchen light on"
 /// matches `turn [the] {name} [light] on` with `name = kitchen`.
 fn try_match(intent: &CompiledIntent, tokens: &[String]) -> Option<IntentMatch> {
-    let mut slots: BTreeMap<String, SlotValue> = BTreeMap::new();
-    // Walk the template; require it to consume *all* tokens.
-    if !walk(
-        intent,
-        intent.template.elements(),
-        tokens,
-        0,
-        &mut slots,
-        &mut |pos| pos == tokens.len(),
-    ) {
-        return None;
-    }
+    // A slot without a definition can never match.
+    let resolve = |slot: &str, captured: &str| {
+        let kind = intent.slots.get(slot)?;
+        resolve_slot(kind, captured, intent.lang)
+    };
+    let slots = fits(&intent.template, tokens, &resolve)?;
 
     let confidence = confidence_of(intent.template.elements(), tokens.len());
     Some(IntentMatch {
@@ -166,17 +160,38 @@ fn try_match(intent: &CompiledIntent, tokens: &[String]) -> Option<IntentMatch> 
     })
 }
 
+/// What stands in the slots of `template` if it says all of `tokens`. What may
+/// stand in a slot, and what it is then, is up to `resolve`, which is given the
+/// name of the slot and the words.
+pub(crate) fn fits<V: Clone>(
+    template: &Template,
+    tokens: &[String],
+    resolve: &dyn Fn(&str, &str) -> Option<V>,
+) -> Option<BTreeMap<String, V>> {
+    let mut slots = BTreeMap::new();
+    // Walk the template; require it to consume *all* tokens.
+    walk(
+        resolve,
+        template.elements(),
+        tokens,
+        0,
+        &mut slots,
+        &mut |pos| pos == tokens.len(),
+    )
+    .then_some(slots)
+}
+
 /// Recursive backtracking matcher. Tries to consume `elements` starting at
 /// token index `pos`; on reaching the end of `elements`, calls `accept(pos)`
 /// to decide whether the remaining tokens are acceptable (the top-level call
 /// requires `pos == tokens.len()`). Resolves slot captures into `slots` as it
 /// goes, backtracking when a capture fails to resolve.
-fn walk(
-    intent: &CompiledIntent,
+fn walk<V: Clone>(
+    resolve: &dyn Fn(&str, &str) -> Option<V>,
     elements: &[Element],
     tokens: &[String],
     pos: usize,
-    slots: &mut BTreeMap<String, SlotValue>,
+    slots: &mut BTreeMap<String, V>,
     accept: &mut dyn FnMut(usize) -> bool,
 ) -> bool {
     let Some((head, rest)) = elements.split_first() else {
@@ -186,7 +201,7 @@ fn walk(
     match head {
         Element::Word(w) => {
             if pos < tokens.len() && &tokens[pos] == w {
-                walk(intent, rest, tokens, pos + 1, slots, accept)
+                walk(resolve, rest, tokens, pos + 1, slots, accept)
             } else {
                 false
             }
@@ -194,17 +209,17 @@ fn walk(
         Element::Optional(inner) => {
             // Branch 1: take the optional group.
             let snapshot = slots.clone();
-            if walk_concat(intent, inner, rest, tokens, pos, slots, accept) {
+            if walk_concat(resolve, inner, rest, tokens, pos, slots, accept) {
                 return true;
             }
             *slots = snapshot;
             // Branch 2: skip it.
-            walk(intent, rest, tokens, pos, slots, accept)
+            walk(resolve, rest, tokens, pos, slots, accept)
         }
         Element::Alternatives(branches) => {
             for branch in branches {
                 let snapshot = slots.clone();
-                if walk_concat(intent, branch, rest, tokens, pos, slots, accept) {
+                if walk_concat(resolve, branch, rest, tokens, pos, slots, accept) {
                     return true;
                 }
                 *slots = snapshot;
@@ -212,22 +227,18 @@ fn walk(
             false
         }
         Element::Slot(name) => {
-            // The slot definition must exist; an undefined slot can never match.
-            let Some(kind) = intent.slots.get(name) else {
-                return false;
-            };
             // A slot captures one-or-more tokens (greedy, then backtrack). It
             // must capture at least one token so an empty span never matches,
             // and the captured span must *resolve* against the definition.
             let max_end = tokens.len();
             for end in ((pos + 1)..=max_end).rev() {
                 let captured = tokens[pos..end].join(" ");
-                let Some(value) = resolve_slot(kind, &captured, intent.lang) else {
+                let Some(value) = resolve(name, &captured) else {
                     continue;
                 };
                 let snapshot = slots.clone();
                 slots.insert(name.clone(), value);
-                if walk(intent, rest, tokens, end, slots, accept) {
+                if walk(resolve, rest, tokens, end, slots, accept) {
                     return true;
                 }
                 *slots = snapshot;
@@ -239,19 +250,19 @@ fn walk(
 
 /// Walk `inner` then `rest` as if concatenated, without changing the recursion
 /// shape: match `inner` followed by `rest`.
-fn walk_concat(
-    intent: &CompiledIntent,
+fn walk_concat<V: Clone>(
+    resolve: &dyn Fn(&str, &str) -> Option<V>,
     inner: &[Element],
     rest: &[Element],
     tokens: &[String],
     pos: usize,
-    slots: &mut BTreeMap<String, SlotValue>,
+    slots: &mut BTreeMap<String, V>,
     accept: &mut dyn FnMut(usize) -> bool,
 ) -> bool {
     let mut combined: Vec<Element> = Vec::with_capacity(inner.len() + rest.len());
     combined.extend_from_slice(inner);
     combined.extend_from_slice(rest);
-    walk(intent, &combined, tokens, pos, slots, accept)
+    walk(resolve, &combined, tokens, pos, slots, accept)
 }
 
 /// Confidence heuristic: the share of the utterance pinned down by required

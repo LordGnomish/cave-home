@@ -101,6 +101,10 @@ ours = "src/lib.rs::understand"
 spec = "Family-aware authorization (Charter §6.3 / ADR-007): classify an action by sensitivity and authorize it against the speaker's permission level (allow / confirm / deny)"
 ours = "src/policy.rs::{PermissionLevel,Sensitivity,Decision,sensitivity,authorize}"
 
+[[mapped]]
+spec = "A sentence in a real home: names of things, devices and rooms (and the other names of rooms), kinds of things in a room or in the whole home, only what a device can do, and answers to questions (homeassistant/components/{conversation,intent} 2026.12.3, read and asked; its sentences are CC BY 4.0 and none of them is here)"
+ours = "src/home/"
+
 # ---- unmapped (NOT in this crate; ADR-024 Phase 1b disposition) ------------
 
 [[unmapped]]
@@ -129,9 +133,19 @@ priority = "phase-1b"
 note     = "ADR-024: per-speaker recognition/personalisation depends on the audio + STT layers existing first; it personalises which household member is speaking, not how a sentence is parsed."
 
 [[unmapped]]
-area     = "cave-home-core intent execution wiring"
+area     = "Whoever may not do a thing on the page may not say it; the service conversation.process, the trigger `conversation` and a line on the page; the answers in words"
 priority = "phase-1b"
-note     = "ADR-024: handing a routed IntentAction to cave-home-core to actually switch the light / read the temperature lands once core's entity/command API stabilises. The engine already emits the typed action and is core-agnostic."
+note     = "ADR-024: src/home says what a sentence means and has it done; nothing in the program asks it yet. A door, a gate and a garage come back as `AskFirst`, and whoever calls has to ask."
+
+[[unmapped]]
+area     = "Other names of a single thing"
+priority = "phase-1b"
+note     = "A room has other names (cave-home-hub), an entity has none in the registry of cave-home-core. The name of its device counts as one."
+
+[[unmapped]]
+area     = "Sentences that are understood there and not here: a wish for later (\"in ten minutes\"), timers, lists, players, vacuums, scenes and scripts, floors, a room that is meant because somebody stands in it, two wishes in one sentence"
+priority = "phase-2"
+note     = "Such a sentence is not understood and does nothing."
 
 [[unmapped]]
 area     = "Dialog management / multi-turn follow-ups + slot-filling re-prompts"
@@ -168,6 +182,14 @@ ours         = "src/intents.rs::tests"
 [[spec_test]]
 designed_for = "Routing matched intents to typed actions + unknown-intent / missing-slot errors"
 ours         = "src/route.rs::tests"
+
+[[spec_test]]
+designed_for = "160 sentences in EN/DE/TR in one home, and what Home Assistant 2026.12.3 makes of them there (tools/compare.py)"
+ours         = "tests/home/compared.rs, tests/compared/"
+
+[[spec_test]]
+designed_for = "What the devices of a running home are asked for; nothing opens for people without a question"
+ours         = "tests/home/wishes.rs"
 
 [[spec_test]]
 designed_for = "Localised reply generation across EN/DE/TR + query answer payload handling"
