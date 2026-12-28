@@ -40,7 +40,7 @@ jobs:
 
       - name: the proof checker, if this commit of it was built before
         id: built
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: antt-program
           key: antt-${{ env.RATTLE }}-${{ runner.arch }}
