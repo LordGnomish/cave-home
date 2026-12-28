@@ -227,6 +227,24 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
+| Device: above what it has done | Geçmiş | History | Verlauf |
+| … link to a time: 24 hours | Son gün | Last day | Letzter Tag |
+| … seven days | Son hafta | Last week | Letzte Woche |
+| … 30 days | Son ay | Last month | Letzter Monat |
+| … nothing is known about that time | Bu zaman hakkında bir şey bilinmiyor. | Nothing is known about this time. | Über diese Zeit ist nichts bekannt. |
+| … too many ask at once | Evin şu anda meşgul. Birazdan yeniden dene. | Your home is busy. Try it again in a moment. | Dein Zuhause ist gerade beschäftigt. Versuche es gleich noch einmal. |
+| … opens the table below the drawing | Sayılarla | In numbers | In Zahlen |
+| … table: the hour or the day | Ne zaman | When | Wann |
+| … the average | Ortalama | Average | Durchschnitt |
+| … the smallest number | En düşük | Lowest | Niedrigster Wert |
+| … the largest number | En yüksek | Highest | Höchster Wert |
+| … a meter in all of the time | Toplam | Altogether | Insgesamt |
+| … a meter in each hour or day | Ne kadar | How much | Wie viel |
+| … how long it was on or open | Ne kadar süre | How long | Wie lange |
+| … how often | Kaç kez | How often | Wie oft |
+| A length of time: hours | {} sa | {} h | {} Std. |
+| … minutes | {} dk | {} min | {} Min. |
+| … less than that | bir dakikadan az | under a minute | unter einer Minute |
 | Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
 | … field for the room | Oda | Room | Raum |
 | … in place of a room | Oda yok | No room | Kein Raum |

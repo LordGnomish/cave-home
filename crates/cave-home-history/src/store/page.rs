@@ -39,7 +39,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 /// The most points of a line: more than a phone has room for is of no use.
-const POINTS: usize = 300;
+pub(super) const POINTS: usize = 300;
 /// The most stretches of a series.
 const STRETCHES: usize = 200;
 /// The states of a thing that somebody asks for: when was it last open?
@@ -302,7 +302,7 @@ impl History {
         }
     }
 
-    fn stretches_since(&self, id: &str, from: i64, to: i64) -> Vec<Stretch> {
+    pub(super) fn stretches_since(&self, id: &str, from: i64, to: i64) -> Vec<Stretch> {
         let to = to.min(self.known_until());
         if from >= to {
             return Vec::new();

@@ -48,6 +48,7 @@ fn every_page(lang: Lang, alarms: &[Alarm]) -> Result<Vec<Element>, String> {
         pages.device(&DeviceView {
             device: &home.entities()[0],
             changed: None,
+            past: None,
             others: &[],
             states: &states,
             rooms: home.areas(),

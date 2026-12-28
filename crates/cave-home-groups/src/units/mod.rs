@@ -31,6 +31,7 @@ pub enum Units {
 
 impl Units {
     /// Those of the sensors of this `device_class`, `None` if any unit may do.
+    #[must_use]
     pub fn of(device_class: &str) -> Option<Self> {
         if device_class == TEMPERATURE {
             return Some(Self::Temperature);
@@ -44,6 +45,7 @@ impl Units {
     }
 
     /// Whether `unit` is one of them. No unit is an empty text.
+    #[must_use]
     pub fn has(self, unit: &str) -> bool {
         match self {
             Self::Temperature => [CELSIUS, FAHRENHEIT, KELVIN].contains(&unit),
@@ -54,6 +56,7 @@ impl Units {
 
     /// `value` in the unit `from`, in the unit `to`. `None` if that cannot be
     /// told.
+    #[must_use]
     pub fn convert(self, value: f64, from: &str, to: &str) -> Option<f64> {
         if from == to {
             return Some(value);
@@ -93,7 +96,29 @@ impl Units {
     }
 }
 
+/// `value` in the unit `from`, in the unit `to`, for a sensor of this
+/// `device_class`.
+///
+/// Without a class, or with one that has other units, it is up to the units: `None` if they are of two kinds, or if it depends on what is
+/// measured. A gas in the air weighs what it weighs.
+#[must_use]
+pub fn converted(value: f64, device_class: Option<&str>, from: &str, to: &str) -> Option<f64> {
+    let by = |units: Units| units.convert(value, from, to);
+    if let Some(known) = device_class.and_then(Units::of).and_then(by) {
+        return Some(known);
+    }
+    // Degrees are a temperature, and not the difference of two.
+    if let Some(known) = by(Units::Temperature) {
+        return Some(known);
+    }
+    let mut all = FAMILIES.iter().map(Units::Convertible).filter_map(by);
+    let first = all.next()?;
+    let is_same = |other: f64| (other - first).abs() <= first.abs() * 1e-9;
+    all.all(is_same).then_some(first)
+}
+
 /// The unit in which a home shows a temperature that is measured in `unit`.
+#[must_use]
 pub fn shown_in(device_class: Option<&str>, unit: &str) -> Option<&'static str> {
     (device_class == Some(TEMPERATURE) && unit == FAHRENHEIT).then_some(CELSIUS)
 }
@@ -123,5 +148,28 @@ mod tests {
             assert!(is_near, "{class}: {value} {from} is {found:?} {to}");
         }
         assert!(Units::of("monetary").is_none());
+    }
+
+    #[test]
+    fn a_unit_says_what_it_is_when_nobody_else_does() {
+        for (class, from, to, expected) in [
+            (Some("energy"), "Wh", "kWh", Some(0.002)),
+            (None, "Wh", "kWh", Some(0.002)),
+            (Some("something new"), "Wh", "kWh", Some(0.002)),
+            (Some("humidity"), "Wh", "kWh", Some(0.002)),
+            (None, "K", "°C", Some(-271.15)),
+            (None, "Wh", "m³", None),
+            (None, "Wh", "pieces", None),
+            // That depends on the gas.
+            (Some("carbon_monoxide"), "mg/m³", "ppm", Some(1.717_4)),
+            (None, "μg/m³", "ppb", None),
+        ] {
+            let found = converted(2.0, class, from, to);
+            let is_near = match (found, expected) {
+                (Some(found), Some(expected)) => (found - expected).abs() < 1e-3,
+                (found, expected) => found == expected,
+            };
+            assert!(is_near, "{class:?}: {from} is {found:?} {to}");
+        }
     }
 }

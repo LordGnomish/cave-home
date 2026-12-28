@@ -1086,3 +1086,75 @@ fn moves_late_states_and_power_cuts_together_leave_every_day_right() -> TestResu
     }
     Ok(())
 }
+
+// ---- events, and days of which nothing is known -----------------------------
+
+/// Each press of a button says which one it was, however many there are.
+#[test]
+fn a_button_that_is_pressed_all_day_is_no_more_work() -> TestResult {
+    let disk = TestDisk::default();
+    let history = home(&disk, "UTC")?;
+    let (button, kind) = ("event.button", "event.button#event_type");
+    let count = 16_000;
+    let presses = (0..count).map(|n: i64| {
+        let at = START + n * 5_000;
+        let which = if n % 2 == 0 { "single" } else { "double" };
+        [
+            change(button, at, &format!("press {n}")),
+            change(kind, at, which),
+        ]
+    });
+    for some in presses.flatten().collect::<Vec<_>>().chunks(4_000) {
+        history.record(some);
+    }
+    history.know_until(START + 2 * DAY);
+    for _ in 0..2 {
+        let begun = Instant::now();
+        let events = history.events(&[button], START, START + DAY, usize::MAX);
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            begun.elapsed()
+        );
+        assert_eq!(events.len(), 16_000);
+        for (number, event) in events.iter().enumerate() {
+            let which = if number % 2 == 0 { "single" } else { "double" };
+            assert_eq!(event.kind.as_deref(), Some(which), "{number}");
+        }
+        // The first one of a time that begins in between.
+        let from = START + 5_000 + 1;
+        let events = history.events(&[button], from, START + DAY, 1);
+        assert_eq!(events[0].kind.as_deref(), Some("single"));
+        history.tidy(START + 2 * DAY + HOUR, true)?;
+    }
+    Ok(())
+}
+
+/// The hub was off for days, and the door was opened meanwhile. That is told
+/// wherever the question begins.
+#[test]
+fn a_change_after_days_of_which_nothing_is_known_is_told() -> TestResult {
+    let disk = TestDisk::default();
+    let history = home(&disk, "UTC")?;
+    let (door, lamp) = ("binary_sensor.door", "light.hall");
+    let back = START + 3 * DAY + HOUR;
+    history.record(&[
+        change(door, START + HOUR, "off"),
+        change(lamp, START + HOUR, "off"),
+        change(door, START + 2 * HOUR, ""),
+        // Something else is known on the days in between.
+        change(lamp, START + DAY + HOUR, "on"),
+        change(lamp, START + 2 * DAY + HOUR, "off"),
+        change(door, back, "on"),
+    ]);
+    history.know_until(START + 4 * DAY);
+    for _ in 0..2 {
+        for hours in 2..73 {
+            let events = history.events(&[door], START + hours * HOUR, START + 4 * DAY, 9);
+            let at: Vec<_> = events.iter().map(|event| event.at).collect();
+            assert_eq!(at, [back], "{hours}");
+        }
+        history.tidy(START + 4 * DAY + HOUR, true)?;
+    }
+    Ok(())
+}

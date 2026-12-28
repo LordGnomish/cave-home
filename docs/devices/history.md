@@ -10,8 +10,24 @@ recorder:
 
 `history:` does the same. Without one of the two nothing is written down.
 
-The page of your home does not show it yet. What is written down from today on
-will be there when it does.
+## Where you see it
+
+Open a device on the page of your home. Below what can be set is its last day,
+with the last week and the last month one tap away:
+
+- a line for what is measured: temperature, power, humidity. Around an average
+  there is a shade from the smallest to the largest number.
+- a bar for what is on or off, open or closed. A block is on, a line is off, and
+  dots are a time about which nothing is known. For a week and a month there is a
+  column for each day instead: how long it was on.
+- a column for each hour or day for a meter: how much it has counted.
+
+"In numbers" opens the same as a table. It says from when until when a door was
+open, and for what goes on and off all day how often and how long in each hour.
+
+A week is today and the six days before, a month today and the 29 days before.
+Everybody who signs in to the page of your home sees this. A sensor that says
+words has no history there, and neither has a scene or a camera.
 
 ## For how long
 
@@ -40,6 +56,9 @@ The days are those of the time zone of your home, `time_zone` in `homeassistant:
 What your devices say: on and off, temperatures, meters. Of some it is more than
 that: how bright a lamp is, how far a blind is open, what a thermostat is set to
 and what it measures, how full a battery is.
+
+A meter that says kWh one day and has said Wh before goes on in Wh, and so does
+everything that is measured: the first unit stays.
 
 Leave something out:
 

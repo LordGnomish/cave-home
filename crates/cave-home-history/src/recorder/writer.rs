@@ -6,7 +6,8 @@ use super::choice::{AWAY, HOME, PRESENCE};
 use super::dating::Dating;
 use super::inbox::{Inbox, Report};
 use super::{Numbers, Order, is_private, steady, wall};
-use crate::store::{Change, Description, Entity, History, LAST_RESET, Number, Value, part, split};
+use crate::store::{Change, Description, History, LAST_RESET, Number, Value, part, split};
+use cave_home_groups::units::converted;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::sync::Arc;
@@ -121,10 +122,18 @@ impl Writer {
     ///
     /// What an earlier program has written down although it is private goes.
     pub fn begin(&mut self) {
+        // Who was in a group is not written down, but what it said.
+        let is_group = |id: &str| id.starts_with("group.");
+        let mut private = self.history.have_been(AWAY, |_| true);
+        private.extend(self.history.have_been(HOME, is_group));
         for entity in self.history.entities() {
-            if self.was_private(&entity) {
-                self.history.take_out(&entity.entity_id);
+            let class = entity.description.device_class.as_deref();
+            if is_private(&entity.entity_id) || class == Some(PRESENCE) {
+                private.insert(entity.entity_id);
             }
+        }
+        for id in private {
+            self.history.take_out(&id);
         }
         self.trouble.hear(&self.history.finish());
         for entity in self.history.entities() {
@@ -137,21 +146,6 @@ impl Writer {
         }
         self.history.break_off(self.first);
         self.trouble.hear(&self.history.begin());
-    }
-
-    /// Whether what is written down about `entity` is private.
-    fn was_private(&self, entity: &Entity) -> bool {
-        let id = &*entity.entity_id;
-        let class = entity.description.device_class.as_deref();
-        // Who was in a group is not written down, but what it said.
-        let is_about_people = || {
-            let states = self.history.states(&[id], 0, i64::MAX);
-            let mut states = states.iter().flat_map(|states| &states.changes);
-            states.any(
-                |state| matches!(&state.value, Value::Word(word) if matches!(&**word, HOME | AWAY)),
-            )
-        };
-        is_private(id) || class == Some(PRESENCE) || (id.starts_with("group.") && is_about_people())
     }
 
     /// Have the history of `from` go on under `to`, or take it out.
@@ -309,6 +303,41 @@ impl Writer {
         self.told(entity_id, at, value, description)
     }
 
+    /// A number in the unit in which the entity has its history already, if it
+    /// has changed to another one of the same kind: kilowatt hours that go on
+    /// from watt hours. The recorder of Home Assistant does it for its averages
+    /// (`_normalize_states`, `components/sensor/recorder.py`).
+    fn in_its_unit(
+        &self,
+        entity_id: &str,
+        value: Value,
+        description: Arc<Description>,
+    ) -> (Value, Arc<Description>) {
+        let known = self.known.get(entity_id).map(|known| &known.description);
+        let units =
+            known.and_then(|known| Some((description.unit.as_ref()?, known.unit.as_ref()?)));
+        let (Some((from, to)), Value::Number(number)) = (units, &value) else {
+            return (value, description);
+        };
+        if from == to {
+            return (value, description);
+        }
+        let class = description.device_class.as_deref();
+        let Some(number) = converted(number.value(), class, from, to) else {
+            return (value, description);
+        };
+        // Without what only the arithmetic has added.
+        let text = format!("{number:.8}");
+        let text = text.trim_end_matches('0').trim_end_matches('.');
+        let value = Number::parse(text).map_or(value, Value::Number);
+        let unit = Some(to.clone());
+        let description = Description {
+            unit,
+            ..(*description).clone()
+        };
+        (value, Arc::new(description))
+    }
+
     /// The change to `value` at the time `at`, `None` if it is that already.
     fn told(
         &mut self,
@@ -317,6 +346,7 @@ impl Writer {
         value: Value,
         description: Arc<Description>,
     ) -> Option<Change> {
+        let (value, description) = self.in_its_unit(&entity_id, value, description);
         let is_new = !self.known.contains_key(&entity_id);
         let known = self
             .known

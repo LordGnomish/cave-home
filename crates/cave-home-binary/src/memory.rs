@@ -12,7 +12,10 @@
 
 use cave_home_energy::EnergyConfig;
 use cave_home_history::recorder::is_private;
-use cave_home_history::store::{FOLDER_NAME, History, HistoryError, Settings, Span, split};
+use cave_home_history::store::{FOLDER_NAME, History, HistoryError, Recent, Settings, Span, split};
+use cave_home_hub::BoxFuture;
+use cave_home_portal::past::{self, Wanted};
+use cave_home_portal_server::{Asked, Forgotten, Remembers};
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -138,6 +141,73 @@ impl Memory {
     }
 }
 
+/// The page of a device asks this.
+impl Remembers for Memory {
+    fn recent(&self, asked: Asked) -> BoxFuture<'_, Result<past::Recent, Forgotten>> {
+        let question = move |history: &History| {
+            let attribute = match asked.wanted {
+                Wanted::Attribute(name) => Some(name),
+                Wanted::Number | Wanted::OnAndOff => None,
+            };
+            let span = match asked.span {
+                past::Span::Day => Span::Day,
+                past::Span::Week => Span::Week,
+                past::Span::Month => Span::Month,
+            };
+            let is_on = |state: &str| past::is_on(asked.domain, state);
+            let recent = history.recent(&asked.id, attribute, span, asked.now, &is_on)?;
+            Some(for_a_page(&recent))
+        };
+        Box::pin(async move {
+            let recent = self.ask(question).await.map_err(|why| match why {
+                NoPage::NotRemembered => Forgotten::Nothing,
+                NoPage::Busy => Forgotten::NotNow,
+            })?;
+            recent.ok_or(Forgotten::Nothing)
+        })
+    }
+}
+
+/// The same in the words of the pages.
+fn for_a_page(recent: &Recent) -> past::Recent {
+    let points = recent.line.iter().map(|point| past::Point {
+        at: point.at,
+        value: point.value.map(|known| past::Range {
+            mean: known.mean,
+            smallest: known.smallest,
+            largest: known.largest,
+        }),
+    });
+    let parts = recent.parts.iter().map(|part| past::Part {
+        from: part.from,
+        to: part.to,
+        number: part.number.map(|number| past::Range {
+            mean: number.mean,
+            smallest: number.smallest,
+            largest: number.largest,
+        }),
+        growth: part.growth,
+        on: part.on.map(|on| past::On {
+            times: on.times,
+            lasted: on.lasted,
+        }),
+    });
+    let pieces = recent.pieces.iter().map(|piece| past::Piece {
+        from: piece.from,
+        to: piece.to,
+        is_on: piece.is_on,
+    });
+    past::Recent {
+        unit: recent.unit.as_deref().map(str::to_owned),
+        step: recent.step,
+        line: points.collect(),
+        parts: parts.collect(),
+        pieces: pieces.collect(),
+        is_rough: recent.is_rough,
+        to: recent.to,
+    }
+}
+
 /// Take what the home in `folder` remembers about the entity `id` out of all
 /// files. Returns what to say about it.
 ///
@@ -248,7 +318,8 @@ fn not_all(folder: &Path, history: &History, reason: std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cave_home_history::store::{Change, Settings, Value};
+    use cave_home_history::store::{Change, Number, Settings, Value};
+    use cave_home_portal::area::Domain;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use tokio::time::Instant;
@@ -317,6 +388,66 @@ mod tests {
         Ok(())
     }
 
+    /// What the page of a device gets is what the history says, by its kind.
+    #[tokio::test]
+    async fn the_page_of_a_device_is_told_what_it_did() -> TestResult {
+        let place = Place::new()?;
+        let memory = Memory::default();
+        let ask = |id: &str, domain, wanted, span| {
+            memory.recent(Asked {
+                id: id.to_owned(),
+                domain,
+                wanted,
+                span,
+                now: NOW,
+            })
+        };
+        let lamp = |span| ask("light.hall", Domain::Light, Wanted::OnAndOff, span);
+        assert_eq!(lamp(past::Span::Day).await, Err(Forgotten::Nothing));
+        let history = place.history()?;
+        let warm = |at, value| Change {
+            entity_id: "climate.bath#current_temperature".into(),
+            at,
+            value: Value::Number(Number::decimal(value, 1)),
+            description: None,
+        };
+        history.record(&[warm(NOW - 3_000, 195), warm(NOW - 1_000, 205)]);
+        memory.is_now(Some(history));
+        let day = lamp(past::Span::Day)
+            .await
+            .map_err(|why| format!("{why:?}"))?;
+        assert_eq!(day.parts.len(), 24);
+        let on: Vec<_> = day
+            .pieces
+            .iter()
+            .map(|one| (NOW - one.from, one.is_on))
+            .collect();
+        assert_eq!(on, [(2_000, false), (1_000, true)]);
+        for (span, count) in [(past::Span::Week, 7), (past::Span::Month, 30)] {
+            let recent = lamp(span).await.map_err(|why| format!("{why:?}"))?;
+            assert_eq!(recent.parts.len(), count);
+            let last = recent.parts[count - 1].on.ok_or("nothing today")?;
+            assert_eq!((last.times, last.lasted), (1, 1_000));
+        }
+        let attribute = Wanted::Attribute("current_temperature");
+        let bath = ask("climate.bath", Domain::Climate, attribute, past::Span::Day).await;
+        // It was never told what the thermostat itself was, and that is enough.
+        let bath = bath.map_err(|why| format!("{why:?}"))?;
+        let line: Vec<_> = bath.line.iter().filter_map(|point| point.value).collect();
+        assert_eq!(
+            line.iter().map(|one| one.mean).collect::<Vec<_>>(),
+            [19.5, 20.5]
+        );
+        let none = ask(
+            "light.none",
+            Domain::Light,
+            Wanted::OnAndOff,
+            past::Span::Day,
+        );
+        assert_eq!(none.await, Err(Forgotten::Nothing));
+        Ok(())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn only_some_ask_at_once_and_the_others_do_not_wait_for_ever() -> TestResult {
         let place = Place::new()?;
@@ -329,6 +460,14 @@ mod tests {
         let page = memory.page("light.hall", Span::Day, NOW).await;
         assert_eq!(page, Err(NoPage::Busy));
         assert_eq!(begun.elapsed(), PATIENCE);
+        let asked = Asked {
+            id: "light.hall".to_owned(),
+            domain: Domain::Light,
+            wanted: Wanted::OnAndOff,
+            span: past::Span::Day,
+            now: NOW,
+        };
+        assert_eq!(memory.recent(asked).await, Err(Forgotten::NotNow));
         drop(taken);
         assert!(memory.page("light.hall", Span::Day, NOW).await.is_ok());
         Ok(())

@@ -391,6 +391,21 @@ fn ends(mut times: impl DoubleEndedIterator<Item = i64>) -> (i64, i64) {
     (first, times.next_back().unwrap_or(first))
 }
 
+/// The disk did not read a part of a file, and may do so the next time.
+#[derive(Debug, thiserror::Error)]
+#[error("a part of it cannot be read at the moment")]
+pub struct NotNow;
+
+impl NotNow {
+    /// Whether `error` is about that.
+    pub fn is(error: &io::Error) -> bool {
+        let inner = error.get_ref();
+        inner
+            .and_then(|inner| inner.downcast_ref::<Self>())
+            .is_some()
+    }
+}
+
 /// So often the disk is asked for a block, once a minute, before it counts as
 /// damaged.
 const TRIES: u32 = 10;
@@ -455,6 +470,11 @@ impl Segment {
             unread: AtomicBool::new(false),
             tries: AtomicU32::new(0),
         })
+    }
+
+    /// Whether `word` is anywhere in it.
+    pub fn has_word(&self, word: &str) -> bool {
+        self.words.iter().any(|known| &**known == word)
     }
 
     /// What it has of the entities, in the order of their ids.
@@ -542,9 +562,7 @@ impl Segment {
             return Ok(());
         }
         if self.tries.fetch_add(1, Ordering::Relaxed) + 1 < TRIES {
-            return Err(io::Error::other(
-                "a part of it cannot be read at the moment",
-            ));
+            return Err(io::Error::other(NotNow));
         }
         self.damaged.store(true, Ordering::Relaxed);
         Ok(())

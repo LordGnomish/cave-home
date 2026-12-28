@@ -1001,6 +1001,134 @@ pub const SAME_DEVICE: Words = Words {
     tr: "Aynı cihazdan",
 };
 
+// ---- what a device has done -------------------------------------------------
+
+/// Above what a device has done.
+pub const HISTORY: Words = Words {
+    en: "History",
+    de: "Verlauf",
+    tr: "Geçmiş",
+};
+
+/// The hour of now and the 23 before.
+pub const LAST_DAY: Words = Words {
+    en: "Last day",
+    de: "Letzter Tag",
+    tr: "Son gün",
+};
+
+/// Today and the six days before.
+pub const LAST_WEEK: Words = Words {
+    en: "Last week",
+    de: "Letzte Woche",
+    tr: "Son hafta",
+};
+
+/// Today and the 29 days before.
+pub const LAST_MONTH: Words = Words {
+    en: "Last month",
+    de: "Letzter Monat",
+    tr: "Son ay",
+};
+
+/// In place of the drawing: there is nothing about this time.
+pub const NOTHING_KNOWN: Words = Words {
+    en: "Nothing is known about this time.",
+    de: "Über diese Zeit ist nichts bekannt.",
+    tr: "Bu zaman hakkında bir şey bilinmiyor.",
+};
+
+/// The same while too many others ask.
+pub const HISTORY_LATER: Words = Words {
+    en: "Your home is busy. Try it again in a moment.",
+    de: "Dein Zuhause ist gerade beschäftigt. Versuche es gleich noch einmal.",
+    tr: "Evin şu anda meşgul. Birazdan yeniden dene.",
+};
+
+/// It opens the table with the numbers.
+pub const IN_NUMBERS: Words = Words {
+    en: "In numbers",
+    de: "In Zahlen",
+    tr: "Sayılarla",
+};
+
+/// Above the hours or days of the table.
+pub const WHEN: Words = Words {
+    en: "When",
+    de: "Wann",
+    tr: "Ne zaman",
+};
+
+/// Above the averages.
+pub const AVERAGE: Words = Words {
+    en: "Average",
+    de: "Durchschnitt",
+    tr: "Ortalama",
+};
+
+/// The smallest number of a time.
+pub const LOWEST: Words = Words {
+    en: "Lowest",
+    de: "Niedrigster Wert",
+    tr: "En düşük",
+};
+
+/// The largest one.
+pub const HIGHEST: Words = Words {
+    en: "Highest",
+    de: "Höchster Wert",
+    tr: "En yüksek",
+};
+
+/// What a meter has counted in all of the time.
+pub const ALTOGETHER: Words = Words {
+    en: "Altogether",
+    de: "Insgesamt",
+    tr: "Toplam",
+};
+
+/// What it has counted in one hour or day.
+pub const HOW_MUCH: Words = Words {
+    en: "How much",
+    de: "Wie viel",
+    tr: "Ne kadar",
+};
+
+/// For how long something was on.
+pub const HOW_LONG: Words = Words {
+    en: "How long",
+    de: "Wie lange",
+    tr: "Ne kadar süre",
+};
+
+/// How often it was switched on.
+pub const HOW_OFTEN: Words = Words {
+    en: "How often",
+    de: "Wie oft",
+    tr: "Kaç kez",
+};
+
+/// A length of time.
+pub const HOURS: Words = Words {
+    en: "{} h",
+    de: "{} Std.",
+    tr: "{} sa",
+};
+
+/// The same, or the rest of one.
+pub const MINUTES: Words = Words {
+    en: "{} min",
+    de: "{} Min.",
+    tr: "{} dk",
+};
+
+/// A very short one.
+pub const UNDER_A_MINUTE: Words = Words {
+    en: "under a minute",
+    de: "unter einer Minute",
+    tr: "bir dakikadan az",
+};
+
 // ---- names and rooms --------------------------------------------------------
 
 /// What opens the form for another name and another room of a device.
@@ -1830,6 +1958,24 @@ pub const ALL: &[Words] = &[
     CODE,
     SET,
     SAME_DEVICE,
+    HISTORY,
+    LAST_DAY,
+    LAST_WEEK,
+    LAST_MONTH,
+    NOTHING_KNOWN,
+    HISTORY_LATER,
+    IN_NUMBERS,
+    WHEN,
+    AVERAGE,
+    LOWEST,
+    HIGHEST,
+    ALTOGETHER,
+    HOW_MUCH,
+    HOW_LONG,
+    HOW_OFTEN,
+    HOURS,
+    MINUTES,
+    UNDER_A_MINUTE,
     NAME_AND_ROOM,
     ROOM,
     NO_ROOM,

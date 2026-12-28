@@ -48,7 +48,7 @@ mod combine;
 mod config;
 mod messages;
 mod running;
-mod units;
+pub mod units;
 
 pub use config::{Config, PLATFORM, platform, sections};
 pub use running::Groups;

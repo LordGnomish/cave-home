@@ -61,12 +61,25 @@ pub struct View {
     pub holes: Vec<(i64, i64)>,
     /// What is known about each entity now, and since when.
     pub entities: BTreeMap<Arc<str>, (i64, Arc<Description>)>,
+    /// [`Unfinished::moves`], for whoever reads.
+    pub moves: Vec<Move>,
 }
 
 impl View {
     /// How many states are in memory.
     fn len(&self) -> usize {
         self.hot.len + self.frozen.as_ref().map_or(0, |frozen| frozen.len)
+    }
+
+    /// The files, without those in which `id` is something else: it was taken
+    /// out, or got another id, and they are not written anew yet.
+    pub fn segments_of(&self, id: &str) -> Vec<Arc<Segment>> {
+        let mut segments = self.segments.clone();
+        if self.moves.iter().any(|it| it.concerns(id)) {
+            let id: Arc<str> = id.into();
+            segments.retain(|s| id_now(&self.moves, s.about.number, &id).as_ref() == Some(&id));
+        }
+        segments
     }
 
     pub fn move_entity(&mut self, it: &Move) {
@@ -225,6 +238,7 @@ impl History {
         for (id, (at, description)) in &filed.entities {
             view.describe(id, *at, description);
         }
+        view.moves.clone_from(&moves);
         let mut log = Log::new(disk.clone(), numbers.clone(), sizes.log, record + 1);
         for (number, size) in found.logs {
             log.add_file(number, size);

@@ -361,3 +361,90 @@ fn the_others_stay_as_they_were() -> TestResult {
     }
     compare(&history, &model, START + DAYS * DAY)
 }
+
+/// Nobody finds what was taken out, also while the files have it yet, and what
+/// comes under the same id is new.
+#[test]
+fn what_was_taken_out_is_not_found_in_the_files_either() -> TestResult {
+    let disk = TestDisk::default();
+    let history = days(&disk)?;
+    let other = all(&history, "sensor.energy");
+    let nothing = all(&history, "sensor.none").replace("sensor.none", OLD);
+    assert_ne!(all(&history, OLD), nothing);
+    history.take_out(OLD);
+    assert!(is_in_files(&disk, OLD));
+    assert_eq!(all(&history, OLD), nothing);
+    let end = START + DAYS * DAY;
+    assert_eq!(history.state_at(OLD, START + DAY), None);
+    history.record(&[change(OLD, end, "1")]);
+    history.know_until(end + HOUR);
+    let new = || history.states(&[OLD], 0, i64::MAX).remove(0).changes.len();
+    assert_eq!(new(), 1);
+    history.finish()?;
+    assert_eq!(new(), 1);
+    history.know_until(end);
+    assert_eq!(all(&history, "sensor.energy"), other);
+    Ok(())
+}
+
+/// The other files are written anew when one has to wait.
+#[test]
+fn a_file_that_has_to_wait_does_not_hold_up_the_others() -> TestResult {
+    for restarts in [false, true] {
+        let disk = TestDisk::default();
+        let history = days(&disk)?;
+        let has = |name: &String| {
+            let content = disk.content(name).unwrap_or_default();
+            content
+                .windows(OLD.len())
+                .any(|part| part == OLD.as_bytes())
+        };
+        // The log says that it goes.
+        let is_segment = |name: &String| !name.starts_with("log-");
+        let with_it = || -> Vec<String> {
+            let names = disk.names().into_iter().filter(is_segment);
+            names.filter(&has).collect()
+        };
+        let first = with_it().into_iter().next().ok_or("it is in no file")?;
+        disk.set_broken(Some(&first));
+        history.take_out(OLD);
+        assert!(history.finish().is_err());
+        assert_eq!(with_it(), [&*first]);
+        disk.set_broken(None);
+        let left = history.states(&[OLD], 0, i64::MAX).remove(0);
+        assert_eq!(left.changes.len(), 0);
+        if restarts {
+            drop(history);
+            open(&disk)?;
+        } else {
+            history.finish()?;
+        }
+        assert_eq!(with_it(), [""; 0], "{restarts}");
+    }
+    Ok(())
+}
+
+#[test]
+fn whoever_has_ever_been_something_is_found() -> TestResult {
+    let disk = TestDisk::default();
+    let history = days(&disk)?;
+    let end = START + DAYS * DAY;
+    let been = |history: &History| -> Vec<String> {
+        let found = history.have_been("not_home", |id| id != "sensor.asked_not");
+        found.iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(been(&history), [""; 0]);
+    for id in ["sensor.ada", "sensor.asked_not", "group.all"] {
+        history.record(&[change(id, end, "not_home"), change(id, end + 1, "home")]);
+    }
+    // In memory, in the details, and when there are only averages.
+    assert_eq!(been(&history), ["group.all", "sensor.ada"]);
+    for days in [2, 40] {
+        history.know_until(end + days * DAY);
+        history.tidy(end + days * DAY, true)?;
+        assert_eq!(been(&history), ["group.all", "sensor.ada"], "{days}");
+    }
+    history.take_out("sensor.ada");
+    assert_eq!(been(&history), ["group.all"]);
+    Ok(())
+}
