@@ -59,7 +59,7 @@ note  = "numbers, window, acknowledgements, adaptive timeout, repeats, resets, h
 
 [[spec_section]]
 spec  = "Serial port, 115200 baud, and TCP"
-ours  = "src/ezsp/port.rs"
+ours  = "crates/cave-home-stick-port"
 tried = "pseudo terminal, socket"
 note  = "no USB device has been opened with it"
 
@@ -215,7 +215,7 @@ note     = "A command goes to one lamp at a time."
 spec  = "Base Device Behavior 3.1, 6.4 and 7.3; ZCL 8, 3.16 and 3.18: a device asks whether the hub is there, by Poll Control or Keep Alive"
 ours  = "src/mesh/{interview,run}.rs"
 tried = "test stick"
-note  = "A check-in is answered without asking the device to stay awake"
+note  = "A device is asked to look for its messages for ten seconds while something waits for it, and told when it can sleep again. One that was set up before is told once where the hub is"
 
 [[unmapped]]
 area     = "Joining with a key that both sides work out (Dynamic Link Key, Base Device Behavior 3.1, 5.6.4)"
