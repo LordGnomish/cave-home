@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the different kinds of devices are in the home: domains, classes, units
-//! and names as Home Assistant 2026.5.2 has them (`components/matter`).
+//! and names as Home Assistant has them (`components/matter`).
 
 use crate::TestResult;
 use crate::device::{DIGITS, Device, Memory, at};
@@ -373,4 +373,353 @@ async fn a_part_has_a_name_in_the_language_of_the_home() -> TestResult {
         assert_eq!(house.attribute(id, "friendly_name"), json!(name));
     }
     Ok(())
+}
+
+/// A contact is what its device is there for, so it is called like that.
+#[tokio::test]
+async fn a_contact_has_the_name_of_its_device() -> TestResult {
+    let closed = || [(0x45, 0, Value::Bool(true))];
+    let battery = [(0x2F, 12, Value::from(9_u8)), (0x2F, 14, Value::from(1_u8))];
+    let one = plain()?
+        .with(1, &[0x15], closed())
+        .with(2, &[0x11], battery);
+    let (house, _device) = House::with(one).await?;
+    // The battery says how full it is, and that it is time for a new one.
+    assert_eq!(
+        shown(&house),
+        expected(&[
+            ("binary_sensor.example_lamp", "off", "door", ""),
+            ("binary_sensor.example_lamp_battery", "on", "battery", ""),
+            ("sensor.example_lamp_battery", "4", "battery", "%"),
+        ])
+    );
+    let two = plain()?
+        .with(1, &[0x15], closed())
+        .with(2, &[0x15], closed());
+    let (house, _device) = House::with(two).await?;
+    let ids = [
+        "binary_sensor.example_lamp_door_1",
+        "binary_sensor.example_lamp_door_2",
+    ];
+    assert_eq!(house.entities(), ids);
+    Ok(())
+}
+
+#[tokio::test]
+async fn more_sensors_have_the_units_of_a_household() -> TestResult {
+    let sensors = plain()?
+        .with(1, &[0x0306], [(0x404, 0, Value::Null)])
+        .with(2, &[0x0045], [(0x430, 1, Value::from(37_u8))])
+        .with(
+            3,
+            &[0x0510],
+            [(0x90, 14, signed(49_980)), (0x90, 17, signed(-9_850))],
+        );
+    let (house, device) = House::with(sensors).await?;
+    assert_eq!(
+        shown(&house),
+        expected(&[
+            ("sensor.example_lamp_flow", "unknown", "", "m³/h"),
+            ("sensor.example_lamp_frequency", "49.98", "frequency", "Hz"),
+            ("sensor.example_lamp_moisture", "37", "moisture", "%"),
+            (
+                "sensor.example_lamp_power_factor",
+                "-98.5",
+                "power_factor",
+                "%"
+            ),
+        ])
+    );
+    device.set(at(1, 0x404, 0), Value::from(125_u16)).await;
+    house.is("sensor.example_lamp_flow", "12.5").await
+}
+
+/// Some meters list what they cannot measure. What they have measured before
+/// stays.
+#[tokio::test]
+async fn a_power_nobody_measures_is_not_shown() -> TestResult {
+    let plug = plain()?.with(
+        1,
+        &[0x0510],
+        [(0x90, 8, Value::Null), (0x90, 4, Value::Null)],
+    );
+    let (house, device) = House::with(plug).await?;
+    assert_eq!(house.entities(), ["sensor.example_lamp_voltage"]);
+    device.set(at(1, 0x90, 8), signed(1000)).await;
+    house.is("sensor.example_lamp_power", "1.0").await?;
+    device.set(at(1, 0x90, 8), Value::Null).await;
+    house.is("sensor.example_lamp_power", "unknown").await
+}
+
+/// A sensor for the air says in which unit it measures, and is believed if
+/// anybody measures that in this unit.
+#[tokio::test]
+async fn the_air_is_measured_in_the_unit_of_the_sensor() -> TestResult {
+    for (cluster, unit, expected) in [
+        (0x40C, None, "ppm"),
+        (0x40C, Some(0), "ppm"),
+        (0x40C, Some(1), "ppb"),
+        (0x40C, Some(2), "ppm"),
+        (0x40C, Some(3), "mg/m³"),
+        (0x40C, Some(4), "μg/m³"),
+        (0x40C, Some(7), "ppm"),
+        (0x40D, Some(1), "ppm"),
+        (0x42A, Some(3), "μg/m³"),
+    ] {
+        let unit = unit.map(|unit: u8| (cluster, 8, Value::from(unit)));
+        let value = (cluster, 0, Value::Double(2.0));
+        let sensor = plain()?.with(1, &[0x2C], unit.into_iter().chain([value]));
+        let (house, _device) = House::with(sensor).await?;
+        let id = house.entities().pop().ok_or("no sensor")?;
+        let shown = house.attribute(&id, "unit_of_measurement");
+        assert_eq!(shown, json!(expected), "{cluster:x}");
+        assert_eq!(house.state(&id).as_deref(), Some("2.0"));
+    }
+    Ok(())
+}
+
+fn blind(kind: u8, features: u32, more: &[(u32, u16)]) -> TestResult<Memory> {
+    let commands = Value::Array([0_u8, 1, 2, 5, 8].map(Value::from).into());
+    let blind = plain()?.with(
+        1,
+        &[0x0202],
+        [
+            (0x102, 0, Value::from(kind)),
+            (0x102, 10, Value::from(0_u8)),
+            (0x102, 0xFFF9, commands),
+            (0x102, 0xFFFC, Value::from(features)),
+        ],
+    );
+    let more = more
+        .iter()
+        .map(|(attribute, value)| (at(1, 0x102, *attribute), Value::from(*value)));
+    let mut blind = blind;
+    blind.attributes.extend(more);
+    Ok(blind)
+}
+
+#[tokio::test]
+async fn a_blind_says_what_it_is() -> TestResult {
+    let id = "cover.example_lamp";
+    for (kind, class) in [
+        (0, json!("shade")),
+        (3, json!("shade")),
+        (4, json!("curtain")),
+        (5, json!("awning")),
+        (6, json!("shutter")),
+        (7, json!("blind")),
+        (8, json!("blind")),
+        (9, json!(null)),
+        (255, json!(null)),
+    ] {
+        let (house, _device) = House::with(blind(kind, 5, &[(14, 0)])?).await?;
+        assert_eq!(house.attribute(id, "device_class"), class, "{kind}");
+        // It takes a command for slats, and has none.
+        assert_eq!(house.attribute(id, "supported_features"), json!(15));
+    }
+    Ok(())
+}
+
+/// Some say that they move for as long as nobody moves them again.
+#[tokio::test]
+async fn a_blind_that_is_where_it_goes_does_not_move() -> TestResult {
+    let id = "cover.example_lamp";
+    let there = [(14, 3000), (11, 3000), (15, 0), (12, 0)];
+    let (house, device) = House::with(blind(8, 0x17, &there)?).await?;
+    device.set(at(1, 0x102, 10), Value::from(2_u8)).await;
+    device.set(at(1, 0x102, 14), Value::from(4000_u16)).await;
+    house.is(id, "closing").await?;
+    device.set(at(1, 0x102, 11), Value::from(4000_u16)).await;
+    house.is(id, "open").await?;
+    device.set(at(1, 0x102, 12), Value::from(5000_u16)).await;
+    house.is(id, "closing").await?;
+    // Nobody knows, so it is believed.
+    device.set(at(1, 0x102, 12), Value::Null).await;
+    device.set(at(1, 0x102, 10), Value::from(1_u8)).await;
+    house.is(id, "opening").await?;
+    // One that does not say where it is, too, and one that does not know its
+    // own slats.
+    for (features, state) in [(0x03, "closing"), (0x07, "closing"), (0x05, "open")] {
+        let mut blind = blind(8, features, &there[..2])?;
+        let moves = Value::from(2_u8);
+        blind.attributes.insert(at(1, 0x102, 10), moves);
+        blind.attributes.insert(at(1, 0x102, 15), Value::Null);
+        let (house, _device) = House::with(blind).await?;
+        assert_eq!(house.state(id).as_deref(), Some(state), "{features}");
+    }
+    Ok(())
+}
+
+/// It hangs where it is, and only its slats turn.
+#[tokio::test]
+async fn a_blind_with_slats_and_nothing_else() -> TestResult {
+    let id = "cover.example_lamp";
+    let (house, device) = House::with(blind(7, 0x12, &[(15, 2500), (14, 0)])?).await?;
+    assert_eq!(house.state(id).as_deref(), Some("open"));
+    // Open, close, stop and set the slats.
+    assert_eq!(house.attribute(id, "supported_features"), json!(240));
+    assert_eq!(house.attribute(id, "current_position"), json!(null));
+    assert_eq!(house.attribute(id, "current_tilt_position"), json!(75));
+    for (service, command) in [("open", 0), ("close", 1), ("stop", 2)] {
+        let data = json!({"entity_id": id});
+        house
+            .call(&format!("cover.{service}_cover_tilt"), data)
+            .await?;
+        let heard = device.heard();
+        let told = heard.last().map(|(one, _)| (one.cluster, one.command));
+        assert_eq!(told, Some((0x102, command)));
+    }
+    device.set(at(1, 0x102, 15), Value::from(10_000_u16)).await;
+    house.is(id, "closed").await
+}
+
+/// It has a switch for what hangs at it, and says something else in between.
+#[tokio::test]
+async fn a_module_for_a_shutter_has_no_slats() -> TestResult {
+    let id = "cover.example_lamp";
+    for (setting, class, features, tilt) in [
+        (0_u8, "shutter", 15, json!(null)),
+        (1, "blind", 143, json!(100)),
+    ] {
+        let mut blind = blind(8, 0x17, &[(14, 0), (15, 0)])?;
+        let setting = Value::from(setting);
+        blind.attributes.insert(at(1, 0x102, 0x1534_0005), setting);
+        let (house, _device) = House::with(blind).await?;
+        assert_eq!(house.attribute(id, "device_class"), json!(class));
+        assert_eq!(house.attribute(id, "supported_features"), json!(features));
+        assert_eq!(house.attribute(id, "current_tilt_position"), tilt);
+    }
+    Ok(())
+}
+
+fn thermostat(maker: (u16, u16), features: u32, mode: u8) -> TestResult<Memory> {
+    Ok(Memory::new(maker.0, maker.1)?.with(
+        1,
+        &[0x0301],
+        [
+            (0x201, 0, signed(2050)),
+            (0x201, 0x11, signed(2600)),
+            (0x201, 0x12, signed(2100)),
+            (0x201, 0x1C, Value::from(mode)),
+            (0x201, 0xFFFC, Value::from(features)),
+        ],
+    ))
+}
+
+#[tokio::test]
+async fn a_thermostat_rests() -> TestResult {
+    let id = "climate.example_lamp";
+    let mut memory = thermostat((0xFFF1, 0x8000), 1, 4)?;
+    let nothing = Value::from(0_u16);
+    memory.attributes.insert(at(1, 0x201, 0x29), nothing);
+    memory.attributes.insert(at(1, 6, 0), Value::Bool(true));
+    let (house, device) = House::with(memory).await?;
+    let action = |house: &House| house.attribute(id, "hvac_action");
+    assert_eq!(action(&house), json!("idle"));
+    device.set(at(1, 0x201, 0x1C), Value::from(0_u8)).await;
+    house.is(id, "off").await?;
+    assert_eq!(action(&house), json!("off"));
+    // Without power it does nothing at all.
+    device.set(at(1, 6, 0), Value::Bool(false)).await;
+    house.until(|house| action(house) == json!(null)).await
+}
+
+/// What Matter has no word for, Home Assistant knows by the numbers of the
+/// maker and the product (`climate.py`).
+#[tokio::test]
+async fn some_thermostats_can_do_more_or_less_than_they_say() -> TestResult {
+    let id = "climate.example_lamp";
+    let all = ["off", "heat", "cool", "dry", "fan_only", "heat_cool"];
+    for (maker, modes, can) in [
+        ((0x1209, 0x8000), json!(all), 385),
+        ((0x1209, 0x800E), json!(all), 385),
+        (
+            (0x1209, 0x800F),
+            json!(["off", "heat", "cool", "heat_cool"]),
+            387,
+        ),
+        (
+            (0x1209, 0x8015),
+            json!(["off", "heat", "cool", "heat_cool"]),
+            387,
+        ),
+        ((0x1209, 0x8029), json!(all), 385),
+        ((0x138C, 0x0101), json!(all), 387),
+        (
+            (0x131A, 0x1000),
+            json!(["off", "heat", "cool", "fan_only", "heat_cool"]),
+            387,
+        ),
+    ] {
+        let (house, device) = House::with(thermostat(maker, 0x23, 4)?).await?;
+        assert_eq!(house.attribute(id, "hvac_modes"), modes, "{maker:x?}");
+        assert_eq!(house.attribute(id, "supported_features"), json!(can));
+        // In both modes at once it has one goal or two.
+        device.set(at(1, 0x201, 0x1C), Value::from(1_u8)).await;
+        house.is(id, "heat_cool").await?;
+        let (one, two) = if can == 385 {
+            (json!(21.0), json!(null))
+        } else {
+            (json!(null), json!(26.0))
+        };
+        assert_eq!(house.attribute(id, "temperature"), one, "{maker:x?}");
+        assert_eq!(house.attribute(id, "target_temp_high"), two);
+        let data = json!({"entity_id": id, "hvac_mode": "dry"});
+        let has_dried = house.call("climate.set_hvac_mode", data).await.is_ok();
+        assert_eq!(has_dried, modes.to_string().contains("dry"), "{maker:x?}");
+        assert_eq!(device.written().len(), usize::from(has_dried));
+    }
+    Ok(())
+}
+
+/// "Away" and "sleep", and what somebody has named himself.
+#[tokio::test]
+async fn a_thermostat_has_presets() -> TestResult {
+    let id = "climate.example_lamp";
+    let preset = |handle: u8, scenario: u8, name: Option<&str>| {
+        Value::structure([
+            (0, Some(Value::Bytes(vec![handle]))),
+            (1, Some(Value::from(scenario))),
+            (2, name.map(Value::from)),
+        ])
+    };
+    let presets = vec![
+        preset(1, 1, None),
+        preset(2, 2, Some("Out")),
+        preset(3, 6, None),
+        preset(4, 254, Some("Cinema")),
+        preset(5, 254, None),
+        // Of two with one name it is the last one.
+        preset(6, 254, Some("Cinema")),
+    ];
+    let mut memory = thermostat((0xFFF1, 0x8000), 0x101, 4)?;
+    memory
+        .attributes
+        .insert(at(1, 0x201, 0x50), Value::Array(presets));
+    let away = Value::Bytes(vec![2]);
+    memory.attributes.insert(at(1, 0x201, 0x4E), away);
+    let (house, device) = House::with(memory).await?;
+    let names = [
+        "home",
+        "away",
+        "going_to_sleep",
+        "Cinema",
+        "Preset5",
+        "none",
+    ];
+    assert_eq!(house.attribute(id, "preset_modes"), json!(names));
+    assert_eq!(house.attribute(id, "preset_mode"), json!("away"));
+    assert_eq!(house.attribute(id, "supported_features"), json!(401));
+    for (name, handle) in [("Cinema", Some(vec![6])), ("none", None)] {
+        let data = json!({"entity_id": id, "preset_mode": name});
+        house.call("climate.set_preset_mode", data).await?;
+        let (command, fields) = device.heard().pop().ok_or("nothing")?;
+        assert_eq!((command.cluster, command.command), (0x201, 6));
+        let sent = fields.get(0).and_then(Value::bytes).map(<[u8]>::to_vec);
+        assert_eq!(sent, handle);
+    }
+    device.set(at(1, 0x201, 0x4E), Value::Null).await;
+    house
+        .until(|house| house.attribute(id, "preset_mode") == json!("none"))
+        .await
 }
