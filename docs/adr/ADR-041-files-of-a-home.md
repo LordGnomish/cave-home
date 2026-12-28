@@ -39,6 +39,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `portal-sign-in.txt`, `device-sign-in.txt` | the two passwords, for a person to read | text, none | — | the start ends; one that is there is never written over |
 | `portal-sessions.json` | which browsers are signed in | 1 | everybody signs in once more | the same |
 | `configuration.last-good.yaml`, `automations.last-good.yaml` | the two files of the household as they were last in order (ADR-045) | text, none | — | — |
+| `added-devices.yaml` | the devices that somebody has added on the page, with the sections of `configuration.yaml` (ADR-045) | text, none | — | the home starts without these devices, the file stays, and nothing is added to it |
 | `helpers.json` | what the helpers are worth, scenes of `scene.create` | 1 | the helpers do not start, the file stays | put aside, and they begin anew |
 | `alarms.json` | whether the house is armed, and how many wrong codes there were | 1 | there is no alarm, the file stays, and a sentence says so | put aside, and the alarm is `unknown` |
 | `history/` | what has happened | 2, reads 1 | nothing is changed, the history does not run | that file is put aside, the others count |

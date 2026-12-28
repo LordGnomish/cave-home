@@ -83,6 +83,8 @@ impl Pages<'_> {
         let sort = device.sort.words().text(self.lang);
         let name = device.name.as_deref();
         let name = name.filter(|name| !name.chars().all(is_unseen));
+        let name = name.map(in_short);
+        let name = name.as_deref();
         li.text_in("h2", &[], sort);
         if let Some(name) = name {
             // It can call itself anything, also what a home would say.
@@ -90,7 +92,7 @@ impl Pages<'_> {
             let (before, after) = says.split_once("{}").unwrap_or((says, ""));
             li.element("p", &[], |p| {
                 p.text(before);
-                p.text_in("bdi", &[], &in_short(name));
+                p.text_in("bdi", &[], name);
                 p.text(after);
             });
         }
