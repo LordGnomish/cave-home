@@ -11,6 +11,7 @@
 
 use crate::area::{Domain, Entity};
 use crate::control;
+use crate::guard;
 use crate::label::{Lang, Phrase};
 use crate::moment::Moment;
 use crate::palette::Colour;
@@ -137,6 +138,7 @@ impl EntityState {
                 | Domain::Lock
                 | Domain::Cover
                 | Domain::MediaPlayer
+                | Domain::Alarm
                 | Domain::Scene => true,
                 Domain::Climate => self.has_state() || self.number("current_temperature").is_some(),
                 Domain::Sensor => {
@@ -214,11 +216,23 @@ pub enum ActionKind {
     Next,
     /// Go back to what was before.
     Previous,
+    /// Turn an alarm off.
+    Disarm,
+    /// Turn it on: everybody leaves.
+    ArmAway,
+    /// … somebody is at home.
+    ArmHome,
+    /// … everybody sleeps.
+    ArmNight,
+    /// … nobody is there for longer.
+    ArmVacation,
+    /// … without a part of it.
+    ArmCustom,
 }
 
 impl ActionKind {
     /// Every action, for exhaustive iteration.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 18] = [
         Self::TurnOn,
         Self::TurnOff,
         Self::Open,
@@ -231,6 +245,12 @@ impl ActionKind {
         Self::Stop,
         Self::Next,
         Self::Previous,
+        Self::Disarm,
+        Self::ArmAway,
+        Self::ArmHome,
+        Self::ArmNight,
+        Self::ArmVacation,
+        Self::ArmCustom,
     ];
 
     /// The word for the action in a form. It is the same in every language and
@@ -250,6 +270,12 @@ impl ActionKind {
             Self::Stop => "stop",
             Self::Next => "next",
             Self::Previous => "previous",
+            Self::Disarm => "disarm",
+            Self::ArmAway => "arm_away",
+            Self::ArmHome => "arm_home",
+            Self::ArmNight => "arm_night",
+            Self::ArmVacation => "arm_vacation",
+            Self::ArmCustom => "arm_custom",
         }
     }
 
@@ -278,6 +304,12 @@ impl ActionKind {
             Self::Stop => words::STOP.text(lang),
             Self::Next => words::NEXT.text(lang),
             Self::Previous => words::PREVIOUS.text(lang),
+            Self::Disarm => words::ALARM_TURN_OFF.text(lang),
+            Self::ArmAway => words::ARM_AWAY.text(lang),
+            Self::ArmHome => words::ARM_HOME.text(lang),
+            Self::ArmNight => words::ARM_NIGHT.text(lang),
+            Self::ArmVacation => words::ARM_VACATION.text(lang),
+            Self::ArmCustom => words::ARM_CUSTOM.text(lang),
         }
     }
 }
@@ -359,6 +391,7 @@ pub fn next_actions(domain: Domain, state: &EntityState) -> Vec<ActionKind> {
         Domain::Lock => lock(&state.token(), Lang::En).1.to_vec(),
         Domain::Cover => cover(state, Lang::En).2.to_vec(),
         Domain::Scene => vec![ActionKind::Run],
+        Domain::Alarm => guard::next_actions(state),
         Domain::Climate | Domain::Sensor | Domain::BinarySensor | Domain::Camera => Vec::new(),
     }
 }
@@ -379,6 +412,8 @@ fn can(domain: Domain, state: &EntityState, kind: ActionKind) -> bool {
         (Domain::Fan, ActionKind::TurnOn) => control::has(state, FAN_GOES_ON),
         (Domain::Fan, ActionKind::TurnOff) => control::has(state, FAN_GOES_OFF),
         (Domain::Lock, _) => !control::needs_a_code(state, kind),
+        // Its page has all of it: a tile has no room for so many buttons.
+        (Domain::Alarm, _) => false,
         (Domain::Cover, ActionKind::Open) => moves().is_some_and(|has| has.open.is_some()),
         (Domain::Cover, ActionKind::Close) => moves().is_some_and(|has| has.close.is_some()),
         _ => true,
@@ -499,6 +534,10 @@ fn render_domain(domain: Domain, state: &EntityState, lang: Lang) -> (String, bo
             (Phrase::On.text(lang).to_string(), true)
         }
         Domain::Scene => (String::new(), false),
+        Domain::Alarm => (
+            guard::says(state).text(lang).to_owned(),
+            state.has_state() && state.token() != "disarmed",
+        ),
     }
 }
 
@@ -661,6 +700,7 @@ pub const fn icon_name(domain: Domain) -> &'static str {
         Domain::BinarySensor => "motion-sensor",
         Domain::Scene => "palette",
         Domain::MediaPlayer => "speaker",
+        Domain::Alarm => "shield",
     }
 }
 

@@ -63,6 +63,10 @@ honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
 # ---- mapped (real implementation present in this crate) --------------------
 
 [[mapped]]
+spec = "The alarm of the house: above the rooms, with its state in words of the home; its page has one field for the code, large keys for it with the script, a button for each way that `supported_features` has, and a sentence for each door and window that is open"
+ours = "src/guard.rs, src/page/guard.rs"
+
+[[mapped]]
 spec = "Charter §3 area model: Home → Areas (rooms) → Entities navigation tree ('rooms over hierarchies', ui-language.md)"
 ours = "src/area.rs::{Home,Area,Entity,Domain}"
 

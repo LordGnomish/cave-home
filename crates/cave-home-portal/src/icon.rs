@@ -38,6 +38,13 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
             r#"<rect x="4.8" y="10.6" width="14.4" height="10" rx="2.6"/>"#,
             r#"<path d="M8.2 10.6V6.1a3.8 3.8 0 0 1 7.4-1.2M12 14.4v2.4"/>"#
         ),
+        ("shield", false) => {
+            r#"<path d="M12 2.8l7.4 2.6v5.8c0 4.6-3 8-7.4 10-4.4-2-7.4-5.4-7.4-10V5.4z"/>"#
+        }
+        ("shield", true) => concat!(
+            r#"<path d="M12 2.8l7.4 2.6v5.8c0 4.6-3 8-7.4 10-4.4-2-7.4-5.4-7.4-10V5.4z"/>"#,
+            r#"<path d="M8.4 11.8l2.6 2.6 4.8-5"/>"#
+        ),
         ("blinds", false) => concat!(
             r#"<path d="M3.4 3.6h17.2M5.4 3.6v16.8h13.2V3.6"/>"#,
             r#"<path d="M5.4 7h13.2M5.4 10.3h13.2M5.4 13.6h13.2M5.4 16.9h13.2"/>"#
@@ -71,6 +78,9 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
             r#"<circle cx="12" cy="14.6" r="3.2"/><path d="M12 7h.1"/>"#
         ),
         // ---- buttons ----
+        ("back", _) => {
+            r#"<path d="M8.6 5.6h11.8v12.8H8.6L3.2 12zM11.8 9.4l5.2 5.2M17 9.4l-5.2 5.2"/>"#
+        }
         ("minus", _) => r#"<path d="M5.6 12h12.8"/>"#,
         ("plus", _) => r#"<path d="M5.6 12h12.8M12 5.6v12.8"/>"#,
         ("previous", _) => r#"<path d="M6.4 5.8v12.4M18 6.2v11.6L9.6 12z"/>"#,
