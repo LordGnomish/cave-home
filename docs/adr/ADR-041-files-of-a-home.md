@@ -36,6 +36,7 @@ adds records with a checksum instead). One program at a time has the folder
 |---|---|---|---|---|
 | `names-and-rooms.json` | rooms, devices, entities and the names a person gave them | 2, reads 1 | the start ends, the file stays | the same |
 | `what-devices-can-do.json` | what each device has said that it can do | 1 | as if there was none: they say it again | the same |
+| `announced-devices.json` | at which topic each device has introduced itself | 1 | the file stays, and each one that introduces itself first is the right one | learned anew in the same way |
 | `portal-sign-in.txt`, `device-sign-in.txt` | the two passwords, for a person to read | text, none | — | the start ends; one that is there is never written over |
 | `portal-sessions.json` | which browsers are signed in | 1 | everybody signs in once more | the same |
 | `configuration.last-good.yaml`, `automations.last-good.yaml` | the two files of the household as they were last in order (ADR-045) | text, none | — | — |
