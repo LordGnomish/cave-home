@@ -219,6 +219,35 @@ async fn only_a_file_that_is_damaged_is_named() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_guest_whose_time_is_over_at_the_start_is_named() -> TestResult {
+    let (log, _listening) = Log::new();
+    let bath = Modern::plug_in(crate::sleepers::bath()).await?;
+    let mut hub = Hub::empty()?;
+    let memory = hub.scratch.path().join("shelly.json");
+    let config = || -> Result<ShellyConfig, TestError> {
+        Ok(ShellyConfig {
+            memory: Some(memory.clone()),
+            ..settings(Vec::new())?
+        })
+    };
+    hub.look_after(config()?)?;
+    let is_there = async { hub.until_it_is("sensor.bath_humidity", "55.0").await };
+    bath.wakes_up(hub.visitors()?, is_there).await?;
+    hub.stop_adapter().await?;
+    let mut kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&memory)?)?;
+    kept["devices"]["00005E005371"]["heard"] = json!(1);
+    std::fs::write(&memory, kept.to_string())?;
+    hub.look_after(config()?)?;
+    // A rule may go by it.
+    let line = log.line(1).await?;
+    assert!(
+        line.starts_with("the Shelly device `Bath` is not in your home: It does not answer."),
+        "{line}"
+    );
+    hub.stop().await
+}
+
+#[tokio::test]
 async fn a_guest_that_is_too_old_is_named_once() -> TestResult {
     let (log, _listening) = Log::new();
     let hub = Hub::with(Vec::new())?;
