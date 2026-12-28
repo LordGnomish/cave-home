@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of airgradient (MIT): copyright 2024 AirGradient
 //! What a monitor answers, in its older form and in its newer one.
 //!
 //! Port of `airgradient` 0.11.0 (`models.py::Measures`, `util.py::get_model_name`),

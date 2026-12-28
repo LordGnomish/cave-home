@@ -34,6 +34,7 @@
 "home-assistant-libs/aiohue"         = { ask = "pypi aiohue", also = ["aiohue"] }
 "home-assistant-libs/aioshelly"      = { ask = "pypi aioshelly", also = ["aioshelly"] }
 "home-assistant-libs/annotatedyaml"  = { ask = "pypi annotatedyaml", also = ["annotatedyaml"] }
+"airgradienthq/python-airgradient"   = { ask = "pypi airgradient", also = ["airgradient"] }
 "Danielhiversen/pyMetno"             = { ask = "pypi PyMetno", also = ["PyMetno"] }
 "Danielhiversen/pyOpenGarage"        = { ask = "pypi open-garage", also = ["pyOpenGarage", "open-garage"] }
 "emontnemery/hatasmota"              = { ask = "pypi hatasmota", also = ["hatasmota"] }

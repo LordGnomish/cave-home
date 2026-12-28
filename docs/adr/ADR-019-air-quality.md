@@ -66,3 +66,17 @@ yüksek", "Radon seviyesi normal" — never "AirGradient ESP MAC",
 does not contaminate cave-home's Apache-2.0 code tree — design
 files are not code. If a future legal review disagrees, the
 crate is amended.]
+
+### 2026-12-28: the first monitors
+
+Autopilot, pending founder ratification.
+
+- Monitors of AirGradient are in the home (`cave-home-air-quality`, module
+  `airgradient`): the same entities as in Home Assistant 2026.12.3 with its library
+  `airgradient` 0.11.0, by behaviour and compared with its answers, and not by the line
+  (see ADR-047). They are asked in the house. Nothing is set in them.
+- The six words for the air were there and no program used them. Those for the carbon
+  dioxide are now a sensor of each monitor, with their advice. Those for dust, vapours
+  and radon stay as they are, and no sensor uses them yet.
+- Awair, Airthings and the one of IKEA are still to come. The first two need an account
+  with their maker for some of their ways, which ADR-046 leaves to the founder.

@@ -132,8 +132,11 @@ own and is not compared here.
 | A message of an Ecowitt station with one value that cannot be read (there 2026.12.3) | the whole message is lost | that value is unknown, the others count | `garden/src/ecowitt/message.rs` |
 | A wind, a rain or a light below 0 from such a station | shown as it comes | unknown: a rule with `below:` would take it for calm and dry | `garden/src/ecowitt/message.rs` |
 | The forecast of a day (not in the program yet) | the hour behind noon stands for the day | the afternoon does, and four smaller points of rain, extremes and hours | top of `weather/src/forecast.rs` |
-| What stations send to `/api/webhook/` (there 2026.12.3) | any number of messages and stations; a path that nobody has is answered as if it were there | 60 messages in a minute with 16 KiB each, and eight stations, so that one that goes wrong does not keep the home busy; a path that nobody has is no page, like any other that is not there | `portal-server/src/deliveries.rs`, `garden/src/ecowitt/stations.rs` |
+| What stations send to `/api/webhook/` (there 2026.12.3) | any number of messages and stations; a path that nobody has is answered as if it were there | 60 messages in a minute from each device, with 16 KiB each, and eight stations, of which one that has been silent for three days gives its place to a new one, so that one that goes wrong does not keep the home busy; a path that nobody has is no page, like any other that is not there | `portal-server/src/deliveries.rs`, `garden/src/ecowitt/stations.rs` |
 | `vpd` of an Ecowitt station (there 2026.12.3) | every place behind the point that the conversion gives | one, like its other numbers: a change in the eleventh is no news for a rule or the history | `garden/src/ecowitt/message.rs` |
+| Something below 0 from a monitor of AirGradient, but for the temperature (there 2026.12.3) | shown as it comes | unknown: the air would count as good | `air-quality/src/airgradient/message.rs` |
+| The air of a room with such a monitor | numbers | also a word for it and an advice, by the carbon dioxide alone: an open window helps against that, and not against dust. Without a number there is no word | `air-quality/src/airgradient/things.rs` |
+| Such a monitor that misses one answer, or has older software than 3.1.1 | unavailable at once; not taken in | unavailable after the second one; taken in when it answers, since nothing is set in it | `air-quality/src/airgradient/mod.rs` |
 
 ### Devices
 

@@ -116,6 +116,7 @@ data      = [
     "crates/cave-home-shelly/tests/recordings/home-assistant/*.json",
 ]
 read_for  = [
+    "cave-home-air-quality",
     "cave-home-automation",
     "cave-home-binary",
     "cave-home-calendar",
@@ -236,6 +237,18 @@ note      = "Taken under Apache-2.0."
 read_for  = ["cave-home-notify"]
 
 # ---- devices -----------------------------------------------------------------
+
+[[source]]
+name      = "airgradient"
+upstream  = "https://github.com/airgradienthq/python-airgradient"
+release   = "0.11.0"
+licence   = "MIT"
+copyright = "2024 AirGradient"
+text      = "airgradient.txt"
+note      = "The fields of both forms of an answer, and the names of the models. The firmware of the monitors is not read."
+files     = ["crates/cave-home-air-quality/src/airgradient/message.rs"]
+data      = ["crates/cave-home-air-quality/tests/airgradient/answers.json"]
+read_for  = ["cave-home-air-quality"]
 
 [[source]]
 name      = "aioesphomeapi"

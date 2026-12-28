@@ -1,12 +1,10 @@
 # cave-home-air-quality — parity manifest.
 #
-# Phase 1 ships the air-quality *decision engine*: the US EPA AQI computation
-# (2024 PM2.5 revision), the CO2 / VOC-index / radon classifiers, the six
-# grandma-friendly bands with EN/DE/TR names + advice, and worst-of room
-# aggregation. This is the brain every automation, Portal tile and voice reply
-# consumes. The four vendor I/O adapters (AirGradient / Awair / IKEA
-# Vindriktning / Airthings) are network/BLE-bound and deferred to Phase 1b —
-# each is enumerated below with an ADR-019 disposition.
+# Monitors of AirGradient in the running home, and the engine that was here before:
+# the US EPA AQI computation (2024 PM2.5 revision), the CO2 / VOC-index / radon
+# classifiers, the six bands with EN/DE/TR names and advice, and worst-of room
+# aggregation. Of the engine, the home uses the band and the advice for CO2; nothing
+# in the program uses the rest yet.
 #
 # Port method: the AQI math and reference thresholds are implemented from
 # *public standards* (US EPA EPA-454/B-24-002; WHO/EPA radon reference levels;
@@ -15,8 +13,9 @@
 [crate]
 name             = "cave-home-air-quality"
 upstream_repo    = "home-assistant/core (airgradient, awair, ikea_vindriktning, airthings)"
-port_method      = "line-by-line (vendor adapters) + spec-based (AQI engine)"
+port_method      = "behaviour (AirGradient) + spec-based (AQI engine)"
 upstream_license = "Apache-2.0"
+upstream_release = "home-assistant/core 2026.12.3 (airgradient), airgradient 0.11.0"
 spec_sources     = [
     "US EPA EPA-454/B-24-002 — AQI Technical Assistance Document (May 2024 PM2.5 revision)",
     "WHO Handbook on Indoor Radon (100 Bq/m³ reference level)",
@@ -28,14 +27,12 @@ ported_at        = "2026-05-29"
 linux_min_kernel = "7.1"
 
 [ratios]
-# fill_ratio is against the FULL crate scope (engine + 4 vendor adapters +
-# core-state integration). The engine is implemented and tested in full; the
-# four I/O adapters + core glue remain and are all ADR-justified Phase 1b.
-fill_ratio              = 0.32
-fill_ratio_basis        = "AQI/classification engine + reading model + room aggregation + EN/DE/TR UX + EPA NowCast time-weighting, fully implemented & tested; vendor I/O adapters deferred"
+# Counted, not estimated: 12 entries under [[mapped]], 8 under [[unmapped]].
+fill_ratio              = 0.60
+fill_ratio_basis        = "12 [[mapped]] of 20 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio         = 0.0   # tests designed from spec, not ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
-honest_ratio            = 1.00  # 0.30 / (0.30 + unjustified_gap=0)
+honest_ratio            = 1.00  # every gap has a priority and a note
 
 # ---- mapped (real implementation present in this crate) --------------------
 
@@ -79,12 +76,30 @@ ours = "src/nowcast.rs::now_cast"
 spec = "Vendor-neutral validated reading model (rejects NaN/negative)"
 ours = "src/reading.rs::Reading"
 
+[[mapped]]
+upstream = "homeassistant/components/airgradient/{sensor,entity,coordinator}.py and airgradient 0.11.0 (models.py, util.py) — the ten sensors that are on without somebody asking for them, both forms of an answer"
+ours     = "src/airgradient/"
+
+[[mapped]]
+spec = "A word for the air of a room by its carbon dioxide, with an advice in EN/DE/TR, unknown when nothing is known"
+ours = "src/airgradient/things.rs::air"
+
 # ---- unmapped (NOT in this crate; ADR-019 Phase 1b disposition) ------------
 
 [[unmapped]]
-area     = "AirGradient local HTTP API adapter"
+area     = "What can be set in an AirGradient monitor: lights, display, calibration, updates"
+priority = "phase-2"
+note     = "homeassistant/components/airgradient/{button,number,select,switch,update}.py. The page of the monitor has all of it."
+
+[[unmapped]]
+area     = "AirGradient: what Home Assistant has switched off until somebody asks for it"
+priority = "phase-2"
+note     = "The strength of the Wi-Fi, the raw values, the counts of other sizes of dust, and the voltages."
+
+[[unmapped]]
+area     = "A family with a real AirGradient monitor"
 priority = "phase-1b"
-note     = "ADR-019: AirGradient exposes a local /measures JSON endpoint. Network-bound; maps onto reading::Reading then reuses this engine. No new logic, just an HTTP poller."
+note     = "The tests answer as the library of Home Assistant reads it. No real monitor has been connected."
 
 [[unmapped]]
 area     = "Awair local + cloud API adapter"
@@ -102,9 +117,9 @@ priority = "phase-1b"
 note     = "ADR-019: Airthings Wave is BLE; View is cloud. The only sovereign radon path for that sensor class. BLE/network-bound I/O adapter."
 
 [[unmapped]]
-area     = "cave-home-core entity/state integration"
+area     = "A word for dust, vapours and radon in the running home"
 priority = "phase-1b"
-note     = "ADR-019: surfacing assessments as core State entities + automation triggers lands once cave-home-core's entity API stabilises. The engine is already core-agnostic."
+note     = "The bands are in src/{aqi,classify,assessment,nowcast}.rs. What a family is to do about each of them is another advice than an open window."
 
 [[unmapped]]
 area     = "Pre-2024 PM2.5 breakpoint compatibility mode"
@@ -140,3 +155,11 @@ ours         = "src/assessment.rs::tests"
 [[spec_test]]
 designed_for = "EPA NowCast weight floor, recent-hour validity, window cap, raw precision"
 ours         = "tests/nowcast.rs + src/nowcast.rs::tests"
+
+[[spec_test]]
+designed_for = "40 answers of both forms, and what Home Assistant 2026.12.3 makes of them: entities, classes, units, names, the device"
+ours         = "tests/airgradient/original.rs, tests/tools/ask_home_assistant.py"
+
+[[spec_test]]
+designed_for = "A monitor that is away, says less or something else, or is another one; the three languages; the rule on the page for the family"
+ours         = "tests/airgradient/{trouble,rules}.rs"
