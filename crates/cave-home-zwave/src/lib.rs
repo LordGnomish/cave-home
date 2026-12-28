@@ -7,9 +7,11 @@
 //! [`label`] says it in English, German and Turkish. [`sensor_decode`] has the
 //! form in which numbers travel, [`address`] names a device and its parts.
 //!
-//! [`serial`] speaks to a stick at a serial port or in the network.
+//! [`serial`] speaks to a stick at a serial port or in the network. [`network`]
+//! lets devices in and out and speaks to them with their keys, and [`security`]
+//! encrypts.
 //!
-//! Joining, the keys and the entities are not here yet, and no program uses the
+//! What a device can and the entities are not here yet, and no program uses the
 //! crate. `parity.manifest.toml` lists what is there and what is missing. Every
 //! reader returns a [`error::ZwaveResult`] and never panics.
 //!
@@ -31,6 +33,8 @@ pub mod address;
 pub mod command_class;
 pub mod error;
 pub mod label;
+pub mod network;
+pub mod security;
 pub mod sensor_decode;
 pub mod serial;
 pub mod value;

@@ -26,8 +26,10 @@ mod function {
     pub const SETTINGS: u8 = 0x0B;
     pub const LIBRARY: u8 = 0x15;
     pub const ADDRESS: u8 = 0x20;
+    pub const SHOW_THE_WAY: u8 = 0x51;
     pub const NAME_THE_KEEPER: u8 = 0x54;
     pub const KEEPER: u8 = 0x56;
+    pub const REMOVE: u8 = 0x61;
     pub const COMMAND_TO: u8 = 0xA8;
 }
 
@@ -124,6 +126,16 @@ pub enum Outcome {
     NoAnswer,
     /// It was not sent: there is too much going on in the air.
     NotSent,
+}
+
+/// What has become of a device that was to be removed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Removal {
+    Done,
+    /// It is there after all.
+    Answers,
+    /// The stick does not do it.
+    Refused,
 }
 
 /// A stick that has started. The line to it ends with the last clone.
@@ -291,9 +303,44 @@ impl Stick {
     }
 
     /// A number for a report; 0 means none.
-    fn number(&self) -> u8 {
+    pub(crate) fn number(&self) -> u8 {
         let last = self.last_number.fetch_add(1, Ordering::Relaxed);
         u8::try_from(last % u32::from(u8::MAX)).unwrap_or(0) + 1
+    }
+
+    /// Give an order that is not answered. What comes of it is told as
+    /// [`News::Other`].
+    pub(crate) async fn order(&self, function: u8, payload: Vec<u8>) -> Result<(), StickError> {
+        let order = Message::order(function, payload);
+        self.talk.ask(order, Wants::Nothing).await.map(drop)
+    }
+
+    /// Tell a device how it reaches the home, "return route to the SUC", and
+    /// say whether it knows.
+    pub(crate) async fn show_the_way(&self, node: u8) -> Result<bool, StickError> {
+        let number = self.number();
+        let order = Message::order(function::SHOW_THE_WAY, vec![node, number]);
+        match self.talk.ask(order, Wants::Report(number)).await {
+            Ok(report) => Ok(matches!(*report, [_, 0, ..])),
+            Err(StickError::Refused) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Take a device out of the network that does not answer any more.
+    pub(crate) async fn remove(&self, node: u8) -> Result<Removal, StickError> {
+        let number = self.number();
+        let order = Message::order(function::REMOVE, vec![node, number]);
+        let report = self.talk.ask(order, Wants::ReportAfterZero(number)).await;
+        Ok(match report {
+            Ok(report) => match *report {
+                [_, 0, ..] => Removal::Answers,
+                [_, 1, ..] => Removal::Done,
+                _ => Removal::Refused,
+            },
+            Err(StickError::Refused) => Removal::Refused,
+            Err(error) => return Err(error),
+        })
     }
 
     /// Send a command to a device: class, number and body.

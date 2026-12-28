@@ -45,6 +45,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `hue-bridge.json`, and `hue-bridge-….json` for each further one | the key and the certificate of a bridge | 1 | the bridge does not start: a sentence says to update | the bridge is paired again |
 | `free-at-home.json`; `somfy.json` | the certificate of the access point; that of the Somfy box, and which motor has which name | none | — | that part does not start: a sentence says why |
 | `zigbee-network.json`, `zigbee-devices.json` | the key of the network and who is in it | 1 | Zigbee does not start, the files stay | the same |
+| `zwave-network.json`, `zwave-devices.json` | the keys of the network, the labels of devices that are expected, and who is in it (ADR-049) | 1 | Z-Wave does not start, the files stay | the same |
 | `found-devices.json`, `ignored-devices.json` | what was found, and what is of no interest | 1 | put aside, and it begins anew | the same |
 | `opensprinkler.json` | how long a station of the garden runs | 1 | ten minutes again for each | the same |
 | `weather-station.txt` | the path at which a weather station leaves what it measures, for a person to read | text, none | — | that part does not start: a sentence says why |

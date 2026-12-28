@@ -14,6 +14,13 @@ upstream    = "none"
 port-method = "first-party"
 
 [dependencies]
+# How the devices encrypt. It is written apart from `cave-home-zwave` on
+# purpose, on the same libraries of RustCrypto and dalek.
+aes          = "0.8"
+ccm          = "0.5"
+cmac         = "0.7"
+getrandom    = "0.4"
+x25519-dalek = { version = "2", default-features = false }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [lints]

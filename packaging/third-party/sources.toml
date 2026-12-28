@@ -388,7 +388,7 @@ release   = "15.34.1"
 licence   = "MIT"
 copyright = "2018-2024 AlCalzone"
 text      = "node-zwave-js.txt"
-note      = "The commands, the orders for a stick and the start of one. The frames between the home and a stick are from a document, the Serial API Host Application Programming Guide 8.1.0 of Silicon Labs."
+note      = "The commands, the orders for a stick and the start of one, the keys and how devices join and leave. The frames between the home and a stick are from a document, the Serial API Host Application Programming Guide 8.1.0 of Silicon Labs."
 files     = [
     "crates/cave-home-zwave/src/command_class/thermostat.rs",
     "crates/cave-home-zwave/src/sensor_decode.rs",

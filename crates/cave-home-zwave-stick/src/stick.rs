@@ -10,6 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
+use crate::device::Device;
 use crate::frame::{ACK, CAN, FromHome, NAK, data, take};
 
 /// Something that goes wrong.
@@ -29,6 +30,8 @@ pub enum Fault {
     Garbles(u32),
     /// It has no room for as many commands.
     IsFull(u32),
+    /// Whoever wants to join or to leave gets lost on the way.
+    LosesAtTheDoor,
 }
 
 /// What a stick does after a restart.
@@ -60,6 +63,36 @@ pub enum Air {
     Noisy(u32),
 }
 
+/// How devices behave that are not like most.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Manner {
+    /// They leave by themselves when they have got no keys.
+    LeavesWithoutKeys,
+    /// They answer before the stick says that they have the question.
+    AnswersFirst,
+    /// They come in at the last moment, when the door is being closed.
+    SlipIn,
+}
+
+/// The door of the network.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Door {
+    #[default]
+    Closed,
+    /// For devices that ask by themselves.
+    Listening,
+    /// For one that joins or leaves.
+    Open {
+        /// The order that has opened it.
+        function: u8,
+        /// The number for its reports.
+        number: u8,
+    },
+}
+
+const JOIN: u8 = 0x4A;
+const LEAVE: u8 = 0x4B;
+
 /// What the stick is and what has happened to it.
 #[derive(Debug)]
 pub struct World {
@@ -67,6 +100,18 @@ pub struct World {
     pub own_node: u8,
     /// The devices in the network, and how they are reached.
     pub nodes: BTreeMap<u8, Air>,
+    /// Those of them that answer.
+    pub devices: BTreeMap<u8, Device>,
+    /// Devices whose button somebody has pressed, so that they join as soon as
+    /// the door is open.
+    pub at_the_door: VecDeque<Device>,
+    /// Devices that ask by themselves whether they may join.
+    pub asking: Vec<Device>,
+    door: Door,
+    /// The device that has joined since the door was opened.
+    joined: Option<u8>,
+    /// What the devices do otherwise than most.
+    pub manner: Option<Manner>,
     pub version: [u8; 3],
     pub functions: Vec<u8>,
     pub settings: Vec<u8>,
@@ -110,9 +155,16 @@ impl Default for World {
             home_id: 0xC0FF_EE01,
             own_node: 1,
             nodes: BTreeMap::new(),
+            devices: BTreeMap::new(),
+            at_the_door: VecDeque::new(),
+            asking: Vec::new(),
+            door: Door::Closed,
+            joined: None,
+            manner: None,
             version: [7, 23, 2],
             functions: vec![
-                0x02, 0x03, 0x05, 0x07, 0x08, 0x09, 0x0B, 0x13, 0x15, 0x16, 0x20, 0x54, 0x56,
+                0x02, 0x03, 0x05, 0x07, 0x08, 0x09, 0x0B, 0x13, 0x15, 0x16, 0x20, 0x4A, 0x4B, 0x51,
+                0x54, 0x56, 0x61,
             ],
             settings: vec![0x01, 0x02, 0x20, 0x80],
             role: 0x08 | 0x20,
@@ -177,6 +229,145 @@ impl World {
     pub fn restart_by_itself(&mut self) {
         self.octets = 1;
         self.news(0x0A, &STARTED);
+    }
+
+    /// Somebody presses the button of a device that is to join.
+    pub fn press(&mut self, device: Device) {
+        self.at_the_door.push_back(device);
+        self.look_at_the_door();
+    }
+
+    /// Somebody presses the button of a device that is to leave, or that
+    /// belongs to another network and has the number 0 here.
+    pub fn press_to_leave(&mut self, node: u8) {
+        let Door::Open {
+            function: LEAVE,
+            number,
+        } = self.door
+        else {
+            return;
+        };
+        self.news(LEAVE, &[number, 2, 0, 0]);
+        if self.fault == Some(Fault::LosesAtTheDoor) {
+            return self.news(LEAVE, &[number, 7, 0, 0]);
+        }
+        self.nodes.remove(&node);
+        self.devices.remove(&node);
+        self.news(LEAVE, &[number, 3, node, 0]);
+        self.news(LEAVE, &[number, 6, node, 0]);
+    }
+
+    /// A device says something so that nobody else can read it.
+    pub fn whisper(&mut self, node: u8, plain: &[u8]) {
+        let way = (node, self.own_node, self.home_id);
+        let Some(device) = self.devices.get_mut(&node) else {
+            return;
+        };
+        for command in device.say(plain, way) {
+            self.say(node, &command);
+        }
+    }
+
+    /// Whoever waits comes in, if the door is open for joining.
+    fn look_at_the_door(&mut self) {
+        let Door::Open {
+            function: JOIN,
+            number,
+        } = self.door
+        else {
+            return;
+        };
+        if self.manner == Some(Manner::SlipIn) {
+            return;
+        }
+        if let Some(device) = self.at_the_door.pop_front() {
+            self.let_in(number, device);
+        }
+    }
+
+    fn let_in(&mut self, number: u8, mut device: Device) {
+        // Nobody is found at once.
+        self.line.push_back(Vec::new());
+        self.news(JOIN, &[number, 2, 0, 0]);
+        if self.fault == Some(Fault::LosesAtTheDoor) {
+            return self.news(JOIN, &[number, 7, 0, 0]);
+        }
+        let is_free = |node: &u8| *node != self.own_node && !self.nodes.contains_key(node);
+        let node = (2..=232).find(is_free).unwrap_or(232);
+        let about = [&device.kind[..], &device.classes].concat();
+        let length = u8::try_from(about.len()).unwrap_or(0);
+        device.begins_anew();
+        self.nodes.insert(node, Air::Free);
+        self.devices.insert(node, device);
+        self.joined = Some(node);
+        self.news(JOIN, &[&[number, 3, node, length][..], &about].concat());
+        self.news(JOIN, &[number, 5, node, 0]);
+    }
+
+    fn open_the_door(&mut self, payload: &[u8]) {
+        let [kind, number, rest @ ..] = payload else {
+            return;
+        };
+        match kind & 0x0F {
+            1 => {
+                self.door = Door::Open {
+                    function: JOIN,
+                    number: *number,
+                };
+                self.joined = None;
+                self.news(JOIN, &[*number, 1, 0, 0]);
+                self.look_at_the_door();
+            }
+            5 => {
+                if let (Door::Open { number, .. }, Some(Manner::SlipIn)) = (self.door, self.manner)
+                {
+                    if let Some(device) = self.at_the_door.pop_front() {
+                        self.let_in(number, device);
+                    }
+                }
+                self.door = Door::Closed;
+                if *number != 0 {
+                    let node = self.joined.take().unwrap_or(0);
+                    self.news(JOIN, &[*number, 6, node, 0]);
+                }
+            }
+            8 => {
+                self.joined = None;
+                self.news(JOIN, &[*number, 1, 0, 0]);
+                let names = self.asking.iter().position(|device| {
+                    let (asking, answering) = device.names();
+                    rest.strip_prefix(&asking) == Some(&answering[..])
+                });
+                if let Some(place) = names {
+                    let device = self.asking.remove(place);
+                    self.let_in(*number, device);
+                }
+            }
+            9 => {
+                self.door = Door::Listening;
+                self.ask_to_join();
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether it listens for devices that ask by themselves.
+    #[must_use]
+    pub fn listens(&self) -> bool {
+        self.door == Door::Listening
+    }
+
+    /// The devices that ask by themselves do so, as they do now and then.
+    pub fn ask_to_join(&mut self) {
+        if !self.listens() {
+            return;
+        }
+        for device in self.asking.clone() {
+            let (asking, _) = device.names();
+            let length = u8::try_from(device.classes.len()).unwrap_or(0);
+            let about = [&[length][..], &device.kind, &device.classes].concat();
+            self.news(0x49, &[&[0x85, 0, 0][..], &asking, &about].concat());
+        }
     }
 
     fn answer(&mut self, function: u8, payload: &[u8]) {
@@ -262,6 +453,31 @@ impl World {
                 answer.push(self.own_node);
                 self.answer(function, &answer);
             }
+            JOIN => self.open_the_door(payload),
+            LEAVE => {
+                if let [kind, number] = *payload {
+                    let is_open = kind & 0x0F == 1;
+                    self.door = if is_open {
+                        Door::Open {
+                            function: LEAVE,
+                            number,
+                        }
+                    } else {
+                        Door::Closed
+                    };
+                    if number != 0 {
+                        let status = if is_open { 1 } else { 6 };
+                        self.news(LEAVE, &[number, status, 0, 0]);
+                    }
+                }
+            }
+            0x51 => {
+                self.answer(function, &[1]);
+                if let [_, number] = *payload {
+                    self.news(function, &[number, 0]);
+                }
+            }
+            0x61 => self.remove_for_good(payload),
             0x54 => {
                 self.keeper = payload.first().copied().unwrap_or(0);
                 self.role |= 0x10 | 0x04;
@@ -269,6 +485,31 @@ impl World {
             }
             0x56 => self.answer(function, &[self.keeper]),
             _ => {}
+        }
+    }
+
+    /// Remove a device that does not answer any more.
+    fn remove_for_good(&mut self, payload: &[u8]) {
+        let [node, number] = *payload else {
+            return;
+        };
+        match self.nodes.get(&node) {
+            // It is not on the list of those that do not answer.
+            Some(Air::Free) | None => self.answer(0x61, &[0x08]),
+            Some(Air::Noisy(_)) => {
+                self.answer(0x61, &[0]);
+                self.news(0x61, &[number, 2]);
+            }
+            Some(Air::Lost(0)) => {
+                self.answer(0x61, &[0]);
+                self.news(0x61, &[number, 0]);
+            }
+            Some(Air::Lost(_)) => {
+                self.nodes.remove(&node);
+                self.devices.remove(&node);
+                self.answer(0x61, &[0]);
+                self.news(0x61, &[number, 1]);
+            }
         }
     }
 
@@ -320,8 +561,27 @@ impl World {
             Some(Air::Free) => (0, 2),
             None => (1, 40),
         };
+        // It leaves only after it was told that nothing comes of it, or after it
+        // has said so.
+        let is_over = |device: &Device| device.keys.is_empty() && command == [0x00];
+        if self.manner == Some(Manner::LeavesWithoutKeys)
+            && self.devices.get(node).is_some_and(is_over)
+        {
+            self.nodes.insert(*node, Air::Lost(u32::MAX));
+            return self.news(0x13, &[number, 1, 0, 40]);
+        }
+        let mut answers = Vec::new();
         if status == 0 {
             self.arrived.push((*node, command.to_vec()));
+            let way = (*node, self.own_node, self.home_id);
+            if let Some(device) = self.devices.get_mut(node) {
+                answers = device.hear(command, way);
+            }
+        }
+        if self.manner == Some(Manner::AnswersFirst) {
+            for answer in std::mem::take(&mut answers) {
+                self.say(*node, &answer);
+            }
         }
         if self.is_slow {
             self.line.push_back(Vec::new());
@@ -329,6 +589,9 @@ impl World {
         let mut report = vec![number, status, 0, time];
         report.extend([0; 22]);
         self.news(0x13, &report);
+        for answer in answers {
+            self.say(*node, &answer);
+        }
     }
 }
 

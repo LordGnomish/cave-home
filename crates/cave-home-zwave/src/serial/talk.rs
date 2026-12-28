@@ -84,6 +84,27 @@ pub(super) enum Wants {
     Answer,
     /// An answer, and if that is not zero a report with this number.
     Report(u8),
+    /// The same, if the answer is zero: this one counts what is in the way.
+    ReportAfterZero(u8),
+}
+
+impl Wants {
+    /// The number of the report that comes after `answer`.
+    fn report_after(self, answer: &[u8]) -> Option<u8> {
+        let is_zero = *answer.first()? == 0;
+        match self {
+            Self::Report(number) if !is_zero => Some(number),
+            Self::ReportAfterZero(number) if is_zero => Some(number),
+            _ => None,
+        }
+    }
+
+    const fn number(self) -> Option<u8> {
+        match self {
+            Self::Report(number) | Self::ReportAfterZero(number) => Some(number),
+            Self::Nothing | Self::Answer => None,
+        }
+    }
 }
 
 /// What came after an order: the answer or the report, or nothing.
@@ -269,23 +290,29 @@ impl Desk {
         match (message.kind, current) {
             (Kind::Response, Some(current)) => {
                 // It may come before the acknowledgement is through.
-                match current.order.wants {
+                let wants = current.order.wants;
+                match wants {
                     // The first one counts.
-                    Wants::Report(_) if matches!(current.step, Step::Reporting { .. }) => {}
-                    Wants::Report(_) if message.payload.first().is_some_and(|ok| *ok != 0) => {
+                    _ if matches!(current.step, Step::Reporting { .. }) => {}
+                    _ if wants.report_after(&message.payload).is_some() => {
                         current.step = Step::Reporting {
                             abort: now + self.patience.abort,
                             until: now + self.patience.report,
                         };
                     }
-                    Wants::Report(_) => self.done(Err(StickError::Refused)),
+                    Wants::Report(_) | Wants::ReportAfterZero(_) => {
+                        self.done(Err(StickError::Refused));
+                    }
                     Wants::Answer => self.done(Ok(message.payload)),
                     Wants::Nothing => {}
                 }
             }
             (Kind::Request, Some(current))
-                if matches!((current.order.wants, message.payload.first()),
-                    (Wants::Report(number), Some(first)) if number == *first) =>
+                if current
+                    .order
+                    .wants
+                    .number()
+                    .is_some_and(|number| message.payload.first() == Some(&number)) =>
             {
                 self.done(Ok(message.payload));
             }

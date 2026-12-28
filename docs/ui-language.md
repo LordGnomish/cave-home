@@ -573,6 +573,22 @@ What is in the way:
 | hub'ın her yeni cihazı fark etmeyebilir ({}: {}) — üzerindeki başka bir program buna engel olabilir; hub'ın denemeye devam ediyor | your hub may not notice every new device ({}: {}) — another program on it may be in the way; your hub keeps trying | dein Hub bemerkt vielleicht nicht jedes neue Gerät ({}: {}) — vielleicht ist ein anderes Programm darauf im Weg; dein Hub versucht es weiter |
 | ağında hub'ının gösterebileceğinden fazla cihaz var; bazıları listede yok | there are more devices in your network than your hub can show; some are missing in the list | in deinem Netzwerk sind mehr Geräte, als dein Hub zeigen kann; einige fehlen in der Liste |
 
+## What a Z-Wave device that has joined is told as
+
+`crates/cave-home-zwave/src/network/device.rs`. What it means is in ADR-049. The
+number on the label is called that, and nobody reads of a key.
+
+| When | TR | EN | DE |
+|---|---|---|---|
+| A device has joined, with the number on its label | Eklendi. Onunla yalnızca senin evin konuşabilir. | It is added. Only your home can speak to it. | Es ist hinzugefügt. Nur dein Zuhause kann mit ihm sprechen. |
+| … without the number | Eklendi. Başka kimse dinleyemez. Etiketindeki numara girilmediği için, gerçekten elindeki cihaz olup olmadığı kontrol edilmedi. | It is added. Nobody else can listen. Whether it is really the device in your hand was not checked, because the number on its label was not entered. | Es ist hinzugefügt. Niemand sonst kann mithören. Ob es wirklich das Gerät in deiner Hand ist, wurde nicht geprüft, weil die Nummer vom Etikett nicht eingegeben wurde. |
+| … an older lock or garage door | Eklendi. Eski bir model ve yenileri kadar iyi korunmuyor. | It is added. It is an older model and protects itself less well than newer ones. | Es ist hinzugefügt. Es ist ein älteres Modell und schützt sich weniger gut als neuere. |
+| … one that protects nothing it says | Eklendi. Açık konuşuyor: yakında olan ve uygun donanımı bulunan biri onu dinleyebilir ve açıp kapatabilir. | It is added. It speaks openly: somebody close by with the right equipment can listen to it and switch it. | Es ist hinzugefügt. Es spricht offen: Wer nahe genug ist und die passende Technik hat, kann mithören und es schalten. |
+| It has another number than the one entered | Bu, etiketindeki numara değil; bu yüzden evin onu kullanmıyor. Cihazı kaldır ve etiketteki numarayla yeniden ekle. | This is not the number on its label, so your home does not use it. Remove it, and add it again with the number from the label. | Das ist nicht die Nummer auf seinem Etikett, deshalb benutzt dein Zuhause es nicht. Entferne es und füge es mit der Nummer vom Etikett noch einmal hinzu. |
+| A lock without its number | Bir kilit yalnızca etiketindeki numarayla kullanılır. Cihazı kaldır ve bu numarayla yeniden ekle. | A lock is only used with the number on its label. Remove it, and add it again with that number. | Ein Schloss wird nur mit der Nummer auf seinem Etikett benutzt. Entferne es und füge es mit dieser Nummer noch einmal hinzu. |
+| A lock or garage door that protects itself too little | Bir kapı açıyor ama bunun için yeterince iyi korunmuyor; bu yüzden evin onu kullanmıyor. Cihazı kaldır. | It opens a door and does not protect itself well enough for that, so your home does not use it. Remove it. | Es öffnet eine Tür und schützt sich dafür nicht gut genug, deshalb benutzt dein Zuhause es nicht. Entferne es. |
+| No agreement on how to speak safely | Evin ile cihaz güvenli konuşma konusunda anlaşamadı; bu yüzden kullanılmıyor. Cihazı kaldır, yaklaştır ve yeniden ekle. | Your home and the device could not agree on how to speak safely, so it is not used. Remove it, bring it closer, and add it again. | Dein Zuhause und das Gerät konnten sich nicht einigen, wie sie sicher sprechen, deshalb wird es nicht benutzt. Entferne es, bring es näher heran und füge es noch einmal hinzu. |
+
 ## What the mock-up of the app says
 
 The app in `crates/cave-home-mobile/flutter_app` shows an invented home. Its first

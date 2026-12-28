@@ -1,0 +1,55 @@
+{
+  "home": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+  "device": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+  "shared": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+  "temporary": {
+    "ccm": "7dd067ed9c4fa4e9db2ef5bb0ad9a7b2",
+    "personal": "d62e2993be086f2ad3aba4d45cef3418533fe70df5139984871b5cc2d6d2c6df"
+  },
+  "key": "2b7e151628aed2a6abf7158809cf4f3c",
+  "network": {
+    "ccm": "30e26d333a435ceb8a131c3606349e42",
+    "personal": "c1dd4caf1ac6bf5321afcd596775d47f6f8675787f0446820213067c767182c6"
+  },
+  "two": {
+    "receiver": "de5c56604622d7e752f59146a667ca36",
+    "messages": [
+      {
+        "from": 1,
+        "plain": "2501ffff",
+        "sealed": "9f03e0011241e86129bfee09f9e953e537ae6ed2a1b111701bea2ed695c9eeb71de5"
+      },
+      {
+        "from": 5,
+        "plain": "250100ff",
+        "sealed": "9f034100ecf4a1923a870638d19aeb18"
+      },
+      {
+        "from": 1,
+        "plain": "250100ff",
+        "sealed": "9f03e100dd5f7e809725e30263710855"
+      }
+    ]
+  },
+  "zero": [
+    {
+      "from": 1,
+      "nonce": "0102030405060708",
+      "plain": "200163",
+      "sealed": "9881e8131fe7790ecc12674b466b01ee4c7567940176db"
+    },
+    {
+      "from": 5,
+      "nonce": "0502030405060708",
+      "plain": "200163",
+      "sealed": "98810f593a32a151f449ab1cde2405dbf19d096a083aa7"
+    }
+  ],
+  "label": {
+    "text": "56990-56189-31613-49588-54107-25026-60644-13623",
+    "smart": "900163383006569905618931613495885410725026606441362300101638700768022000001000020000300004",
+    "simple": "900063383006569905618931613495885410725026606441362300101638700768022000001000020000300004",
+    "asking": "d35b61c2",
+    "joining": "2ce43537"
+  }
+}
