@@ -4,7 +4,7 @@
 use crate::changes::Changes;
 use crate::view;
 use cave_home_hub::{Clock, Home};
-use cave_home_portal::area::{Area, Entity};
+use cave_home_portal::area::{Area, Domain, Entity};
 use cave_home_portal::live::{device_changed, panel_changed};
 use cave_home_portal::moment::Moment;
 use cave_home_portal::page::{DeviceView, Pages};
@@ -80,6 +80,11 @@ pub fn news(
     if id == shown {
         let when = moment(home.clock(), changes.since(id));
         return Some(panel_changed(pages, &device, Some(&reported), when));
+    }
+    let is_an_alarm = view::kind(shown) == Some(Domain::Alarm);
+    if is_an_alarm && view::is_open(&state).is_some() {
+        // Its page says which windows are open.
+        return news(home, changes, pages, shown, shown);
     }
     is_one_device(home, shown, id).then(|| device_changed(pages, &device, Some(&reported)))
 }

@@ -71,7 +71,7 @@ pub async fn call(
 ) -> Result<(), Refusal> {
     let services = home.services();
     let call = services.call(domain, service, Some(data), None, false);
-    let time = if view::kind(id).is_some_and(Domain::has_a_motor) {
+    let time = if view::kind(id).is_some_and(Domain::takes_its_time) {
         TIME_FOR_A_MOTOR
     } else {
         TIME_FOR_A_DEVICE
@@ -103,6 +103,12 @@ pub const fn service(kind: ActionKind) -> &'static str {
         ActionKind::Stop => "media_stop",
         ActionKind::Next => "media_next_track",
         ActionKind::Previous => "media_previous_track",
+        ActionKind::Disarm => "alarm_disarm",
+        ActionKind::ArmAway => "alarm_arm_away",
+        ActionKind::ArmHome => "alarm_arm_home",
+        ActionKind::ArmNight => "alarm_arm_night",
+        ActionKind::ArmVacation => "alarm_arm_vacation",
+        ActionKind::ArmCustom => "alarm_arm_custom_bypass",
     }
 }
 
@@ -117,7 +123,16 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
         ActionKind::Unlock => Some(ActionKind::Lock),
         ActionKind::Play => Some(ActionKind::Pause),
         ActionKind::Pause => Some(ActionKind::Play),
-        ActionKind::Run | ActionKind::Stop | ActionKind::Next | ActionKind::Previous => None,
+        ActionKind::Run
+        | ActionKind::Stop
+        | ActionKind::Next
+        | ActionKind::Previous
+        | ActionKind::Disarm
+        | ActionKind::ArmAway
+        | ActionKind::ArmHome
+        | ActionKind::ArmNight
+        | ActionKind::ArmVacation
+        | ActionKind::ArmCustom => None,
     }
 }
 
@@ -190,13 +205,26 @@ mod tests {
             "binary_sensor",
             "scene",
             "media_player",
+            "alarm_control_panel",
         ] {
             let domain = view::kind(&format!("{name}.x")).ok_or("no such kind")?;
             kinds.insert(domain);
             for state in [
-                "on", "off", "open", "closed", "locked", "unlocked", "jammed", "playing", "paused",
+                "on",
+                "off",
+                "open",
+                "closed",
+                "locked",
+                "unlocked",
+                "jammed",
+                "playing",
+                "paused",
+                "disarmed",
+                "armed_away",
             ] {
-                let state = EntityState::on_off(state).with_number("current_temperature", 20.0);
+                let state = EntityState::on_off(state)
+                    .with_number("current_temperature", 20.0)
+                    .with_number("supported_features", 63.0);
                 for kind in next_actions(domain, &state) {
                     let service = service(kind);
                     assert!(services.has_service(name, service), "{name}.{service}");

@@ -60,7 +60,7 @@ pub struct Site {
     pub origins: Origins,
     pub refusals: Refusals,
     pub energy: Option<Arc<dyn EnergySource>>,
-    /// How many codes each lock has had.
+    /// How many codes each lock and each alarm has had.
     pub codes: Codes,
 }
 

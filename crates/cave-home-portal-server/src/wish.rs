@@ -36,11 +36,11 @@ pub struct Asked<'a> {
 }
 
 /// Do with the device `id` what somebody has asked for. `codes` are those that
-/// the locks have had.
+/// the locks and alarms have had.
 ///
 /// # Errors
-/// Those of [`action::carry_out`], [`Problem::WrongCode`] and
-/// [`Problem::TooManyCodes`].
+/// Those of [`action::carry_out`], [`Problem::WrongCode`],
+/// [`Problem::TooManyCodes`] and [`Problem::TooManyCodesForTheAlarm`].
 pub async fn carry_out(
     home: &Home,
     codes: &Codes,
@@ -73,26 +73,30 @@ pub async fn carry_out(
     }
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
-    if let Wish::WithCode(_) = wish {
-        if code.is_empty() {
-            // Nobody has typed anything, whatever the lock says to that.
-            return Err(Problem::WrongCode.into());
-        }
-        if !codes.takes_one(&device.id, state.last_changed) {
+    // A lock is asked for a code only if it wants one.
+    let needs_a_code = match wish {
+        Wish::WithCode(_) => true,
+        Wish::Alarm(_, needs_a_code) => needs_a_code,
+        _ => return action::call(home, &state.domain, service, data, &device.id).await,
+    };
+    if !code.is_empty() {
+        if !codes.may_be_typed(home, &state) {
             return Err(Refusal::no_more_codes(&device.id));
         }
         data["code"] = json!(code);
-        let asked = action::call(home, &state.domain, service, data, &device.id);
-        return asked.await.map_err(|refusal| {
-            let refusal = refusal.of_a_code(&device.id, code);
-            if refusal.problem == Problem::WrongCode && codes.has_had_enough(&device.id) {
-                // "Try again" would lead to nothing now.
-                return Refusal::no_more_codes(&device.id);
-            }
-            refusal
-        });
+    } else if needs_a_code {
+        // Nobody has typed anything, whatever the device says to that.
+        return Err(Problem::WrongCode.into());
     }
-    action::call(home, &state.domain, service, data, &device.id).await
+    let asked = action::call(home, &state.domain, service, data, &device.id);
+    asked.await.map_err(|refusal| {
+        let refusal = refusal.of_a_code(&device.id, code);
+        if refusal.problem == Problem::WrongCode && codes.has_had_enough(&device.id) {
+            // "Try again" would lead to nothing now.
+            return Refusal::no_more_codes(&device.id);
+        }
+        refusal
+    })
 }
 
 /// The service that does it and what it is told, by the names Home Assistant
@@ -137,7 +141,9 @@ fn call(wish: &Wish) -> (&'static str, Value) {
         Wish::Louder => ("volume_up", json!({})),
         Wish::Quieter => ("volume_down", json!({})),
         Wish::Mute(is_silent) => ("volume_mute", json!({ "is_volume_muted": is_silent })),
-        Wish::WithCode(kind) | Wish::Player(kind) => (action::service(*kind), json!({})),
+        Wish::WithCode(kind) | Wish::Player(kind) | Wish::Alarm(kind, _) => {
+            (action::service(*kind), json!({}))
+        }
     }
 }
 
@@ -171,7 +177,7 @@ mod tests {
     const CODE: &str = "2580";
 
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 37] = [
+    const WISHES: [(&str, &str); 43] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
@@ -209,6 +215,12 @@ mod tests {
         ("mute", ""),
         ("unmute", ""),
         ("source", "TV"),
+        ("disarm", ""),
+        ("arm_away", ""),
+        ("arm_home", ""),
+        ("arm_night", ""),
+        ("arm_vacation", ""),
+        ("arm_custom", ""),
     ];
 
     /// What a device may say: its kind, its state and its attributes.
@@ -275,6 +287,24 @@ mod tests {
             states.map(|state| ("lock", state, json!({ "code_format": format })))
         });
         locks.collect()
+    }
+
+    /// With each of their features, with a code and without one.
+    fn alarms() -> Vec<Said> {
+        let alarms = (0..=63).flat_map(|features| {
+            let states = ["disarmed", "armed_away", "arming", "pending", "unknown"];
+            states.into_iter().flat_map(move |state| {
+                [json!("number"), json!(null)].map(|format| {
+                    let says = json!({
+                        "supported_features": features,
+                        "code_arm_required": format.is_string(),
+                        "code_format": format,
+                    });
+                    ("alarm_control_panel", state, says)
+                })
+            })
+        });
+        alarms.collect()
     }
 
     fn thermostats() -> Vec<Said> {
@@ -359,7 +389,7 @@ mod tests {
         let everything = lights().into_iter().chain(covers);
         let everything = everything.chain(thermostats());
         let everything = everything.chain(fans()).chain(players());
-        let codes = Codes::default();
+        let everything = everything.chain(alarms());
         let mut asked = 0;
         for (domain, state, attributes) in everything {
             let id = add(domain)?;
@@ -378,6 +408,8 @@ mod tests {
                     code: CODE,
                     is_sure: true,
                 };
+                // Nobody has typed one before.
+                let codes = Codes::default();
                 let done = carry_out(&hub.home, &codes, &id, &asked_for).await;
                 let times = *device.0.lock() - before;
                 let what = format!("{word} of a {domain} with {said}");
