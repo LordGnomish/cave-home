@@ -12,6 +12,7 @@
 
 mod coming_and_going;
 mod commands;
+mod ear;
 mod ending;
 mod limits;
 mod log;

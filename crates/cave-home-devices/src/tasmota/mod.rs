@@ -55,11 +55,12 @@
 //!
 //! # Commands
 //!
-//! A command goes out once, at `QoS` 1 and not retained, so that no lamp is
-//! switched again whenever it connects. A light is told how it is to be first,
-//! its brightness and its color or its white, and then to go on. Whoever wants
-//! something of a device that listens to nobody is told that it cannot be
-//! reached. A command nobody waits for any more does not go out.
+//! A command goes out once, at `QoS` 0 and not retained, and counts for ten
+//! seconds. So no lamp is switched again whenever it connects, and no gate, which
+//! can hang at any output, opens later when nobody expects it any more. A light is
+//! told how it is to be first, its brightness and its color or its white, and then
+//! to go on. Whoever wants something of a device that listens to nobody is told that
+//! it cannot be reached. A command nobody waits for any more does not go out.
 //!
 //! # What only the log says
 //!

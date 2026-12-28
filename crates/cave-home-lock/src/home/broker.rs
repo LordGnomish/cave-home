@@ -7,10 +7,12 @@
 //! there, so that this one is taken back when the lock goes. From a lock that
 //! has just come, only what it has said since it had gone counts.
 //!
-//! A command goes out at `QoS` 0. The broker keeps none of these for a lock that
-//! is not connected. One that is on its way when the connection stalls can still
-//! arrive, for as long as the connection lasts. Whether the lock has it, the lock
-//! says itself, in its answer.
+//! A command goes out at `QoS` 0, and counts for what is left of [`Pace::fresh`]. The
+//! broker keeps none of these for a lock that is not connected, and none for later
+//! that waits behind something else. One that is on its way when the connection
+//! stalls can still arrive until the broker gives the connection up
+//! ([`DEFAULT_DELIVERY_TIMEOUT`](cave_home_mqtt::runtime::DEFAULT_DELIVERY_TIMEOUT)).
+//! Whether the lock has it, the lock says itself, in its answer.
 
 use super::bell::{Bell, Ring};
 use super::board::{Board, Remembered, Source};
@@ -397,8 +399,9 @@ impl Devices {
             };
             let topic = format!("{PREFIX}{}/{COMMAND}", device.written);
             let payload = action.code().to_string();
-            let sent = self.publisher.publish(&topic, payload, QoS::AtMostOnce);
-            match sent.await {
+            let left = order.until(self.pace.fresh).saturating_duration_since(now);
+            let publisher = self.publisher.expiring_after(left);
+            match publisher.publish(&topic, payload, QoS::AtMostOnce).await {
                 Ok(Accepted::ForSubscribers) => {
                     device.told = Some((action, now));
                     let until = now + self.pace.action;
