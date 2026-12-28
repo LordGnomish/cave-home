@@ -22,9 +22,9 @@ use crate::sign_in::SignIn;
 use crate::site::Site;
 use crate::socket;
 use crate::streams::Streams;
-use crate::tries::Tries;
 use crate::words;
 use cave_home_hub::{Event, Home, ListenerHandle};
+use cave_home_sign_in::tries::{Rule, Tries};
 use std::fmt;
 use std::future::{Future, ready};
 use std::io;
@@ -164,7 +164,7 @@ impl PreparedPortal {
             site: Arc::new(Site {
                 name,
                 sessions,
-                tries: Tries::new(log.clone()),
+                tries: tries_of_people(log.clone()),
                 origins: Origins::new(log.clone()),
                 refusals: Refusals::new(log.clone()),
                 codes: Codes::default(),
@@ -402,6 +402,13 @@ impl Keeper {
     async fn save(&self) {
         self.site.register.save((self.today)()).await;
     }
+}
+
+/// The passwords that are tried on the page. The log hears of the wrong ones.
+fn tries_of_people(log: Log) -> Tries {
+    Tries::new(Rule::PEOPLE, move |address, times| {
+        log.line(&words::could_not_sign_in(address, times));
+    })
 }
 
 #[cfg(test)]
