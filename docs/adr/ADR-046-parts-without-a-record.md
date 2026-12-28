@@ -35,8 +35,8 @@ says nothing about the way they were built in the end.
 | Part | What it is for in a home | What leaves the home | Upstream and licence | How it was built | In `cave-home run` |
 |---|---|---|---|---|---|
 | Shelly (#86, #101, #116, #137) | relays behind the switch at the wall, dimmers, plugs, blinds, meters, sensors | nothing | Home Assistant 2026.5.2 and `aioshelly` 13.25.0, Apache-2.0; the documentation of the maker | behaviour, written anew | not yet |
-| Devices that introduce themselves over MQTT (#63) | what signs in at the broker is there, with name and room | nothing | Home Assistant 2026.5.2, Apache-2.0 | behaviour, compared with the answers of its own code | not yet (#110) |
-| Matter (#78, #99, #136) | a device of any maker with the code from its box | nothing | `connectedhomeip` 1.3, `matter.js` 0.18.2, Home Assistant, all Apache-2.0 | behaviour, a structure of our own; the vectors that the first one has published | not yet (#119) |
+| Devices that introduce themselves over MQTT (#63) | what signs in at the broker is there, with name and room | nothing | Home Assistant 2026.5.2, Apache-2.0 | behaviour, compared with the answers of its own code | yes (#110) |
+| Matter (#78, #99, #136) | a device of any maker with the code from its box | nothing | `connectedhomeip` 1.3, `matter.js` 0.18.2, Home Assistant, all Apache-2.0 | behaviour, a structure of our own; the vectors that the first one has published | yes (#119) |
 | Robot vacuums (ADR-017; #98, #115, #134) | clean the kitchen when nobody is there | nothing | Valetudo 2026.12.0, Home Assistant, Apache-2.0 | behaviour | yes |
 | The garden (ADR-013; #124) | OpenSprinkler waters unless it rains | nothing | the documentation of its interface; the firmware was not opened | from the documentation | yes |
 | Awnings, blinds, gates and the garage door (ADR-015; #125) | bring the awning in when the wind rises | nothing: the home speaks with the box of Somfy and with OpenGarage in the house | the integrations `overkiz` and `opengarage` of Home Assistant 2026.5.2, Apache-2.0; `pyoverkiz` 1.20.3, MIT; the documentation of OpenGarage, whose firmware was not opened | behaviour | yes |

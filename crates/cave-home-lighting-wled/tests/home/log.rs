@@ -218,6 +218,9 @@ async fn a_call_for_something_that_is_not_there_is_named() -> TestResult {
     let faster = serde_json::json!({ "speed": 200 });
     hub.call("wled.effect", "light.attic", faster).await?;
     let line = log.line(1).await?;
-    assert_eq!(line, "wled.effect: light.attic missing or not available");
+    assert_eq!(
+        line,
+        "wled.effect: your home cannot reach light.attic — check how it is written, and that it has power"
+    );
     hub.stop().await
 }

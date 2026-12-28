@@ -87,7 +87,12 @@ impl Shown {
             Ok(own) => own,
             Err(Refused::Stopped) => return Err(Refused::Stopped),
             Err(error) => {
-                tracing::error!(target: "cave_home_unifi", "`{}` is left out: {error}", thing.name);
+                tracing::error!(
+                    target: "cave_home_unifi",
+                    "`{}` is left out: {error} — start your home again, and update it if that \
+                     does not help",
+                    thing.name
+                );
                 return Ok(None);
             }
         };

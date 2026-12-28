@@ -10,8 +10,10 @@ recorder:
 
 `history:` does the same. Without one of the two nothing is written down.
 
-The page of your home does not show it yet. What is written down from today on
-will be there when it does.
+The page of your home shows
+[the energy](energy.md#on-the-page-of-your-home) of today, this week and this
+month from it, and nothing else yet. What is written down from today on will be
+there when it shows more.
 
 ## For how long
 

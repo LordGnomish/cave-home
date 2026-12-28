@@ -163,7 +163,10 @@ impl OpenSprinkler {
         let _ = self.stop.send(());
         for one in self.running {
             if let Err(error) = one.await {
-                tracing::error!(target: LOG, "a part of the garden has ended: {error}");
+                tracing::error!(
+                    target: LOG,
+                    "a part of the garden has ended: {error} — start your home again"
+                );
             }
         }
     }
