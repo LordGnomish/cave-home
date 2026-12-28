@@ -29,6 +29,8 @@ packaging/trial/machine.sh target/packages/cave-home_0.0.0-older_amd64.deb \
 | `deb/` | the systemd unit, the user, the settings and the scripts of the package |
 | `trial/machine.sh` | tries the package in a clean Debian 14 with its own Linux, a virtual machine (needs qemu), with a phone and two imitated devices with Tasmota. This trial decides |
 | `trial/run.sh` | the same steps in a container of Debian 13 (needs docker), which decides nothing |
+| `trial/debian14.sh` | that virtual machine, for the two scripts that use it |
+| `trial/tests.sh` | runs the tests of the workspace in it (`.github/workflows/debian-14.yml`) |
 
 - **glibc, not musl.** Both were built and compared (Rust 1.97,
   x86-64): 6.4 and 6.3 MB, the first answer after about 3 to 11 ms with either,
