@@ -250,6 +250,11 @@ const NOT_YET: [&str; 3] = [
     "dein Hub kann es noch nicht aufnehmen — was er kann, steht in {}",
     "hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor",
 ];
+const ANOTHER_STICK: [&str; 3] = [
+    "your hub cannot talk to this one yet — {} says which ones fit",
+    "dein Hub kann mit diesem noch nicht sprechen — welche passen, steht in {}",
+    "hub'ın bununla henüz konuşamıyor — hangilerinin uyduğu {} sayfasında yazıyor",
+];
 const ONLY_SEEN: [&str; 3] = [
     "there is nothing to do: your hub only sees it",
     "es ist nichts zu tun: dein Hub sieht es nur",
@@ -275,6 +280,7 @@ fn sentence(found: &Found, step: &Step, language: Language) -> String {
         (_, Step::Line(line)) => (BY_A_LINE, line.as_str()),
         (_, Step::AtDevice(address)) => (AT_THE_DEVICE, address.as_str()),
         (_, Step::Page(page)) => (BY_A_PAGE, page.as_str()),
+        (_, Step::NotYet) if found.details.contains_key("radio") => (ANOTHER_STICK, ZIGBEE),
         (_, Step::NotYet) => (NOT_YET, WHAT_IT_CAN),
         (_, Step::Nothing) => (ONLY_SEEN, ""),
     };
@@ -392,6 +398,12 @@ mod tests {
             assert_eq!(step(&stick), Step::Page(ZIGBEE.to_owned()));
             stick.details = BTreeMap::from([("radio".to_owned(), "znp".to_owned())]);
             assert_eq!(step(&stick), Step::NotYet);
+            // The page says which ones fit.
+            for language in Language::ALL {
+                let todo = Notice::of(&stick, language, "").todo;
+                assert!(todo.contains(ZIGBEE), "{todo}");
+                assert!(!todo.contains(WHAT_IT_CAN), "{todo}");
+            }
         }
     }
 
@@ -530,6 +542,7 @@ mod tests {
             AT_THE_DEVICE,
             BY_A_PAGE,
             NOT_YET,
+            ANOTHER_STICK,
             ONLY_SEEN,
             AT_HOME,
             IGNORED,

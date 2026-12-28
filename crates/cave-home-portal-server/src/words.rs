@@ -29,6 +29,11 @@ pub fn button_did_not_work(reason: &str) -> String {
     format!("a button on the page of your home did not work: {reason}")
 }
 
+/// Nobody can say what the hub has found, for this `reason`.
+pub fn cannot_say_what_is_new(reason: &str) -> String {
+    format!("the page of your home cannot show what is new: {reason}")
+}
+
 /// What the file at `path` holds is no list of who is signed in.
 pub fn list_is_damaged(path: &Path) -> String {
     format!(
@@ -244,5 +249,19 @@ mod tests {
         }
         assert!(documentation.contains(People::REMARK));
         Ok(())
+    }
+
+    #[test]
+    fn who_could_not_sign_in_is_said_in_plain_words() {
+        let once = could_not_sign_in("192.0.0.7", 1);
+        assert_eq!(
+            once,
+            "somebody at 192.0.0.7 could not sign in to your home: the password was wrong"
+        );
+        let thrice = could_not_sign_in("192.0.0.7", 3);
+        assert_eq!(thrice, format!("{once} (3 times)"));
+        for word in ["token", "session", "client", "credential", "login"] {
+            assert!(!thrice.contains(word), "{thrice}");
+        }
     }
 }

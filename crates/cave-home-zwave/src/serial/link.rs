@@ -14,7 +14,7 @@ use super::frame::{Frame, Message, Reader};
 const RECEIVING: Duration = Duration::from_millis(1500);
 /// "Data Frame Delivery Timeout".
 const DELIVERY: Duration = Duration::from_millis(1600);
-/// "MUST NOT carry out more than three retransmissions".
+/// How often a message is sent again at most.
 const REPEATS: u32 = 3;
 /// The waiting period: this, and `PAUSE_MORE` for every time it was sent again.
 const PAUSE: Duration = Duration::from_millis(100);
@@ -166,14 +166,14 @@ impl Link {
     /// Time has passed.
     pub fn tick(&mut self, now: Instant) {
         if self.receiving.is_some_and(|since| now >= since + RECEIVING) {
-            // "MUST NOT issue a NAK frame after aborting the reception".
+            // The guide wants no NAK for it.
             self.reader.give_up();
             self.receiving = None;
         }
         if let State::Sent { since } = self.state {
             let waited = now.saturating_duration_since(since);
             if waited >= DELIVERY {
-                // "MAY compensate for the 1600 ms already elapsed".
+                // What was waited for an acknowledgement counts for the pause.
                 self.not_taken(now, waited);
             }
         }

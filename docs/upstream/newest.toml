@@ -30,6 +30,7 @@
 "home-assistant/core"                = { ask = "pypi homeassistant", also = ["Home Assistant", "core"] }
 # Of the frontend, only GitHub marks what belongs to a beta of Home Assistant.
 "home-assistant/frontend"            = { ask = "github", also = ["frontend"] }
+"home-assistant-libs/aioecowitt"     = { ask = "pypi aioecowitt", also = ["aioecowitt"] }
 "home-assistant-libs/aiohue"         = { ask = "pypi aiohue", also = ["aiohue"] }
 "home-assistant-libs/aioshelly"      = { ask = "pypi aioshelly", also = ["aioshelly"] }
 "home-assistant-libs/annotatedyaml"  = { ask = "pypi annotatedyaml", also = ["annotatedyaml"] }
@@ -38,6 +39,7 @@
 "emontnemery/hatasmota"              = { ask = "pypi hatasmota", also = ["hatasmota"] }
 "esphome/aioesphomeapi"              = { ask = "pypi aioesphomeapi", also = ["aioesphomeapi"] }
 "frenck/python-wled"                 = { ask = "pypi wled", also = ["python-wled"] }
+"malexer/meteocalc"                  = { ask = "pypi meteocalc", also = ["meteocalc"] }
 "iMicknl/python-overkiz-api"         = { ask = "pypi pyoverkiz", also = ["pyoverkiz"] }
 "imhotep/py-unifi-access"            = { ask = "pypi py-unifi-access", also = ["py-unifi-access"] }
 "Kane610/aiounifi"                   = { ask = "pypi aiounifi", also = ["aiounifi"] }

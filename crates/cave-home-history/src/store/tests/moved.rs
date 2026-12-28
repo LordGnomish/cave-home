@@ -156,6 +156,64 @@ fn two_histories_under_one_id_become_one() -> TestResult {
     Ok(())
 }
 
+/// Many that go one after the other are one change of the files, and not one
+/// for each of them.
+#[test]
+fn those_that_are_taken_out_together_cost_the_files_once() -> TestResult {
+    let disk = TestDisk::default();
+    let history = days(&disk)?;
+    let other = all(&history, "sensor.energy");
+    let end = START + DAYS * DAY;
+    let id = |number: usize| format!("text.note_{number}");
+    let texts: Vec<_> = (0..200).map(|n| change(&id(n), end, "a poem")).collect();
+    history.record(&texts);
+    history.save()?;
+    let segments = |disk: &TestDisk| {
+        let mut names = disk.names();
+        names.retain(|name| !name.starts_with("log-"));
+        names
+    };
+    let names = segments(&disk);
+    let before = disk.counts();
+    for number in 0..200 {
+        history.take_out(&id(number));
+        history.save()?;
+        let states = history.states(&[&id(number)], 0, i64::MAX).remove(0);
+        assert_eq!(states.changes.len(), 0);
+    }
+    history.take_out("text.none");
+    assert_eq!(segments(&disk), names);
+    let written = disk.counts().bytes - before.bytes;
+    assert!(written < 200 * 100, "{written}");
+    assert!(is_in_files(&disk, "a poem"));
+
+    // The power goes: the next start does what was left.
+    let after = disk.after_power_cut(&mut Dice::new(1));
+    let again = open(&after)?;
+    assert!(!is_in_files(&after, "a poem"));
+    again.know_until(end);
+    assert_eq!(all(&again, "sensor.energy"), other);
+    drop(again);
+
+    let logs = |disk: &TestDisk| {
+        disk.names()
+            .iter()
+            .filter(|n| n.starts_with("log-"))
+            .count()
+    };
+    let before = disk.counts();
+    history.finish()?;
+    assert!(!is_in_files(&disk, "a poem"));
+    assert!(logs(&disk) <= 1);
+    assert_eq!(all(&history, "sensor.energy"), other);
+    // It is the same again when there is nothing to do.
+    let done = disk.counts();
+    assert!(done.operations > before.operations);
+    history.finish()?;
+    assert_eq!(disk.counts(), done);
+    Ok(())
+}
+
 #[test]
 fn a_power_cut_while_it_moves_leaves_it_whole_under_one_id() -> TestResult {
     let whole = TestDisk::default();

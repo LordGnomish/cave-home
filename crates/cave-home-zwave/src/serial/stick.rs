@@ -137,7 +137,7 @@ pub struct Stick {
 
 /// The news of a stick. They end with the line.
 #[derive(Debug)]
-pub struct NewsOfStick(mpsc::UnboundedReceiver<Message>);
+pub struct NewsOfStick(mpsc::Receiver<Message>);
 
 impl NewsOfStick {
     /// The next one; `None` when the line has ended.
@@ -439,7 +439,7 @@ async fn settings(
     }
 }
 
-type Connection = (Talk, mpsc::UnboundedReceiver<Message>);
+type Connection = (Talk, mpsc::Receiver<Message>);
 
 /// Let the stick start afresh and wait until it is there again. One that is a
 /// USB device itself is pulled out and put in as far as the computer knows, so
@@ -448,7 +448,7 @@ async fn restart(
     port: &Port,
     patience: Patience,
     talk: Talk,
-    mut news: mpsc::UnboundedReceiver<Message>,
+    mut news: mpsc::Receiver<Message>,
 ) -> Result<Connection, StickError> {
     let order = Message::order(function::RESTART, Vec::new());
     match talk.ask(order, Wants::Nothing).await {
@@ -479,7 +479,7 @@ async fn restart(
 }
 
 /// Wait until a stick says that it has started; `false` if the line ends.
-async fn has_started(news: &mut mpsc::UnboundedReceiver<Message>) -> bool {
+async fn has_started(news: &mut mpsc::Receiver<Message>) -> bool {
     while let Some(message) = news.recv().await {
         if (message.kind, message.function) == (Kind::Request, function::STARTED) {
             return true;

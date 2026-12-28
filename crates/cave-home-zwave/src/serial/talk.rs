@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Orders for a stick with their answers, one after the other, and its news.
 
+use std::convert::Infallible;
 use std::time::{Duration, Instant};
 
 use cave_home_stick_port::Line;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 
 use super::frame::{Kind, Message};
@@ -14,6 +16,8 @@ use super::link::{Link, LinkEvent};
 const ABORT: u8 = 0x16;
 /// A command for a device.
 pub(super) const SEND: u8 = 0x13;
+/// How much news waits for whoever reads it.
+const NEWS: usize = 1024;
 
 /// Why a stick has not done something.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,21 +95,21 @@ struct Order {
     reply: oneshot::Sender<Reply>,
 }
 
-/// The way to give orders. The line ends with it.
+/// The way to give orders. The line ends with it, whatever is on its way.
 #[derive(Clone, Debug)]
 pub(super) struct Talk {
     orders: mpsc::Sender<Order>,
+    /// Nothing is sent here: it ends with the last one who may give orders.
+    _open: mpsc::Sender<Infallible>,
 }
 
 impl Talk {
     /// Begin to speak on `line`. What the stick says of itself goes to the
     /// receiver, which ends with the line.
-    pub(super) fn on(
-        line: Box<dyn Line>,
-        patience: Patience,
-    ) -> (Self, mpsc::UnboundedReceiver<Message>) {
+    pub(super) fn on(line: Box<dyn Line>, patience: Patience) -> (Self, mpsc::Receiver<Message>) {
         let (orders, next) = mpsc::channel(16);
-        let (tell, news) = mpsc::unbounded_channel();
+        let (open, mut closed) = mpsc::channel(1);
+        let (tell, news) = mpsc::channel(NEWS);
         let desk = Desk {
             line,
             link: Link::default(),
@@ -114,8 +118,17 @@ impl Talk {
             aborting: false,
             tell,
         };
-        tokio::spawn(desk.run(next));
-        (Self { orders }, news)
+        tokio::spawn(async move {
+            tokio::select! {
+                () = desk.run(next) => {}
+                _ = closed.recv() => {}
+            }
+        });
+        let talk = Self {
+            orders,
+            _open: open,
+        };
+        (talk, news)
     }
 
     /// Give an order, and wait for what comes after it.
@@ -155,7 +168,7 @@ struct Desk {
     current: Option<Current>,
     /// Whether the message on its way takes back the order.
     aborting: bool,
-    tell: mpsc::UnboundedSender<Message>,
+    tell: mpsc::Sender<Message>,
 }
 
 impl Desk {
@@ -176,9 +189,13 @@ impl Desk {
     async fn step(&mut self, orders: &mut mpsc::Receiver<Order>) -> Result<(), StickError> {
         let output = self.link.output();
         if !output.is_empty() {
-            let written = self.line.write_all(&output).await;
+            let writing = async {
+                self.line.write_all(&output).await?;
+                self.line.flush().await
+            };
+            let written = tokio::time::timeout(self.patience.answer, writing).await;
+            let written = written.map_err(|_| StickError::Silent)?;
             written.map_err(|_| StickError::Gone)?;
-            self.line.flush().await.map_err(|_| StickError::Gone)?;
         }
         let is_free = self.current.is_none() && self.link.is_free();
         let next = self.next_tick();
@@ -226,7 +243,7 @@ impl Desk {
             LinkEvent::Delivered if self.aborting => self.aborting = false,
             LinkEvent::Delivered => self.delivered(now),
             LinkEvent::NotDelivered => return Err(StickError::Silent),
-            LinkEvent::Heard(message) => self.heard(message, now),
+            LinkEvent::Heard(message) => self.heard(message, now)?,
         }
         Ok(())
     }
@@ -234,14 +251,17 @@ impl Desk {
     fn delivered(&mut self, now: Instant) {
         match self.current.as_mut() {
             Some(current) if current.order.wants != Wants::Nothing => {
-                let until = now + self.patience.answer;
-                current.step = Step::Answering { until };
+                // The answer may have been faster.
+                if current.step == Step::Sending {
+                    let until = now + self.patience.answer;
+                    current.step = Step::Answering { until };
+                }
             }
             _ => self.done(Ok(Vec::new())),
         }
     }
 
-    fn heard(&mut self, message: Message, now: Instant) {
+    fn heard(&mut self, message: Message, now: Instant) -> Result<(), StickError> {
         let current = self
             .current
             .as_mut()
@@ -250,6 +270,8 @@ impl Desk {
             (Kind::Response, Some(current)) => {
                 // It may come before the acknowledgement is through.
                 match current.order.wants {
+                    // The first one counts.
+                    Wants::Report(_) if matches!(current.step, Step::Reporting { .. }) => {}
                     Wants::Report(_) if message.payload.first().is_some_and(|ok| *ok != 0) => {
                         current.step = Step::Reporting {
                             abort: now + self.patience.abort,
@@ -269,9 +291,15 @@ impl Desk {
             }
             // An answer nobody waits for any more.
             (Kind::Response, None) => {}
-            // Whoever listens may have gone.
-            (Kind::Request, _) => drop(self.tell.send(message)),
+            // Whoever listens may have gone. If they do not read, the line ends:
+            // nothing is left out without a word.
+            (Kind::Request, _) => {
+                if let Err(TrySendError::Full(_)) = self.tell.try_send(message) {
+                    return Err(StickError::Silent);
+                }
+            }
         }
+        Ok(())
     }
 
     fn done(&mut self, reply: Reply) {
@@ -299,5 +327,119 @@ impl Desk {
             }
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::DuplexStream;
+    use tokio::time::timeout;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    const ACK: [u8; 1] = [0x06];
+    const WAIT: Duration = Duration::from_secs(5);
+
+    fn ms(count: u64) -> Duration {
+        Duration::from_millis(count)
+    }
+
+    /// A desk, its news, and the end of the stick, which has got the order.
+    async fn asked(
+        room: usize,
+    ) -> Result<(tokio::task::JoinHandle<Reply>, DuplexStream), Box<dyn std::error::Error>> {
+        let patience = Patience {
+            answer: ms(200),
+            abort: ms(300),
+            report: ms(600),
+            ..Patience::default()
+        };
+        let (line, mut stick) = tokio::io::duplex(room);
+        let (talk, _news) = Talk::on(Box::new(line), patience);
+        let order = Message::order(SEND, vec![5, 1, 0x20, 0x25, 1]);
+        let asking = tokio::spawn(async move { talk.ask(order, Wants::Report(1)).await });
+        // What begins the line, and the order.
+        let mut octets = [0; 1 + 10];
+        timeout(WAIT, stick.read_exact(&mut octets)).await??;
+        Ok((asking, stick))
+    }
+
+    fn frame(kind: Kind, payload: Vec<u8>) -> Vec<u8> {
+        let message = Message {
+            kind,
+            ..Message::order(SEND, payload)
+        };
+        message.frame().unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn an_answer_before_the_acknowledgement_counts() -> TestResult {
+        let (asking, mut stick) = asked(4096).await?;
+        stick.write_all(&frame(Kind::Response, vec![1])).await?;
+        stick.write_all(&ACK).await?;
+        tokio::time::sleep(ms(250)).await;
+        // The report on another order is not the one it waits for.
+        for number in [2, 1] {
+            let report = frame(Kind::Request, vec![number, 0]);
+            stick.write_all(&report).await?;
+        }
+        assert_eq!(timeout(WAIT, asking).await??, Ok(vec![1, 0]));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_answer_said_again_and_again_gives_no_more_time() -> TestResult {
+        let (asking, mut stick) = asked(1 << 20).await?;
+        stick.write_all(&ACK).await?;
+        let begin = Instant::now();
+        while !asking.is_finished() && begin.elapsed() < ms(1500) {
+            let _ = stick.write_all(&frame(Kind::Response, vec![1])).await;
+            tokio::time::sleep(ms(20)).await;
+        }
+        assert!(asking.is_finished());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_line_ends_at_once_with_whoever_uses_it() -> TestResult {
+        let (asking, mut stick) = asked(4096).await?;
+        stick.write_all(&ACK).await?;
+        stick.write_all(&frame(Kind::Response, vec![1])).await?;
+        tokio::time::sleep(ms(50)).await;
+        asking.abort();
+        timeout(ms(300), stick.read_to_end(&mut Vec::new())).await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_line_that_takes_nothing_ends() -> TestResult {
+        let (line, _stick) = tokio::io::duplex(4);
+        let patience = Patience {
+            answer: ms(200),
+            ..Patience::default()
+        };
+        let (talk, _news) = Talk::on(Box::new(line), patience);
+        let order = Message::order(SEND, vec![5, 1, 0x20, 0x25, 1]);
+        let said = timeout(WAIT, talk.ask(order, Wants::Report(1))).await?;
+        assert_eq!(said, Err(StickError::Silent));
+        Ok(())
+    }
+
+    /// What waits is kept, and the end says that there was more.
+    #[tokio::test]
+    async fn news_nobody_reads_end_the_line() -> TestResult {
+        let (line, mut stick) = tokio::io::duplex(1 << 20);
+        let (_talk, mut news) = Talk::on(Box::new(line), Patience::default());
+        let said = Message::order(0x04, vec![0; 200]);
+        for _ in 0..=NEWS {
+            stick.write_all(&said.frame().unwrap_or_default()).await?;
+        }
+        timeout(WAIT, stick.read_to_end(&mut Vec::new())).await??;
+        for _ in 0..NEWS {
+            assert_eq!(news.recv().await.as_ref(), Some(&said));
+        }
+        assert_eq!(news.recv().await, None);
+        Ok(())
     }
 }

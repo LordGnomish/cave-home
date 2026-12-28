@@ -131,6 +131,46 @@ svg {
   white-space: nowrap;
 }
 
+/* ---- a danger ---- */
+
+/* It stays in sight when the page scrolls, and leaves room for the rest. */
+.alarms {
+  position: -webkit-sticky;
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--alarm);
+  color: var(--on-alarm);
+}
+
+.alarm {
+  max-width: 84rem;
+  margin: 0 auto;
+  padding: 0.875rem 1rem;
+  padding: 0.875rem min(1rem, 5vw);
+}
+
+.alarm strong {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.alarm p {
+  margin-top: 0.25rem;
+}
+
+.alarm a {
+  color: inherit;
+  font-weight: 600;
+}
+
+/* What gets the focus, and where a form comes back to, does not stop under it. */
+html:has(.alarm) {
+  scroll-padding-top: 12rem;
+}
+
 /* ---- links to the rooms ---- */
 
 nav {
@@ -1364,6 +1404,51 @@ code {
   margin: 0.75rem 0;
 }
 
+.card details p {
+  margin-top: 0.5rem;
+}
+
 .card li {
   margin: 0.5rem 0;
+}
+
+/* What the hub has found: one below the other, with a line between them. */
+.found {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.found li {
+  margin: 0;
+  padding: 0.875rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.found h2 {
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+.found p {
+  margin-top: 0.25rem;
+  color: var(--quiet);
+}
+
+.found a {
+  display: inline-block;
+  padding: 0.75rem 0;
+  color: inherit;
+}
+
+.card dl {
+  margin: 0.5rem 0 1rem;
+}
+
+.to-new-devices a {
+  display: inline-block;
+  padding: 0.75rem 0;
+  color: inherit;
 }

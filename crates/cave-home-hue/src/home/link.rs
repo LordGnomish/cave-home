@@ -140,7 +140,11 @@ impl Link {
                     again = false;
                 }
                 Err(HueError::Transport(error)) => {
-                    tracing::warn!(target: "cave_home_hue", "a command did not arrive: {error}");
+                    tracing::warn!(
+                        target: "cave_home_hue",
+                        "a command did not reach the Hue bridge: {error} — your home looks \
+                         whether it is there"
+                    );
                     self.failures.fetch_add(1, Ordering::SeqCst);
                     self.troubled.notify_one();
                     return Err(gone());

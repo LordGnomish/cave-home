@@ -105,7 +105,7 @@ impl Reader {
 
     /// The next frame, if there is a whole one.
     pub fn next_frame(&mut self) -> Option<Frame> {
-        // "A host waiting for new traffic MUST ignore all other byte values."
+        // Between two frames every other octet is noise.
         let begin = self
             .octets
             .iter()

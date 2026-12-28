@@ -4,7 +4,7 @@
 mod scratch;
 
 use cave_home_binary::automations::{COPY_NAME, FILE_NAME, follow};
-use cave_home_binary::cli::{Command as Typed, parse};
+use cave_home_binary::cli::{Command as Typed, help_text, parse};
 use cave_home_binary::config::{ConfigLayer, Layer};
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
@@ -316,6 +316,24 @@ fn the_service_is_the_program_with_its_default_settings() -> TestResult {
         format!("{folder}/{FILE_NAME}"),
     ] {
         assert!(readme.contains(&step), "the README has no `{step}`");
+    }
+    Ok(())
+}
+
+/// As long as nobody makes a copy at night by itself, the pages say so, and no
+/// longer.
+#[test]
+fn the_pages_know_whether_a_home_makes_copies_by_itself() -> TestResult {
+    let help = help_text(Some("backup"));
+    let is_by_hand = help.contains("does not make copies by itself yet");
+    for (page, sentence) in [
+        ("docs/install.md", "your home does not do it by itself yet"),
+        (
+            "docs/backup.md",
+            "**The program does not start that part yet**",
+        ),
+    ] {
+        assert_eq!(file(page)?.contains(sentence), is_by_hand, "{page}");
     }
     Ok(())
 }

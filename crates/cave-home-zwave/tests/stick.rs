@@ -122,8 +122,11 @@ async fn older_software_is_understood() -> TestResult {
             let [major, minor, patch] = version;
             let patch = if has_numbers { patch } else { 0 };
             assert_eq!(stick.info().version, (major, minor, patch));
+            // Whoever reads the bits one place wrong does not find this setting.
             if version != [7, 19, 1] || has_numbers {
-                assert_eq!(imitated.with(|world| world.octets), 1, "{version:?}");
+                let short_numbers = (0x0B, vec![0x80, 0x01]);
+                let is_set = imitated.with(|world| world.orders.contains(&short_numbers));
+                assert!(is_set, "{version:?}");
             }
         }
     }

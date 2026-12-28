@@ -10,8 +10,10 @@ recorder:
 
 `history:` does the same. Without one of the two nothing is written down.
 
-The page of your home does not show it yet. What is written down from today on
-will be there when it does.
+The page of your home shows
+[the energy](energy.md#on-the-page-of-your-home) of today, this week and this
+month from it, and nothing else yet. What is written down from today on will be
+there when it shows more.
 
 ## For how long
 
@@ -73,8 +75,10 @@ than a `domains`. `sudo cave-home devices` shows the names.
 
 Whatever stands in the lists:
 
-- where people are: `person`, `device_tracker` and `zone`, and a `group` with one of
-  them in it
+- where people are: `person`, `device_tracker` and `zone`
+- what says in another way who is at home: a sensor of the class `presence`, which
+  is `on` while somebody or their phone is there, whatever says `not_home`, and a
+  group with one of all these in it
 - who was let in at a door that knows them, and when: `event.front_door_access` for
   example
 - when somebody got a message: `notify`
@@ -83,8 +87,8 @@ Whatever stands in the lists:
   goes as well. One that is no password any more has a history again after the
   next start of your home.
 
-A sensor for motion or a door says something about people, too. Leave it out if
-nobody should read that later.
+A sensor for motion, for somebody in a room (`occupancy`) or for a door says
+something about people, too. Leave it out if nobody should read that later.
 
 ## How much room it takes
 
