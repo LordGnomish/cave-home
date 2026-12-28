@@ -8,10 +8,13 @@
 [crate]
 name             = "cave-home-matter"
 port_method      = "behaviour of permissive upstreams, own structure"
-# The newest of each on 2026-12-23. No other file of this crate has the
+# The newest of each on 2026-12-28. No other file of this crate has the
 # numbers in it. That release of connectedhomeip is the one of Matter 1.6, and
-# matter-python-client is what Home Assistant talks to its Matter server with.
-upstream_release = "project-chip/connectedhomeip v1.6.1.0, home-assistant/core 2026.12.3, matter-python-client 1.6.1, matter-js/matter.js 0.18.2"
+# matter-python-client, which comes from matter-js/matterjs-server, is what Home
+# Assistant talks to its Matter server with. That still takes 1.6.1; what 1.6.2 adds
+# are attributes of single makers.
+upstream_repo    = "project-chip/connectedhomeip, home-assistant/core, matter-js/matterjs-server, matter-js/matter.js"
+upstream_release = "project-chip/connectedhomeip v1.6.1.0, home-assistant/core 2026.12.3, matter-js/matterjs-server 1.6.2, matter-js/matter.js 0.18.2"
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
 rust_min         = "1.85"
