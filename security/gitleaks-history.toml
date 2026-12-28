@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+targetRules = ["private-key"]
+description = "Public X.509 fixture keys: two exact reviewed historical commits only; fixture_keys.py verifies digests."
+condition = "AND"
+commits = ["61def6b796b05fe405753d1856eae2f90ca4a6cf", "e7ab63faeac7cd6b6accb53e088fe640a1b8caa3"]
+paths = ['''^crates/cave-home-apiserver-rs/tests/fixtures/(ca|client|server)\.key$''']

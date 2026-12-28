@@ -275,7 +275,10 @@ impl Book {
             },
             ids,
             bare,
-            told_at: old.map_or(Some(now + self.settle), |entry| entry.told_at),
+            told_at: {
+                let default = Some(now + self.settle);
+                old.map_or(default, |entry| entry.told_at)
+            },
             waits_until: None,
             moved_to: old.and_then(|entry| entry.moved_to.clone()),
         }
