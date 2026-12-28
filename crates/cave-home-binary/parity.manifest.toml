@@ -192,6 +192,10 @@ spec = "Where the home is, the sun, zones and people (cave-home-presence; sectio
 ours = "src/adapters/{presence,history}.rs"
 
 [[mapped]]
+spec = "The alarm of the house (cave-home-alarm; section `alarm_control_panel` with the platform `manual`, <data folder>/alarms.json), armed as it was after a restart and after a mistake in its section; an alarm that sounded says so when the rules are there"
+ours = "src/adapters/alarm.rs"
+
+[[mapped]]
 spec = "Every adapter is entered in one table: how its sections are read, how it is started and stopped, in which order. One that cannot start is a line in the log and stops no other, and one that may work later is tried again, with pauses from a second to a minute; they stop the other way round. The start and the stop wait ten seconds for one, twenty for all of them, and one for each that comes after that"
 ours = "src/adapters/mod.rs::{ALL,Adapter,Adapters}"
 
@@ -360,6 +364,10 @@ priority = "permanent"
 note     = "Charter §6.2 + §8 no-backcompat: the floor is 64-bit modern Linux 7.1+. No compatibility shims are planned, ever."
 
 # ---- spec_test (designed from Charter / ADR, not ported) -------------------
+
+[[spec_test]]
+designed_for = "The alarm of the house in the program as a process: a window opens at night and the siren sounds, also after a restart; the code is in no line and in no file; a mistake in its section does not disarm it"
+ours = "tests/milestone_m1/alarm.rs"
 
 [[spec_test]]
 designed_for = "Layered merge precedence: defaults/file/env/flag + unset-does-not-clear"
