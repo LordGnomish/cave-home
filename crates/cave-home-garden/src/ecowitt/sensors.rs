@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Portions of aioecowitt (Apache-2.0): copyright the Home Assistant Team
+// Portions of aioecowitt (Apache-2.0): copyright 2021 root@garbled.net, 2022 pvizeli@syshack.ch
 //! Every field of a message that is something in the home: `SENSOR_MAP` in
 //! `aioecowitt/sensor.py` for a home with metric units, and what the component
 //! `ecowitt` of Home Assistant makes of each kind (`sensor.py`, `binary_sensor.py`).
@@ -52,14 +52,16 @@ pub enum What {
     Bars,
     /// Whether a battery is low.
     Low,
-    /// Whether there is water.
+    /// Whether there is water where none should be.
     Wet,
+    /// Whether it rains.
+    Raining,
 }
 
 impl What {
     pub const fn domain(self) -> &'static str {
         match self {
-            Self::Low | Self::Wet => "binary_sensor",
+            Self::Low | Self::Wet | Self::Raining => "binary_sensor",
             _ => "sensor",
         }
     }
@@ -93,7 +95,7 @@ impl What {
             Self::Volts => ("voltage", "V", MEASURED),
             Self::Bars => ("battery", "%", MEASURED),
             Self::Low => ("battery", "", ""),
-            Self::Wet => ("moisture", "", ""),
+            Self::Wet | Self::Raining => ("moisture", "", ""),
         };
         let texts = [
             ("device_class", class),
@@ -101,9 +103,10 @@ impl What {
             ("state_class", counts),
         ];
         let texts = texts.into_iter().filter(|(_, text)| !text.is_empty());
-        texts
-            .map(|(name, text)| (name.to_owned(), json!(text)))
-            .collect()
+        let texts = texts.map(|(name, text)| (name.to_owned(), json!(text)));
+        // Not in Home Assistant. By its class it would be a leak.
+        let danger = (self == Self::Raining).then(|| ("danger".to_owned(), json!(false)));
+        texts.chain(danger).collect()
     }
 }
 
@@ -354,7 +357,7 @@ const ALL: &[Sensor] = &[
     sensor(
         ["srain_piezo", "srain_piezo"],
         0,
-        What::Wet,
+        What::Raining,
         [
             "Rain State Piezo",
             "Es regnet Piezo",

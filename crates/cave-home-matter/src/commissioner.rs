@@ -71,6 +71,17 @@ pub enum JoinError {
          you bought it"
     )]
     NotGenuine(NotGenuine),
+    /// It belongs to the home already, added twice or removed while it was away.
+    #[error(
+        "the device belongs to your home already. If your home does not show it, reset the device, \
+         as its manual says, and add it once more"
+    )]
+    IsHere,
+    #[error(
+        "the device belongs to as many homes as it has room for — remove it from one of them in the \
+         app it is in, or reset it, as its manual says, and add it once more"
+    )]
+    NoRoom,
     #[error("the device could not be added ({0}) — switch it off and on, and try again")]
     Refused(String),
     #[error(
@@ -182,7 +193,12 @@ async fn ask(
             let text = text.and_then(Value::text).unwrap_or_default();
             let text: String = text.chars().filter(|c| !c.is_control()).take(100).collect();
             tracing::debug!(target: "cave_home_matter", code, text, "a device refuses");
-            Err(JoinError::Refused(format!("reason {code}")))
+            Err(match (cluster, code) {
+                // `TableFull` and `FabricConflict` (11.18.4.9).
+                (OPERATIONAL_CREDENTIALS, 5) => JoinError::NoRoom,
+                (OPERATIONAL_CREDENTIALS, 9) => JoinError::IsHere,
+                _ => JoinError::Refused(format!("reason {code}")),
+            })
         }
     }
 }

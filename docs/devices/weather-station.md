@@ -51,6 +51,10 @@ is encrypted. Whoever reads along in your network could tell your home a wrong
 weather with it, and nothing else. If you want a new one, delete the file, start
 your home again, and type the new path into the station.
 
+With `https_only: true` this path is the one address that still takes something without
+encryption: a station cannot do otherwise. It is there only as long as `ecowitt:` stands
+in your settings.
+
 ## What is in your home
 
 For a station called Garden:
@@ -100,12 +104,14 @@ automation:
     conditions:
       - condition: not
         conditions:
-          - condition: numeric_state
-            entity_id: sensor.garden_wind_gust
-            below: 35.1
-          - condition: numeric_state
-            entity_id: sensor.garden_rain_rate
-            below: 0.1
+          - condition: and
+            conditions:
+              - condition: numeric_state
+                entity_id: sensor.garden_wind_gust
+                below: 35.1
+              - condition: numeric_state
+                entity_id: sensor.garden_rain_rate
+                below: 0.1
     actions:
       - action: cover.close_cover
         target:
@@ -115,7 +121,7 @@ automation:
 Which wind your awning can stand is in its papers. The condition says it the other
 way round: the awning stays out only as long as somebody knows that it is calm and
 dry. So it also comes in when the station is silent, or when somebody opens it while
-it is.
+it is. Keep the `and` in it: `not` alone would wait until it is windy and wet at once.
 
 A wind sensor that belongs to the awning itself is quicker than a station that sends
 once a minute. Leave it switched on. With a motor of Somfy, [the rule on that
@@ -162,7 +168,8 @@ is `unavailable`.
 
 - **Nothing arrives.** The log of your home says when the station has said something
   for the first time. Look at the address and the port, and whether the path is the
-  one in the file, with one `/` in front of it and not two.
+  one in the file, with one `/` in front of it and not two. Look at the protocol too:
+  with `Wunderground` nothing arrives, and the log does not say why.
 - **"Something that is no message of an Ecowitt station".** The protocol is another
   one. Choose `Ecowitt`.
 - **The station is new.** It has a key of its own, and is another station for your

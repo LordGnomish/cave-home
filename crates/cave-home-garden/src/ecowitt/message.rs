@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Portions of aioecowitt (Apache-2.0): copyright the Home Assistant Team
+// Portions of aioecowitt (Apache-2.0): copyright 2021 root@garbled.net, 2022 pvizeli@syshack.ch
 //! What a station sends, and what of it can be read.
 
 use super::sensors::{self, What};
@@ -141,7 +141,7 @@ fn state(what: What, value: &str) -> Option<String> {
         What::Bars => whole()?.checked_mul(20).map(|value| value.to_string()),
         What::Moment => moment(whole()?),
         What::Low => number(value).map(|value| on_off(value != 0.0)),
-        What::Wet => whole().map(|value| on_off(value != 0)),
+        What::Wet | What::Raining => whole().map(|value| on_off(value != 0)),
     }
 }
 

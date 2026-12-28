@@ -57,6 +57,8 @@ pub struct Garden {
     pub bundles: BTreeMap<usize, Vec<usize>>,
     /// A station that was stopped is in the queue for a moment longer.
     pub is_slow: bool,
+    /// The next answer to this question gets lost.
+    pub loses: Option<&'static str>,
     /// Every question but its password, in the order in which they came.
     pub asked: Vec<String>,
 }
@@ -106,6 +108,7 @@ impl Garden {
             refuses_with: 17,
             bundles: BTreeMap::new(),
             is_slow: false,
+            loses: None,
             asked: Vec::new(),
         }
     }
@@ -400,8 +403,9 @@ async fn talk(
         if mood == Mood::ForgetfulOnce && !path.starts_with("/j") {
             garden.mood = Mood::Good;
         }
+        let is_lost = garden.loses.take_if(|lost| *lost == path).is_some();
         drop(garden);
-        (mood, answer)
+        (if is_lost { Mood::Gone } else { mood }, answer)
     };
     let is_order = !path.starts_with("/j");
     let start = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n";

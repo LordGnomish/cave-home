@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Portions of meteocalc (MIT): copyright Alex (Oleksii) Markov
-// Portions of aioecowitt (Apache-2.0): copyright the Home Assistant Team
+// Portions of meteocalc (MIT): copyright 2016 Oleksii (Alex) Markov
+// Portions of aioecowitt (Apache-2.0): copyright 2021 root@garbled.net, 2022 pvizeli@syshack.ch
 //! What no station says and follows from what it says: how warm it feels, when dew
 //! falls, how bright it is. The order and the numbers are those of
 //! `aioecowitt/calc.py` 2026.6.0 (Apache-2.0) and `meteocalc` 1.1.0 (MIT), which it

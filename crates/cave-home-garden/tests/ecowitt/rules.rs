@@ -111,11 +111,8 @@ fn garden() -> StationsConfig {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_awning_is_out_only_while_somebody_knows_that_it_is_calm_and_dry() -> TestResult {
-    let config = StationsConfig {
-        silent_after: Duration::from_secs(6),
-        ..garden()
-    };
-    let hub = Hub::with(config)?;
+    // The station is not silent all the while: it is the weather that brings it in.
+    let hub = Hub::with(garden())?;
     weather(&hub, "5.0", "0.000");
     let mut awning = Thing::new(&hub, "cover", "Terrace awning")?;
     awning.is("closed")?;
@@ -139,12 +136,20 @@ async fn the_awning_is_out_only_while_somebody_knows_that_it_is_calm_and_dry() -
     awning.stays().await;
     weather(&hub, "5.0", "0.010");
     assert_eq!(awning.next().await?, come_in);
-    awning.is("closed")?;
+    hub.stop().await
+}
 
-    // And now the station says nothing any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_awning_comes_in_when_the_station_says_nothing_any_more() -> TestResult {
+    let hub = Hub::with(StationsConfig {
+        silent_after: Duration::from_secs(3),
+        ..garden()
+    })?;
     weather(&hub, "5.0", "0.000");
+    let mut awning = Thing::new(&hub, "cover", "Terrace awning")?;
+    follow(&hub, "Bring the awning in")?;
     awning.is("open")?;
-    assert_eq!(awning.next().await?, come_in);
+    assert_eq!(awning.next().await?, Command::Cover(Cover::Close));
     assert_eq!(
         hub.state("sensor.garden_wind_gust").as_deref(),
         Some("unavailable")

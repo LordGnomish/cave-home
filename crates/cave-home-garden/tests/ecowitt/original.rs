@@ -40,6 +40,9 @@ fn there(hub: &Hub, key: &str) -> Result<BTreeMap<String, (String, Value)>, Test
         let state = hub.home.states().get(&id).ok_or("it has no state")?;
         let mut attributes: Map<String, Value> = state.attributes.into_iter().collect();
         attributes.remove("friendly_name");
+        // Only here: rain has the class of a leak and is none.
+        let is_rain = name == "srain_piezo";
+        assert_eq!(attributes.remove("danger"), is_rain.then_some(json!(false)));
         let all = json!({
             "entity_id": id, "name": one.name(), "state": state.state, "attributes": attributes,
         });

@@ -147,7 +147,7 @@ fn word_in(path: &Path) -> Result<String, Unusable> {
     word.map(str::to_owned).ok_or(Unusable::NoPath)
 }
 
-/// 128 random bits in hexadecimal, as many as Home Assistant takes.
+/// 128 random bits in hexadecimal. Home Assistant takes 256; nobody guesses these either.
 fn new_word() -> io::Result<String> {
     let bytes = cave_home_sign_in::random::<16>()?;
     let mut word = String::new();
