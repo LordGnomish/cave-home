@@ -1513,4 +1513,30 @@ mod tests {
         let (_head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
         Ok(body.to_string())
     }
+
+    /// After a power cut every device of a home comes at the same moment, and every
+    /// phone looks for the page again. The system keeps them until it is their turn.
+    #[tokio::test]
+    async fn three_hundred_can_come_before_anybody_is_let_in() -> std::io::Result<()> {
+        let listener = bind("127.0.0.1", 0, "--device-port").await?;
+        let address = listener.local_addr()?;
+        let mut coming = tokio::task::JoinSet::new();
+        for _ in 0..300 {
+            coming.spawn(TcpStream::connect(address));
+        }
+        let all = async {
+            let mut there = Vec::new();
+            while let Some(connected) = coming.join_next().await {
+                there.push(connected.map_err(std::io::Error::other)??);
+            }
+            std::io::Result::Ok(there)
+        };
+        // One that finds no place tries again after a second, and then after two more.
+        let there = tokio::time::timeout(Duration::from_millis(900), all).await??;
+        assert_eq!(there.len(), 300);
+        for _ in 0..there.len() {
+            listener.accept().await?;
+        }
+        Ok(())
+    }
 }

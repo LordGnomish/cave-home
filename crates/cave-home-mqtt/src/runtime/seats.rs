@@ -191,3 +191,41 @@ impl Drop for Seat {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broker::auth::Authenticator;
+    use crate::broker::{Broker, BrokerConfig};
+    use std::net::AddrParseError;
+
+    /// A device can have many addresses there, and they count as one.
+    #[test]
+    fn an_ipv6_network_counts_as_one_address() -> Result<(), AddrParseError> {
+        let auth = Authenticator::default();
+        let hub = Hub::new(Broker::new(BrokerConfig::default(), auth));
+        let limits = ConnectionLimits {
+            max_per_address: 2,
+            ..ConnectionLimits::DEFAULT
+        };
+        let mut seats = Vec::new();
+        for (address, is_one_more) in [
+            ("2001:db8::1", false),
+            ("2001:db8::2", false),
+            ("2001:db8::3", true),
+            ("2001:db8:0:1::3", false),
+            ("192.0.2.1", false),
+            ("::ffff:192.0.2.1", false),
+            ("192.0.2.1", true),
+            ("192.0.2.2", false),
+        ] {
+            let seat = hub.seat(address.parse()?, limits);
+            let surplus = seat.as_ref().map(|seat| seat.surplus.is_some());
+            assert_eq!(surplus, Some(is_one_more), "{address}");
+            seats.push(seat);
+        }
+        drop(seats);
+        assert!(hub.seats.taken().from.is_empty());
+        Ok(())
+    }
+}

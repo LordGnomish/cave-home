@@ -273,6 +273,23 @@ mod tests {
         Ok(())
     }
 
+    /// With IPv6 a device gives itself as many addresses as it likes.
+    #[tokio::test(start_paused = true)]
+    async fn the_addresses_of_an_ipv6_network_wait_together() -> TestResult {
+        let hub = hub();
+        for host in 1..=20_u128 {
+            let address = IpAddr::from((0x2001_0db8_u128 << 96 | host).to_be_bytes());
+            wrong(&hub, address, 1).await?;
+        }
+        let begun = Instant::now();
+        wrong(&hub, "2001:db8::ffff".parse()?, 1).await?;
+        assert_eq!(begun.elapsed().as_secs(), 10);
+        let begun = Instant::now();
+        wrong(&hub, "2001:db8:0:1::1".parse()?, 1).await?;
+        assert_eq!(begun.elapsed().as_secs(), 0, "that is another network");
+        Ok(())
+    }
+
     /// A device whose settings somebody has put right is in with its next try.
     #[tokio::test(start_paused = true)]
     async fn the_right_password_is_right_after_any_number_of_wrong_ones() -> TestResult {
