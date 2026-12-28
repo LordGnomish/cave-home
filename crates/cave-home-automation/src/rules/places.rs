@@ -30,7 +30,7 @@ pub(super) const SUN_TRIGGER: Shape = Shape {
         "offset",
     ],
     older: OLDER,
-    no_effect: &[],
+    no_effect: &["note"],
     not_yet: &[],
 };
 
@@ -60,7 +60,7 @@ const SUN_CONDITION: Shape = Shape {
         "enabled",
     ],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 
@@ -68,7 +68,7 @@ const ZONE_CONDITION: Shape = Shape {
     part: Part::Condition(Some("zone")),
     fields: &["condition", "entity_id", "zone", "enabled"],
     older: &[],
-    no_effect: &["alias"],
+    no_effect: &["alias", "note"],
     not_yet: &[],
 };
 

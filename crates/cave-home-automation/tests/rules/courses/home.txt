@@ -894,7 +894,7 @@ actions vacuum.send_command vacuum.return_to_base notify.phone
               command: clean_room
               params: { room: "{{ repeat.item }}", number: "{{ repeat.index }}", first: "{{ repeat.first }}" }
           - wait_for_trigger:
-              - trigger: vacuum.docked
+              - trigger: vacuum.returned_to_dock
                 target: { entity_id: vacuum.robot }
               - trigger: vacuum.errored
                 target: { entity_id: vacuum.robot }
@@ -1043,3 +1043,58 @@ actions switch.turn_on switch.turn_off notify.phone
 +10 set sensor.price unavailable
 +10 set sensor.price 0.4 {"today": [0.2, 0.31, 0.12, 0.4]}
 +3600
+
+=== a person in the zones that the person says
+place 52.5 13.4
+state zone.home 0 {"latitude": 52.5, "longitude": 13.4, "radius": 100, "friendly_name": "Home"}
+state zone.street 0 {"latitude": 52.5, "longitude": 13.4, "radius": 1000, "friendly_name": "Street"}
+state person.a home {"latitude": 52.5, "longitude": 13.4, "in_zones": ["zone.home"]}
+state person.b home {"in_zones": ["zone.home", "zone.street"]}
+state person.c home {"latitude": 52.5, "longitude": 13.4}
+state sensor.d home {"latitude": 52.5, "longitude": 13.4, "in_zones": []}
+state device_tracker.e not_home {"latitude": 52.5, "longitude": 13.4, "in_zones": []}
+actions test.say
+--- rules
+- alias: Where
+  triggers: { trigger: event, event_type: go }
+  actions:
+      - if: { condition: zone, entity_id: person.a, zone: zone.home }
+        then: { action: test.say, data: { who: a home } }
+      - if: { condition: zone, entity_id: person.a, zone: zone.street }
+        then: { action: test.say, data: { who: a street } }
+      - if: { condition: zone, entity_id: person.b, zone: zone.street }
+        then: { action: test.say, data: { who: b street } }
+      - if: { condition: zone, entity_id: person.c, zone: zone.street }
+        then: { action: test.say, data: { who: c street } }
+      - if: { condition: zone, entity_id: sensor.d, zone: zone.street }
+        then: { action: test.say, data: { who: d street } }
+      - if: { condition: zone, entity_id: device_tracker.e, zone: zone.street }
+        then: { action: test.say, data: { who: e street } }
+--- course
++1 event go
+
+=== a day without a sunset
+place 69.65 18.96
+zone Europe/Oslo
+start 2025-06-21T10:00:00+00:00
+actions test.say
+--- rules
+- alias: North
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - if: { condition: sun, after: sunset }
+      then: { action: test.say, data: { is: after sunset } }
+    - if: { condition: sun, before: sunset }
+      then: { action: test.say, data: { is: before sunset } }
+    - if: { condition: sun, after: sunrise }
+      then: { action: test.say, data: { is: after sunrise } }
+    - if: { condition: sun, before: sunrise }
+      then: { action: test.say, data: { is: before sunrise } }
+    - if: { condition: sun, after: sunset, before: sunrise }
+      then: { action: test.say, data: { is: night } }
+    - if: { condition: sun, after: sunrise, before: sunset }
+      then: { action: test.say, data: { is: day } }
+    - action: test.say
+      data: { is: end }
+--- course
++1 event go

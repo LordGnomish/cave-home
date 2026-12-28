@@ -6,7 +6,7 @@
 //! registers the HA-flavoured globals/filters listed in
 //! `register` in its modules.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
+//! # Upstream: `homeassistant/helpers/template/__init__.py`
 
 mod dates;
 mod lists;
@@ -157,7 +157,7 @@ fn environment(home: &Weak<StateMachine>, is_limited: bool) -> Environment<'stat
 /// Wrapper around a `minijinja` template string, paired with a state
 /// machine for global lookups.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template`
+/// # Upstream: `homeassistant/helpers/template/__init__.py::Template`
 pub struct Template {
     src: String,
     /// Whether it gets along without the home.
@@ -186,7 +186,7 @@ impl std::fmt::Debug for Template {
 impl Template {
     /// Build a new template from `src` against the given state machine.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.__init__`
+    /// # Upstream: `homeassistant/helpers/template/__init__.py::Template.__init__`
     pub fn new(src: impl Into<String>, state_machine: Arc<StateMachine>) -> Self {
         Self {
             src: src.into(),
@@ -208,7 +208,7 @@ impl Template {
     ///
     /// `variables` is merged into the global scope under each key.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.async_render`
+    /// # Upstream: `homeassistant/helpers/template/__init__.py::Template.async_render`
     pub fn render(&self, variables: &Value) -> HassResult<String> {
         self.print(JinjaValue::from_serialize(variables))
     }
@@ -255,7 +255,7 @@ impl Template {
     /// `template` trigger. True are `true`, `yes`, `on`, `enable` and every
     /// number but 0. (The `template` condition takes `true` alone.)
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::result_as_boolean`
+    /// # Upstream: `homeassistant/helpers/template/__init__.py::result_as_boolean`
     pub fn render_bool(&self, variables: &Value) -> HassResult<bool> {
         self.render(variables).map(|rendered| is_yes(&rendered))
     }
