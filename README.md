@@ -102,7 +102,7 @@ whatever you write into the settings.
 | Weather from MET Norway | `cave-home-weather` | yes; tried with a simulated server |
 | UniFi: calls | `cave-home-unifi-talk` | no |
 | Tesla Powerwall | `cave-home-tesla` | no |
-| Z-Wave | `cave-home-zwave` | no |
+| Z-Wave | `cave-home-zwave` | it speaks to a stick; tried with a simulated one |
 | Doorbells | `cave-home-doorbell` | no |
 | Cameras: zones and clips | `cave-home-camera` | no |
 | Voice: what a sentence means | `cave-home-voice` | no |
@@ -133,6 +133,7 @@ whatever you write into the settings.
 | Beds | `cave-home-wearable` | empty |
 | Comparing cave-home with other projects | `cave-home-tracker` | a tool for whoever works on it |
 | The simulated Zigbee stick | `cave-home-zigbee-stick` | only for tests |
+| The simulated Z-Wave stick | `cave-home-zwave-stick` | only for tests |
 
 `crates/cave-home-binary/tests/what_works.rs` compares these two tables with the
 program.
