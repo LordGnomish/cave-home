@@ -29,6 +29,7 @@ async fn a_blind_has_a_position_and_slats() -> TestResult {
         json!({
             "device_class": "shutter", "supported_features": 255, "is_closed": false,
             "current_position": 30, "current_tilt_position": 50, "friendly_name": "Bedroom",
+            "closed_tilt_positions": [0], "open_tilt_position": 100,
         })
     );
     assert_eq!(hub.state("sensor.bedroom_energy").as_deref(), Some("0.012"));

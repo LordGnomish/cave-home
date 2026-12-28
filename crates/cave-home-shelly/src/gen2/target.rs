@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home wants of a device of the second generation or later, as calls
-//! of its methods (`components/shelly/{light,switch,cover,climate,number,select,text}.py`, release
-//! 2026.5.2).
+//! of its methods (`components/shelly/{light,switch,cover,climate,fan,button,number,select,text}.py`,
+//! release 2026.12.3).
 
+use super::known::Effect;
+use super::things::{BY_HAND, BY_ITSELF};
 use crate::orders::{Color, Glow, NotDone, Order, Setting, Wish};
 use crate::thing::{fields, percent};
 use serde_json::{Value, json};
@@ -22,12 +24,26 @@ pub struct Target {
 pub enum Kind {
     /// It goes on and off.
     Relay,
+    /// A circuit breaker.
+    Breaker,
     /// A light, with the name of its method, and whether it has to be told to
     /// change between white and colours.
     Light {
         method: &'static str,
         has_modes: bool,
     },
+    /// A light that can show something by itself, and whether it shines in the
+    /// colour somebody has chosen at the moment.
+    Strip {
+        effects: Vec<Effect>,
+        has_color: bool,
+    },
+    /// A fan, and how fast it is at the moment, `None` if it is off.
+    Fan {
+        speed: Option<i64>,
+    },
+    /// A fan that is at its fastest for a while.
+    Boost,
     Cover {
         has_position: bool,
         has_slats: bool,
@@ -49,6 +65,8 @@ pub enum Kind {
     Text,
     /// A button that a household has made.
     Button,
+    /// A button of a remote control that the device has learned.
+    Code,
 }
 
 /// The shortest transition a device knows, in seconds
@@ -65,6 +83,14 @@ impl Target {
     pub fn orders(&self, wish: &Wish) -> Result<Vec<Order>, NotDone> {
         let order = match &self.kind {
             Kind::Relay => self.set("Switch.Set", json!({"on": is_on(wish)?}), &["on"]),
+            Kind::Breaker => self.set("CB.Set", json!({"output": is_on(wish)?}), &["on"]),
+            Kind::Strip { effects, has_color } => self.strip(effects, *has_color, wish)?,
+            Kind::Fan { speed } => self.fan(*speed, wish)?,
+            Kind::Boost => {
+                let is_on = is_on(wish)?;
+                let method = if is_on { "Fan.Boost" } else { "Fan.StopBoost" };
+                self.set(method, json!({}), &["boost"])
+            }
             Kind::Boolean => self.set("Boolean.Set", json!({"value": is_on(wish)?}), &["on"]),
             Kind::Light { method, has_modes } => self.light(method, *has_modes, wish)?,
             Kind::Cover {
@@ -115,6 +141,11 @@ impl Target {
             },
             Kind::Button => match wish {
                 Wish::Press => self.set("Button.Trigger", json!({"event": "single_push"}), &[]),
+                _ => return Err(NotDone::CannotDoThat),
+            },
+            Kind::Code => match wish {
+                // Once, and now: that is what it does if nothing else is said.
+                Wish::Press => self.set("IRCode.Emit", json!({}), &[]),
                 _ => return Err(NotDone::CannotDoThat),
             },
             Kind::Text => match wish {
@@ -189,6 +220,63 @@ impl Target {
         }
         with_transition(&mut params, *transition);
         Ok(self.set(method, params, &sets))
+    }
+
+    fn strip(&self, effects: &[Effect], has_color: bool, wish: &Wish) -> Result<Order, NotDone> {
+        let method = "LedStrip.Set";
+        let glow = match wish {
+            Wish::On(glow) => glow,
+            Wish::Off { .. } => return Ok(self.set(method, json!({"on": false}), &["on"])),
+            _ => return Err(NotDone::CannotDoThat),
+        };
+        let mut params = json!({"on": true});
+        let mut sets = vec!["on"];
+        if let Some(brightness) = glow.brightness {
+            params["brightness"] = json!(percent(brightness));
+            sets.push("brightness");
+        }
+        let mut has_color = has_color;
+        if let Some(name) = &glow.effect {
+            let effect = effects.iter().find(|effect| effect.name == *name);
+            has_color = effect.ok_or(NotDone::CannotDoThat)?.has_color;
+            params["effect"] = json!(name);
+            sets.push("effect");
+        }
+        match glow.color {
+            None => {}
+            // Nobody would see it with an effect that has colours of its own.
+            Some(Color::Rgb(rgb)) if has_color => {
+                params["rgb"] = json!(rgb);
+                sets.push("color");
+            }
+            Some(_) => return Err(NotDone::CannotDoThat),
+        }
+        Ok(self.set(method, params, &sets))
+    }
+
+    /// Whoever sets it by hand has to say whether it is to run.
+    fn fan(&self, speed: Option<i64>, wish: &Wish) -> Result<Order, NotDone> {
+        let all = ["on", "speed"];
+        let (params, sets) = match wish {
+            Wish::On(_) => (json!({"mode": BY_HAND, "on": true}), &all[..1]),
+            Wish::Off { .. } => (json!({"mode": BY_HAND, "on": false}), &all[..]),
+            Wish::Speed(speed) => (
+                json!({"mode": BY_HAND, "on": true, "speed": speed}),
+                &all[..],
+            ),
+            Wish::Set(Setting::PresetMode(mode)) if mode == BY_ITSELF => {
+                (json!({"mode": BY_ITSELF}), &all[..])
+            }
+            Wish::Set(Setting::PresetMode(mode)) if mode == BY_HAND => {
+                let mut params = json!({"mode": BY_HAND, "on": speed.is_some()});
+                if let Some(speed) = speed {
+                    params["speed"] = json!(speed);
+                }
+                (params, &all[..])
+            }
+            _ => return Err(NotDone::CannotDoThat),
+        };
+        Ok(self.set("Fan.Set", params, sets))
     }
 
     fn cover(&self, has_position: bool, has_slats: bool, wish: &Wish) -> Result<Order, NotDone> {
@@ -268,6 +356,9 @@ mod tests {
             Wish::Set(Setting::Option("Two".to_owned())),
             Wish::Set(Setting::Text("a".to_owned())),
             Wish::Press,
+            Wish::Speed(70),
+            Wish::Set(Setting::PresetMode("auto".to_owned())),
+            Wish::Set(Setting::PresetMode("manual".to_owned())),
         ];
         let mut can = Vec::new();
         for (place, wish) in wishes.iter().enumerate() {
@@ -386,6 +477,96 @@ mod tests {
                 None,
                 "{setting:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_fan_blows_as_somebody_wants_or_by_itself() {
+        let set = |place, params: Value| {
+            let mut params = params;
+            params["id"] = json!(3);
+            told(place, "Fan.Set", params)
+        };
+        let common = [
+            set(0, json!({"mode": "manual", "on": true})),
+            set(1, json!({"mode": "manual", "on": false})),
+            set(19, json!({"mode": "manual", "on": true, "speed": 70})),
+            set(20, json!({"mode": "auto"})),
+        ];
+        for (speed, by_hand) in [
+            // It goes on as it is, whatever has set it.
+            (Some(40), json!({"mode": "manual", "on": true, "speed": 40})),
+            (None, json!({"mode": "manual", "on": false})),
+        ] {
+            let mut all = common.to_vec();
+            all.push(set(21, by_hand));
+            assert_eq!(can(&Kind::Fan { speed }), all);
+        }
+        assert_eq!(
+            can(&Kind::Boost),
+            [
+                told(0, "Fan.Boost", json!({"id": 3})),
+                told(1, "Fan.StopBoost", json!({"id": 3})),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_breaker_and_a_remote_control_do_one_thing() {
+        assert_eq!(
+            can(&Kind::Breaker),
+            [
+                told(0, "CB.Set", json!({"id": 3, "output": true})),
+                told(1, "CB.Set", json!({"id": 3, "output": false})),
+            ]
+        );
+        let press = json!({"id": 3});
+        assert_eq!(can(&Kind::Code), [told(18, "IRCode.Emit", press)]);
+    }
+
+    #[test]
+    fn a_colour_is_for_an_effect_that_shows_it() {
+        let effect = |name: &str, has_color| Effect {
+            name: name.to_owned(),
+            has_color,
+        };
+        let effects = vec![effect("solid", true), effect("rainbow", false)];
+        let wish = |name: Option<&str>, color: Option<Color>| {
+            Wish::On(Glow {
+                color,
+                effect: name.map(str::to_owned),
+                ..Glow::default()
+            })
+        };
+        let rgb = Some(Color::Rgb([1, 2, 3]));
+        for (now, name, color, params) in [
+            (true, None, rgb, Some(json!({"rgb": [1, 2, 3]}))),
+            (false, None, rgb, None),
+            (
+                false,
+                Some("solid"),
+                rgb,
+                Some(json!({"rgb": [1, 2, 3], "effect": "solid"})),
+            ),
+            (true, Some("rainbow"), rgb, None),
+            (
+                true,
+                Some("rainbow"),
+                None,
+                Some(json!({"effect": "rainbow"})),
+            ),
+            (true, Some("fire"), None, None),
+            (true, None, Some(Color::Kelvin(3000)), None),
+        ] {
+            let kind = Kind::Strip {
+                effects: effects.clone(),
+                has_color: now,
+            };
+            let asks = params.map(|mut params| {
+                (params["id"], params["on"]) = (json!(3), json!(true));
+                vec![("LedStrip.Set".to_owned(), params)]
+            });
+            assert_eq!(asked(&kind, &wish(name, color)), asks, "{name:?} {color:?}");
         }
     }
 
