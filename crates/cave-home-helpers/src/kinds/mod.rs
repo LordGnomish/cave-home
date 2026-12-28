@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The kinds of helpers, each as Home Assistant has it (release 2026.5.2,
-//! `components/<kind>/__init__.py`).
+//! The kinds of helpers, each as Home Assistant has it (`components/<kind>/`).
 //!
 //! A [`Helper`] knows its settings and what it is worth, and nothing of a
 //! home: it is given the time and what somebody asks of it, and says what has
@@ -204,6 +203,11 @@ impl Done {
 pub trait Helper: Send {
     /// The state and the attributes.
     fn shown(&self) -> Saved;
+
+    /// What is written down, for [`begin`](Self::begin) after a restart.
+    fn kept(&self) -> Saved {
+        self.shown()
+    }
 
     /// The home has it from now on. `saved` is what it was worth before.
     fn begin(&mut self, saved: Option<&Saved>, now: &Now) -> Done;

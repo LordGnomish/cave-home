@@ -2,10 +2,10 @@
 //! What the helpers are worth, in a file in the data folder of the home.
 //!
 //! Home Assistant writes this every quarter of an hour and when it stops
-//! (`helpers/restore_state.py`, release 2026.5.2). A power failure must not
-//! take back what somebody has set, so here it is written a second after a
-//! change, and every minute while changes go on ([`crate::saving`]). As there, something that is not in the configuration any more is
-//! remembered for a week.
+//! (`helpers/restore_state.py`). A power failure must not take back what somebody
+//! has set, so here it is written a second after a change, and every minute while
+//! changes go on ([`crate::saving`]). As there, something that is not in the
+//! configuration any more is remembered for a week.
 
 use crate::HelpersError;
 use crate::kinds::Saved;
