@@ -4,6 +4,7 @@
 
 use super::kinds::{Kind, Shows, entities};
 use super::member::{Order, away, unsure};
+use super::names;
 use super::picture::{BASIC, BRIDGED, Changes, Picture, one_line};
 use super::states::{Shown, locked_by, press, presses, shown};
 use super::tell::Way;
@@ -167,6 +168,9 @@ impl Things {
         let mut identifiers = vec![identifier(identity(whole))];
         // Numbers of devices that are only for tests are all the same.
         let serial = line(15).filter(|serial| !serial.to_lowercase().contains("test"));
+        // Some bridges give each of their devices the number of their own.
+        let serial = serial
+            .filter(|serial| !is_bridged || picture.line(0, BASIC, 15).as_ref() != Some(serial));
         if let Some(serial) = &serial {
             identifiers.push(identifier(format!("serial_{serial}")));
         }
@@ -183,6 +187,7 @@ impl Things {
             sw_version: line(10),
             hw_version: line(8),
             serial_number: serial,
+            suggested_area: picture.room(whole),
             via_device: is_bridged.then(|| identifier(identity(0))),
             ..DeviceInfo::default()
         }
@@ -197,16 +202,32 @@ impl Things {
     /// `kind` of `endpoint` as an entity of the home.
     fn entity(&self, picture: &Picture, endpoint: u16, kind: &Kind) -> NewEntity {
         let device = self.device(picture, picture.whole(endpoint));
-        let (cluster, attribute) = kind.about;
-        // Several outlets of one plug strip are told apart by their numbers.
-        let is_one_of_many =
-            !picture.is_bridge() && picture.is_repeated(endpoint, cluster, attribute);
-        let own = device.name.clone().unwrap_or_default();
+        let mut own = device.name.clone().unwrap_or_default();
+        // The outlets of a strip may have names. What belongs to one of them is
+        // called like it.
+        let outlets = names::outlets(picture);
+        let outlet = names::outlet_of(picture, &outlets, endpoint);
+        if let Some(name) = outlet.and_then(|outlet| outlets.get(&outlet)) {
+            own = format!("{own} {}", name.text(self.language));
+        }
+        // Several of a kind in one device are told apart by their numbers.
+        let is_like_it = |other: &u16| {
+            *other != endpoint
+                && picture.bridged(*other) == picture.bridged(endpoint)
+                && names::outlet_of(picture, &outlets, *other) == outlet
+        };
+        let mut same = picture.with(kind.about);
+        let is_one_of_many = outlet != Some(endpoint) && same.any(|other| is_like_it(&other));
         let part = kind.part.text(self.language);
-        let name = match (kind.is_always_named, is_one_of_many) {
-            (_, true) => format!("{own} {part} ({endpoint})"),
-            (true, false) => format!("{own} {part}"),
-            (false, false) => own,
+        let name = if kind.is_always_named || is_one_of_many {
+            let given = names::given(picture, endpoint).filter(|_| outlet.is_none());
+            let number = is_one_of_many.then(|| endpoint.to_string());
+            given.or(number).map_or_else(
+                || format!("{own} {part}"),
+                |more| format!("{own} {part} ({more})"),
+            )
+        } else {
+            own
         };
         NewEntity {
             platform: PLATFORM.to_owned(),
@@ -232,7 +253,10 @@ impl Things {
     pub fn show(&mut self, picture: &Picture, changes: &Changes) -> Result<(), Refused> {
         let endpoints = match changes {
             Changes::Of(places) if !self.is_incomplete => {
-                // Nothing has come, and nothing has gone.
+                // Nothing has come, and nothing has gone. A whole can show what
+                // its parts say.
+                let wholes = places.iter().map(|place| picture.whole(*place));
+                let places: BTreeSet<u16> = places.iter().copied().chain(wholes).collect();
                 let shown: Vec<_> = self
                     .entities
                     .iter()
