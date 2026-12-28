@@ -158,9 +158,14 @@ pub enum Event {
     Restarted,
 }
 
-/// The events of a network. They end with the stick.
+/// How many events are kept for whoever does not read them.
+const EVENTS: usize = 1024;
+
+/// The events of a network. They end with the stick, or if there are more than
+/// can be kept: nothing is left out without a word. The network has to be
+/// started again then.
 #[derive(Debug)]
-pub struct Events(mpsc::UnboundedReceiver<Event>);
+pub struct Events(mpsc::Receiver<Event>);
 
 impl Events {
     /// The next one; `None` when the line to the stick has ended.
@@ -205,8 +210,8 @@ struct State {
     bell: Option<mpsc::UnboundedSender<Message>>,
     /// How often a device that was expected has tried in vain.
     in_vain: BTreeMap<Label, u32>,
-    /// `None` once the line to the stick has ended.
-    tell: Option<mpsc::UnboundedSender<Event>>,
+    /// `None` once the events have ended.
+    tell: Option<mpsc::Sender<Event>>,
 }
 
 /// What a device that is getting its keys can speak with.
@@ -260,7 +265,7 @@ impl Network {
             .filter(|device| stick.info().nodes.contains(&device.node))
             .map(|device| (device.node, device))
             .collect();
-        let (tell, events) = mpsc::unbounded_channel();
+        let (tell, events) = mpsc::channel(EVENTS);
         let inner = Arc::new(Inner {
             stick,
             folder,
@@ -553,10 +558,14 @@ impl State {
         heard
     }
 
-    fn announce(&self, event: Event) {
-        if let Some(tell) = &self.tell {
-            // Whoever listened may have gone.
-            let _ = tell.send(event);
+    fn announce(&mut self, event: Event) {
+        // Whoever listened may have gone, or does not read.
+        if self
+            .tell
+            .as_ref()
+            .is_some_and(|tell| tell.try_send(event).is_err())
+        {
+            self.tell = None;
         }
     }
 

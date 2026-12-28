@@ -1022,6 +1022,29 @@ async fn only_the_keeper_of_a_network_lets_somebody_in() -> TestResult {
     Ok(())
 }
 
+/// What waits is kept, and the end says that there was more.
+#[tokio::test]
+async fn events_nobody_reads_end() -> TestResult {
+    const KEPT: usize = 1024;
+    let mut home = Home::new(WAITS).await?;
+    let lamp = Imitated::new(LAMP, &[0x25], 0);
+    let lamp = home.join(lamp, Person::Shrugs).await??.node;
+    // In parts, so that the line does not end before.
+    for _ in 0..=KEPT / 64 {
+        home.stick.with(|world| {
+            for _ in 0..64 {
+                world.say(lamp, &[0x25, 0x03, 0xFF]);
+            }
+        });
+        home.network.ask(lamp, &[0x25, 0x02], 0x03).await?;
+    }
+    for _ in 0..KEPT {
+        assert_eq!(home.command().await?.0, lamp);
+    }
+    assert!(home.event().await?.is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_restart_of_the_stick_is_told() -> TestResult {
     let mut home = Home::new(WAITS).await?;

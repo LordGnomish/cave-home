@@ -102,7 +102,7 @@ whatever you write into the settings.
 | Weather from MET Norway | `cave-home-weather` | yes; tried with a simulated server |
 | UniFi: calls | `cave-home-unifi-talk` | no |
 | Tesla Powerwall | `cave-home-tesla` | no |
-| Z-Wave | `cave-home-zwave` | it speaks to a stick; tried with a simulated one |
+| Z-Wave | `cave-home-zwave` | it speaks to a stick, and devices join with their keys; tried with a simulated one |
 | Doorbells | `cave-home-doorbell` | no |
 | Cameras: zones and clips | `cave-home-camera` | no |
 | Voice: what a sentence means | `cave-home-voice` | no |
