@@ -8,18 +8,26 @@ use cave_home_finder::{Found, Kind, Language, Notice, Standing, Step, saved};
 use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
-/// What is new in the home with its data in `folder`, if it `looks` around at all.
+/// So long after a start the hub is still looking: devices need some seconds for an
+/// answer, and not every question is heard.
+const FIRST_LOOK: Duration = Duration::from_secs(20);
+
+/// What is new in the home with its data in `folder`, if it `looks` around at all. It
+/// has been running for so long.
 ///
 /// # Errors
 /// The list cannot be read, as a sentence for the person at the hub.
-pub fn look(folder: &Path, looks: bool) -> io::Result<Search> {
+pub fn look(folder: &Path, looks: bool, running: Duration) -> io::Result<Search> {
     if !looks {
         return Ok(Search::Off);
     }
     let found = saved::list(folder);
     let found = found.map_err(|error| io::Error::other(error.message(Language::English)))?;
-    Ok(found.map_or(Search::NotYet, |found| Search::Found(in_order(&found))))
+    let new = found.map(|found| in_order(&found));
+    let new = new.filter(|new| !new.is_empty() || running >= FIRST_LOOK);
+    Ok(new.map_or(Search::NotYet, Search::Found))
 }
 
 /// What is new of `found`: first what somebody can bring in.
@@ -185,18 +193,22 @@ mod tests {
         let name = format!("cave-home-newcomers-{}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder)?;
-        let before = look(&folder, true);
-        let off = look(&folder, false);
+        let long = FIRST_LOOK;
+        let before = look(&folder, true, long);
+        let off = look(&folder, false, long);
         let file = folder.join("found-devices.json");
         std::fs::write(&file, r#"{"version": 1, "found": []}"#)?;
-        let after = look(&folder, true);
+        // The list is there a second after the start, and the answers are not.
+        let at_the_start = look(&folder, true, FIRST_LOOK / 2);
+        let after = look(&folder, true, long);
         // What was found before it was switched off can be long gone.
-        let off_again = look(&folder, false);
+        let off_again = look(&folder, false, long);
         std::fs::write(&file, "{")?;
-        let damaged = look(&folder, true);
+        let damaged = look(&folder, true, long);
         std::fs::remove_dir_all(&folder)?;
         assert_eq!(before?, Search::NotYet);
         assert_eq!(off?, Search::Off);
+        assert_eq!(at_the_start?, Search::NotYet);
         assert_eq!(after?, Search::Found(Vec::new()));
         assert_eq!(off_again?, Search::Off);
         assert!(damaged.is_err());

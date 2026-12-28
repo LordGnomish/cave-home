@@ -20,6 +20,8 @@ use tracing::{Event, Level, Metadata, Subscriber};
 #[derive(Clone, Default)]
 struct Log {
     lines: Arc<Mutex<Vec<String>>>,
+    /// Those of them that a home shows when nobody has asked for more.
+    warnings: Arc<Mutex<Vec<String>>>,
     news: Arc<Notify>,
 }
 
@@ -30,6 +32,11 @@ impl Log {
         let log = Self::default();
         let guard = set_default(log.clone());
         (log, guard)
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        let warnings = self.warnings.lock().unwrap_or_else(PoisonError::into_inner);
+        warnings.clone()
     }
 
     fn lines(&self) -> Vec<String> {
@@ -85,8 +92,12 @@ impl Subscriber for Log {
         let mut sentence = Sentence::default();
         event.record(&mut sentence);
         let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.push(sentence.0);
+        lines.push(sentence.0.clone());
         drop(lines);
+        if *event.metadata().level() <= Level::WARN {
+            let mut warnings = self.warnings.lock().unwrap_or_else(PoisonError::into_inner);
+            warnings.push(sentence.0);
+        }
         self.news.notify_one();
     }
 
@@ -133,6 +144,30 @@ async fn a_connection_that_does_not_work_is_told_once() -> TestResult {
     hub.stop().await
 }
 
+/// A home shows warnings and errors. That the connection is there for the first
+/// time is neither, and that it is there again belongs to the one before.
+#[tokio::test]
+async fn a_connection_that_is_back_is_told_where_its_loss_was() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "switch: {name: A, address: 1/1/1, state_address: 1/2/1}";
+    let hub = Hub::start(&interface, text).await?;
+    let connected = log.line("connected to").await?;
+    let is_about_the_line = |line: &String| line.contains("connect");
+    let told = || -> Vec<String> {
+        let warnings = log.warnings().into_iter();
+        warnings.filter(is_about_the_line).collect()
+    };
+    assert_eq!(told(), [""; 0]);
+    interface.hangs_up();
+    log.lines_with("connected to", 2).await?;
+    let told = told();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].contains("it has ended the connection"), "{told:?}");
+    assert_eq!(told[1], connected);
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn an_address_nobody_answers_for_is_told_once() -> TestResult {
     let (log, _guard) = Log::new();
@@ -158,6 +193,24 @@ async fn an_address_nobody_answers_for_is_told_once() -> TestResult {
     hub.call("switch.turn_off", "switch.garden", json!({}))
         .await?;
     log.lines_with("nothing in the house", 2).await?;
+    hub.stop().await
+}
+
+/// Whoever has the text from another file says where in it a thing stands.
+#[tokio::test]
+async fn a_thing_is_named_with_its_place() -> TestResult {
+    let (log, _guard) = Log::new();
+    let interface = Interface::start(Transport::Udp).await?;
+    let text = "\nswitch:\n  - {name: Garden, address: 1/1/1, state_address: 1/2/1}\n";
+    let mut config = config(interface.way(), text)?;
+    config
+        .installation
+        .is_from(|line| format!("house.yaml, line {}", line + 10));
+    let hub = Hub::start_with(config)?;
+    assert_eq!(
+        log.line("nothing in the house").await?,
+        "nothing in the house tells the state of \"Garden\" (address 1/2/1, house.yaml, line 13)"
+    );
     hub.stop().await
 }
 

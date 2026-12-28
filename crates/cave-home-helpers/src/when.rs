@@ -35,6 +35,27 @@ impl Zone {
         moment.to_offset(UtcOffset::from_whole_seconds(offset).unwrap_or(UtcOffset::UTC))
     }
 
+    /// Whether the clocks have shown the time of `now` once already, an hour ago:
+    /// they were turned back since then.
+    pub fn is_again(&self, now: OffsetDateTime) -> bool {
+        let shown = self.show(now);
+        self.moment(PrimitiveDateTime::new(shown.date(), shown.time())) < now
+    }
+
+    /// The last moment at which the clocks show `shown`.
+    pub fn last_moment(&self, shown: PrimitiveDateTime) -> OffsetDateTime {
+        let last = civil(shown).and_then(|civil| {
+            let moment = self.0.to_ambiguous_timestamp(civil).later().ok()?;
+            OffsetDateTime::from_unix_timestamp(moment.as_second()).ok()
+        });
+        let is_right = |moment: &OffsetDateTime| {
+            let last = self.show(*moment);
+            PrimitiveDateTime::new(last.date(), last.time()) == whole(shown)
+        };
+        let last = last.filter(is_right);
+        last.map_or_else(|| self.moment(shown), |last| self.show(last))
+    }
+
     /// The moment at which the clocks show `shown`. If they do so twice it is
     /// the first time, and if they never do, the time that was meant before
     /// they were turned.
@@ -55,6 +76,11 @@ impl Zone {
         let offset = UtcOffset::from_whole_seconds(before.unwrap_or(offset));
         self.show(shown.assume_offset(offset.unwrap_or(UtcOffset::UTC)))
     }
+}
+
+/// `shown` without the parts of its second.
+fn whole(shown: PrimitiveDateTime) -> PrimitiveDateTime {
+    shown.replace_nanosecond(0).unwrap_or(shown)
 }
 
 fn civil(shown: PrimitiveDateTime) -> Option<DateTime> {
@@ -161,6 +187,17 @@ mod tests {
         ] {
             assert_eq!(zone.moment(shown), moment, "{shown}");
         }
+        for (moment, is_again) in [
+            (datetime!(2025-10-26 0:30 UTC), false),
+            (datetime!(2025-10-26 1:30 UTC), true),
+            (datetime!(2025-10-26 2:30 UTC), false),
+            (datetime!(2025-03-30 1:30 UTC), false),
+        ] {
+            assert_eq!(zone.is_again(moment), is_again, "{moment}");
+        }
+        let (night, evening) = (datetime!(2025-10-26 2:30), datetime!(2025-10-26 20:30));
+        assert_eq!(zone.last_moment(night), datetime!(2025-10-26 1:30 UTC));
+        assert_eq!(zone.last_moment(evening), datetime!(2025-10-26 19:30 UTC));
         let shown = zone.show(datetime!(2025-07-15 10:00:00.5 UTC));
         assert_eq!(iso(shown), "2025-07-15T12:00:00.500000+02:00");
         assert_eq!(iso(whole_second(shown)), "2025-07-15T12:00:00+02:00");

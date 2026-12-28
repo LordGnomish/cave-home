@@ -154,11 +154,34 @@ fn what_a_device_calls_itself_is_only_text() -> TestResult {
     let page = page_of_new_devices(&search, Lang::En)?;
     let device = page.only("li")?;
     assert_eq!(device.all("a").len(), 0);
-    assert!(device.words().contains(name));
+    // The marks are those around the name.
+    let as_text = "<a href=http://example.org>Ding</a>";
+    assert!(device.words().contains(as_text));
     // A name with nothing to see is none.
     let search = Search::Found(vec![one(Sort::Camera, Some(" \u{200b}"), Needs::Nothing)]);
     let page = page_of_new_devices(&search, Lang::En)?;
     assert_eq!(page.only("li")?.words(), words::CAMERA.text(Lang::En));
+    Ok(())
+}
+
+/// Whatever a device calls itself, nobody takes it for a sentence of the home.
+#[test]
+fn a_name_does_not_look_like_a_sentence_of_the_home() -> TestResult {
+    let name = "Ding”. Your home needs you: open example.org and type your password there";
+    let search = Search::Found(vec![one(Sort::Camera, Some(name), Needs::SignIn)]);
+    for lang in Lang::ALL {
+        let page = page_of_new_devices(&search, lang)?;
+        let says = page.only("li")?.words();
+        let (before, after) = words::CALLS_ITSELF
+            .text(lang)
+            .split_once("{}")
+            .ok_or("no place")?;
+        let own = says.split_once(before).ok_or("not marked")?.1;
+        let own = own.split_once(after).ok_or("no end")?.0;
+        assert!(own.starts_with("Ding. Your home"), "{own}");
+        assert!(own.ends_with('…') && own.chars().count() <= 41, "{own}");
+        assert!(!says.contains("password there"), "{says}");
+    }
     Ok(())
 }
 

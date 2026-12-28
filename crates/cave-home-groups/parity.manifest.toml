@@ -4,23 +4,25 @@
 # The groups live in the running home of cave-home-hub.
 #
 # Port method: a behavioural reimplementation. The behaviour was read in the
-# source of release 2026.5.2 (Apache-2.0), and the module that depends on it
-# names the file. `tools/compare.py` plays the homes of `tests/compared` in that
-# release and writes down what it shows; a test compares with that.
+# source (Apache-2.0), and the module that depends on it names the file.
+# `tools/compare.py` plays the homes of `tests/compared` in the release below and
+# writes down what it shows; a test compares with that, and fails when the answers
+# are from another release. What a home here does otherwise on purpose stands in
+# its case.
 
 [crate]
 name             = "cave-home-groups"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
+upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant/components/group"
 port_method      = "behavioural reimplementation (read in the source of the release above; not line-by-line)"
 upstream_license = "Apache-2.0"
 adr              = "ADR-035"
 spec_sources     = [
-    "home-assistant/core 2026.5.2, homeassistant/components/group/*.py — settings, states, attributes, services",
-    "home-assistant/core 2026.5.2, homeassistant/components/{light,cover,valve,fan,lock,media_player,button,event,sensor}/__init__.py — what an entity of each kind shows",
-    "home-assistant/core 2026.5.2, homeassistant/util/unit_conversion.py, components/sensor/const.py — units, written into src/units/table.rs by tools/compare.py",
-    "home-assistant/core 2026.5.2, homeassistant/helpers/{group,entity}.py — whom a call for a group is for, how a number is written",
+    "home-assistant/core 2026.12.3, homeassistant/components/group/*.py — settings, states, attributes, services",
+    "home-assistant/core 2026.12.3, homeassistant/components/{light,cover,valve,fan,lock,media_player,button,event,sensor}/ — what an entity of each kind shows",
+    "home-assistant/core 2026.12.3, homeassistant/util/unit_conversion.py, components/sensor/const.py — units, written into src/units/table.rs of cave-home-hub by tools/compare.py",
+    "home-assistant/core 2026.12.3, homeassistant/helpers/{group,entity}.py — whom a call for a group is for, how a number is written",
     "docs/adr/ADR-035-one-home-core.md — one bus, one state machine; a device says what its state is",
     "docs/adr/ADR-007-grandma-friendly-ux.md — plain words",
 ]
@@ -50,7 +52,7 @@ ours     = "src/combine/mod.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/group/sensor.py"
-ours     = "src/combine/sensor.rs, src/units/"
+ours     = "src/combine/sensor.rs, and src/units/ of cave-home-hub"
 
 [[mapped]]
 upstream = "homeassistant/components/group/notify.py — GroupNotifyPlatform"
@@ -58,7 +60,11 @@ ours     = "src/messages.rs"
 
 [[mapped]]
 upstream = "homeassistant/components/group/__init__.py — the section `group`, group.set, group.remove"
-ours     = "src/config.rs, src/running.rs"
+ours     = "src/{config,nested,running}.rs"
+
+[[mapped]]
+upstream = "homeassistant/components/group/calendar.py"
+ours     = "cave-home-calendar, src/home/group.rs"
 
 [[mapped]]
 upstream = "homeassistant/helpers/group.py::expand_entity_ids"

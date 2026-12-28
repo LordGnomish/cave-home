@@ -36,7 +36,8 @@ use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{
-    DeviceAccess, Entrance, HubAddress, Log, NewDevices, Portal, PortalConfig, PreparedPortal,
+    Deliveries, DeviceAccess, Entrance, HubAddress, Log, NewDevices, Portal, PortalConfig,
+    PreparedPortal,
 };
 use std::future::Future;
 use std::io;
@@ -44,7 +45,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
@@ -284,6 +285,7 @@ impl PreparedHousehold {
             log_line(&line);
         }
         let orders = Orders::default();
+        let deliveries = Deliveries::default();
         let memory = Memory::default();
         let with = With {
             home: home.clone(),
@@ -291,6 +293,7 @@ impl PreparedHousehold {
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
             orders: orders.clone(),
+            deliveries: deliveries.clone(),
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
             memory: memory.clone(),
@@ -317,8 +320,13 @@ impl PreparedHousehold {
         }
         let encryption = household.encryption.as_deref();
         let (folder, looks_around) = (core.folder, core.looks_around);
-        let new_devices = NewDevices::new(move || newcomers::look(&folder, looks_around));
-        household.page = page.map(|page| page.start(home, encryption, memory, new_devices));
+        let began = Instant::now();
+        let look = move || newcomers::look(&folder, looks_around, began.elapsed());
+        let new_devices = NewDevices::new(look);
+        household.page = page.map(|mut page| {
+            page.entrance.deliveries = deliveries;
+            page.start(home, encryption, memory, new_devices)
+        });
         household
     }
 }

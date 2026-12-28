@@ -5,7 +5,8 @@
 //!   (`SERVICE_GET_EVENTS_SCHEMA`, `async_get_events_service`)
 
 use super::calendars::PLATFORM;
-use crate::feed::{Calendar, Event, home_second};
+use super::group::Read;
+use crate::feed::{Event, home_second};
 use cave_home_hub::service::{EntityService, Field, Fields, Whom};
 use cave_home_hub::{Clock, ControlError, Said, SupportsResponse};
 use jiff::Timestamp;
@@ -91,7 +92,7 @@ fn unsuitable(why: &str) -> ControlError {
 }
 
 /// The events of `calendar` that somebody has asked for.
-pub fn answer(calendar: &Calendar, clock: &Clock, asked: Asked) -> Result<Value, ControlError> {
+pub fn answer(calendar: &Read, clock: &Clock, asked: Asked) -> Result<Value, ControlError> {
     let start = asked.start.map(|start| start.at(clock)).transpose()?;
     let start = start.unwrap_or_else(|| clock.now());
     let end = match asked.end {

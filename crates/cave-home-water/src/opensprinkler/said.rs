@@ -15,7 +15,7 @@ pub const OLDEST: i64 = 219;
 const TERMINALS: usize = 4;
 
 /// The most stations that are looked at. A controller has 200 at most.
-const MOST_STATIONS: usize = 256;
+pub const MOST_STATIONS: usize = 256;
 
 /// As many programmes as a controller has, and some more: 40 in all versions
 /// until now.
@@ -97,18 +97,14 @@ impl Options {
 pub struct Station {
     pub name: String,
     pub is_disabled: bool,
-    /// Whether it opens others with it (firmware 2.2.1(6) and later).
-    pub is_leader: bool,
 }
 
 pub fn stations(said: &Value) -> Option<Vec<Station>> {
     let names = said.get("snames")?.as_array()?.iter().take(MOST_STATIONS);
     let disabled = said.get("stn_dis").unwrap_or(&Value::Null);
-    let leaders = said.get("stn_bnd").unwrap_or(&Value::Null);
     let stations = names.enumerate().map(|(index, name)| Station {
         name: name.as_str().unwrap_or_default().trim().to_owned(),
         is_disabled: bit(disabled, index),
-        is_leader: bit(leaders, index),
     });
     Some(stations.collect())
 }
@@ -239,6 +235,7 @@ pub struct Now {
     open: Vec<bool>,
     /// Those that another one holds open.
     held: Vec<bool>,
+    tells_held: bool,
     runs: Vec<Option<Run>>,
     pub last: Option<LastRun>,
     /// Turns of the meter in a second.
@@ -287,6 +284,7 @@ impl Now {
             active: active.map(|name| number(name).map(|bit| bit != 0)),
             open: (0..count).map(|index| bit(bits, index)).collect(),
             held: (0..count).map(|index| bit(held, index)).collect(),
+            tells_held: !held.is_null(),
             runs: (0..count).map(run).collect(),
             last: said.get("lrun").and_then(last_run),
             turns,
@@ -303,6 +301,12 @@ impl Now {
     /// Whether another station holds this one open.
     pub fn is_held(&self, station: usize) -> bool {
         self.held.get(station).copied().unwrap_or_default()
+    }
+
+    /// Whether it says which stations others hold open (firmware 2.2.1(6) and
+    /// later).
+    pub const fn tells_held(&self) -> bool {
+        self.tells_held
     }
 
     /// What `station` does or is about to do.

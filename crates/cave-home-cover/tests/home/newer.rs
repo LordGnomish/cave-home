@@ -70,6 +70,40 @@ async fn a_gate_with_one_button_can_be_pressed_again_later() -> TestResult {
     house.stop().await
 }
 
+/// The box was busy, and the gate moves from the moment it has taken the press.
+#[tokio::test]
+async fn a_press_counts_from_the_moment_the_box_has_taken_it() -> TestResult {
+    let house = with_one_button(Duration::from_millis(1500)).await?;
+    let id = "cover.drive";
+    house.tahoma.behave(|manners| {
+        manners.slow = Some(("exec/apply", Duration::from_secs(1)));
+    });
+    house.call("cover.open_cover", id, Value::Null).await?;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let said = house.refused("cover.open_cover", id).await?;
+    assert!(said.contains("may still move"), "{said}");
+    assert_eq!(house.tahoma.commands(), ["cycle"]);
+    house.stop().await
+}
+
+/// The button would stop it while it moves, and move it while it stands still. A
+/// gate that was opened a moment ago may be there already, and whoever says "stop"
+/// does not want it to close.
+#[tokio::test]
+async fn a_gate_with_one_button_has_no_stop() -> TestResult {
+    let house = with_one_button(Duration::from_secs(3600)).await?;
+    let id = "cover.drive";
+    for commands in [&[][..], &["cycle"]] {
+        let said = house.refused("cover.stop_cover", id).await?;
+        assert!(said.contains("cannot do that"), "{said}");
+        assert_eq!(house.tahoma.commands(), commands);
+        if commands.is_empty() {
+            house.call("cover.open_cover", id, Value::Null).await?;
+        }
+    }
+    house.stop().await
+}
+
 /// Somebody has pressed it in the app a moment ago.
 #[tokio::test]
 async fn a_gate_that_somebody_else_has_moved_is_left_alone_for_a_while() -> TestResult {
@@ -310,6 +344,27 @@ async fn what_others_have_the_box_do_is_shown() -> TestResult {
     house.tahoma.behave(|manners| manners.obeys = Obeys::Starts);
     house.call("cover.close_cover", id, Value::Null).await?;
     house.until_state(id, "closing").await?;
+    house.stop().await
+}
+
+/// "All down" in the app is one order for several devices.
+#[tokio::test]
+async fn one_order_of_others_can_be_for_several_devices() -> TestResult {
+    let urls = ["io://1234-1234-1234/6", "io://1234-1234-1234/7"];
+    let house = House::with(vec![shutter(urls[0], "Left"), shutter(urls[1], "Right")]).await?;
+    let action = |url: &str| json!({ "deviceURL": url, "commands": [{ "name": "open" }] });
+    house.tahoma.happens(&json!({
+        "name": "ExecutionRegisteredEvent", "execId": "other", "actions": urls.map(action),
+    }));
+    for id in ["cover.left", "cover.right"] {
+        house.until_state(id, "opening").await?;
+    }
+    house.tahoma.happens(&json!({
+        "name": "ExecutionStateChangedEvent", "execId": "other", "newState": "COMPLETED",
+    }));
+    for id in ["cover.left", "cover.right"] {
+        house.until_state(id, "closed").await?;
+    }
     house.stop().await
 }
 

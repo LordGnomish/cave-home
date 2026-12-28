@@ -6,7 +6,7 @@
 
 [crate]
 name             = "cave-home-pool"
-upstream_repo    = "home-assistant/core (hayward_omnilogic, pentair_intellicenter) — implementation deferred"
+upstream_repo    = "home-assistant/core (omnilogic, screenlogic) — implementation deferred"
 upstream_subpath = ""  # TODO: pin once line-by-line port begins
 port_method      = "line-by-line (when implemented)"
 upstream_license = "Apache-2.0 (verify per source)"  # TODO confirm

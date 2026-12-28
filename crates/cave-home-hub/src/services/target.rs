@@ -92,18 +92,21 @@ impl Found {
             .join(", ")
     }
 
-    /// Have the log say what a call of `domain.service` names in vain.
-    pub fn say(&self, domain: &str, service: &str) {
+    /// Have the log say what a call names in vain. `call` says which one it is.
+    pub fn say(&self, call: impl Fn() -> String) {
         for (name, id) in &self.by_name {
             tracing::warn!(
                 target: "cave_home_hub",
-                "{domain}.{service}: the room `{name}` is `{id}` in a call"
+                "{}: write `{id}` for the room `{name}` — that stays when the room gets another \
+                 name",
+                call()
             );
         }
         if !self.missing.is_empty() {
             tracing::warn!(
                 target: "cave_home_hub",
-                "{domain}.{service}: {} missing or not available",
+                "{}: your home cannot reach {} — check how it is written, and that it has power",
+                call(),
                 self.missing.join(", ")
             );
         }
@@ -111,7 +114,8 @@ impl Found {
         if !self.not_left_out.is_empty() {
             tracing::warn!(
                 target: "cave_home_hub",
-                "{domain}.{service} is to leave out {}: your home does not have that",
+                "{} is to leave out {}: your home does not have that",
+                call(),
                 self.not_left_out.join(", ")
             );
         }

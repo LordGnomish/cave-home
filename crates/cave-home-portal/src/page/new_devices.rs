@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The page about what the hub has found and is not in the home yet.
 
-use super::{ANY_DIRECTION, DeviceSignIn, Pages, is_unseen};
+use super::{DeviceSignIn, Pages, is_unseen};
 use crate::html::Markup;
 use crate::newcomer::{Needs, NewDevice, Search};
 use crate::serving;
@@ -13,6 +13,21 @@ pub struct NewDevicesView<'a> {
     pub search: &'a Search,
     /// For devices that sign in by themselves.
     pub device_sign_in: DeviceSignIn<'a>,
+}
+
+/// So many characters of a name are enough to know a device by.
+const LONGEST_NAME: usize = 40;
+
+/// `name` without the marks that are around it on the page, and not longer than a line
+/// or two on a phone.
+fn in_short(name: &str) -> String {
+    let marks = ['"', '“', '”', '„', '‟', '«', '»'];
+    let plain: Vec<char> = name.chars().filter(|one| !marks.contains(one)).collect();
+    let mut short: String = plain.iter().take(LONGEST_NAME).collect();
+    if plain.len() > LONGEST_NAME {
+        short.push('…');
+    }
+    short
 }
 
 impl Pages<'_> {
@@ -62,7 +77,14 @@ impl Pages<'_> {
         let name = name.filter(|name| !name.chars().all(is_unseen));
         li.text_in("h2", &[], sort);
         if let Some(name) = name {
-            li.text_in("p", &[ANY_DIRECTION], name);
+            // It can call itself anything, also what a home would say.
+            let says = words::CALLS_ITSELF.text(self.lang);
+            let (before, after) = says.split_once("{}").unwrap_or((says, ""));
+            li.element("p", &[], |p| {
+                p.text(before);
+                p.text_in("bdi", &[], &in_short(name));
+                p.text(after);
+            });
         }
         if let Some(needs) = device.needs.words() {
             li.text_in("p", &[], needs.text(self.lang));

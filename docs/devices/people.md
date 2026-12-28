@@ -67,9 +67,10 @@ A phone that sleeps is not gone. It counts as there for some minutes after it wa
 seen last.
 
 The devices themselves, `device_tracker.ada_phone` here, come from the part of
-your home that sees them: today that is a [UniFi console](unifi.md) with the
-phones in its Wi-Fi. Without one you can write the people down already: they are
-`unknown` until a device is there. The sun and the rules by the sun work without.
+your home that sees them: a [UniFi console](unifi.md) with the phones in its
+Wi-Fi, or something that [introduces itself](mqtt.md) at your home and says who it
+sees. Without one you can write the people down already: they are `unknown` until
+a device is there. The sun and the rules by the sun work without.
 
 ## Rules
 

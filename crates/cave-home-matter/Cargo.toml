@@ -29,6 +29,8 @@ hub = ["dep:cave-home-hub", "dep:time"]
 testing = []
 
 [dependencies]
+# The file with the key belongs to whoever the data folder belongs to.
+cave-home-files = { path = "../cave-home-files" }
 # The running home: its entities, their states and the way to ask a device.
 cave-home-hub = { path = "../cave-home-hub", optional = true }
 # The cryptography of Matter is not written here: P-256, AES-CCM, SHA-256 and
