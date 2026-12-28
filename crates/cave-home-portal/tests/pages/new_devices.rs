@@ -160,6 +160,27 @@ fn the_page_says_what_has_come_of_it() -> TestResult {
     Ok(())
 }
 
+/// The words for whoever only hears the page are of the home as well.
+#[test]
+fn a_long_name_is_as_short_in_a_button_and_in_a_link() -> TestResult {
+    let name = "Ding”. Your home needs you: open example.org and type your password there";
+    let settings = Needs::ItsSettings("http://192.0.2.31".to_owned());
+    let search = Search::Found(vec![
+        addable(Sort::Lights, Some(name), Needs::Nothing),
+        one(Sort::Device, Some(name), settings),
+    ]);
+    let page = page_of_new_devices(&search, Lang::En)?;
+    let main = page.only("main")?;
+    let links = main.all("a");
+    let link = links.first().ok_or("no link")?;
+    for says in [main.only("button")?.words(), link.words()] {
+        assert!(says.contains(": Ding. Your home"), "{says}");
+        assert!(says.ends_with('…'), "{says}");
+        assert!(!says.contains("password there"), "{says}");
+    }
+    Ok(())
+}
+
 /// Who could add them is of no use for what nobody can add, or anybody.
 #[test]
 fn nobody_is_sent_to_the_hub_for_nothing() -> TestResult {

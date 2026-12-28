@@ -348,6 +348,30 @@ mod tests {
         Ok(())
     }
 
+    /// Somebody has written into the file as well, and one of its lines is wrong: then
+    /// the strip is not in the home, and nobody is told that it is.
+    #[tokio::test]
+    async fn a_strip_that_the_settings_keep_out_was_not_added() -> TestResult {
+        let name = format!("cave-home-kept-out-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder)?;
+        let found = r#"{"version": 1, "found": [{"id": "wled:1", "kind": "wled",
+            "name": null, "model": null, "unique_id": "1",
+            "place": {"network": ["192.0.2.32:80"]}, "ids": ["service:1"]}]}"#;
+        std::fs::write(folder.join("found-devices.json"), found)?;
+        std::fs::write(folder.join("added-devices.yaml"), "wled a: 192.0.2.30/x\n")?;
+        let home = Newcomers::new(folder.clone(), true, None);
+        let kept_out = home.add("wled:1").await;
+        let gone = home.add("wled:2").await;
+        std::fs::remove_dir_all(&folder)?;
+        let kept_out = kept_out.err().ok_or("it was added")?;
+        assert_eq!(kept_out.problem, Problem::Hub);
+        assert!(kept_out.reason.unwrap_or_default().contains("check-config"));
+        let gone = gone.err().ok_or("it was added")?;
+        assert_eq!(gone.problem, Problem::NoDevice);
+        Ok(())
+    }
+
     /// Whatever goes wrong with a bridge, somebody reads what helps.
     #[test]
     fn what_a_bridge_says_is_said_on_the_page() {
