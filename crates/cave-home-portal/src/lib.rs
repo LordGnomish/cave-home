@@ -87,6 +87,7 @@
 //!     theme: &Theme::default_in(Lang::Tr),
 //!     lang: Lang::Tr,
 //!     form_token: "from the server",
+//!     alarms: &[],
 //!     refused: None,
 //! };
 //! let html = pages.home(&HomeView {
@@ -94,6 +95,7 @@
 //!     dashboard: &auto_dashboard(&home, Lang::Tr),
 //!     states: &states,
 //!     mode: ViewMode::default(),
+//!     has_energy: false,
 //!     device_sign_in: DeviceSignIn {
 //!         address: "192.0.2.10",
 //!         name: "home",
@@ -108,6 +110,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod alarm;
 pub mod area;
 pub mod autogen;
 pub mod card;

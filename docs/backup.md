@@ -135,11 +135,11 @@ place. The command says so and names a folder in it that works.
 
 Until December 2026 the page about the installation made a copy with `tar`, a
 file `cave-home-backup.tar.gz` that is not locked. If you have one, put it into
-your own folder. This line says nothing if the file is whole. If it says anything
-at all, stop here:
+your own folder. This line says `cave-home/device-sign-in.txt` and nothing else if
+your home is in the file and whole. If it says anything else, stop here:
 
 ```sh
-gzip -t ~/cave-home-backup.tar.gz
+tar -tzf ~/cave-home-backup.tar.gz cave-home/device-sign-in.txt
 ```
 
 These lines put it in the place of the home that is there, of which nothing is

@@ -1697,6 +1697,20 @@ const DUSK: &str = r#"- triggers:
         profile: relax
 "#;
 
+/// A rule can look at another one of the same file, and turn it off.
+#[test]
+fn the_home_knows_the_rules_of_the_file() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let looks = rule("Looks").replace("light.toggle", "automation.turn_off");
+    let looks = looks.replace("light.stairs", "[automation.later, automation.never]");
+    fs::write(data_dir.path().join(RULES), looks + &rule("Later"))?;
+    let said = about_rules(data_dir.path())?;
+    let never = format!("your home does not know `automation.never` {UNKNOWN}");
+    let expected = format!("cave-home: automations.yaml, line 1, rule \"Looks\": {never}");
+    assert_eq!(said[..said.len() - 1], [expected]);
+    Ok(())
+}
+
 #[test]
 fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> TestResult {
     let data_dir = home_with_stairs()?;

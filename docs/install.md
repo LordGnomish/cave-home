@@ -314,8 +314,8 @@ it if there are any. This one looks whether the file has arrived whole:
 cd /media/stick && sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-It says the name of the file, and `OK` behind it. If it says anything else, copy
-both files once more. Then install it:
+It says the name of the file, and `OK` behind it, or `Tamam` in Turkish. If it says
+anything else, copy both files once more. Then install it:
 
 ```sh
 sudo apt install "$(ls -t /media/stick/cave-home_*.deb | head -n 1)"

@@ -33,9 +33,10 @@ pub struct Dating {
     wall: i64,
     /// Whether the clock of the computer is not believed.
     is_estimate: bool,
-    /// `steady` at the start.
+    /// `steady` at the start, or when the clock was set since.
     start: i64,
-    /// How far the clock was ahead at the start.
+    /// How far the clock was ahead at the start, or when it was set forward
+    /// since.
     ahead: i64,
 }
 
@@ -80,7 +81,8 @@ impl Dating {
         if by.abs() <= MINUTE {
             return None;
         }
-        self.ahead = 0;
+        // One that jumps forward may be wrong, as at the start.
+        (self.ahead, self.start) = (if by > 0 { by } else { 0 }, steady);
         Some(by)
     }
 

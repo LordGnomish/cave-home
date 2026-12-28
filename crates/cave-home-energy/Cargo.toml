@@ -49,6 +49,8 @@ tracing        = "0.1"
 [dev-dependencies]
 cave-home-automation = { path = "../cave-home-automation" }
 cave-home-energy = { path = ".", features = ["testing"] }
+# What has been, for the tests that compare a day with Home Assistant.
+cave-home-history = { path = "../cave-home-history", features = ["store"] }
 parking_lot = "0.12"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 

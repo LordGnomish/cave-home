@@ -13,6 +13,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::abilities::LOCK;
 use super::device::NOWHERE;
+use super::interview::KEEP_ALIVE;
 use super::{Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, MeshError, MeshEvent, Question, zdo};
 use crate::ezsp::ncp::{ApsFrame, Ncp, Status, aps_option};
 use crate::zcl::data_type::AttributeValue;
@@ -175,7 +176,7 @@ impl Inner {
             destination_endpoint: letter.endpoint,
             options: aps_option::RETRY
                 | aps_option::ENABLE_ROUTE_DISCOVERY
-                | if letter.is_for_a_lock() {
+                | if letter.is_for_a_lock() || letter.cluster == KEEP_ALIVE {
                     // With the key that the hub shares with this device.
                     aps_option::ENCRYPTION
                 } else {
@@ -265,7 +266,8 @@ impl Inner {
                             .ok()
                             .and_then(Result::ok)
                     }
-                    Some(_) => None,
+                    // The answer says as well that it has arrived.
+                    Some(mut asked) => asked.answer.try_recv().ok(),
                 };
                 if let Some(outcome) = outcome {
                     // What it has said is its answer, also if that is no.

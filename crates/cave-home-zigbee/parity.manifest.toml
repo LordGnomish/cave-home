@@ -19,15 +19,15 @@ upstream_repo    = "Koenkk/zigbee2mqtt"
 upstream_license = "GPL-3.0-only"
 port_method      = "clean-room"
 spec_sources     = [
-    "Zigbee Specification R23, 05-3474-23 (CSA, public PDF)",
+    "Zigbee Specification R23.2, 05-3474-23 (CSA, public PDF of November 2025)",
     "Zigbee Cluster Library Specification revision 8, 07-5123-08 (CSA, public PDF)",
-    "Base Device Behavior Specification 3.0.1, 16-02828-012 (CSA, public PDF)",
+    "PRO Base Device Behavior Specification 3.1, 22-65816-030 of 10 November 2025 (CSA, public PDF); sections are cited from 3.0.1, 16-02828-012, where the text says so",
     "UART-EZSP Gateway Protocol Reference (UG101), Silicon Labs, docs.silabs.com, version 9.0.0",
     "EZSP Reference Guide (UG100, UG600), Silicon Labs, docs.silabs.com, versions 8.2.0 and 9.2.0; release notes 8.2.0 to 9.2.0 for the protocol versions",
     "Zigbee stack API reference 7.4.4 and 8.0.3 and platform status codes, Silicon Labs, docs.silabs.com",
-    "Crate `ezsp` 1.2.3 (Paulmann Licht GmbH, MIT): read for the layouts and the EmberStatus values of protocols before 14; no code taken",
+    "Crate `ezsp` 24.0.0 (Paulmann Licht GmbH, MIT): read for the layouts and the EmberStatus values of protocols before 14; no code taken",
     "zigpy/zha 2.5.2 (Apache-2.0): what five locks and a sensor have told about themselves, in tests/data/devices; its code was not opened",
-    "home-assistant/core 2026.5.2 (Apache-2.0): names of attributes and device classes",
+    "home-assistant/core 2026.12.3 (Apache-2.0): names of attributes and device classes",
     "deCONZ Serial Protocol (public dresden-elektronik documentation), for src/deconz only",
 ]
 ported_at        = "2026-12-23"
@@ -35,12 +35,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 17 [[spec_section]] entries that run, 5 [[model_only]]
-# and 19 [[unmapped]] in this file.
-fill_ratio          = 0.41
-fill_ratio_basis    = "17 [[spec_section]] of 41 [[spec_section]] + [[model_only]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 18 [[spec_section]] entries that run, 5 [[model_only]]
+# and 20 [[unmapped]] in this file.
+fill_ratio          = 0.42
+fill_ratio_basis    = "18 [[spec_section]] of 43 [[spec_section]] + [[model_only]] + [[unmapped]] entries in this file"
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.41 / (0.41 + (1-0.41)*(1-1.00))
+honest_ratio        = 1.00  # 0.42 / (0.42 + (1-0.42)*(1-1.00))
 test_port_ratio     = 0.0   # clean-room: tests are written from the documents, none is ported
 
 # ---- spec_section (runs, and is tested as `tried` says) ----------------------
@@ -73,7 +73,7 @@ note  = "the pages of 8.2.0 and 9.2.0 are the same for these frames; no page for
 spec  = "UG100, frames of protocol 8 to 13"
 ours  = "src/ezsp/ncp.rs"
 tried = "test stick"
-note  = "the document could not be read; the layouts are those the MIT-licensed crate `ezsp` 1.2.3 writes down from it"
+note  = "the document could not be read; the layouts are those the MIT-licensed crate `ezsp` 24.0.0 writes down from it"
 
 [[spec_section]]
 spec  = "Base Device Behavior 3.0.1, 8.3 and Zigbee R23, 3.6.1: forming a centralised network, once"
@@ -140,7 +140,7 @@ note  = "a blind and its slats, as far as each knows where it is; the temperatur
 spec  = "ADR-035: the devices as entities of the one home, buttons as events"
 ours  = "src/home/"
 tried = "test stick"
-note  = "attributes and device classes as in Home Assistant 2026.5.2"
+note  = "attributes and device classes as in Home Assistant 2026.12.3"
 
 # ---- model_only (types with tests of their own that nothing which runs uses) --
 
@@ -210,6 +210,17 @@ note     = "The stick is a member of no group, so it does not hear them. Remotes
 area     = "Groups and scenes of lamps"
 priority = "phase-1b"
 note     = "A command goes to one lamp at a time."
+
+[[spec_section]]
+spec  = "Base Device Behavior 3.1, 6.4 and 7.3; ZCL 8, 3.16 and 3.18: a device asks whether the hub is there, by Poll Control or Keep Alive"
+ours  = "src/mesh/{interview,run}.rs"
+tried = "test stick"
+note  = "A check-in is answered without asking the device to stay awake"
+
+[[unmapped]]
+area     = "Joining with a key that both sides work out (Dynamic Link Key, Base Device Behavior 3.1, 5.6.4)"
+priority = "phase-1b"
+note     = "New with Zigbee R23, and done by the stick if its software can. The hub does not ask for it. It is for devices with a code on their label, which join with the older way as well."
 
 [[unmapped]]
 area     = "Energy (0x0702, 0x0b04), fans (0x0202)"

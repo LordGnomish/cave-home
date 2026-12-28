@@ -42,17 +42,29 @@ end() {
 fail() {
     echo "FAILED: $*" >&2
     tail -n 30 "$folder/console" >&2 || true
+    [ -d "$folder/trial" ] || echo "The package was not in the machine yet: it can be the image of today." >&2
     exit 1
+}
+
+# What this trial needs is not there. That is no fault of a change.
+not_tried() {
+    echo "NOT TRIED: $*" >&2
+    exit 75
 }
 
 download() {
     local from=https://cloud.debian.org/images/cloud/forky/daily/latest
-    local name=debian-14-genericcloud-$arch-daily.qcow2 sum
-    # Both are of the same day, unless the day changes in between.
-    sum=$(curl --fail --silent --show-error --location --retry 5 "$from/SHA512SUMS" | grep " $name\$" | cut -d ' ' -f 1)
-    curl --fail --silent --show-error --location --retry 5 --output "$folder/image" "$from/$name"
-    echo "$sum  $folder/image" | sha512sum --check --quiet || fail "the image is not the one of that sum"
-    image=$folder/image
+    local name=debian-14-genericcloud-$arch-daily.qcow2 sum _
+    for _ in 1 2; do
+        sum=$(curl --fail --silent --show-error --location --retry 5 "$from/SHA512SUMS" | grep " $name\$" | cut -d ' ' -f 1) \
+            || not_tried "Debian has no list with the image $name"
+        curl --fail --silent --show-error --location --retry 5 --output "$folder/image" "$from/$name" \
+            || not_tried "the image $name cannot be fetched"
+        image=$folder/image
+        ! echo "$sum  $image" | sha512sum --check --status || return 0
+        # Both are of the same day, unless the day changes in between.
+    done
+    not_tried "the image $name is not the one of its sum"
 }
 
 # On the machine, as root.
@@ -65,8 +77,9 @@ boot() { inside cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
 
 # Waits for up to ten minutes for a start that is not $1.
 until_it_is_up() {
-    local _ now
-    for _ in $(seq 200); do
+    # One attempt takes up to ten seconds by itself.
+    local now end=$((SECONDS + 600))
+    while [ "$SECONDS" -lt "$end" ]; do
         kill -0 "$machine" 2>/dev/null || fail "the machine has gone"
         now=$(boot)
         [ -z "$now" ] || [ "$now" = "$1" ] || return 0
@@ -113,7 +126,7 @@ linux=$(inside uname -r)
 echo "=== Debian $(inside cat /etc/debian_version), Linux $linux"
 printf '7.1\n%s\n' "$linux" | sort --version-sort --check=quiet || fail "this Linux is older than 7.1"
 inside "apt-get update -q && apt-get install -yq --no-install-recommends curl iproute2 nano" >"$folder/apt" 2>&1 \
-    || { cat "$folder/apt" >&2; fail "what the trial needs"; }
+    || { cat "$folder/apt" >&2; not_tried "Debian does not give what the trial needs"; }
 
 mkdir "$folder/trial"
 cp "$here"/* "$here/../../docs/install.md" "$here/../../docs/backup.md" "$folder/trial/"

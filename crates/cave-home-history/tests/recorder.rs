@@ -4,7 +4,7 @@
 
 use cave_home_history::recorder::{Choice, Recorder, RecorderSettings};
 use cave_home_history::store::Value as State;
-use cave_home_history::store::{Change, FOLDER_NAME, History, HistoryError};
+use cave_home_history::store::{Change, Description, FOLDER_NAME, History, HistoryError};
 use cave_home_hub::{Attributes, Home, HomeConfig, NewEntity};
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
@@ -357,6 +357,122 @@ async fn a_text_that_is_a_password_is_in_no_file() -> TestResult {
     Ok(())
 }
 
+/// The home remembers over a restart that a text was a password. So one that
+/// says something else at once is still one until the start after that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_that_was_a_password_is_one_until_the_second_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let garage = add(&home, "text", "Garage")?;
+    home.report(&garage, "open please", mode("password"))?;
+    home.stop().await?;
+    for (says, lamp, expected) in [("a poem", "Hall", &[][..]), ("a song", "Bath", &["a song"])] {
+        let home = scratch.home()?;
+        assert_eq!(add(&home, "text", "Garage")?, garage);
+        let recorder = scratch.record(&home)?;
+        let history = recorder.history();
+        home.report(&garage, says, mode("text"))?;
+        let lamp = add(&home, "light", lamp)?;
+        home.report(&lamp, "on", Attributes::new())?;
+        has(&history, &lamp, 2).await?;
+        let mut told = told(&history, &garage);
+        // At first nobody knows what it says.
+        told.retain(|state| !["unknown", "unavailable"].contains(&&**state));
+        assert_eq!(told, expected);
+        recorder.stop().await?;
+        home.stop().await?;
+    }
+    assert!(!is_written(&scratch, "open please")?);
+    assert!(!is_written(&scratch, "a poem")?);
+    Ok(())
+}
+
+/// Many texts that turn out to be passwords, one after the other, are taken out
+/// together.
+#[tokio::test(flavor = "multi_thread")]
+async fn texts_that_become_passwords_are_taken_out_together() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let lamp = add(&home, "light", "Hall")?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&history, &lamp, 2).await?;
+    // The first file has its name then.
+    gets_written(&scratch, &lamp).await?;
+    let names = || -> Result<Vec<_>, TestError> {
+        let mut names = Vec::new();
+        for file in std::fs::read_dir(scratch.0.join(FOLDER_NAME))? {
+            names.push(file?.file_name());
+        }
+        names.sort();
+        Ok(names)
+    };
+    let before = names()?;
+    for number in 0..20 {
+        let text = add(&home, "text", &format!("Note {number}"))?;
+        home.report(&text, "open please", mode("text"))?;
+        has(&history, &text, 2).await?;
+        home.report(&text, "open please", mode("password"))?;
+        let start = Instant::now();
+        while !told(&history, &text).is_empty() {
+            assert!(start.elapsed() < WAIT, "{text} is still there");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    // One that changes its mind without a pause is no reason either.
+    let hasty = add(&home, "text", "Hasty")?;
+    for number in 0..200 {
+        let says = if number % 2 == 0 { "text" } else { "password" };
+        home.report(&hasty, "open please", mode(says))?;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    // The files are put in order once a minute.
+    assert_eq!(names()?, before);
+    recorder.stop().await?;
+    drop(history);
+    assert!(!is_written(&scratch, "open please")?);
+    home.stop().await?;
+    Ok(())
+}
+
+/// The files cannot be written when the home stops. What happened last is there
+/// all the same, and the text goes at the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_text_that_cannot_go_at_the_stop_goes_at_the_next_start() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let note = add(&home, "text", "Note")?;
+    home.report(&note, "open please", mode("text"))?;
+    has(&history, &note, 2).await?;
+    home.report(&note, "open please", mode("password"))?;
+    let lamp = add(&home, "light", "Hall")?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&history, &lamp, 2).await?;
+    assert_eq!(told(&history, &note), [""; 0]);
+    // Something else has the names of the next files.
+    let folder = scratch.0.join(FOLDER_NAME);
+    let names: Vec<PathBuf> = (0..100)
+        .map(|number| folder.join(format!("unfinished-{number}")))
+        .collect();
+    for name in &names {
+        std::fs::create_dir(name)?;
+    }
+    recorder.stop().await?;
+    home.stop().await?;
+    drop(history);
+    for name in &names {
+        std::fs::remove_dir(name)?;
+    }
+
+    let history = History::open(&scratch.0, &settings().history)?;
+    assert!(!is_written(&scratch, "open please")?);
+    assert_eq!(told(&history, &lamp), ["unknown", "on", "-"]);
+    Ok(())
+}
+
 /// Other kinds have a `mode` as well, with any word in it, and it is no secret.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_text_can_be_a_password() -> TestResult {
@@ -401,6 +517,104 @@ async fn a_password_from_before_goes_also_when_it_is_left_out_now() -> TestResul
     let recorder = Recorder::start(&home, &scratch.0, settings)?;
     recorder.stop().await?;
     assert!(!is_written(&scratch, "open please")?);
+    home.stop().await?;
+    Ok(())
+}
+
+fn members(ids: &[&str]) -> Attributes {
+    Attributes::from([("entity_id".to_owned(), Value::from(ids.to_vec()))])
+}
+
+fn class(class: &str) -> Attributes {
+    Attributes::from([("device_class".to_owned(), Value::from(class))])
+}
+
+/// Whoever is at home can be seen in more than the kinds that are made for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn whatever_says_who_is_at_home_is_in_no_file() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let ada = add(&home, "person", "Ada")?;
+    // A phone that is seen by something else, all of the family, how many of
+    // them there are, a group in a group, and one with a phone in it that only
+    // shows later what it is.
+    let phone = add(&home, "binary_sensor", "Phone")?;
+    let family = add(&home, "group", "Family")?;
+    let count = add(&home, "sensor", "Count")?;
+    let all = add(&home, "group", "All")?;
+    let late = add(&home, "binary_sensor", "Late")?;
+    let with_late = add(&home, "binary_sensor", "A pair")?;
+    let room = add(&home, "sensor", "Room")?;
+    let lamps = add(&home, "group", "Lamps")?;
+    let motion = add(&home, "binary_sensor", "Motion")?;
+    home.report(&with_late, "on", members(&[&late, &motion]))?;
+    home.report(&family, "home", members(&[&ada]))?;
+    let hidden = [&phone, &family, &count, &all, &late, &with_late, &room];
+    let settings = RecorderSettings {
+        include: all_of(&hidden.map(String::as_str)),
+        ..settings()
+    };
+    let recorder = Recorder::start(&home, &scratch.0, settings)?;
+    let history = recorder.history();
+    home.report(&phone, "on", class("presence"))?;
+    home.report(&count, "2", members(&["zone.home"]))?;
+    home.report(&all, "on", members(&[&family, "light.hall"]))?;
+    home.report(&late, "on", Attributes::new())?;
+    home.report(&room, "kitchen", Attributes::new())?;
+    home.report(&lamps, "on", members(&["light.hall"]))?;
+    home.report(&motion, "on", class("motion"))?;
+    has(&history, &motion, 2).await?;
+    // What shows only now that it is about somebody goes with all of before.
+    home.report(&late, "off", class("presence"))?;
+    home.report(&room, "not_home", Attributes::new())?;
+    home.set_available(&phone, false)?;
+    home.report(&motion, "off", class("motion"))?;
+    has(&history, &motion, 3).await?;
+    let entities = history.entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, [&*motion, &*lamps]);
+    recorder.stop().await?;
+    for id in hidden {
+        assert!(!is_written(&scratch, id)?, "{id}");
+    }
+    home.stop().await?;
+    Ok(())
+}
+
+/// An earlier program has written it down, and the home does not have it any
+/// more.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_was_at_home_goes_out_of_an_earlier_history() -> TestResult {
+    let scratch = Scratch::new()?;
+    let history = History::open(&scratch.0, &settings().history)?;
+    let said = [
+        ("binary_sensor.phone", Some("presence"), "on"),
+        ("binary_sensor.hall", Some("motion"), "on"),
+        ("group.family", None, "not_home"),
+        ("group.guests", None, "home"),
+        ("group.lamps", None, "off"),
+    ];
+    let changes = said.map(|(id, class, state)| Change {
+        entity_id: id.into(),
+        at: 1_800_000_000_000,
+        value: State::Word(state.into()),
+        description: Some(Arc::new(Description {
+            device_class: class.map(Into::into),
+            ..Description::default()
+        })),
+    });
+    history.record(&changes);
+    history.save()?;
+    drop(history);
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let entities = recorder.history().entities();
+    let ids: Vec<_> = entities.iter().map(|e| &*e.entity_id).collect();
+    assert_eq!(ids, ["binary_sensor.hall", "group.lamps"]);
+    recorder.stop().await?;
+    for id in ["binary_sensor.phone", "group.family", "group.guests"] {
+        assert!(!is_written(&scratch, id)?, "{id}");
+    }
     home.stop().await?;
     Ok(())
 }
@@ -475,11 +689,82 @@ async fn a_group_with_somebody_in_it_is_not_written_down() -> TestResult {
     let history = recorder.history();
     has(&history, &evening, 2).await?;
     assert_eq!(told(&history, &family), [""; 0]);
-    // Before anybody was in them there was nothing to keep to oneself.
+    // Neither is that they were there before anybody was in them.
     for id in [&house, &guests] {
-        assert_eq!(told(&history, id), ["unknown"], "{id}");
+        assert_eq!(told(&history, id), [""; 0], "{id}");
     }
     recorder.stop().await?;
+    home.stop().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_history_that_was_taken_out_stays_out() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let hall = add(&home, "light", "Hall")?;
+    let bright = Attributes::from([("brightness".to_owned(), Value::from(7))]);
+    home.report(&hall, "on", bright)?;
+    has(&history, &hall, 2).await?;
+    // First the history, and then the lamp itself.
+    recorder.remove(&hall).await?;
+    home.remove_entity(&hall)?;
+    let bath = add(&home, "light", "Bath")?;
+    home.report(&bath, "on", Attributes::new())?;
+    has(&history, &bath, 2).await?;
+    let ids = |history: &History| -> Vec<String> {
+        let entities = history.entities().into_iter();
+        entities.map(|e| e.entity_id.to_string()).collect()
+    };
+    assert_eq!(ids(&history), [&*bath]);
+    recorder.stop().await?;
+    home.stop().await?;
+    drop(history);
+    assert!(!is_written(&scratch, &hall)?);
+
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    assert_eq!(ids(&recorder.history()), [&*bath]);
+    recorder.stop().await?;
+    home.stop().await?;
+    assert!(!is_written(&scratch, &hall)?);
+    Ok(())
+}
+
+/// The state of an `event` is when it happened, and the logbook says what.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_logbook_says_what_an_event_was() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    let recorder = scratch.record(&home)?;
+    let history = recorder.history();
+    let bell = add(&home, "event", "Bell")?;
+    let pressed = ["single", "single", "double"];
+    for (second, kind) in (1..).zip(pressed) {
+        let at = format!("2026-12-23T12:00:0{second}.000+00:00");
+        let kind = Attributes::from([("event_type".to_owned(), Value::from(kind))]);
+        home.report(&bell, &at, kind)?;
+    }
+    has(&history, &bell, 4).await?;
+    let lamp = add(&home, "light", "Hall")?;
+    home.report(&lamp, "off", Attributes::new())?;
+    home.report(&lamp, "on", Attributes::new())?;
+    has(&history, &lamp, 3).await?;
+    recorder.stop().await?;
+    let events = history.events(&[], 0, i64::MAX, 100);
+    let told: Vec<_> = events
+        .iter()
+        .map(|event| (&*event.entity_id, event.kind.as_deref()))
+        .collect();
+    let expected = [
+        ("event.bell", Some("single")),
+        ("event.bell", Some("single")),
+        ("event.bell", Some("double")),
+        ("light.hall", None),
+    ];
+    assert_eq!(told, expected);
     home.stop().await?;
     Ok(())
 }

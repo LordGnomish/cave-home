@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! What a blind, a thermostat and a lock say once about what they can do.
+//! What a blind, a thermostat and a lock say about what they can do.
 
-use super::device::{Covering, DoorLock, Endpoint, Thermostat};
+use super::device::{Covering, DoorLock, Endpoint, Stage, Thermostat};
 use super::interview::answered;
 use super::talk::Urgency;
-use super::{Eui64, Inner, MeshError};
+use super::{Eui64, Inner, MeshError, MeshEvent};
 use crate::zcl::data_type::AttributeValue;
+use tokio::time::Instant;
 
 /// Window Covering (ZCL revision 8, 7.4).
 pub const COVER: u16 = 0x0102;
@@ -59,7 +60,8 @@ fn limits(values: &Values, pairs: [(u16, u16); 2], usual: (i16, i16)) -> (i16, i
 }
 
 impl Inner {
-    /// Ask an endpoint for what it can do and will not say again.
+    /// Ask an endpoint for what it can do. What it does not say is as it was known
+    /// before.
     pub async fn learn(
         &self,
         address: Eui64,
@@ -73,10 +75,11 @@ impl Inner {
         };
         if endpoint.serves(COVER) {
             let values = ask(COVER, &[COVER_KIND, COVER_STATUS]).await?;
+            // The defaults of the document.
+            let before = endpoint.cover.unwrap_or(Covering { kind: 0, status: 0 });
             endpoint.cover = Some(Covering {
-                // The defaults of the document.
-                kind: small(&values, COVER_KIND).unwrap_or(0),
-                status: small(&values, COVER_STATUS).unwrap_or(0),
+                kind: small(&values, COVER_KIND).unwrap_or(before.kind),
+                status: small(&values, COVER_STATUS).unwrap_or(before.status),
             });
         }
         if endpoint.serves(CLIMATE) {
@@ -84,10 +87,15 @@ impl Inner {
             let pairs = HEAT_LIMITS.iter().chain(&COOL_LIMITS);
             attributes.extend(pairs.flat_map(|(least, most)| [*least, *most]));
             let values = ask(CLIMATE, &attributes).await?;
+            let before = endpoint.climate.unwrap_or(Thermostat {
+                sequence: 4,
+                heat: (700, 3000),
+                cool: (1600, 3200),
+            });
             endpoint.climate = Some(Thermostat {
-                sequence: small(&values, SEQUENCE).unwrap_or(4),
-                heat: limits(&values, HEAT_LIMITS, (700, 3000)),
-                cool: limits(&values, COOL_LIMITS, (1600, 3200)),
+                sequence: small(&values, SEQUENCE).unwrap_or(before.sequence),
+                heat: limits(&values, HEAT_LIMITS, before.heat),
+                cool: limits(&values, COOL_LIMITS, before.cool),
             });
         }
         if endpoint.serves(LOCK) {
@@ -98,23 +106,77 @@ impl Inner {
                 &[LOCK_STATE, NEEDS_CODE],
                 Urgency::Question,
             );
-            // One that says nothing at all may be a lock.
+            // One that says nothing at all may be a lock, and one that has told its
+            // state once is one: what is shown of a door must not be left as it was.
             let values = answered(read.await)?;
-            let has_state = values
-                .as_ref()
-                .is_none_or(|values| value(values, LOCK_STATE).is_some());
+            let has_state = match (&values, endpoint.lock) {
+                (_, Some(before)) if before.has_state => true,
+                (Some(values), _) => value(values, LOCK_STATE).is_some(),
+                (None, before) => before.is_none(),
+            };
+            let needed_code = endpoint.lock.is_some_and(|lock| lock.needs_code);
             let values = values.unwrap_or_default();
             endpoint.lock = Some(DoorLock {
                 has_state,
                 reports: lock_reports,
-                needs_code: small(&values, NEEDS_CODE) == Some(1),
+                needs_code: small(&values, NEEDS_CODE).map_or(needed_code, |needs| needs == 1),
             });
         }
         Ok(())
     }
+
+    /// Ask a device that is set up once more what it can do, unless that was just
+    /// now, and tell if it is something else than before.
+    pub async fn learn_again(&self, address: Eui64) {
+        let pause = self.config.timing.learn / 24;
+        let known = self.with_known(address, |known| {
+            let is_due = known.device.stage == Stage::Configured
+                && known.device.endpoints.iter().any(Endpoint::is_changeable)
+                && known.learned.is_none_or(|last| last.elapsed() >= pause);
+            is_due.then(|| {
+                let last = known.learned.replace(Instant::now());
+                (known.device.endpoints.clone(), known.joins, last)
+            })
+        });
+        let Some((before, joins, last)) = known.flatten() else {
+            return;
+        };
+        let mut endpoints = before.clone();
+        for endpoint in &mut endpoints {
+            let reports = endpoint.lock.is_some_and(|lock| lock.reports);
+            if self.learn(address, endpoint, reports).await.is_err() {
+                // It is asked when it is back.
+                self.with_known(address, |known| known.learned = last);
+                return;
+            }
+        }
+        if endpoints == before {
+            return;
+        }
+        self.with(|state| {
+            let Some(known) = state.devices.get_mut(&address) else {
+                return;
+            };
+            if known.joins != joins || known.device.endpoints != before {
+                // It is being set up anew.
+                return;
+            }
+            known.device.endpoints = endpoints;
+            let event = MeshEvent::Device(known.device.clone());
+            state.tell(&event);
+        });
+        self.changed.notify_one();
+        // What it can say now it has not been asked yet.
+        self.refresh(address, Urgency::Question).await;
+    }
 }
 
 impl Endpoint {
+    /// Whether it serves something of which somebody can change what it can do.
+    pub(super) fn is_changeable(&self) -> bool {
+        self.serves(COVER) || self.serves(CLIMATE) || self.serves(LOCK)
+    }
+
     /// Whether it can do something that it has never been asked about.
     pub(super) fn is_to_be_asked(&self) -> bool {
         (self.serves(COVER) && self.cover.is_none())

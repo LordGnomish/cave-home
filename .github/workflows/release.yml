@@ -26,9 +26,11 @@ on:
     paths:
       - "crates/cave-home-binary/**"
       - "packaging/**"
+      # That list has a check of its own (ci.yml), and most changes add to it.
+      - "!packaging/third-party/**"
       - "docs/install.md"
       - "docs/backup.md"
-      - ".github/**"
+      - ".github/workflows/release.yml"
 
 permissions:
   contents: read
@@ -121,7 +123,16 @@ jobs:
           # The machines for arm64 have none, so their trial is a short one.
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
       - name: ${{ matrix.arch == 'arm64' && 'install, open the page, stop' || 'install, update, restart, save, remove, purge' }}
-        run: packaging/trial/machine.sh ${{ matrix.arch == 'arm64' && '--short' || '' }} older/*.deb package/*.deb
+        # 75: Debian has no image today. A pull request does not wait for that, and
+        # main and a release do.
+        run: |
+          result=0
+          packaging/trial/machine.sh ${{ matrix.arch == 'arm64' && '--short' || '' }} older/*.deb package/*.deb || result=$?
+          if [ "$result" = 75 ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::warning title=The package was not tried::Debian has no image today. This is no fault of the change."
+            exit 0
+          fi
+          exit "$result"
 
   # On the released Debian the package may work, without a promise. What fails
   # here is seen and stops nothing.
