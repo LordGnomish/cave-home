@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 cave-home contributors
+//! Pauses that get longer, before something is tried once more.
+//!
+//! There is no chance in them. Whoever uses them begins anew when something has
+//! worked, so that a connection that is lost now and then is not waited for as
+//! long as one that is gone.
+
+use core::marker::Model;
+use core::time::Duration;
+
+ghost { from Rattle.core.specs.Numbers.Int.Duration use nanos };
+
+/// The pause after `before` others: `first`, doubled `before` times, or `longest` if
+/// that is shorter.
+///
+/// It is in whole milliseconds. If `first` is less than one, there are no pauses.
+#[must_use]
+#[total]
+pub fn pause_after(before: u32, first: Duration, longest: Duration) -> Duration
+    ensures { nanos result ≡ specs.pause before (nanos first) (nanos longest) }
+{
+    let factor = 1u64.checked_shl(before).unwrap_or(u64::MAX);
+    let pause = in_millis(first).saturating_mul(factor);
+    Duration::from_millis(pause.min(in_millis(longest)))
+}
+
+/// Whole milliseconds, up to the largest number of them.
+#[total]
+fn in_millis(time: Duration) -> u64
+    ensures { result ≡ min (nanos time / 10 ^ 6) (2 ^ 64 - 1) }
+{
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Pauses that get longer, up to a longest one.
+#[derive(Debug, Clone, Drop)]
+pub struct Backoff {
+    base: Duration,
+    max: Duration,
+    attempt: u32,
+}
+
+impl Model for Backoff {
+    ghost Value = { specs.Backoff };
+    ghost Backoff = { λ base max attempt. specs.pauses_at (nanos base) (nanos max) attempt };
+}
+
+impl Backoff {
+    /// The first pause is `base`, or `max` if that is shorter.
+    #[must_use]
+    #[total]
+    pub const fn new(base: Duration, max: Duration) -> Self
+        ensures { result ≡ specs.pauses_at (nanos base) (nanos max) 0 }
+    {
+        Self {
+            base,
+            max,
+            attempt: 0,
+        }
+    }
+
+    /// Each pause is twice as long as the one before, or the longest one if that is
+    /// shorter. This is the next one ([`pause_after`]).
+    #[total]
+    pub fn next_delay(&mut self) -> Duration
+        ensures pause { nanos result ≡ specs.pause self.old.before self.old.first self.old.longest }
+        ensures state { self.new ≡ specs.one_more self.old }
+    {
+        let pause = pause_after(self.attempt, self.base, self.max);
+        self.attempt = self.attempt.saturating_add(1);
+        pause
+    }
+
+    /// The next pause is the first one again.
+    #[total]
+    pub const fn reset(&mut self)
+        ensures { self.new ≡ specs.pauses_at self.old.first self.old.longest 0 }
+    {
+        self.attempt = 0;
+    }
+}

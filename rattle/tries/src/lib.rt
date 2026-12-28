@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The rules of `cave-home-tries`, with what they promise.
+
+// Rattle has `fmt` and `Error` only in `std`.
+extern crate std as core;
+
+pub mod code;
+pub mod in_a_row;
+pub mod keypad;
+pub mod pauses;

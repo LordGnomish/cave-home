@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The code of a household, and how often somebody may be wrong about it.
+//!
+//! A [`LockCode`] is what somebody types at a door. [`CodeCredential`] compares it
+//! with the right one, digit by digit, and counts the wrong ones.
+//!
+//! Nothing here is written into a file. That would take a hash (Argon2id or scrypt,
+//! with a salt), which is missing: ADR-016, and `[[unmapped]]` in the
+//! `parity.manifest.toml` of cave-home-lock.
+
+use core::marker::Model;
+
+/// Minimum PIN length we accept. Four digits is the residential keypad floor.
+pub const MIN_CODE_LEN: usize = 4;
+
+/// Maximum PIN length we accept. Generous upper bound to fit any vendor keypad
+/// while still rejecting unbounded input.
+pub const MAX_CODE_LEN: usize = 12;
+
+/// Why a [`LockCode`] could not be constructed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeError {
+    /// The PIN was empty.
+    Empty,
+    /// The PIN was shorter than [`MIN_CODE_LEN`].
+    TooShort,
+    /// The PIN was longer than [`MAX_CODE_LEN`].
+    TooLong,
+    /// The PIN contained a character that is not a keypad digit `0`–`9`.
+    NotDigits,
+}
+
+impl core::fmt::Display for CodeError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Empty => f.write_str("code is empty"),
+            Self::TooShort => f.write_str("code is too short"),
+            Self::TooLong => f.write_str("code is too long"),
+            Self::NotDigits => f.write_str("code contains a non-digit character"),
+        }
+    }
+}
+
+impl core::error::Error for CodeError {}
+
+/// A validated keypad PIN.
+///
+/// Construction enforces the length and digit-only invariants up front, so the
+/// rest of the system never has to defend against an empty or malformed PIN.
+/// It is never exposed back out as a string.
+#[derive(Clone, PartialEq, Eq, Drop)]
+pub struct LockCode {
+    /// The digits, and a 0 byte at each place after the last one.
+    digits: [u8; MAX_CODE_LEN],
+}
+
+impl Model for LockCode {
+    ghost Value = { List ℕ };
+    ghost LockCode = { λ digits. digits };
+}
+
+impl core::fmt::Debug for LockCode {
+    /// A log shows of a code how long it is, and nothing else.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("LockCode")
+            .field("len", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl LockCode {
+    /// Four to twelve digits are a code, and nothing else is one.
+    ///
+    /// # Errors
+    /// Returns [`CodeError`] if the PIN is empty, outside
+    /// [`MIN_CODE_LEN`]..=[`MAX_CODE_LEN`], or contains a non-digit character.
+    //~ `read` is in specs/Codes.antt, and says which error is for what. That it keeps
+    //~ this sentence is proved in proofs/Codes.antt: `four_to_twelve_digits`. It counts
+    //~ bytes, so five digits of another alphabet are too long.
+    #[total]
+    pub fn parse(raw: &str) -> Result<Self, CodeError>
+        ensures {
+            elim result [
+              | Ok code ↦ specs.read raw.now ≡ inl code
+              | Err types.Empty ↦ specs.read raw.now ≡ inr specs.empty
+              | Err types.TooShort ↦ specs.read raw.now ≡ inr specs.too_short
+              | Err types.TooLong ↦ specs.read raw.now ≡ inr specs.too_long
+              | Err types.NotDigits ↦ specs.read raw.now ≡ inr specs.not_digits
+            ]
+        }
+    {
+        if raw.is_empty() {
+            return Err(CodeError::Empty);
+        }
+        if raw.len() < MIN_CODE_LEN {
+            return Err(CodeError::TooShort);
+        }
+        if raw.len() > MAX_CODE_LEN {
+            return Err(CodeError::TooLong);
+        }
+        let mut digits = [0; MAX_CODE_LEN];
+        for (place, b) in raw.bytes().enumerate() {
+            if !b.is_ascii_digit() {
+                return Err(CodeError::NotDigits);
+            }
+            digits[place] = b;
+        }
+        Ok(Self { digits })
+    }
+
+    #[total]
+    fn len(&self) -> usize
+        ensures { result ≡ specs.how_long self.now }
+    {
+        self.digits.iter().filter(|digit| **digit != 0).count()
+    }
+
+    /// Two codes are the same only if all their digits are, and each place is
+    /// looked at, wherever the first difference is.
+    ///
+    /// So how long a wrong code takes says nothing about how wrong it was.
+    //~ The first half of the first sentence is proved in proofs/Codes.antt:
+    //~ `only_the_same_digits`. A contract says nothing of how long something takes.
+    #[total]
+    fn ct_eq(&self, other: &Self) -> bool
+        ensures { result ≡ specs.is_same self.now other.now }
+    {
+        let mut diff = 0;
+        for place in 0..MAX_CODE_LEN {
+            diff |= self.digits[place] ^ other.digits[place];
+        }
+        diff == 0
+    }
+}
+
+/// The outcome of presenting a PIN to a lock that has a stored credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeVerdict {
+    /// The presented PIN matched the stored credential.
+    Accepted,
+    /// The presented PIN did not match.
+    Rejected,
+    /// The lock is in a temporary lock-out after too many wrong attempts; no
+    /// PIN is accepted until the lock-out clears.
+    LockedOut,
+}
+
+/// Stored keypad credential plus failed-attempt accounting.
+///
+/// This is the safety logic around a PIN: it counts consecutive failures, and it
+/// refuses further attempts once a threshold is crossed — the classic keypad
+/// lock-out that stops a brute-force walk of every 4-digit PIN.
+#[derive(Debug, Clone, Drop)]
+pub struct CodeCredential {
+    expected: LockCode,
+    failures: u32,
+    max_failures: u32,
+}
+
+impl Model for CodeCredential {
+    ghost Value = { specs.Credential };
+    ghost CodeCredential = { λ expected failures max_failures. specs.credential expected failures max_failures };
+}
+
+impl CodeCredential {
+    /// Number of consecutive wrong PINs allowed before lock-out, by default.
+    pub const DEFAULT_MAX_FAILURES: u32 = 5;
+
+    /// Nobody has been wrong yet, and the fifth wrong code in a row is one too
+    /// many.
+    #[must_use]
+    #[total]
+    pub fn enroll(code: &LockCode) -> Self
+        ensures { result ≡ specs.credential code.now 0 5 }
+    {
+        Self::enroll_with_limit(code, Self::DEFAULT_MAX_FAILURES)
+    }
+
+    /// The same with another number than five. With 0 no code is ever right.
+    #[must_use]
+    #[total]
+    pub fn enroll_with_limit(code: &LockCode, max_failures: u32) -> Self
+        ensures { result ≡ specs.credential code.now 0 max_failures }
+    {
+        Self {
+            expected: code.clone(),
+            failures: 0,
+            max_failures,
+        }
+    }
+
+    /// Whether no code is right until [`Self::reset`].
+    #[must_use]
+    #[total]
+    pub const fn is_locked_out(&self) -> bool
+        ensures { result ≡ leb self.now.allowed self.now.wrong }
+    {
+        self.failures >= self.max_failures
+    }
+
+    /// How many wrong codes there have been since the last right one or the last
+    /// reset. Those that come when there were too many already do not count.
+    #[must_use]
+    #[total]
+    pub const fn failure_count(&self) -> u32
+        ensures { result ≡ self.now.wrong }
+    {
+        self.failures
+    }
+
+    /// After too many wrong codes in a row none is right until [`Self::reset`],
+    /// the right one included.
+    ///
+    /// The one that is too many says [`CodeVerdict::LockedOut`] already. A right
+    /// one before it makes the count begin anew.
+    //~ `verify` is in specs/Codes.antt. That it keeps these sentences is proved in
+    //~ proofs/Codes.antt: `wrong_in_a_row` and `none_is_right`, `the_last_one`, and
+    //~ `the_right_one`.
+    #[total]
+    pub fn verify(&mut self, presented: &LockCode) -> CodeVerdict
+        ensures answer {
+            let said = (specs.verify self.old presented.now).0 in
+            elim result [
+              | types.Accepted ↦ said ≡ specs.accepted
+              | types.Rejected ↦ said ≡ specs.rejected
+              | types.LockedOut ↦ said ≡ specs.locked_out
+            ]
+        }
+        ensures state { self.new ≡ (specs.verify self.old presented.now).1 }
+    {
+        if self.is_locked_out() {
+            return CodeVerdict::LockedOut;
+        }
+        if presented.ct_eq(&self.expected) {
+            self.failures = 0;
+            CodeVerdict::Accepted
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            if self.is_locked_out() {
+                CodeVerdict::LockedOut
+            } else {
+                CodeVerdict::Rejected
+            }
+        }
+    }
+
+    /// From here on nobody has been wrong.
+    #[total]
+    pub const fn reset(&mut self)
+        ensures { self.new ≡ specs.credential self.old.code 0 self.old.allowed }
+    {
+        self.failures = 0;
+    }
+}

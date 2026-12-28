@@ -1,0 +1,25 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Pauses that get longer. Every time is a number of nanoseconds.
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+
+-- The pause after `before` others, in whole milliseconds
+abbrev pub millis : (before first longest : ℕ) → ℕ
+millis before first longest =
+    min (first / 10 ^ 6 * 2 ^ before) (min (longest / 10 ^ 6) (2 ^ 64 - 1))
+
+abbrev pub pause : (before first longest : ℕ) → ℕ
+pause before first longest = millis before first longest * 10 ^ 6
+
+-- How long the first one is and the longest, and how many there have been
+pub record Backoff : Type 0 where
+  pub first : ℕ
+  pub longest : ℕ
+  pub before : ℕ
+
+abbrev pub pauses_at : (first longest before : ℕ) → Backoff
+pauses_at a b n = record { first = a; longest = b; before = n }
+
+abbrev pub one_more : Backoff → Backoff
+one_more it = pauses_at it.first it.longest (min (it.before + 1) (2 ^ 32 - 1))

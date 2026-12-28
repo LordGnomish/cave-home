@@ -1,0 +1,25 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Each pause is twice as long as the one before, or the longest one if that is shorter.
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from Rattle.tries.specs.Pauses use millis, pause
+from std.Path use ◌≡◌
+
+-- The longest one, in whole milliseconds
+abbrev most : ℕ → ℕ
+most longest = min (longest / 10 ^ 6) (2 ^ 64 - 1)
+
+pub the_first_one : (first longest : ℕ) → millis 0 first longest ≡ min (first / 10 ^ 6) (most longest)
+the_first_one first longest = omega
+
+pub twice_as_long : (before first longest : ℕ)
+    → millis (before + 1) first longest ≡ min (2 * millis before first longest) (most longest)
+twice_as_long before first longest = omega
+
+pub never_longer : (before first longest : ℕ) → pause before first longest ≤ longest
+never_longer before first longest = omega
+
+pub never_shorter : (before first longest : ℕ)
+    → pause before first longest ≤ pause (before + 1) first longest
+never_shorter before first longest = omega

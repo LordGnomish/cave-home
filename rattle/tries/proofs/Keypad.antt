@@ -1,0 +1,225 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Whoever types the right code gets in, unless a pause lasts. Of other codes, however many
+-- somebody types and whenever they begin, so many are compared with the right one, and then
+-- no more than as many again in each pause.
+
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tries.specs.Codes use credential, on_places
+from Rattle.tries.specs.InARow use InOrder
+from Rattle.tries.specs.Keypad use
+    Meanwhile, NobodyIn, NobodyTypes, Pad, Try, after_all, after_one, answers, check, closed,
+    closed_since, compared, is_code, is_open, is_the_code, left, missing, opened, pad, right, said,
+    times, wrong
+from native.List use replicate
+from native.Nat use lt-div-mul-add
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌, ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, ◌≡◌
+
+-- ---- One try
+
+-- Whoever types the right code while the keypad is open gets in, and nobody else does.
+pub gets_in : (it : Pad) (try : Try)
+    → (said it try ≡ right)
+      ↔ ((is_open it try.now ≡ true) × (is_the_code it.credential.code try.typed ≡ true))
+gets_in it try = grind
+
+-- Then it is as if nobody had been wrong.
+pub begins_anew : (it : Pad) (try : Try)
+    → said it try ≡ right
+    → after_one it try ≡ pad (credential it.credential.code 0 it.credential.allowed) it.pause none
+begins_anew it try is_in = grind
+
+-- Whatever else it says is so: another code or none at all, nothing typed, or closed for so
+-- much longer.
+pub says_what_is_so : (it : Pad) (try : Try)
+    → (said it try ≡ wrong
+        → (try.typed ≢ none) × (is_the_code it.credential.code try.typed ≡ false))
+      × (said it try ≡ missing → try.typed ≡ none)
+      × ((long : ℕ) → said it try ≡ closed long → left (after_one it try) try.now ≡ long)
+says_what_is_so it try = grind
+
+-- ---- The pause
+
+-- Nobody makes it longer or shorter.
+stays_closed : (tries : List Try) (it : Pad) (since : ℕ)
+    → it.since ≡ some since
+    → Meanwhile since it.pause tries
+    → (answers it tries ≡ closed_since since it.pause tries) × (after_all it tries ≡ it)
+stays_closed [] it since shut meanwhile = (refl, refl)
+stays_closed (try ∷ later) it since shut meanwhile =
+    grind (stays_closed later it since shut meanwhile.1)
+
+-- From the wrong code that is too many until the pause is over every answer is "closed",
+-- whatever is typed, the right code included, and says how long that still lasts.
+pub closed_for_the_pause : (it : Pad) (first : Try) (later : List Try)
+    → is_open it first.now ≡ true
+    → is_code first.typed ≡ true
+    → is_the_code it.credential.code first.typed ≡ false
+    → (opened it).credential.wrong + 1 ≡ it.credential.allowed
+    → Meanwhile first.now it.pause later
+    → answers it (first ∷ later) ≡ closed_since first.now it.pause (first ∷ later)
+closed_for_the_pause it first later still_open a_code not_right last meanwhile =
+    let full = credential it.credential.code it.credential.allowed it.credential.allowed in
+    let shut : Pad = pad full it.pause (some first.now) in
+    let too_many : check it first.typed first.now ≡ (closed it.pause, shut) = grind in
+    grind (too_many, stays_closed later shut first.now refl meanwhile)
+
+-- When it is over the right code is right, whatever was typed meanwhile, if at least one wrong
+-- code is allowed.
+pub right_after_the_pause : (it : Pad) (since : ℕ) (meanwhile : List Try) (try : Try)
+    → it.since ≡ some since
+    → 1 ≤ it.credential.allowed
+    → Meanwhile since it.pause meanwhile
+    → since + it.pause ≤ try.now
+    → is_the_code it.credential.code try.typed ≡ true
+    → said (after_all it meanwhile) try ≡ right
+right_after_the_pause it since meanwhile try shut some_allowed during over is_right =
+    grind ((stays_closed meanwhile it since shut during).1)
+
+-- ---- Whatever was typed before
+
+-- Whoever knows the code gets in at any time at which no pause lasts, if there had not been too
+-- many wrong ones already when the keypad was new.
+pub whoever_knows_the_code : (before : List Try) (it : Pad) (try : Try)
+    → 1 ≤ it.credential.allowed
+    → (it.since ≡ none → it.credential.wrong < it.credential.allowed)
+    → is_the_code it.credential.code try.typed ≡ true
+    → left (after_all it before) try.now ≡ 0
+    → said (after_all it before) try ≡ right
+whoever_knows_the_code [] it try some_allowed fair is_right over = grind
+whoever_knows_the_code (first ∷ later) it try some_allowed fair is_right over =
+    grind (whoever_knows_the_code later (after_one it first) try)
+
+-- Whoever does not know it does not, however often they try.
+pub nobody_in :
+    (tries : List Try) (it : Pad) → NobodyTypes it.credential.code tries → NobodyIn it tries
+nobody_in [] it unknown = tt
+nobody_in (try ∷ later) it unknown =
+    let same : (after_one it try).credential.code ≡ it.credential.code = grind in
+    grind (nobody_in later (after_one it try), unknown.1, same)
+
+-- No pause begins before as many codes are compared as are allowed.
+pub no_sooner : (tries : List Try) (it : Pad) (now : ℕ)
+    → it.since ≡ none
+    → it.credential.wrong + compared it tries < it.credential.allowed
+    → left (after_all it tries) now ≡ 0
+no_sooner [] it now never_closed few = grind
+no_sooner (try ∷ later) it now never_closed few = grind (no_sooner later (after_one it try) now)
+
+-- A pause that is over is over, whether somebody has typed something since or not.
+over_is_over : (tries : List Try) (it : Pad) (begin end : ℕ)
+    → left it begin ≡ 0
+    → InOrder begin (times tries) end
+    → answers (opened it) tries ≡ answers it tries
+over_is_over [] it begin end over order = refl
+over_is_over (try ∷ later) it begin end over order =
+    let same : check (opened it) try.typed try.now ≡ check it try.typed try.now = grind in
+    ap (λ one. one.0 ∷ answers one.1 later) same
+
+-- What is no code of four to twelve digits is no try and changes nothing: everybody after it
+-- is told the same as without it.
+pub no_try : (it : Pad) (try : Try) (later : List Try) (end : ℕ)
+    → is_code try.typed ≡ false
+    → InOrder try.now (times later) end
+    → answers (after_one it try) later ≡ answers it later
+no_try it try later end no_code order =
+    grind λ (over : left it try.now ≡ 0). over_is_over later it try.now end over order
+
+-- ---- How many codes somebody can try
+
+goes_on : (tries : List Try) (begin end : ℕ) → InOrder begin (times tries) end → begin ≤ end
+goes_on [] begin end order = order
+goes_on (try ∷ later) begin end order =
+    let rest = goes_on later try.now end order.1 in omega (order.0, rest)
+
+-- How many are still compared while `more` pauses fit in, and from when on those count
+abbrev free : Pad → (more : ℕ) → ℕ
+free it more = elim it.since [
+  | none ↦ it.credential.allowed - it.credential.wrong + it.credential.allowed * more
+  | some _ ↦ it.credential.allowed * more
+]
+
+abbrev counts : Pad → (begin : ℕ) → ℕ
+counts it begin = elim it.since [ none ↦ begin | some since ↦ max since (begin - it.pause) ]
+
+at_most : (tries : List Try) (it : Pad) (begin end more : ℕ)
+    → 1 ≤ it.pause
+    → InOrder begin (times tries) end
+    → NobodyIn it tries
+    → end < counts it begin + (more + 1) * it.pause
+    → compared it tries ≤ free it more
+at_most [] it begin end more some_pause order out lasts = omega
+at_most (try ∷ later) it begin end zero some_pause order out lasts =
+    let keeps : (after_one it try).pause ≡ it.pause = grind in
+    let next =
+      at_most later (after_one it try) try.now end 0 (omega (keeps, some_pause)) order.1 out.1 in
+    let rest = goes_on later try.now end order.1 in grind (next, rest)
+at_most (try ∷ later) it begin end (suc more) some_pause order out lasts =
+    let keeps : (after_one it try).pause ≡ it.pause = grind in
+    let next = λ (n : ℕ).
+      at_most later (after_one it try) try.now end n (omega (keeps, some_pause)) order.1 out.1 in
+    grind (next more, next (suc more))
+
+-- As long as nobody gets in, so many codes are compared as are allowed, and as many again for
+-- each whole pause: whatever was typed before, and whenever somebody begins to count.
+pub never_more : (it : Pad)
+    → 1 ≤ it.pause
+    → (tries : List Try) (begin end : ℕ) → InOrder begin (times tries) end
+    → NobodyIn it tries
+    → compared it tries ≤ it.credential.allowed * (1 + (end - begin) / it.pause)
+never_more it some_pause tries begin end order out =
+    let pauses : ℕ = (end - begin) / it.pause in
+    let lasts : end - begin < pauses * it.pause + it.pause = lt-div-mul-add some_pause in
+    grind (at_most tries it begin end pauses some_pause order out,
+      at_most tries it begin end (1 + pauses) some_pause order out)
+
+-- ---- With the numbers of a door: five wrong codes in a row, and then none for five minutes
+
+abbrev second : ℕ
+second = 10 ^ 9
+
+abbrev pub IsDoor : Pad → Type 0
+IsDoor it = (it.credential.allowed ≡ 5) × (it.pause ≡ 300 * second)
+
+at_a_door : (it : Pad)
+    → IsDoor it
+    → (tries : List Try) (begin end : ℕ) → InOrder begin (times tries) end
+    → NobodyIn it tries
+    → compared it tries ≤ 5 * (1 + (end - begin) / (300 * second))
+at_a_door it door tries begin end order out =
+    grind (never_more it (omega door.1) tries begin end order out)
+
+pub in_less_than_five_minutes : (it : Pad)
+    → IsDoor it
+    → (tries : List Try) (begin end : ℕ) → InOrder begin (times tries) end
+    → NobodyIn it tries
+    → end < begin + 300 * second
+    → compared it tries ≤ 5
+in_less_than_five_minutes it door tries begin end order out short =
+    omega (at_a_door it door tries begin end order out)
+
+-- Of the 10,000 codes with four digits
+pub in_a_day : (it : Pad)
+    → IsDoor it
+    → (tries : List Try) (begin end : ℕ) → InOrder begin (times tries) end
+    → NobodyIn it tries
+    → end ≤ begin + 24 * 3600 * second
+    → compared it tries ≤ 1445
+in_a_day it door tries begin end order out short =
+    omega (at_a_door it door tries begin end order out)
+
+-- In exactly five minutes it can be twice as many: five when they begin, and five when they end.
+abbrev five_wrong : (now : ℕ) → List Try
+five_wrong when = replicate 5 (record { typed = some [ 48, 56, 49, 53 ]; now = when })
+
+pub ten_in_five_minutes :
+    compared
+      (pad (credential (on_places 12 [ 52, 55, 49, 49 ]) 0 5) (300 * second) none)
+      (five_wrong 0 ++ five_wrong (300 * second))
+    ≡ 10
+unfolding replicate
+ten_in_five_minutes = refl
