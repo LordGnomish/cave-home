@@ -6,12 +6,12 @@ use super::params::Params;
 use super::refusal::Refusal;
 use super::reply::{Reply, json};
 use super::sign_in::Caller;
-use crate::Topic;
 use crate::runtime::message::or_none;
 use crate::runtime::message::{Action, Attachment, Event, Message};
 use crate::runtime::{
     KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, actions, now, secrets, settings, times,
 };
+use crate::{Lang, Topic};
 use hyper::body::Incoming;
 use hyper::http::request::Parts;
 use reqwest::Url;
@@ -21,9 +21,6 @@ use serde_json::Value;
 
 /// The longest body with a message in JSON.
 const LONGEST_JSON: usize = 16 * 1024;
-
-/// The text of a message that has none.
-const WITHOUT_TEXT: &str = "triggered";
 
 /// The bytes of all tags of a message together.
 const LONGEST_TAGS: usize = 512;
@@ -201,13 +198,14 @@ impl Server {
         let mut params = Params::of(request);
         written.say(&mut params)?;
         let mut draft = Draft::of(&params, &topic)?;
-        let message = some(Some(message)).unwrap_or_else(|| WITHOUT_TEXT.to_owned());
+        let message =
+            some(Some(message)).unwrap_or_else(|| self.language.without_text().to_owned());
         draft.message = Some(message);
         self.deliver(draft).await
     }
 
     async fn deliver(&self, draft: Draft) -> Result<Reply, Refusal> {
-        let message = draft.into_message(now())?;
+        let message = draft.into_message(now(), self.language)?;
         let delivered = self.post.publish(message, Vec::new()).await;
         let delivered = delivered
             .map_err(|_| Refusal::too_many(42908, "too many messages wait for their time", None))?;
@@ -278,8 +276,8 @@ impl Draft {
         })
     }
 
-    /// The message, written at `now`.
-    fn into_message(self, now: u64) -> Result<Message, Refusal> {
+    /// The message, written at `now`. What it does not say is said in `language`.
+    fn into_message(self, now: u64, language: Lang) -> Result<Message, Refusal> {
         // Whoever counts on one of these is to know that it does not happen.
         if some(self.email).is_some() {
             return Err(Refusal::bad(
@@ -297,7 +295,7 @@ impl Draft {
         let mut message = Message::new(id, Event::Message, &self.topic, now);
         if let Some(id) = self.poll_id {
             message.event = Event::PollRequest;
-            message.text = Some("New message".to_owned());
+            message.text = Some(language.new_message().to_owned());
             message.poll_id = Some(id);
             return Ok(message);
         }
@@ -345,8 +343,8 @@ impl Draft {
         let text = some(Some(text)).unwrap_or_else(|| {
             let file = message.attachment.as_ref();
             file.map_or_else(
-                || WITHOUT_TEXT.to_owned(),
-                |file| format!("You received a file: {}", file.name),
+                || language.without_text().to_owned(),
+                |file| language.file_came(&file.name),
             )
         });
         message.text = Some(text);
@@ -388,7 +386,7 @@ fn attachment(attach: Option<String>, name: Option<String>) -> Result<Option<Att
     };
     let name = name.or_else(|| last_name(&url));
     let name = name.unwrap_or_else(|| "attachment".to_owned());
-    Ok(Some(Attachment { name, url }))
+    Ok(Some(Attachment::elsewhere(name, url)))
 }
 
 /// The last name in the path of the address `url`, as people write it.

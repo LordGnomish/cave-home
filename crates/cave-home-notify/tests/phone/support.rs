@@ -2,7 +2,7 @@
 //! What the tests share: a home whose messages a phone can read.
 
 use cave_home_hub::{Home, HomeConfig};
-use cave_home_notify::{ACCOUNTS_FILE, Limits, Notifications, SIGN_IN_FILE, Settings};
+use cave_home_notify::{ACCOUNTS_FILE, Lang, Limits, Notifications, SIGN_IN_FILE, Settings};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use std::fs::Permissions;
@@ -140,6 +140,16 @@ impl Hub {
         settings: &str,
         limits: Limits,
     ) -> Result<Self, TestError> {
+        Self::start_in(Lang::En, scratch, settings, limits).await
+    }
+
+    /// One for a family that speaks `language`.
+    pub async fn start_in(
+        language: Lang,
+        scratch: Scratch,
+        settings: &str,
+        limits: Limits,
+    ) -> Result<Self, TestError> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
         let text = format!("address: http://{address}\n{settings}");
@@ -153,6 +163,7 @@ impl Hub {
             }
         }
         let settings = Settings::read(scratch.path())?.ok_or("no settings")?;
+        let settings = settings.in_language(language);
         let home = Home::start(HomeConfig {
             data_dir: scratch.path().to_owned(),
         })?;
