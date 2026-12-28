@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The homes of `tests/compared`, played with the helpers of this crate. What
 //! they show after each step has to be what Home Assistant has shown
-//! (`tools/compare.py`).
+//! (`tools/compare.py`). What is otherwise on purpose stands in the case, below
+//! `here`, and has a row in docs/adr/ADR-040-otherwise-than-home-assistant.md.
 
 use crate::config::{Config, Text};
 use crate::kinds::{Done, Due, Helper, KINDS, Saved};
 use crate::reach::{self, Shown};
 use crate::scene;
 use crate::value;
-use crate::when::{Now, Zone};
+use crate::when::{Now, Zone, iso};
 use crate::yaml;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -16,6 +17,12 @@ use std::error::Error;
 use time::{Duration, OffsetDateTime, UtcOffset};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+const MANIFEST: &str = include_str!("../parity.manifest.toml");
+const HELPERS: &str = include_str!("../tests/compared/helpers.json");
+const SCENES: &str = include_str!("../tests/compared/scenes.json");
+const VALUES: &str = include_str!("../tests/compared/values.json");
+const WORDS: &str = include_str!("../tests/compared/words.json");
 
 /// A helper in a home that is played.
 struct Unit {
@@ -89,6 +96,18 @@ impl Played {
             self.after(&id, &done);
         }
         Ok(())
+    }
+
+    /// The home stands still for `seconds` and then has what is in `config`.
+    fn restart(&mut self, seconds: f64, config: Config) -> TestResult {
+        let units = std::mem::take(&mut self.units);
+        let kept = units
+            .iter()
+            .map(|(id, unit)| (id.clone(), json!(unit.helper.kept())));
+        let kept = kept.collect();
+        drop(units);
+        self.pass(seconds);
+        self.load(config, &kept)
     }
 
     fn pass(&mut self, seconds: f64) {
@@ -223,6 +242,12 @@ fn play(case: &Value) -> Result<Value, Box<dyn Error>> {
         } else if let Some(text) = step["reload"].as_str() {
             let config = read(text).map_err(|problems| problems[0].to_string())?;
             played.load(config, &nothing)?;
+        } else if let Some(seconds) = step["restart"].as_f64() {
+            let text = step["config"].as_str();
+            let text = text.or_else(|| case["config"].as_str());
+            let config = read(text.ok_or("no config")?);
+            let config = config.map_err(|problems| problems[0].to_string())?;
+            played.restart(seconds, config)?;
         } else {
             match played.call(step["call"].as_str().ok_or("no call")?, step) {
                 Ok(Some(answer)) => {
@@ -249,12 +274,26 @@ fn none_differs(mut others: Vec<String>) {
     assert!(count == 0, "{count} differ:\n{}", others.join("\n"));
 }
 
+/// The answers in `text`, and that they are from the release that is followed,
+/// which stands in the manifest and nowhere else.
+fn answers(text: &str) -> Result<Value, Box<dyn Error>> {
+    let mut answers: Value = serde_json::from_str(text)?;
+    let mut lines = MANIFEST.lines();
+    let release = lines.find_map(|line| line.strip_prefix("upstream_release = "));
+    let release = release.ok_or("no release")?.trim_matches('"');
+    let from = format!("Home Assistant {release} (Apache-2.0)");
+    if answers["from"] != from {
+        return Err(format!("the answers are from {} and not {from}", answers["from"]).into());
+    }
+    Ok(answers["cases"].take())
+}
+
 #[test]
 fn scenes_ask_for_what_they_ask_for_in_home_assistant() -> TestResult {
     let cases = include_str!("../tests/compared/scenes.yaml");
     let cases = yaml::read(cases).map_err(|(line, why)| format!("{line}: {why}"))?;
     let cases = cases.ok_or("no cases")?.json();
-    let there: Value = serde_json::from_str(include_str!("../tests/compared/scenes.json"))?;
+    let there = answers(SCENES)?;
     let mut others = Vec::new();
     for case in cases.as_array().into_iter().flatten() {
         let name = case["name"].as_str().ok_or("no name")?;
@@ -287,11 +326,27 @@ fn helpers_do_what_they_do_in_home_assistant() -> TestResult {
     let cases = include_str!("../tests/compared/helpers.yaml");
     let cases = yaml::read(cases).map_err(|(line, why)| format!("{line}: {why}"))?;
     let cases = cases.ok_or("no cases")?.json();
-    let there: Value = serde_json::from_str(include_str!("../tests/compared/helpers.json"))?;
+    let there = answers(HELPERS)?;
     let mut others = Vec::new();
     for case in cases.as_array().into_iter().flatten() {
         let name = case["name"].as_str().ok_or("no name")?;
-        let (here, there) = (play(case)?, &there[name]);
+        let (mut here, mut there) = (play(case)?, there[name].clone());
+        // Nobody knows who comes first when all of them are asked at once.
+        for step in [&mut here, &mut there]
+            .into_iter()
+            .filter_map(Value::as_array_mut)
+            .flatten()
+        {
+            if let Some(events) = step["events"].as_array_mut() {
+                events.sort_by_key(ToString::to_string);
+            }
+        }
+        if let Some(own) = case.get("here") {
+            if *own == there {
+                others.push(format!("{name}: it is {own} there as well"));
+            }
+            there.clone_from(own);
+        }
         if let (Some(here), Some(there)) = (here.as_array(), there.as_array()) {
             for (number, (here, there)) in here.iter().zip(there).enumerate() {
                 let parts =
@@ -314,10 +369,126 @@ fn helpers_do_what_they_do_in_home_assistant() -> TestResult {
                 continue;
             }
         }
-        if here != *there {
+        if here != there {
             others.push(format!("{name}: {here}, there {there}"));
         }
     }
+    none_differs(others);
+    Ok(())
+}
+
+/// What a setting or a service is given, and what it becomes.
+#[test]
+fn a_value_is_what_it_is_in_home_assistant() -> TestResult {
+    let mut others = Vec::new();
+    let number = |number: f64| json!(number);
+    for (kind, values) in answers(VALUES)?.as_object().ok_or("no kinds")? {
+        for pair in values.as_array().ok_or("no values")? {
+            let (value, there) = (&pair[0], &pair[1]);
+            let text = value.as_str();
+            let here = match kind.as_str() {
+                "a length of time" => {
+                    value::duration(value).map(|length| number(length.as_seconds_f64()))
+                }
+                "a time of day" => {
+                    let time = text.and_then(value::time_of_day);
+                    time.map(|time| json!(crate::when::clock(time)))
+                }
+                "a date" => {
+                    let date = text.and_then(value::date);
+                    date.map(|date| json!(crate::when::day(date)))
+                }
+                "a moment" => text.and_then(value::date_time).map(|(shown, offset)| {
+                    let shown = iso(shown.assume_utc()).replace("+00:00", "");
+                    let offset = offset.map(|offset| f64::from(offset.whole_seconds()));
+                    json!([shown, offset])
+                }),
+                "yes or no" => value::yes_or_no(value).map(Value::from),
+                "a number" => value::number(value).map(number),
+                "a whole number" => value::whole(value).map(Value::from),
+                "a text" => value::text(value).map(Value::from),
+                "a picture" => value::icon(value).map(Value::from),
+                other => return Err(format!("what is {other}?").into()),
+            };
+            if here.unwrap_or_default() != *there {
+                others.push(format!("{kind}: {value} is {there} there"));
+            }
+        }
+    }
+    none_differs(others);
+    Ok(())
+}
+
+/// Every kind with every setting and service it has there. What this home does not
+/// have yet stands here, and below `[[unmapped]]` in the manifest.
+#[test]
+fn every_setting_and_every_service_is_here() -> TestResult {
+    const NOT_YET: [&str; 6] = [
+        "script, `trace`",
+        "script, `fields`",
+        "script, `variables`",
+        "script.toggle, [\"variables\"]",
+        "script.turn_off, [\"variables\"]",
+        "script.turn_on, [\"variables\"]",
+    ];
+    let mut others = Vec::new();
+    for (domain, there) in answers(WORDS)?.as_object().ok_or("no kinds")? {
+        let kind = KINDS.iter().find(|kind| kind.domain == domain.as_str());
+        let Some(kind) = kind else {
+            others.push(domain.clone());
+            continue;
+        };
+        for setting in there["settings"].as_array().ok_or("no settings")? {
+            let setting = setting.as_str().ok_or("no name")?;
+            let text = match domain.as_str() {
+                "scene" => format!("scene: [{{name: A, entities: {{}}, {setting}: x}}]"),
+                _ => format!("{domain}: {{a: {{{setting}: x}}}}"),
+            };
+            let told = read(&text).err().unwrap_or_default();
+            let is_no_setting = |problem: &crate::Problem| {
+                let told = problem.to_string();
+                told.contains(&format!("`{setting}` is not a setting"))
+                    || told.contains(&format!("`{setting}` cannot"))
+            };
+            if told.iter().any(is_no_setting) {
+                others.push(format!("{domain}, `{setting}`"));
+            }
+        }
+        for (name, takes) in there["services"].as_object().ok_or("no services")? {
+            // The home reads its files at the start, and all of them at once.
+            if name == "reload" {
+                continue;
+            }
+            // Two are for no scene in particular, and one is offered by itself.
+            let is_taken = |field: &&Value| {
+                let field = field.as_str().unwrap_or_default();
+                let data = json!({ field: "x" });
+                let told = match name.as_str() {
+                    "apply" => scene::applied(&data).err(),
+                    _ => scene::created(&data).err(),
+                };
+                !told.unwrap_or_default().contains("does not take")
+            };
+            let services = kind.services.iter();
+            let mut services = services.filter(|service| service.name == name.as_str());
+            let ours = match (domain.as_str(), name.as_str()) {
+                ("scene", "delete") => Some(json!([])),
+                ("scene", "apply" | "create") => {
+                    let fields = takes.as_array().into_iter().flatten();
+                    Some(fields.filter(is_taken).cloned().collect())
+                }
+                _ => services.next().map(|service| {
+                    let mut takes = service.takes.to_vec();
+                    takes.sort_unstable();
+                    json!(takes)
+                }),
+            };
+            if ours.as_ref() != Some(takes) {
+                others.push(format!("{domain}.{name}, {takes}"));
+            }
+        }
+    }
+    others.retain(|other| !NOT_YET.contains(&other.as_str()));
     none_differs(others);
     Ok(())
 }

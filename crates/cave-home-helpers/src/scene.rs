@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `scene`: how several things in the home should be at the same time
-//! (`components/homeassistant/scene.py` and `components/scene/__init__.py`,
-//! release 2026.5.2).
+//! (`components/homeassistant/scene.py` and `components/scene/__init__.py`).
 //!
 //! The state of a scene is when it was turned on last.
 
