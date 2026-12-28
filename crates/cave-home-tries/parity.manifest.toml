@@ -20,16 +20,20 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 2 entries under [[mapped]], 2 under [[unmapped]].
-fill_ratio          = 0.50
-fill_ratio_basis    = "2 [[mapped]] of 4 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 3 entries under [[mapped]], 2 under [[unmapped]].
+fill_ratio          = 0.60
+fill_ratio_basis    = "3 [[mapped]] of 5 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this program
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+honest_ratio        = 1.00  # 0.60 / (0.60 + (1-0.60)*(1-1.00))
 
 [[mapped]]
 spec = "A code of 4 to 12 digits that no log shows, compared to the end wherever it differs first; after as many wrong ones in a row as are allowed none is right"
 ours = "src/code.rs"
+
+[[mapped]]
+spec = "A keypad: after too many wrong codes in a row no code is right for a while, the right one included. What is no code is no try, and nobody waits longer because of what others type meanwhile"
+ours = "src/keypad.rs"
 
 [[mapped]]
 spec = "Pauses that are twice as long each time, up to a longest one"

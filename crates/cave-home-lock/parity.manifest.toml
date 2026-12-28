@@ -126,7 +126,7 @@ ours = "src/home/services.rs"
 
 [[mapped]]
 spec = "HA lock: code_format, and a code of the household for everything that lets somebody in"
-ours = "src/home/orders.rs::Guard + src/home/things.rs"
+ours = "src/home/orders.rs::Guard + src/home/things.rs; cave-home-tries, src/keypad.rs"
 
 [[mapped]]
 spec = "HA lock: every state, `jammed`, `opening` and `open` included, and `unavailable` and `unknown` for what is not known"

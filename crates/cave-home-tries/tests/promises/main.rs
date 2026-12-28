@@ -8,6 +8,7 @@
 
 mod codes;
 mod drawn;
+mod keypad;
 mod pauses;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
