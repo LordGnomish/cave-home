@@ -35,7 +35,7 @@ use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
 use cave_home_portal_server::{
-    DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
+    Deliveries, DeviceAccess, Entrance, HubAddress, Log, Portal, PortalConfig, PreparedPortal,
 };
 use std::future::Future;
 use std::io;
@@ -281,6 +281,7 @@ impl PreparedHousehold {
             log_line(&line);
         }
         let orders = Orders::default();
+        let deliveries = Deliveries::default();
         let memory = Memory::default();
         let with = With {
             home: home.clone(),
@@ -288,6 +289,7 @@ impl PreparedHousehold {
             devices: household.messaging.as_ref().map(Messaging::clients),
             address: core.address,
             orders: orders.clone(),
+            deliveries: deliveries.clone(),
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
             memory: memory.clone(),
@@ -313,7 +315,10 @@ impl PreparedHousehold {
             log_line(&line);
         }
         let encryption = household.encryption.as_deref();
-        household.page = page.map(|page| page.start(home, encryption, memory));
+        household.page = page.map(|mut page| {
+            page.entrance.deliveries = deliveries;
+            page.start(home, encryption, memory)
+        });
         household
     }
 }

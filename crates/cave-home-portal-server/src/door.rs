@@ -131,6 +131,11 @@ impl Door {
 
     /// The answer to `request`, which has come from `peer`.
     pub async fn answer(&self, peer: Peer, mut request: Request<Incoming>) -> Answer {
+        // Before everything that is for browsers: a station has no name of the home that
+        // could be wrong, and no HTTPS it could be led to.
+        if let Some(slot) = self.entrance.deliveries.at(&request) {
+            return slot.answer(request).await;
+        }
         let Some(caller) = self.caller(peer, request.headers()) else {
             return answer::nothing(StatusCode::BAD_REQUEST);
         };

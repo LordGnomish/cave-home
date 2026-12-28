@@ -12,11 +12,103 @@ use super::{Hub, Limits, Outbox, Registration, log};
 use crate::v5::packet::{ConnAckV5, ConnectV5, PacketV5};
 use crate::v5::reason::ReasonCode;
 use cave_home_sign_in::tries::{Rule, Tried, Tries};
+use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// The log hears of every wrong try from the listener
-/// ([`log::not_let_in`]), and not from here.
-pub(super) fn tries() -> Tries {
-    Tries::new(Rule::DEVICES, |_, _| {})
+/// So many bytes of a client identifier are remembered. One that is longer counts as
+/// none.
+const LONGEST_NAME: usize = 256;
+
+/// So many devices are remembered as right.
+const REMEMBERED: usize = 1024;
+
+/// So often one of them can be wrong before it has to stand in line again.
+const FREE: u8 = 5;
+
+/// Where a device is and what it calls itself.
+type Client = (IpAddr, String);
+
+/// The passwords that are tried.
+///
+/// Many devices can share an address, behind a bridge or a proxy. Those of them that
+/// are wrong again and again are not to keep the others out. So each has one place in
+/// the line of its address, also if it hangs up and comes again, and one that was right
+/// does not stand in it the next time.
+pub(super) struct Door {
+    tries: Tries,
+    clients: Mutex<Clients>,
+}
+
+#[derive(Default)]
+struct Clients {
+    in_line: HashSet<Client>,
+    /// Those that were right, and how often each can still be wrong.
+    right: HashMap<Client, u8>,
+}
+
+/// The place of a client in line, for as long as this is there.
+struct Place<'a>(&'a Door, Client);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.0.clients().in_line.remove(&self.1);
+    }
+}
+
+impl Default for Door {
+    /// The log hears of every wrong try from the listener
+    /// ([`log::not_let_in`]), and not from here.
+    fn default() -> Self {
+        Self {
+            tries: Tries::new(Rule::DEVICES, |_, _| {}),
+            clients: Mutex::default(),
+        }
+    }
+}
+
+impl Door {
+    fn clients(&self) -> MutexGuard<'_, Clients> {
+        self.clients.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Look at the password of the device at `address` that calls itself `name`, when
+    /// it has its turn. Those without a name cannot be told from each other.
+    async fn look_at(
+        &self,
+        address: IpAddr,
+        name: &str,
+        is_right: impl FnOnce() -> bool + Send,
+    ) -> Tried {
+        let address = address.to_canonical();
+        if name.is_empty() || name.len() > LONGEST_NAME {
+            return self.tries.look_at(address, is_right).await;
+        }
+        let client = (address, name.to_owned());
+        let left = self.clients().right.remove(&client);
+        if let Some(left) = left {
+            let is_right = is_right();
+            let left = if is_right { FREE } else { left - 1 };
+            if left > 0 {
+                self.clients().right.insert(client, left);
+            }
+            return if is_right { Tried::Right } else { Tried::Wrong };
+        }
+        if !self.clients().in_line.insert(client.clone()) {
+            return Tried::NotNow;
+        }
+        let place = Place(self, client.clone());
+        let tried = self.tries.look_at(address, is_right).await;
+        drop(place);
+        if tried == Tried::Right {
+            let right = &mut self.clients().right;
+            if right.len() >= REMEMBERED {
+                right.clear();
+            }
+            right.insert(client, FREE);
+        }
+        tried
+    }
 }
 
 impl Hub {
@@ -31,7 +123,8 @@ impl Hub {
     ) -> Option<Registration> {
         if let Ok(address) = log::FROM.try_with(|address| *address) {
             let is_right = || self.enter(|state| state.broker.signs_in(&connect));
-            if self.tries.look_at(address, is_right).await == Tried::NotNow {
+            let tried = self.door.look_at(address, &connect.client_id, is_right);
+            if tried.await == Tried::NotNow {
                 // 5.0 §3.2.2.2; in 3.1.1 it is Server unavailable (§3.2.2.3).
                 let _ = outbox.send(PacketV5::ConnAck(ConnAckV5 {
                     session_present: false,
@@ -52,6 +145,7 @@ mod tests {
 
     use super::super::frame::{read_packet, write_packet};
     use super::super::{Hub, Limits, log, serve_stream};
+    use super::{Door, LONGEST_NAME, REMEMBERED};
     use crate::broker::auth::Authenticator;
     use crate::broker::{Broker, BrokerConfig};
     use crate::v5::packet::{ConnectV5, PacketV5};
@@ -62,7 +156,7 @@ mod tests {
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
     use tokio::task::JoinSet;
-    use tokio::time::{Instant, advance, timeout};
+    use tokio::time::{Instant, advance, sleep, timeout};
 
     type TestError = Box<dyn std::error::Error + Send + Sync>;
     type TestResult = Result<(), TestError>;
@@ -248,23 +342,27 @@ mod tests {
 
     /// Each has a connection, and there are not many for one address.
     #[tokio::test(start_paused = true)]
-    async fn four_of_one_address_wait_and_the_next_is_told_to_come_later() -> TestResult {
+    async fn sixteen_of_one_address_wait_and_the_next_is_told_to_come_later() -> TestResult {
         let hub = hub();
         wrong(&hub, at(1), 20).await?;
         let begun = Instant::now();
         let mut waiting = Vec::new();
-        for _ in 0..4 {
-            waiting.push(arrived(&hub, at(1), "porch", WRONG).await?);
+        for number in 0..16 {
+            let name = format!("porch-{number}");
+            waiting.push(arrived(&hub, at(1), &name, WRONG).await?);
             tokio::task::yield_now().await;
+            // The same device once more has no second place.
+            let told = sign_in(&hub, at(1), &name, WRONG).await?;
+            assert_eq!(told, (ReasonCode::ServerBusy, 0));
         }
         let told = sign_in(&hub, at(1), "porch", WRONG).await?;
         assert_eq!(told, (ReasonCode::ServerBusy, 0));
-        for (mut device, seconds) in waiting.into_iter().zip([10, 20, 30, 40]) {
+        for (mut device, turn) in waiting.into_iter().zip(1..) {
             assert_eq!(
                 answer(&mut device).await?,
                 ReasonCode::BadUserNameOrPassword
             );
-            assert_eq!(begun.elapsed().as_secs(), seconds);
+            assert_eq!(begun.elapsed().as_secs(), 10 * turn);
         }
         Ok(())
     }
@@ -284,5 +382,82 @@ mod tests {
         assert_eq!(read_packet(&mut porch).await?, None);
         assert_eq!(begun.elapsed(), Duration::from_secs(1));
         Ok(())
+    }
+
+    /// A device with eight others at its address that are wrong, and hang up before it is
+    /// their turn: a bridge or a proxy has one address for all of them.
+    #[tokio::test(start_paused = true)]
+    async fn who_is_wrong_does_not_keep_out_the_others_at_an_address() -> TestResult {
+        let hub = hub();
+        let mut others = JoinSet::new();
+        for number in 0..8 {
+            let hub = hub.clone();
+            others.spawn(async move {
+                let name = format!("wrong-{number}");
+                loop {
+                    let told = sign_in(&hub, at(1), &name, WRONG);
+                    let _ = timeout(Duration::from_secs(10), told).await;
+                    sleep(Duration::from_secs(2)).await;
+                }
+            });
+        }
+        sleep(Duration::from_secs(120)).await;
+        for name in ["lamp", "attic"] {
+            let is_in = async {
+                loop {
+                    let told = sign_in(&hub, at(1), name, RIGHT);
+                    let told = timeout(Duration::from_secs(10), told).await;
+                    if matches!(told, Ok(Ok((ReasonCode::Success, _)))) {
+                        break;
+                    }
+                    sleep(Duration::from_secs(30)).await;
+                }
+            };
+            timeout(Duration::from_secs(300), is_in).await?;
+            // From here on it does not stand in line.
+            for _ in 0..5 {
+                let told = sign_in(&hub, at(1), name, RIGHT).await?;
+                assert_eq!(told, (ReasonCode::Success, 0));
+                sleep(Duration::from_secs(20)).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whoever takes the name of a device that was right can be wrong five times, and
+    /// waits like everybody after that.
+    #[tokio::test(start_paused = true)]
+    async fn a_name_that_was_right_helps_nobody_for_long() -> TestResult {
+        let hub = hub();
+        wrong(&hub, at(1), 20).await?;
+        let told = sign_in(&hub, at(1), "lamp", RIGHT).await?;
+        assert_eq!(told, (ReasonCode::Success, 10));
+        wrong(&hub, at(1), 20).await?;
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            let (told, waited) = sign_in(&hub, at(1), "lamp", WRONG).await?;
+            assert_eq!(told, ReasonCode::BadUserNameOrPassword);
+            waits.push(waited);
+        }
+        assert_eq!(waits, [0, 0, 0, 0, 0, 10, 10]);
+        // At another address the name is a new one.
+        wrong(&hub, at(2), 20).await?;
+        let (_, waited) = sign_in(&hub, at(2), "lamp", WRONG).await?;
+        assert_eq!(waited, 10);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_so_many_names_are_remembered() {
+        let door = Door::default();
+        for number in 0..REMEMBERED + 10 {
+            door.look_at(at(1), &number.to_string(), || true).await;
+            assert!(door.clients().right.len() <= REMEMBERED);
+        }
+        let long = "n".repeat(LONGEST_NAME + 1);
+        let before = door.clients().right.len();
+        door.look_at(at(1), &long, || true).await;
+        assert_eq!(door.clients().right.len(), before);
+        assert!(door.clients().in_line.is_empty());
     }
 }

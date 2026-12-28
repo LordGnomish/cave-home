@@ -79,7 +79,6 @@ use crate::v5::packet::{ConnAckV5, ConnectV5, DisconnectV5, PacketV5, PublishV5}
 use crate::v5::property::Property;
 use crate::v5::reason::ReasonCode;
 use accept::next_connection;
-use cave_home_sign_in::tries::Tries;
 use frame::{Inbound, read_frame_within, starts_with_connect, write_packet};
 use local::Departed;
 pub use local::{Accepted, LocalClient, LocalClientError, Publisher};
@@ -668,7 +667,7 @@ struct Hub {
     /// How many network connections there are.
     seats: Seats,
     /// The passwords that are tried.
-    tries: Tries,
+    door: sign_in::Door,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -708,7 +707,7 @@ impl Hub {
             save_due: watch::Sender::new(None),
             saver: tokio::sync::Mutex::new(()),
             seats: Seats::default(),
-            tries: sign_in::tries(),
+            door: sign_in::Door::default(),
         })
     }
 
@@ -1299,10 +1298,11 @@ impl Limits {
 ///
 /// After five wrong ones from one address the next password from there is looked
 /// at after a second, and each further one after twice as long, up to ten. A right
-/// one is the end of it, and so is a quarter of an hour without a wrong one. Four
-/// clients of an address can wait like that; one more is told at once that the
-/// server is busy. Clients at other addresses, and those that are connected, do
-/// not notice it.
+/// one is the end of it, and so is a quarter of an hour without a wrong one. Sixteen
+/// clients of an address can wait like that, each once; one more is told at once that
+/// the server is busy. Clients at other addresses, and those that are connected, do
+/// not notice it, and a client that was right from that address does not wait there the
+/// next time.
 ///
 /// # The log
 ///

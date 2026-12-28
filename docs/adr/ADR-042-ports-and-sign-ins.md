@@ -73,9 +73,27 @@ well.
    twice as long each time, up to ten. It is one rule for the page and for the
    port of the devices. On the page all addresses together have two tries a
    second as well. For devices they do not: after a power cut all of them come at
-   the same moment. A restart forgets who was wrong.
+   the same moment. Behind a bridge or a proxy they have one address: there each
+   has one place in line, and one that was right does not stand in it again. A
+   restart forgets who was wrong.
 
 Encrypted connections are the subject of ADR-037 (#122).
+
+### 2026-12-24: an address for devices that only send
+
+Autopilot, pending founder ratification. A weather station cannot be asked, cannot
+sign in and speaks no HTTPS: it sends a form to an address that somebody has typed
+into it. No port is opened for it. It uses that of the page:
+
+- `POST /api/webhook/<word>`, as in Home Assistant, is taken without a sign-in. The
+  word is 128 random bits that the home makes at the first start with the section
+  (`weather-station.txt`, for its owner only). With another word, and in a home
+  without the section, the answer is the one for any page that does not exist.
+- A message has at most 16 KiB and ten seconds, and an address takes 60 in a minute.
+  A home has at most eight stations.
+- It stays plain HTTP also with `https_only: true`, and under any name. Whoever reads
+  along in the network of the home learns the word, and can then tell the home a wrong
+  weather, and nothing else.
 
 ## What was considered
 

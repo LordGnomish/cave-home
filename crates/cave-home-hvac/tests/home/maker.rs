@@ -210,6 +210,84 @@ async fn what_the_home_wants_goes_to_the_maker() -> TestResult {
     hub.stop().await
 }
 
+/// It takes a temperature and nothing else, as in Home Assistant.
+#[tokio::test]
+async fn the_hot_water_takes_a_temperature() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    let water = "water_heater.e3_vitocal_250a_hot_water";
+    hub.until_it_is(water, "on").await?;
+    let warmer = json!({ "temperature": 52 });
+    hub.call("water_heater.set_temperature", water, warmer)
+        .await?;
+    let main = "heating.dhw.temperature.main/setTargetTemperature".to_owned();
+    let expected = [(main, json!({ "temperature": 52 }))];
+    assert_eq!(portal.commands(), expected);
+    hub.until_it_has(water, "temperature", json!(52.0)).await?;
+    // The number for the same is still there.
+    hub.until_it_is(HOT_WATER, "52").await?;
+    for (service, data) in [
+        // More than the heat pump takes.
+        ("water_heater.set_temperature", json!({ "temperature": 61 })),
+        // A call that is only done by half would say that it is done.
+        (
+            "water_heater.set_temperature",
+            json!({ "temperature": 50, "operation_mode": "off" }),
+        ),
+        (
+            "water_heater.set_operation_mode",
+            json!({ "operation_mode": "off" }),
+        ),
+        ("water_heater.turn_off", json!({})),
+    ] {
+        hub.refused(service, water, data).await?;
+    }
+    assert_eq!(portal.commands(), expected);
+    hub.stop().await
+}
+
+/// What the maker says of the hot water itself counts, and else how the heating
+/// runs.
+#[tokio::test]
+async fn whether_there_is_hot_water() -> TestResult {
+    let (hub, portal) = signed_in().await?;
+    let water = "water_heater.e3_vitocal_250a_hot_water";
+    let modes = "heating.circuits.0.operating.modes.active";
+    for (mode, state) in [
+        ("standby", "off"),
+        ("dhw", "on"),
+        ("heating", "off"),
+        ("forcedNormal", "on"),
+        ("something new", "unknown"),
+        ("forcedReduced", "off"),
+        ("dhwAndHeatingCooling", "on"),
+    ] {
+        portal.with(|model| model.set(modes, "value", json!(mode)));
+        hub.until_it_is(water, state).await?;
+    }
+    for word in ["off", "on"] {
+        portal.with(|model| {
+            let known = |one: &Value| one["feature"] == "heating.dhw";
+            model.features.retain(|one| !known(one));
+            model.features.push(json!({
+                "feature": "heating.dhw", "isEnabled": true, "isReady": true, "commands": {},
+                "properties": { "status": { "type": "string", "value": word } },
+            }));
+            model.set(modes, "value", json!("heating"));
+        });
+        hub.until_it_is(water, word).await?;
+    }
+    // Without a tank it has no hot water.
+    portal.with(|model| {
+        let is_of_the_water = |one: &Value| {
+            let name = one["feature"].as_str().unwrap_or_default();
+            name.starts_with("heating.dhw")
+        };
+        model.features.retain(|one| !is_of_the_water(one));
+    });
+    hub.until_it_is(water, "unavailable").await?;
+    hub.stop().await
+}
+
 /// The maker takes a command and says something old for a moment. Whoever turns
 /// it back at once means that.
 #[tokio::test]

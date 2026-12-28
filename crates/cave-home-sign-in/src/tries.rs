@@ -97,10 +97,12 @@ impl Rule {
     /// because of another one. Their password is twice as long as that of the
     /// family, so that this makes no difference.
     ///
-    /// A device takes a connection while it waits, and they are a quarter of
-    /// those from one address.
+    /// Sixteen of an address can wait, because all devices behind a bridge or a proxy
+    /// have the same one. A device takes a connection while it waits, and all that wait
+    /// are a quarter of those from one address.
     pub const DEVICES: Self = Self {
         of_all: None,
+        waiting_of_one_address: 16,
         waiting: 64,
         ..Self::PEOPLE
     };
@@ -768,7 +770,7 @@ mod tests {
         assert_eq!(waited(&tries, computer(1), true).await, 0);
     }
 
-    /// When all of them are wrong no more than four wait, as when they come one
+    /// When all of them are wrong no more than sixteen wait, as when they come one
     /// after the other.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_crowd_that_is_wrong_does_not_wait_in_a_long_line() {
@@ -776,9 +778,9 @@ mod tests {
         let crowd = a_crowd(&tries, false).await;
         let count = |what| crowd.iter().filter(|tried| **tried == what).count();
         assert_eq!(count(Tried::Wrong), 4);
-        // The fifth, and the four that wait.
-        assert_eq!(count(Tried::WrongAgain), 1 + 4);
-        assert_eq!(count(Tried::NotNow), 64 - 9);
+        // The fifth, and the sixteen that wait.
+        assert_eq!(count(Tried::WrongAgain), 1 + 16);
+        assert_eq!(count(Tried::NotNow), 64 - 21);
         let lines = tries.lines.lock();
         let line = lines.of_one.get(&computer(1));
         assert_eq!((lines.waiting, line.map(|line| line.here)), (0, Some(0)));
