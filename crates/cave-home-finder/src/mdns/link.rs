@@ -199,7 +199,7 @@ impl Link {
                 _ => continue,
             };
             let is_here = self.nets.iter().any(|net| net.address.is_loopback());
-            if !(leads_somewhere(ip) || (ip.is_loopback() && is_here)) {
+            if !(leads_somewhere(ip) || (ip.is_loopback() && is_here)) || !self.is_at_home(ip) {
                 continue;
             }
             if let Some(host) = self.hosts.get_mut(&record.name) {
@@ -441,6 +441,21 @@ impl Link {
                 })
             })
             .collect()
+    }
+
+    /// Whether `ip` can be in the house: a device can say any address. For IPv6 that
+    /// cannot be told, and nobody is sent there.
+    fn is_at_home(&self, ip: IpAddr) -> bool {
+        let IpAddr::V4(own) = ip else {
+            return true;
+        };
+        let is_near = || self.nets.iter().any(|net| net.has(ip));
+        own.is_private()
+            || own.is_link_local()
+            || own.is_loopback()
+            || is_near()
+            // Nobody knows yet which network this is.
+            || self.nets.is_empty()
     }
 
     /// How good an address is, 0 for the best.

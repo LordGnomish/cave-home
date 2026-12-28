@@ -6,17 +6,15 @@ is for whoever builds the package.
 Supported is Linux 7.1 or newer on Debian 14 or newer, from the class of a
 Raspberry Pi 5 on. Below that the package may work, without a promise: no line
 is written for an older system
-([ADR-043](../docs/adr/ADR-043-package-systems-and-updates.md)). The trial still
-runs in containers of Debian 12 and 13, with the Linux of the computer it is
-started on; it has to move to the systems that are supported.
+([ADR-043](../docs/adr/ADR-043-package-systems-and-updates.md)).
 
 ```sh
 packaging/build.sh --arch arm64     # target/packages/cave-home_<version>_arm64.deb
 packaging/build.sh --arch amd64
 packaging/build.sh --program target/release/cave-home    # what cargo has built here
 packaging/build.sh --arch amd64 --version 0.0.0~older    # one to update from
-packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
-                       target/packages/cave-home_0.0.0_amd64.deb
+packaging/trial/machine.sh target/packages/cave-home_0.0.0-older_amd64.deb \
+                           target/packages/cave-home_0.0.0_amd64.deb
 ```
 
 | File | What it is |
@@ -29,15 +27,16 @@ packaging/trial/run.sh target/packages/cave-home_0.0.0-older_amd64.deb \
 | `third-party/` | that list, `sources.toml`, and the licences and notices it names |
 | `licences/` | the texts of the crates that come without one: that of bech32 is at the head of its `src/lib.rs`, that of cookie-factory in [its repository](https://github.com/rust-bakery/cookie-factory/blob/d36b805dbd7dd65f2df947235c5bcc573afe2c76/LICENSES/MIT.txt) |
 | `deb/` | the systemd unit, the user, the settings and the scripts of the package |
-| `trial/run.sh` | tries the package in a clean Debian 12 and 13 (needs docker), with a phone and two imitated devices with Tasmota |
+| `trial/machine.sh` | tries the package in a clean Debian 14 with its own Linux, a virtual machine (needs qemu), with a phone and two imitated devices with Tasmota. This trial decides |
+| `trial/run.sh` | the same steps in a container of Debian 13 (needs docker), which decides nothing |
 
 - **glibc, not musl.** Both were built and compared (Rust 1.97,
   x86-64): 6.4 and 6.3 MB, the first answer after about 3 to 11 ms with either,
   and the same processor time for 8000 requests. With no difference there,
   glibc wins because it finds devices by names such as `lamp.local` through the
   name service of the system, which musl does not have, and because Debian
-  keeps it up to date. zig links against glibc 2.36, that of Debian 12;
-  `build.sh` refuses a program that needs a newer one.
+  keeps it up to date. zig links against glibc 2.36, because a low number costs
+  nothing; `build.sh` refuses a program that needs a newer one.
 - **A fixed user, not `DynamicUser`.** The home has the same owner for good, is
   in the folder where one looks for it, and a saved copy keeps its owner.
 - **The settings are no conffile.** An update would stop with a question as

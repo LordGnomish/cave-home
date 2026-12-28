@@ -64,7 +64,7 @@ ours = "src/sign_in.rs::{People,is_right}, on cave-home-sign-in"
 
 [[mapped]]
 spec = "Wrong tries slow down the next ones, for one address and for all together. Four tries of one address wait, and 32 altogether; one more is told at once to try again in a moment and does not count. A connection ends with a try that did not succeed, so it has one of these places once. After a try that did not succeed the browser is sent back to the page for signing in, which says why, and when the next try has to wait. A browser that has not sent back its cookie is told at once what else to try. A line in the log now and then. What was typed is in neither"
-ours = "src/tries.rs::Tries"
+ours = "cave-home-sign-in, src/tries.rs::{Tries,Rule::PEOPLE}"
 
 [[mapped]]
 spec = "No page is the answer to a form that a browser sends by itself, so somebody can go back to every page. When the form has led to nothing the browser is sent back to the page it is from (303), which says why, once: a cookie for that address tells it, and lasts a minute. A form of the script, which stays on its page, is answered with the page about the problem and its status"
@@ -183,7 +183,7 @@ ours         = "tests/portal/*"
 
 [[spec_test]]
 designed_for = "Each limit exactly at its number and one above, with a clock that stands still while something can be done"
-ours         = "src/connection.rs::tests, src/patience.rs::tests, src/tries.rs::tests, src/sessions.rs::tests, src/streams.rs::tests, src/guests.rs::tests, tests/portal/{connections,sign_in,events}.rs"
+ours         = "src/connection.rs::tests, src/patience.rs::tests, cave-home-sign-in/src/tries.rs::tests, src/sessions.rs::tests, src/streams.rs::tests, src/guests.rs::tests, tests/portal/{connections,sign_in,events}.rs"
 
 [[spec_test]]
 designed_for = "The sentences are those of docs/ui-language.md, with two translations each"

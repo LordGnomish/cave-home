@@ -1,3 +1,14 @@
+//! cave-home-alarm — the alarm of the house (ADR-018).
+//!
+//! [`home`] is what `cave-home run` has: an alarm that is armed at home, away, at
+//! night or on holiday, with times for leaving and entering and a code, as the
+//! platform `manual` of Home Assistant.
+//!
+//! # The other modules
+//!
+//! They are from May, and no program uses them. `parity.manifest.toml` says what
+//! has been taken from them.
+//!
 //! `cave-home-alarm` — the alarm control-panel safety brain for cave-home
 //! (ADR-018).
 //!
@@ -77,6 +88,7 @@
 
 pub mod code;
 pub mod config;
+pub mod home;
 pub mod label;
 pub mod machine;
 pub mod state;

@@ -283,7 +283,10 @@ impl View<'_> {
             }
             before.push(kind);
             things.push(match class {
-                Some(class) => thing.with([("device_class", json!(class))]),
+                // Not in Home Assistant. By its class it would be a leak.
+                Some(class) => {
+                    thing.with([("device_class", json!(class)), ("danger", json!(false))])
+                }
                 None => thing,
             });
         }

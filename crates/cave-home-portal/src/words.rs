@@ -965,6 +965,20 @@ pub const YES_UNLOCK: Words = Words {
     tr: "Evet, kilidi aç",
 };
 
+/// Before a scene that opens one of these. The names of all of them are in it.
+pub const ASK_RUN: Words = Words {
+    en: "This also opens {}. Run it?",
+    de: "Das öffnet auch {}. Starten?",
+    tr: "Bu şunları da açar: {}. Başlatılsın mı?",
+};
+
+/// The answer.
+pub const YES_RUN: Words = Words {
+    en: "Yes, run",
+    de: "Ja, starten",
+    tr: "Evet, başlat",
+};
+
 /// The field for the code that a lock wants.
 pub const CODE: Words = Words {
     en: "Code",
@@ -1038,6 +1052,95 @@ pub const RENAME_ROOM: Words = Words {
     tr: "Odanın adını değiştir",
 };
 
+// ---- what is not as it should be ----------------------------------------------
+
+/// Above the names of the devices that a page has no tile for.
+pub const NOT_SHOWN: Words = Words {
+    en: "Also at home, but this page cannot show it yet",
+    de: "Auch zuhause, aber diese Seite kann es noch nicht zeigen",
+    tr: "Evde bunlar da var, ama bu sayfa henüz gösteremiyor",
+};
+
+/// A device has said nothing since the home was started.
+pub const NEVER_HEARD: Words = Words {
+    en: "Nothing heard from it since your home was started.",
+    de: "Seit dem Start deines Zuhauses hat es sich nicht gemeldet.",
+    tr: "Evin başladığından beri ondan haber yok.",
+};
+
+/// Somebody has pressed a button, and the device has said nothing for a while. Its name is in it.
+pub const NO_REACTION: Words = Words {
+    en: "{} has not reacted. Try again, or check that it has power.",
+    de: "{} hat nicht reagiert. Versuche es noch einmal, oder prüfe, ob es Strom hat.",
+    tr: "{} tepki vermedi. Yeniden dene ya da elektriği var mı, kontrol et.",
+};
+
+// ---- a danger ---------------------------------------------------------------
+
+/// A sensor has noticed smoke.
+pub const SMOKE: Words = Words {
+    en: "Smoke!",
+    de: "Rauch!",
+    tr: "Duman!",
+};
+
+/// What to do then.
+pub const SMOKE_NEXT: Words = Words {
+    en: "Everybody leave the house now, and close the doors behind you. Then call the fire \
+         service.",
+    de: "Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die \
+         Feuerwehr.",
+    tr: "Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın.",
+};
+
+/// A sensor has noticed gas that burns.
+pub const GAS: Words = Words {
+    en: "Gas in the air!",
+    de: "Gas in der Luft!",
+    tr: "Havada gaz var!",
+};
+
+/// What to do then. A switch or a plug can make a spark.
+pub const GAS_NEXT: Words = Words {
+    en: "No flame, and touch no switch and no plug. Open the windows, leave the house, and \
+         call for help only from outside.",
+    de: "Keine Flamme, und fasst keinen Schalter und keinen Stecker an. Öffnet die Fenster, \
+         geht aus dem Haus und ruft erst draußen Hilfe.",
+    tr: "Ateş yakmayın, düğmelere ve fişlere dokunmayın. Pencereleri açın, evden çıkın ve \
+         yardımı ancak dışarıdan arayın.",
+};
+
+/// A sensor has noticed carbon monoxide, which nobody smells.
+pub const MONOXIDE: Words = Words {
+    en: "Poisonous gas that nobody smells!",
+    de: "Giftiges Gas, das niemand riecht!",
+    tr: "Kokusu olmayan zehirli gaz!",
+};
+
+/// What to do then.
+pub const MONOXIDE_NEXT: Words = Words {
+    en: "Everybody go out into the fresh air now. Then call the fire service, even if you \
+         feel well.",
+    de: "Geht jetzt alle an die frische Luft. Ruft dann die Feuerwehr, auch wenn es euch \
+         gut geht.",
+    tr: "Herkes hemen temiz havaya çıksın. Kendinizi iyi hissetseniz de sonra itfaiyeyi \
+         arayın.",
+};
+
+/// A sensor has noticed water.
+pub const WATER: Words = Words {
+    en: "Water where none should be!",
+    de: "Wasser, wo keines sein soll!",
+    tr: "Olmaması gereken yerde su var!",
+};
+
+/// What to do then.
+pub const WATER_NEXT: Words = Words {
+    en: "Turn off the main water tap. Do not touch anything electric that is wet.",
+    de: "Dreht den Haupthahn für das Wasser zu. Fasst nichts Elektrisches an, das nass ist.",
+    tr: "Ana su vanasını kapatın. Islanmış elektrikli hiçbir şeye dokunmayın.",
+};
+
 // ---- signing in -------------------------------------------------------------
 
 /// The heading of the page and its button.
@@ -1060,6 +1163,30 @@ pub const SLOW_ENTRY: Words = Words {
     en: "The next try can take a few seconds.",
     de: "Der nächste Versuch kann ein paar Sekunden dauern.",
     tr: "Bir sonraki deneme birkaç saniye sürebilir.",
+};
+
+/// Below the form, for whoever does not know the password.
+pub const FORGOTTEN: Words = Words {
+    en: "Forgotten the password?",
+    de: "Passwort vergessen?",
+    tr: "Şifreyi mi unuttun?",
+};
+
+/// Behind it: who else has it.
+pub const FORGOTTEN_OTHERS: Words = Words {
+    en: "Everybody in your home has the same password, so somebody else may know it.",
+    de: "Alle in deinem Zuhause haben dasselbe Passwort, vielleicht weiß es also jemand anders.",
+    tr: "Evdeki herkesin şifresi aynıdır, belki bir başkası biliyordur.",
+};
+
+/// And where it is written down, with the name of the file.
+pub const FORGOTTEN_HUB: Words = Words {
+    en: "It is also in the file {} on the computer that runs your home. Whoever has set that up \
+         can look there.",
+    de: "Es steht auch in der Datei {} auf dem Computer, auf dem dein Zuhause läuft. Wer ihn \
+         eingerichtet hat, kann dort nachsehen.",
+    tr: "Evini çalıştıran bilgisayardaki {} dosyasında da yazıyor. O bilgisayarı kim kurduysa \
+         oraya bakabilir.",
 };
 
 /// Too many others are signing in at the same moment.
@@ -1262,9 +1389,9 @@ pub const NO_CODE_NOW: Words = Words {
 
 /// What to do then.
 pub const NO_CODE_NOW_NEXT: Words = Words {
-    en: "After five that did not work it waits for a minute. Then try again.",
-    de: "Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal.",
-    tr: "İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene.",
+    en: "After five that did not work it waits, a minute or longer. Then try again.",
+    de: "Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal.",
+    tr: "İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene.",
 };
 
 /// A page of before has sent a form that lets people in, without the question.
@@ -1563,6 +1690,145 @@ pub const SUNDAY: Words = Words {
     tr: "Paz",
 };
 
+// ---- what the hub has found ---------------------------------------------------
+
+/// The heading of what the hub has found, and the link to it.
+pub const NEW_DEVICES: Words = Words {
+    en: "New devices",
+    de: "Neue Geräte",
+    tr: "Yeni cihazlar",
+};
+
+pub const HUE_BRIDGE: Words = Words {
+    en: "Hue bridge",
+    de: "Hue Bridge",
+    tr: "Hue köprüsü",
+};
+
+pub const LIGHTS: Words = Words {
+    en: "LED strip",
+    de: "LED-Streifen",
+    tr: "LED şerit",
+};
+
+/// A device that does not say which of these it is.
+pub const SMALL_DEVICE: Words = Words {
+    en: "Lamp, socket or other device",
+    de: "Lampe, Steckdose oder anderes Gerät",
+    tr: "Lamba, priz ya da başka bir cihaz",
+};
+
+/// What is built into the walls.
+pub const BUILDING: Words = Words {
+    en: "Light switches and blinds of the house",
+    de: "Lichtschalter und Rollläden des Hauses",
+    tr: "Evin ışık anahtarları ve panjurları",
+};
+
+pub const INVERTER: Words = Words {
+    en: "Solar inverter",
+    de: "Wechselrichter der Solaranlage",
+    tr: "Güneş paneli invertörü",
+};
+
+pub const ROBOT_VACUUM: Words = Words {
+    en: "Robot vacuum",
+    de: "Saugroboter",
+    tr: "Robot süpürge",
+};
+
+pub const DOORBELL: Words = Words {
+    en: "Doorbell",
+    de: "Türklingel",
+    tr: "Kapı zili",
+};
+
+pub const CAMERA: Words = Words {
+    en: "Camera",
+    de: "Kamera",
+    tr: "Güvenlik kamerası",
+};
+
+pub const NETWORK_DEVICE: Words = Words {
+    en: "Device for your Wi-Fi",
+    de: "Gerät für dein WLAN",
+    tr: "Wi-Fi cihazı",
+};
+
+pub const RADIO_STICK: Words = Words {
+    en: "USB stick for lamps and sensors",
+    de: "USB-Stick für Lampen und Sensoren",
+    tr: "Lambalar ve sensörler için USB çubuğu",
+};
+
+/// The name that a device has given itself.
+pub const CALLS_ITSELF: Words = Words {
+    en: "It calls itself “{}”.",
+    de: "Es nennt sich „{}“.",
+    tr: "Kendi adı: “{}”.",
+};
+
+pub const NEEDS_THE_BUTTON: Words = Words {
+    en: "To add it, somebody has to press the button on it.",
+    de: "Zum Hinzufügen muss jemand den Knopf darauf drücken.",
+    tr: "Eklemek için birinin üzerindeki düğmeye basması gerekir.",
+};
+
+pub const NEEDS_THE_CODE: Words = Words {
+    en: "To add it, you need the code on its label or in its instructions.",
+    de: "Zum Hinzufügen brauchst du den Code auf seinem Etikett oder in seiner Anleitung.",
+    tr: "Eklemek için etiketindeki ya da kılavuzundaki kod gerekir.",
+};
+
+pub const NEEDS_ITS_PASSWORD: Words = Words {
+    en: "To add it, you need the name and the password for its own app.",
+    de: "Zum Hinzufügen brauchst du den Namen und das Passwort für seine eigene App.",
+    tr: "Eklemek için kendi uygulamasındaki kullanıcı adı ve şifre gerekir.",
+};
+
+pub const NEEDS_ITS_KEY: Words = Words {
+    en: "To add it, you need its key. Whoever set it up has that.",
+    de: "Zum Hinzufügen brauchst du seinen Schlüssel. Den hat, wer es eingerichtet hat.",
+    tr: "Eklemek için cihazın anahtarı gerekir. O, cihazı kuran kişidedir.",
+};
+
+pub const NEEDS_A_NEWER_HUB: Words = Words {
+    en: "Your hub cannot take this in yet.",
+    de: "Das kann dein Hub noch nicht aufnehmen.",
+    tr: "Hub'ın bunu henüz ekleyemiyor.",
+};
+
+/// The link to the settings of a device.
+pub const ITS_SETTINGS: Words = Words {
+    en: "Open its settings",
+    de: "Einstellungen öffnen",
+    tr: "Ayarlarını aç",
+};
+
+pub const WHO_ADDS_THEM: Words = Words {
+    en: "This page only shows what is there. Whoever looks after your hub can add it: the command “sudo cave-home found” on the hub says how.",
+    de: "Diese Seite zeigt nur, was da ist. Hinzufügen kann es, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie.",
+    tr: "Bu sayfa yalnızca neler olduğunu gösterir. Eklemeyi hub'ınla ilgilenen kişi yapabilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler.",
+};
+
+pub const NOTHING_NEW: Words = Words {
+    en: "There is nothing new at home.",
+    de: "Es ist nichts Neues im Zuhause.",
+    tr: "Evde yeni bir şey yok.",
+};
+
+pub const STILL_LOOKING: Words = Words {
+    en: "Your hub is still looking. Open this page again in a minute.",
+    de: "Dein Hub sucht noch. Öffne diese Seite in einer Minute noch einmal.",
+    tr: "Hub'ın hâlâ arıyor. Bir dakika sonra bu sayfayı yeniden aç.",
+};
+
+pub const DOES_NOT_LOOK: Words = Words {
+    en: "Your hub does not look for new devices. Its settings say so.",
+    de: "Dein Hub sucht nicht nach neuen Geräten. So steht es in seinen Einstellungen.",
+    tr: "Hub'ın yeni cihaz aramıyor. Ayarlarında öyle yazıyor.",
+};
+
 /// Every text, in the order of the table in docs/ui-language.md.
 pub const ALL: &[Words] = &[
     OUR_HOME,
@@ -1698,6 +1964,8 @@ pub const ALL: &[Words] = &[
     YES_OPEN,
     ASK_UNLOCK,
     YES_UNLOCK,
+    ASK_RUN,
+    YES_RUN,
     CODE,
     SET,
     SAME_DEVICE,
@@ -1708,9 +1976,23 @@ pub const ALL: &[Words] = &[
     TAKE_ALONG,
     SAVE,
     RENAME_ROOM,
+    NOT_SHOWN,
+    NEVER_HEARD,
+    NO_REACTION,
+    SMOKE,
+    SMOKE_NEXT,
+    GAS,
+    GAS_NEXT,
+    MONOXIDE,
+    MONOXIDE_NEXT,
+    WATER,
+    WATER_NEXT,
     SIGN_IN,
     WRONG_ENTRY,
     SLOW_ENTRY,
+    FORGOTTEN,
+    FORGOTTEN_OTHERS,
+    FORGOTTEN_HUB,
     LATER_ENTRY,
     NO_COOKIE_ENTRY,
     OUT_FOR_NOW,
@@ -1718,6 +2000,28 @@ pub const ALL: &[Words] = &[
     SIGN_OUT_HERE,
     SIGN_OUT_EVERYWHERE,
     SIGN_OUT_NOTE,
+    NEW_DEVICES,
+    HUE_BRIDGE,
+    LIGHTS,
+    SMALL_DEVICE,
+    BUILDING,
+    INVERTER,
+    ROBOT_VACUUM,
+    DOORBELL,
+    CAMERA,
+    NETWORK_DEVICE,
+    RADIO_STICK,
+    CALLS_ITSELF,
+    NEEDS_THE_BUTTON,
+    NEEDS_THE_CODE,
+    NEEDS_ITS_PASSWORD,
+    NEEDS_ITS_KEY,
+    NEEDS_A_NEWER_HUB,
+    ITS_SETTINGS,
+    WHO_ADDS_THEM,
+    NOTHING_NEW,
+    STILL_LOOKING,
+    DOES_NOT_LOOK,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,

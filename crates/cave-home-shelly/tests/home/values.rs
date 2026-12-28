@@ -311,8 +311,9 @@ async fn only_a_whole_list_says_what_is_gone() -> TestResult {
     let room = hub.home.areas().create("Terrace")?;
     hub.home.entities().set_area(id, Some(&room.id))?;
     // There are seven, and nothing is on the page; there is no page at all; it
-    // does not say how many there are.
+    // does not say how many there are; every page is the one with the last four.
     let one = watering().components.remove(6);
+    let last = watering().components.split_off(3);
     for (name, answer) in [
         (
             "One",
@@ -322,6 +323,10 @@ async fn only_a_whole_list_says_what_is_gone() -> TestResult {
         (
             "Three",
             json!({"components": [one], "cfg_rev": 11, "offset": 0}),
+        ),
+        (
+            "Four",
+            json!({"components": last, "cfg_rev": 11, "offset": 0, "total": 7}),
         ),
     ] {
         garden.is_set_up(|model| {
@@ -339,11 +344,11 @@ async fn only_a_whole_list_says_what_is_gone() -> TestResult {
     }
     // And a whole one does.
     garden.is_set_up(|model| {
-        model.config["sys"]["device"]["name"] = json!("Four");
+        model.config["sys"]["device"]["name"] = json!("Five");
         model.answers.clear();
         model.components.remove(0);
     });
-    is_read_again(&hub, "Four").await?;
+    is_read_again(&hub, "Five").await?;
     assert_eq!(hub.state(id), None);
     hub.stop().await
 }
@@ -370,6 +375,30 @@ async fn a_list_that_changes_while_it_is_read_is_not_whole() -> TestResult {
         model.components.remove(0);
         model.config["sys"]["cfg_rev"] = json!(13);
     });
+    is_read_again(&hub, "Terrace").await?;
+    let entity = hub.home.entities().get(id).ok_or("it is gone")?;
+    assert_eq!(entity.name.as_deref(), Some("Roses"));
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_list_that_breaks_off_is_not_whole() -> TestResult {
+    let garden = Modern::plug_in(watering()).await?;
+    let hub = Hub::with(vec![garden.told()?])?;
+    let id = "text.garden_note";
+    hub.until_it_is(id, "roses").await?;
+    hub.home.entities().rename(id, Some("Roses"))?;
+    let method = "Shelly.GetComponents".to_owned();
+    let asked = garden.asked_for(&method).len();
+    let slow = Fault::Slow(Duration::from_millis(100));
+    garden.is_set_up(|model| {
+        model.config["sys"]["device"]["name"] = json!("Terrace");
+        model.answers.insert(method.clone(), slow);
+    });
+    // It has said the first page, and knows nothing of a second one.
+    garden.is_asked(&method, asked + 1).await?;
+    let nothing = Fault::Error(404, "No handler for Shelly.GetComponents");
+    garden.with(|model| model.answers.insert(method, nothing));
     is_read_again(&hub, "Terrace").await?;
     let entity = hub.home.entities().get(id).ok_or("it is gone")?;
     assert_eq!(entity.name.as_deref(), Some("Roses"));

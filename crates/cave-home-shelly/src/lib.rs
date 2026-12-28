@@ -69,6 +69,10 @@
 //!   a password goes to nobody else.
 //! - **Who calls is let in only if it sleeps.** Such a call has no password, so
 //!   a relay or a lamp has to be told to the hub by its address.
+//! - **A door is not known as one.** A relay does not say what it moves, and
+//!   neither does an output for a blind. A garage or a gate behind one of them
+//!   opens without a question, and with all others of its kind. Home Assistant
+//!   does the same.
 //!
 //! # What it changes in a device
 //!

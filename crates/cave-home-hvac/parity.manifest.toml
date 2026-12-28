@@ -82,6 +82,10 @@ spec = "HA vicare climate: circuits, modes, presets, target temperature of the a
 ours = "src/home/entities.rs"
 
 [[mapped]]
+spec = "HA vicare water_heater: how warm the hot water is and is to be, and whether it is on; it takes a temperature and nothing else"
+ours = "src/home/entities.rs, src/home/maker/features.rs"
+
+[[mapped]]
 spec = "HA vicare sensors, binary sensors, number and buttons of a heat pump, with classes and units"
 ours = "src/home/looks.rs, src/home/entities.rs"
 
@@ -120,11 +124,6 @@ note     = "ADR-012, ROADMAP M8: everything was tested against a bridge and a se
 area     = "Open3E and tables of other bridges in `cave-home run`, and pages of the Portal for the settings and the sign-in"
 priority = "phase-1b"
 note     = "ADR-012: `cave-home run` starts the way by the maker (`vicare:`, `cave-home vicare sign-in`). The way over MQTT has no section in configuration.yaml yet."
-
-[[unmapped]]
-area     = "HA vicare water_heater"
-priority = "phase-1b"
-note     = "ADR-012: the hub has the domain since #91, and the adapter does not use it yet: hot water is sensors, a number and buttons. In release 2026.12.3 there is one for each circuit, with the temperature of the water, the one it is to have between 10 and 60 °C, and a state that says whether hot water is on (`components/vicare/water_heater.py`)."
 
 [[unmapped]]
 area     = "HA vicare: heating curve, hysteresis and second temperature of the hot water as numbers, dhw_operating_mode and operating_mode as a select, schedules and circulation schedule, holiday programmes and their sensors, set_vicare_mode"

@@ -89,9 +89,9 @@ files     = [
     "crates/cave-home-esphome/src/adapter/entities/numbers.rs",
     "crates/cave-home-finder/src/table/mod.rs",
     "crates/cave-home-finder/src/table/usb.rs",
-    "crates/cave-home-groups/src/units/table.rs",
     "crates/cave-home-hub/src/color.rs",
     "crates/cave-home-hub/src/color/names.rs",
+    "crates/cave-home-hub/src/units/table.rs",
     "crates/cave-home-hue/src/bridge.rs",
     "crates/cave-home-hue/src/errors.rs",
     "crates/cave-home-hue/src/home/finding.rs",
@@ -116,6 +116,7 @@ data      = [
     "crates/cave-home-shelly/tests/recordings/home-assistant/*.json",
 ]
 read_for  = [
+    "cave-home-alarm",
     "cave-home-automation",
     "cave-home-binary",
     "cave-home-calendar",
@@ -127,6 +128,7 @@ read_for  = [
     "cave-home-esphome",
     "cave-home-finder",
     "cave-home-freeathome",
+    "cave-home-garden",
     "cave-home-groups",
     "cave-home-helpers",
     "cave-home-history",
@@ -158,7 +160,7 @@ read_for  = [
 [[source]]
 name      = "the frontend of Home Assistant"
 upstream  = "https://github.com/home-assistant/frontend"
-release   = "20261125.7, and 20260429.0 for the history"
+release   = "20261125.7"
 licence   = "Apache-2.0"
 copyright = "the authors of Home Assistant"
 read_for  = ["cave-home-energy", "cave-home-history", "cave-home-portal"]
@@ -198,6 +200,32 @@ licence   = "MIT"
 copyright = "2018 Daniel Høyer Iversen"
 text      = "pymetno.txt"
 read_for  = ["cave-home-weather"]
+
+[[source]]
+name      = "aioecowitt"
+upstream  = "https://github.com/home-assistant-libs/aioecowitt"
+release   = "2026.6.0"
+licence   = "Apache-2.0"
+copyright = "2021 root@garbled.net, 2022 pvizeli@syshack.ch"
+note      = "The table of its fields, what it works out, and three messages from its tests."
+files     = [
+    "crates/cave-home-garden/src/ecowitt/message.rs",
+    "crates/cave-home-garden/src/ecowitt/sensors.rs",
+    "crates/cave-home-garden/src/ecowitt/worked_out.rs",
+]
+data      = ["crates/cave-home-garden/tests/ecowitt/answers.json"]
+read_for  = ["cave-home-garden"]
+
+[[source]]
+name      = "meteocalc"
+upstream  = "https://github.com/malexer/meteocalc"
+release   = "1.1.0"
+licence   = "MIT"
+copyright = "2016 Oleksii (Alex) Markov"
+text      = "meteocalc.txt"
+note      = "The formulas for wind, heat and dew. The text of its licence is in its repository and not in its package."
+files     = ["crates/cave-home-garden/src/ecowitt/worked_out.rs"]
+read_for  = ["cave-home-garden"]
 
 [[source]]
 name      = "ntfy"
@@ -343,6 +371,29 @@ copyright = "2024 Paulmann Licht GmbH"
 text      = "ezsp.txt"
 note      = "Read for layouts that are in a document of Silicon Labs; no code is from it."
 read_for  = ["cave-home-zigbee", "cave-home-zigbee-stick"]
+
+[[source]]
+name      = "zha"
+upstream  = "https://github.com/zigpy/zha"
+release   = "2.5.2"
+licence   = "Apache-2.0"
+copyright = "the authors of zha"
+note      = "Only its test data was opened, tests/data/devices: what devices have told about themselves. Its code was not."
+files     = ["crates/cave-home-zigbee-stick/src/captured.rs"]
+
+[[source]]
+name      = "node-zwave-js"
+upstream  = "https://github.com/zwave-js/zwave-js"
+release   = "15.34.1"
+licence   = "MIT"
+copyright = "2018-2024 AlCalzone"
+text      = "node-zwave-js.txt"
+note      = "The commands, the orders for a stick and the start of one. The frames between the home and a stick are from a document, the Serial API Host Application Programming Guide 8.1.0 of Silicon Labs."
+files     = [
+    "crates/cave-home-zwave/src/command_class/thermostat.rs",
+    "crates/cave-home-zwave/src/sensor_decode.rs",
+]
+read_for  = ["cave-home-zwave", "cave-home-zwave-stick"]
 
 [[source]]
 name      = "the models of the SunSpec Alliance"

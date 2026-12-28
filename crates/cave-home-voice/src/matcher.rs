@@ -185,11 +185,9 @@ fn walk(
 
     match head {
         Element::Word(w) => {
-            if pos < tokens.len() && &tokens[pos] == w {
-                walk(intent, rest, tokens, pos + 1, slots, accept)
-            } else {
-                false
-            }
+            pos < tokens.len()
+                && &tokens[pos] == w
+                && walk(intent, rest, tokens, pos + 1, slots, accept)
         }
         Element::Optional(inner) => {
             // Branch 1: take the optional group.

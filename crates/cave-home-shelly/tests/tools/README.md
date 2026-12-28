@@ -23,5 +23,5 @@ fails until the answers are from them:
     ha/bin/python -I ask.py ../home/asked/cases.json > answers.json
 
 What the parts of Home Assistant need that it loads for this (`camera`,
-`bluetooth`, `esphome`, `hassio`) is in their `manifest.json`, under
+`bluetooth`, `esphome`, `hassio`, `infrared`) is in their `manifest.json`, under
 `requirements`. With names of devices behind the file it asks about these alone.

@@ -272,7 +272,7 @@ impl Keeper {
                 Ok(page) => page,
                 // Not every device has some. Another one is busy.
                 Err(failure) => {
-                    has_all = failure.is_unknown_method();
+                    has_all = count == 0 && failure.is_unknown_method();
                     break;
                 }
             };
@@ -294,8 +294,12 @@ impl Keeper {
             has_room &= known.learn(components);
             count += components.len();
             let total = page["total"].as_u64();
-            has_all = total.is_some_and(|total| u64::try_from(count).is_ok_and(|all| all >= total));
-            if components.is_empty() || has_all {
+            let is_all = |count: usize| {
+                total.is_some_and(|total| u64::try_from(count).is_ok_and(|count| count >= total))
+            };
+            // One that is on two pages stands for another one that was on none.
+            has_all = is_all(known.extra.len());
+            if components.is_empty() || is_all(count) {
                 break;
             }
         }

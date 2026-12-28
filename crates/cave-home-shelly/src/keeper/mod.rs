@@ -347,6 +347,10 @@ impl Keeper {
             if let Some(memory) = &self.shared.memory {
                 memory.forget(&mac);
             }
+            if self.address.is_none() {
+                // Nobody else says it, and a rule may go by it.
+                self.warns(Trouble::Silent);
+            }
             let cleared = self.clear();
             self.known = None;
             return cleared;
@@ -671,24 +675,29 @@ impl Keeper {
             memory.forget(known.mac());
         }
         if self.told != Some(trouble) && self.is_to_be_named() {
-            let name = self.known.as_ref().map(Known::name);
-            // One that has only called has no other name.
-            let name = name.or_else(|| {
-                let mac = self.expected.as_ref().filter(|_| self.address.is_none());
-                mac.cloned()
-            });
-            let place = self.address.as_ref().map(|at| format!(" at {at}"));
-            let (name, place) = (
-                name.map(|name| format!(" `{name}`")).unwrap_or_default(),
-                place.unwrap_or_default(),
-            );
-            let message = trouble.message(crate::Language::English);
-            tracing::warn!(target: LOG, "the Shelly device{name}{place} is not in your home: {message}");
+            self.warns(trouble);
         }
         self.told = Some(trouble);
         let cleared = self.clear();
         self.shared.places.give_up(&self.seat);
         cleared
+    }
+
+    /// Say in the log what is the matter with the device.
+    fn warns(&self, trouble: Trouble) {
+        let name = self.known.as_ref().map(Known::name);
+        // One that has only called has no other name.
+        let name = name.or_else(|| {
+            let mac = self.expected.as_ref().filter(|_| self.address.is_none());
+            mac.cloned()
+        });
+        let place = self.address.as_ref().map(|at| format!(" at {at}"));
+        let (name, place) = (
+            name.map(|name| format!(" `{name}`")).unwrap_or_default(),
+            place.unwrap_or_default(),
+        );
+        let message = trouble.message(crate::Language::English);
+        tracing::warn!(target: LOG, "the Shelly device{name}{place} is not in your home: {message}");
     }
 }
 

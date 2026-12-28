@@ -1,10 +1,12 @@
 # cave-home-orchestration
 
 **Status:** Umbrella crate. ADR-004 Accepted 2026-05-14 — cave-home's
-orchestration layer is a **line-by-line Rust port of
-[`k3s-io/k3s`](https://github.com/k3s-io/k3s)** (Apache-2.0),
-implemented in this crate and its sub-crates, all linked into the
-single cave-home unified binary (Charter §5).
+orchestration layer is to become a **line-by-line Rust port of
+[`k3s-io/k3s`](https://github.com/k3s-io/k3s)** (Apache-2.0). What is
+in this crate and its sub-crates follows the documented behaviour
+instead; ADR-034 records that and the way to the target. About half of
+them are in the program: the [README](../../README.md#what-works-today)
+says which, and that containers are simulated there.
 
 See [`../../docs/adr/ADR-004-orchestration-layer.md`](../../docs/adr/ADR-004-orchestration-layer.md)
 for the decision record, the rejected alternatives, and the phase
