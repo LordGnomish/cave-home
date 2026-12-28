@@ -7,6 +7,8 @@
 //!
 //! - [`code`] — the code of a household, and how often somebody may be wrong
 //!   about it.
+//! - [`in_a_row`] — how many codes a lock takes that does not say whether one was
+//!   wrong.
 //! - [`keypad`] — a keypad that takes no code for a while after too many wrong
 //!   ones.
 //! - [`pauses`] — pauses that get longer.
@@ -23,9 +25,11 @@
 extern crate alloc;
 
 pub mod code;
+pub mod in_a_row;
 pub mod keypad;
 pub mod pauses;
 
 pub use code::{CodeCredential, CodeDigest, CodeError, CodeVerdict, LockCode};
+pub use in_a_row::{CodesInARow, LockRule};
 pub use keypad::{Checked, Keypad};
 pub use pauses::Backoff;

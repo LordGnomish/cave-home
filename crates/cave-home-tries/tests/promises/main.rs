@@ -8,6 +8,7 @@
 
 mod codes;
 mod drawn;
+mod in_a_row;
 mod keypad;
 mod pauses;
 
