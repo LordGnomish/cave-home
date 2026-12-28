@@ -17,6 +17,7 @@
 //! |---|---|
 //! | `report light.sofa on` | somebody switches the lamp at the wall |
 //! | `report sensor.power 0.4 {"unit_of_measurement":"kW"}` | it measures something |
+//! | `report binary_sensor.smoke_in_the_kitchen on {"device_class":"smoke"}` | there is smoke |
 //! | `lose light.sofa` | the lamp has no power any more |
 //! | `add switch Fan` | a new plug is there |
 //! | `rename light.sofa Reading lamp` | somebody gives the lamp another name |
@@ -50,6 +51,12 @@ const ROOMS: [(&str, &[Device]); 3] = [
         &[
             ("light", "Ceiling", "on", "{}"),
             ("light", "Sofa", "off", "{}"),
+            (
+                "scene",
+                "Coming home",
+                "unknown",
+                r#"{"entity_id":["light.sofa","cover.garage_door"],"opens":["cover.garage_door"]}"#,
+            ),
             // It can do everything there is a control for.
             (
                 "light",
@@ -104,6 +111,19 @@ const ROOMS: [(&str, &[Device]); 3] = [
                     "preset_modes":["auto","sleep"],"preset_mode":null}"#,
             ),
             ("switch", "Coffee machine", "off", "{}"),
+            // It takes every wish and does nothing.
+            (
+                "light",
+                "Stubborn lamp",
+                "off",
+                r#"{"supported_color_modes":["brightness"]}"#,
+            ),
+            (
+                "binary_sensor",
+                "Smoke in the kitchen",
+                "off",
+                r#"{"device_class":"smoke"}"#,
+            ),
             ("sensor", "Power", "0.4", r#"{"unit_of_measurement":"kW"}"#),
         ],
     ),
@@ -163,6 +183,9 @@ const TRACKS: [(&str, &str); 3] = [
 
 /// What somebody has to type for the lock.
 const CODE: &str = "2580";
+
+/// The lamp that does nothing.
+const STUBBORN: &str = "light.stubborn_lamp";
 
 /// How long a blind needs for a twentieth of its way.
 const A_LITTLE: Duration = Duration::from_millis(300);
@@ -407,7 +430,11 @@ impl Known {
 impl Control for Obedient {
     fn command(&self, command: Command) -> BoxFuture<'_, Result<(), ControlError>> {
         Box::pin(async move {
+            if self.0.id.get().is_some_and(|id| id == STUBBORN) {
+                return Ok(());
+            }
             match command {
+                Command::Activate(_) => self.0.report("2026-12-24T18:00:00+00:00", |_| {}),
                 Command::TurnOn(wanted) => self.0.shine(wanted),
                 Command::TurnOff(_) => self.0.report("off", |_| {}),
                 Command::Cover(wanted) => self.0.clone().cover(wanted),

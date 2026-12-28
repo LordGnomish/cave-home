@@ -48,6 +48,15 @@ fn speeds<'m>(members: &Members<'m>) -> Vec<&'m str> {
     speeds
 }
 
+/// The first class of a member that people come in by.
+fn entrance<'m>(members: &Members<'m>) -> Option<&'m str> {
+    let classes = members.values("device_class").into_iter();
+    let mut classes = classes.filter_map(Value::as_str);
+    classes.find(|class| ["door", "garage", "gate"].contains(class))
+}
+
+/// `class` is what the file says that it is. Without that a group with a garage,
+/// a gate or a door in it says so: whoever shows it asks before it opens.
 pub fn cover(members: &Members<'_>, class: Option<&str>) -> Shown {
     let known = members.are_known(Mode::Any);
     let is_closed = is_closed(members);
@@ -81,7 +90,10 @@ pub fn cover(members: &Members<'_>, class: Option<&str>) -> Shown {
                 "current_tilt_position",
                 position(members, cover::SET_TILT_POSITION, "current_tilt_position"),
             ),
-            ("device_class", class.map(Value::from)),
+            (
+                "device_class",
+                class.or_else(|| entrance(members)).map(Value::from),
+            ),
             (
                 "supported_speeds",
                 (!speeds.is_empty()).then(|| json!(speeds)),

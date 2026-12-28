@@ -120,6 +120,36 @@ async fn a_group_cannot_be_set_into_itself() -> TestResult {
     lived.stop().await
 }
 
+/// The page asks before a garage, a gate or a door opens, and goes by the class.
+/// A group with one in it is asked about in the same way.
+#[tokio::test]
+async fn a_group_that_opens_a_garage_says_so() -> TestResult {
+    let text = "\
+cover:
+  - {platform: group, name: All, entities: [cover.blind, cover.garage]}
+  - {platform: group, name: Said, device_class: gate, entities: [cover.garage]}
+  - {platform: group, name: Around, entities: [cover.all]}
+  - {platform: group, name: Blinds, entities: [cover.blind, cover.other]}
+";
+    let class = |class: &str| json!({"device_class": class, "supported_features": 3});
+    let lived = Lived::new(text, &json!({}))?;
+    lived.becomes("cover.blind", "closed", &class("shutter"))?;
+    lived.becomes("cover.other", "closed", &json!({"supported_features": 3}))?;
+    let shown = |id: &str| lived.attribute(id, "device_class");
+    assert_eq!(shown("cover.all"), Value::Null);
+    // It has told nobody yet how it is.
+    lived.becomes("cover.garage", "unknown", &class("garage"))?;
+    for (id, expected) in [
+        ("cover.all", json!("garage")),
+        ("cover.said", json!("gate")),
+        ("cover.around", json!("garage")),
+        ("cover.blinds", Value::Null),
+    ] {
+        assert_eq!(shown(id), expected, "{id}");
+    }
+    lived.stop().await
+}
+
 /// Two lamps in the kitchen, and one of them is called like the group.
 #[tokio::test]
 async fn a_group_can_have_the_name_of_a_member() -> TestResult {

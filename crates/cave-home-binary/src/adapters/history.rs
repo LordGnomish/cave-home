@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `recorder:`, or `history:`: the home remembers what happens
 //! (<https://www.home-assistant.io/integrations/recorder/>, `CONFIG_SCHEMA` in
-//! `components/recorder/__init__.py` of Home Assistant 2026.5.2).
+//! `components/recorder/__init__.py` of Home Assistant; which release that is
+//! stands in the `parity.manifest.toml` of cave-home-history).
 //!
 //! It begins when one of the two sections is there, and never by itself: nobody
 //! is to find out later that it was all written down. Where people are is never
@@ -333,6 +334,7 @@ history: {include: {domains: cover}, exclude: {entities: sensor.cellar, entity_g
             hiding: Arc::default(),
             orders: crate::orders::Orders::default(),
             memory: Memory::default(),
+            deliveries: cave_home_portal_server::Deliveries::default(),
             at_home: crate::adapters::AtHome::default(),
         };
         let lamp = with.home.add_entity(

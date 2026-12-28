@@ -203,7 +203,7 @@ fn put_aside(path: &Path) {
     let moved = fs::rename(path, &aside);
     tracing::error!(
         target: "cave_home_helpers",
-        "what your switches, numbers and timers were set to could not be read; they begin as if \
+        "what your switches, numbers and timers were set to could not be read — they begin as if \
          they were new{}",
         match moved {
             Ok(()) => format!(", and the damaged file is `{}` now", aside.display()),

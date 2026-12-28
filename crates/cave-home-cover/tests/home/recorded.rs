@@ -20,9 +20,6 @@ const DIFFERENT: [(&str, &str); 5] = [
 
 const ONE_BUTTON: &str = "nobody moves it until the household has said that it wants that";
 
-/// A speed can be chosen: no cover here has that yet.
-const SPEED: u64 = 256;
-
 fn file(name: &str) -> Result<Value, TestError> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/home/recorded");
     Ok(serde_json::from_slice(&std::fs::read(folder.join(name))?)?)
@@ -117,16 +114,17 @@ async fn real_devices_look_as_in_home_assistant() -> TestResult {
             let own = covers.find(|one| one.unique_id() == url);
             let id = own.and_then(cave_home_hub::OwnEntity::id);
             let id = id.unwrap_or_default();
-            let shown = json!({
+            let mut shown = json!({
                 "state": house.state(&id),
                 "position": house.attribute(&id, "current_position"),
                 "tilt": house.attribute(&id, "current_tilt_position"),
                 "features": house.attribute(&id, "supported_features"),
                 "device_class": house.attribute(&id, "device_class"),
             });
-            let mut expected = expected;
-            let features = expected["features"].as_u64().unwrap_or_default();
-            expected["features"] = json!(features & !SPEED);
+            let speeds = house.attribute(&id, "supported_speeds");
+            if !speeds.is_null() {
+                shown["speeds"] = speeds;
+            }
             if shown != expected {
                 wrong.push(format!("{name} {widget}: {shown}, not {expected}"));
             }

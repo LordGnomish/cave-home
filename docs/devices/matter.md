@@ -4,8 +4,10 @@ Lamps, plugs, sensors, blinds, locks and thermostats with the Matter sign work
 with your home directly, without the internet and without the app of their maker.
 
 **Nobody has tried this with a device from a shop yet.** So far it has worked with
-imitated ones. If yours does not work, the log of your home is what helps:
-`sudo journalctl --unit cave-home`.
+imitated ones. If yours does not work, the command that adds it says why. The log
+of your home, `sudo journalctl --unit cave-home`, says which devices have not
+answered for some minutes. With `--log-level debug` in `/etc/default/cave-home` it
+says more, for whoever looks for a mistake.
 
 ## What has to be there first
 
@@ -47,8 +49,9 @@ sudo cave-home matter add
 
 It asks for the code. Type the digits with or without lines and spaces between
 them. If you have the text of the square code, which begins with `MT:`, take that
-instead. The code can stand behind the command as well, but then others who use
-this computer can see it in the list of its programs.
+instead. The code can stand behind the command as well, but then it is in the list
+of programs of this computer, in what your shell remembers, and, with `sudo`, in
+the log.
 
 After a moment the command says what the device is called in a rule. If nobody
 knows who has made it, it says so as well: your hub does not ask the internet for
@@ -81,6 +84,10 @@ the devices behind it go.
    what can be in between.
 3. **Was it in another home?** Reset it, as its manual says, or let the app that
    it is in share it.
+4. **Has your hub a firewall?** It has to let UDP in from the addresses of your
+   home network. Your devices begin to talk by themselves, and the port of your hub
+   is another one after every start. [What else a firewall has to let
+   in](../finding-devices.md)
 
 ## The key of your home
 
@@ -91,8 +98,11 @@ devices know that they belong to you.
 - **It has to be in the copy of your home.** It is in the one that
   [`sudo cave-home backup`](../backup.md) makes. Make another one when you have
   added a device: an older copy does not know that one.
-- **If it is lost**, nobody can make it again. Reset every Matter device then, and
-  add it once more.
+- **If it is lost**, nobody can make it again. `sudo cave-home matter devices` shows
+  what is left of the devices from before. Remove each of them, reset the device,
+  and add it once more, in this order: then it has its old name in your rules, if
+  you have not given it another one.
+- **If you put a saved copy back**, stop your home before that, and start it after.
 - **Keep it to yourself.** Whoever has this file can use your devices, your locks
   among them. If somebody else has got it, stop your home, delete the file, start
   your home again, and reset and add each device.

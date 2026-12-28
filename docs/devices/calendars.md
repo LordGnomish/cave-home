@@ -58,6 +58,8 @@ them:
 
 ```yaml
 calendar:
+  - {name: Family, file: family.ics}
+  - {name: Bins, file: bins.ics}
   - platform: group
     name: Everything
     entities: [calendar.family, calendar.bins]

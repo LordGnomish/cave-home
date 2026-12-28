@@ -72,7 +72,12 @@ impl Shown {
                 Ok(()) => {}
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
-                    tracing::warn!(target: LOG, "`{}` is left out: {error}", thing.name);
+                    tracing::warn!(
+                        target: LOG,
+                        "`{}` is left out: {error} — start your home again, and update it if that \
+                         does not help",
+                        thing.name
+                    );
                 }
             }
         }

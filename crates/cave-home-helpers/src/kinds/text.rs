@@ -113,7 +113,8 @@ impl Settings {
             Err(why) => {
                 tracing::warn!(
                     target: "cave_home_helpers",
-                    "the `initial` of a text was not taken: {why}"
+                    "the `initial` of a text was not taken: {why} — write one that fits, or take \
+                     `initial` out"
                 );
                 None
             }
@@ -186,7 +187,10 @@ impl Helper for Text {
         let text = data.get("value").and_then(value::text).unwrap_or_default();
         if let Err(why) = self.settings.check(&text) {
             // In Home Assistant this is a line in the log and no error.
-            tracing::warn!(target: "cave_home_helpers", "a text was not taken: {why}");
+            tracing::warn!(
+                target: "cave_home_helpers",
+                "a text was not taken: {why} — it stays as it was"
+            );
             return Ok(Done::default());
         }
         self.text = Some(text);

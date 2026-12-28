@@ -208,7 +208,7 @@ impl Knx {
             entities.push(Entity {
                 own,
                 name: described.name,
-                line: described.line,
+                place: described.place,
                 sync: described.sync,
                 thing: thing::thing(described.kind, home.clock()),
             });
@@ -229,7 +229,7 @@ impl Knx {
         // Nobody hears it if the home has been stopped before.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: LOG, "KNX has ended: {error}");
+            tracing::error!(target: LOG, "KNX has ended: {error} — start your home again");
         }
     }
 }

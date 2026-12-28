@@ -10,8 +10,11 @@ use crate::device::news;
 use crate::streams::{Next, Stream};
 use crate::view::{self, Places};
 use cave_home_hub::Home;
+use cave_home_portal::alarm::Alarm;
 use cave_home_portal::label::Lang;
-use cave_home_portal::live::{HOME_CHANGED, LONGEST_SILENCE, STILL_THERE, device_changed};
+use cave_home_portal::live::{
+    HOME_CHANGED, LONGEST_SILENCE, STILL_THERE, alarm_changed, device_changed,
+};
 use cave_home_portal::page::Pages;
 use cave_home_portal::serving::Address;
 use cave_home_portal::theme::Theme;
@@ -42,6 +45,10 @@ pub struct Events {
     page: Address,
     /// The rooms the page knows, or is about to load.
     places: Places,
+    /// The dangers the page knows, or is about to load.
+    alarms: Vec<Alarm>,
+    /// What is told after that of a danger.
+    then: Option<String>,
     /// The day on which it was loaded, by the clock of the home.
     day: Date,
     look: Pin<Box<Sleep>>,
@@ -62,6 +69,8 @@ impl Events {
         Self {
             is_new: true,
             places: view::places(&home),
+            alarms: view::alarms(&home, &changes),
+            then: None,
             day: home.clock().now().date(),
             stream,
             home,
@@ -85,11 +94,19 @@ impl Events {
             if std::mem::take(&mut self.is_new) {
                 break STILL_THERE.to_owned();
             }
+            if let Some(event) = self.then.take() {
+                break event;
+            }
             match self.stream.poll_next(context) {
                 Poll::Ready(Some(Next::Device(id))) => {
                     // One that is gone by now is the next news, and one that
                     // is not on the page is none.
-                    if let Some(event) = self.device_changed(&id) {
+                    let event = self.device_changed(&id);
+                    if let Some(alarm) = self.alarm_changed() {
+                        self.then = event;
+                        break alarm;
+                    }
+                    if let Some(event) = event {
                         break event;
                     }
                 }
@@ -112,14 +129,30 @@ impl Events {
         Poll::Ready(Some(event))
     }
 
-    /// `None` if the page does not show the device.
-    fn device_changed(&self, id: &str) -> Option<String> {
-        let pages = Pages {
-            theme: &Theme::default_in(self.lang),
+    /// `None` if there is no other danger than before. Every page is told.
+    fn alarm_changed(&mut self) -> Option<String> {
+        let alarms = view::alarms(&self.home, &self.changes);
+        if alarms == self.alarms {
+            return None;
+        }
+        self.alarms = alarms;
+        Some(alarm_changed(&self.pages(&Theme::default_in(self.lang))))
+    }
+
+    fn pages<'a>(&'a self, theme: &'a Theme) -> Pages<'a> {
+        Pages {
+            theme,
             lang: self.lang,
             form_token: &self.form_token,
+            alarms: &self.alarms,
             refused: None,
-        };
+        }
+    }
+
+    /// `None` if the page does not show the device.
+    fn device_changed(&self, id: &str) -> Option<String> {
+        let theme = Theme::default_in(self.lang);
+        let pages = self.pages(&theme);
         match &self.page {
             Address::Home => self.tile_changed(&pages, id),
             Address::Room(room) => {
@@ -132,6 +165,7 @@ impl Events {
 
     fn tile_changed(&self, pages: &Pages<'_>, id: &str) -> Option<String> {
         let (device, state) = view::placed(&self.home, &self.home.states().get(id)?)?;
+        let state = view::noted(&device, state, &self.changes);
         Some(device_changed(pages, &device, Some(&state)))
     }
 
@@ -146,6 +180,7 @@ impl Events {
     /// are now.
     fn home_changed(&mut self) -> String {
         self.places = view::places(&self.home);
+        self.alarms = view::alarms(&self.home, &self.changes);
         self.day = self.home.clock().now().date();
         HOME_CHANGED.to_owned()
     }
