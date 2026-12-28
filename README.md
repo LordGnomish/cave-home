@@ -81,6 +81,7 @@ on a page of its own.
 | The sun, zones and people | `sun:`, `zone:`, `person:` | reports of our own; no phone |
 | Rules, as in Home Assistant | `automations.yaml` | rules and simulated devices |
 | Switches, timers, scenes and scripts of your own | `input_boolean:`, `timer:`, `scene:`, `script:` | the running home |
+| The alarm of the house; rules connect its sensors and the siren | `alarm_control_panel:` | alarms that were played in Home Assistant too; no sensor and no siren |
 | Several things as one | `group:` | simulated devices |
 | What has happened | `recorder:` | the running home |
 | Messages to phones | `notifications.yaml` | simulated servers; no phone |
@@ -103,7 +104,6 @@ whatever you write into the settings.
 | Tesla Powerwall | `cave-home-tesla` | no |
 | Z-Wave | `cave-home-zwave` | no |
 | Doorbells | `cave-home-doorbell` | no |
-| Alarm panels | `cave-home-alarm` | no |
 | Cameras: zones and clips | `cave-home-camera` | no |
 | Voice: what a sentence means | `cave-home-voice` | no |
 | Voice assistant | `cave-home-jarvis` | no; it neither hears nor speaks |
