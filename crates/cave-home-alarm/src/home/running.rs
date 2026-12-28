@@ -21,8 +21,10 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
+use time::OffsetDateTime;
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
@@ -37,6 +39,13 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// How long an alarm that sounds at the start waits for the rules, which are to
 /// hear of it.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How soon the home notices that somebody has set its clock. The file says by that
+/// clock when a time is over.
+const LOOKS_AT_THE_CLOCK: Duration = Duration::from_secs(60);
+
+/// A clock is always set a little, and that changes nothing.
+const SLIGHTLY: time::Duration = time::Duration::seconds(2);
 
 /// The alarms of a home. They end when this is dropped.
 pub struct Alarms {
@@ -55,6 +64,8 @@ struct Running {
     changed: Notify,
     /// Held while the file is written.
     writing: Mutex<()>,
+    /// Whether it has been saved for the last time: nothing happens after that.
+    has_ended: AtomicBool,
 }
 
 struct Unit {
@@ -62,7 +73,8 @@ struct Unit {
     entity: OnceLock<OwnEntity>,
     panel: Mutex<Panel>,
     /// How it sounds as soon as the rules are there, if it did at the start.
-    held: Mutex<Option<Phase>>,
+    /// What it is until then stands in front.
+    held: Mutex<Option<(Phase, Phase)>>,
     tries: Tries,
     /// Told when its time may be another one.
     changed: Notify,
@@ -100,6 +112,7 @@ impl Alarms {
         let units = config.alarms.into_iter().map(|settings| {
             let was_there = known.iter().any(|own| own.unique_id() == settings.key);
             let before = kept.as_ref().map(|kept| kept.get(&settings.key));
+            let wrong = before.flatten().map_or(0, |kept| kept.wrong_codes);
             let panel = Panel::new(settings.plan.clone(), Phase::Rests(Rest::Unknown));
             let found = match before {
                 Some(Some(kept)) => kept.now(&panel, now, shown),
@@ -112,7 +125,7 @@ impl Alarms {
             };
             tell_about_the_start(&settings.name, found.as_ref());
             let phase = found.map_or_else(|| panel.phase(), |found| found.phase);
-            let held = matches!(phase, Phase::Sounds { .. }).then_some(phase);
+            let sounds = matches!(phase, Phase::Sounds { .. }).then_some(phase);
             let phase = match phase {
                 Phase::Sounds { from, .. } => Phase::Pending {
                     from,
@@ -123,9 +136,9 @@ impl Alarms {
             Arc::new(Unit {
                 panel: Mutex::new(Panel::new(settings.plan.clone(), phase)),
                 settings,
-                held: Mutex::new(held),
+                held: Mutex::new(sounds.map(|sounds| (phase, sounds))),
                 entity: OnceLock::new(),
-                tries: Tries::default(),
+                tries: Tries::after(wrong, now),
                 changed: Notify::new(),
             })
         });
@@ -140,6 +153,7 @@ impl Alarms {
             },
             changed: Notify::new(),
             writing: Mutex::default(),
+            has_ended: AtomicBool::default(),
         });
         let mut tasks = JoinSet::new();
         for unit in &running.units {
@@ -159,11 +173,13 @@ impl Alarms {
     pub fn rules_are_there(&self) {
         for unit in &self.running.units {
             let held = unit.held.lock().take();
-            let Some(held) = held else { continue };
+            let Some((waits, held)) = held else {
+                continue;
+            };
             // In a home that has stopped there is nobody to tell.
             let _ = self
                 .running
-                .happens(unit, |panel, now| panel.go_on(held, now));
+                .happens(unit, |panel, now| panel.go_on(waits, held, now));
         }
     }
 
@@ -174,7 +190,11 @@ impl Alarms {
     pub async fn stop(mut self) -> io::Result<()> {
         self.tasks.shutdown().await;
         let running = self.running.clone();
-        let saved = running.in_turn(|| running.all());
+        // Whoever comes after this is told that it is over, and not that it is done.
+        let saved = running.in_turn(|| {
+            running.has_ended.store(true, Ordering::SeqCst);
+            running.all()
+        });
         let saved = match saved {
             Ok(all) => save(&running, all).await,
             // Without the home the folder may belong to somebody else already.
@@ -235,13 +255,22 @@ async fn watch(running: Arc<Running>, unit: Arc<Unit>) {
 async fn keep(running: Arc<Running>) {
     let mut pause = FIRST_PAUSE;
     let mut has_failed = false;
+    let mut set = running.clock_is_set();
     loop {
         if has_failed {
             tokio::time::sleep(pause).await;
             pause = LONGEST_PAUSE.min(pause * 2);
         } else {
-            running.changed.notified().await;
+            tokio::select! {
+                () = running.changed.notified() => {}
+                () = tokio::time::sleep(LOOKS_AT_THE_CLOCK) => {
+                    if (running.clock_is_set() - set).abs() < SLIGHTLY {
+                        continue;
+                    }
+                }
+            }
         }
+        set = running.clock_is_set();
         let Ok(all) = running.in_turn(|| running.all()) else {
             return;
         };
@@ -257,7 +286,8 @@ async fn keep(running: Arc<Running>) {
                 tracing::error!(
                     target: "cave_home_alarm",
                     "how your alarms are is not saved yet, and nobody will know it after a power \
-                     failure: {error}"
+                     failure: {error} — make room on the disk, and make the folder writable for \
+                     cave-home"
                 );
             }
             _ => {}
@@ -283,11 +313,18 @@ impl Running {
         done.ok_or(Refused::Stopped)
     }
 
+    /// What the clock shows without the time the home has been running: another
+    /// moment as soon as somebody has set it.
+    fn clock_is_set(&self) -> OffsetDateTime {
+        self.home.clock().now() - self.home.clock().running()
+    }
+
     fn all(&self) -> All {
         let (now, shown) = (self.home.clock().running(), self.home.clock().now());
         let mut all = self.others.clone();
         for unit in &self.units {
-            let kept = Kept::of(unit.panel.lock().phase(), now, shown);
+            let mut kept = Kept::of(unit.panel.lock().phase(), now, shown);
+            kept.wrong_codes = unit.tries.wrong();
             all.insert(unit.settings.key.clone(), kept);
         }
         all
@@ -316,7 +353,12 @@ impl Running {
             }
             Err(Refused::Stopped) => Err(AlarmsError::Stopped),
             Err(error) => {
-                tracing::error!(target: "cave_home_alarm", "{}: {error}", settings.name);
+                tracing::error!(
+                    target: "cave_home_alarm",
+                    "the alarm `{}` cannot be shown: {error} — start your home again, and update \
+                     it if that does not help",
+                    settings.name
+                );
                 Ok(())
             }
         }
@@ -329,6 +371,9 @@ impl Running {
         mut step: impl FnMut(&mut Panel, Duration),
     ) -> Result<(), Refused> {
         self.in_turn(|| {
+            if self.has_ended.load(Ordering::SeqCst) {
+                return Err(Refused::Stopped);
+            }
             let now = self.home.clock().running();
             // One thing after the other: whoever waits for the alarm to sound
             // hears of it also if it is disarmed in the same moment.
@@ -348,7 +393,8 @@ impl Running {
                     self.changed.notify_one();
                 }
             }
-        })
+            Ok(())
+        })?
     }
 
     /// Tell the home how `unit` is. The turn is ours.
@@ -384,7 +430,12 @@ impl Running {
             return;
         };
         if let Err(error) = entity.report(phase.word(), attributes) {
-            tracing::error!(target: "cave_home_alarm", "{}: {error}", settings.name);
+            tracing::error!(
+                target: "cave_home_alarm",
+                "the alarm `{}` cannot be shown: {error} — start your home again, and update it \
+                 if that does not help",
+                settings.name
+            );
         }
     }
 
@@ -466,12 +517,16 @@ impl Running {
         };
         let is_right = || is_the_same(code.as_str(), typed.as_str());
         match unit.tries.look_at(self.home.clock(), is_right).await {
-            Tried::Right => Ok(()),
+            Tried::Right => {
+                self.changed.notify_one();
+                Ok(())
+            }
             Tried::NotNow => {
                 let why = "others are trying codes at this moment";
                 Err(ControlError::NotDone(why.to_owned()))
             }
             Tried::Wrong => {
+                self.changed.notify_one();
                 tell();
                 refused(Code::UNSUITABLE)
             }

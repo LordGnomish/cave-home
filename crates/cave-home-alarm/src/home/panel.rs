@@ -222,9 +222,9 @@ impl Panel {
         Phase::Sounds { from, until }
     }
 
-    /// Sound as `held` says, unless somebody has done something meanwhile.
-    pub fn go_on(&mut self, held: Phase, now: Duration) {
-        if matches!(self.phase, Phase::Pending { .. }) {
+    /// Sound as `held` says if it still `waits`, and nothing has happened meanwhile.
+    pub fn go_on(&mut self, waits: Phase, held: Phase, now: Duration) {
+        if self.phase == waits {
             self.phase = held;
             self.pass(now);
         }

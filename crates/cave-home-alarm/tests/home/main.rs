@@ -5,5 +5,6 @@ mod codes;
 mod compared;
 mod config;
 mod differs;
+mod power;
 mod starts;
 mod support;

@@ -36,6 +36,9 @@ pub struct Kept {
     since: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     until: Option<String>,
+    /// How many wrong codes there have been, for the pauses after them.
+    #[serde(default)]
+    pub wrong_codes: u32,
 }
 
 /// An alarm as it is after a start.
@@ -73,6 +76,7 @@ impl Kept {
             next,
             since: written(shown),
             until: left.map(|left| written(shown + left)),
+            wrong_codes: 0,
         }
     }
 
@@ -175,8 +179,17 @@ pub fn read(folder: &Path) -> Result<Option<All>, AlarmsError> {
 /// is there in full. A home without an alarm gets no file.
 ///
 /// # Errors
-/// The disk refuses.
+/// The disk refuses. What the file has said is not so any more, so it is removed,
+/// which is possible on a full disk as well: after a start nobody says then that the
+/// house was disarmed.
 pub fn write(folder: &Path, alarms: All) -> io::Result<()> {
+    write_all(folder, alarms).inspect_err(|_| {
+        let _ = fs::remove_file(folder.join(FILE_NAME));
+        let _ = File::open(folder).and_then(|folder| folder.sync_all());
+    })
+}
+
+fn write_all(folder: &Path, alarms: All) -> io::Result<()> {
     let path = folder.join(FILE_NAME);
     if alarms.is_empty() && !path.try_exists()? {
         return Ok(());

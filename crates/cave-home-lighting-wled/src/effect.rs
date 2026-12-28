@@ -175,8 +175,8 @@ pub fn palette(id: u8) -> Option<&'static Palette> {
 /// phrase for ids outside the curated set (never the raw developer name).
 #[must_use]
 pub fn effect_name(id: u8, lang: Lang) -> &'static str {
-    effect(id).map_or_else(
-        || match lang {
+    effect(id).map_or(
+        match lang {
             Lang::En => "Light effect",
             Lang::De => "Lichteffekt",
             Lang::Tr => "Işık efekti",

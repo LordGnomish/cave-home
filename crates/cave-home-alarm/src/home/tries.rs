@@ -11,7 +11,7 @@
 //! An alarm does not know who types. So it has one queue for everybody.
 
 use cave_home_hub::Clock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 
@@ -47,6 +47,8 @@ pub enum Tried {
 #[derive(Default)]
 pub struct Tries {
     waiting: AtomicUsize,
+    /// The wrong ones in `past`, for the file.
+    wrong: AtomicU32,
     past: Mutex<Past>,
 }
 
@@ -60,6 +62,21 @@ impl Drop for Place<'_> {
 }
 
 impl Tries {
+    /// After so many `wrong` ones before the start, for a home that has been running
+    /// for `now`.
+    pub fn after(wrong: u32, now: Duration) -> Self {
+        let past = Past { wrong, last: now };
+        Self {
+            waiting: AtomicUsize::default(),
+            wrong: AtomicU32::new(wrong),
+            past: Mutex::new(past),
+        }
+    }
+
+    pub fn wrong(&self) -> u32 {
+        self.wrong.load(Ordering::SeqCst)
+    }
+
     /// Look at a code when it has its turn, and return whether it `is_right`.
     /// Whoever does not wait for that has not tried.
     pub async fn look_at(&self, clock: &Clock, is_right: impl FnOnce() -> bool + Send) -> Tried {
@@ -83,6 +100,7 @@ impl Tries {
             past.wrong = past.wrong.saturating_add(1);
             past.last = clock.running();
         }
+        self.wrong.store(past.wrong, Ordering::SeqCst);
         drop(past);
         drop(place);
         if is_right { Tried::Right } else { Tried::Wrong }

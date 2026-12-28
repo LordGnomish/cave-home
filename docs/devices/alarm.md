@@ -130,7 +130,8 @@ The services are `alarm_control_panel.alarm_arm_away`, `alarm_arm_home`,
 
 - **The code is a secret.** It is in no line of the log, in no event and not in
   the history. After five wrong ones the next one is only looked at after a
-  pause, up to ten seconds; the right one is right at the end of it. Each wrong
+  pause, up to ten seconds, also after a restart; the right one is right at the
+  end of it. Each wrong
   one is the event `manual_alarm_bad_code_attempt`, for a rule that tells you.
 - **After a power cut it is what it was.** The times go on, and what was over by
   then is over: whoever has left finds it armed. If it was about to sound, it
@@ -138,8 +139,9 @@ The services are `alarm_control_panel.alarm_arm_away`, `alarm_arm_home`,
   does not run, nobody watches, and the log says so.
 - **It never says `disarmed` if nobody knows it.** When the file about it,
   `alarms.json`, is damaged or gone, it is `unknown` until you arm it or disarm
-  it.
-- **Whoever sets the clock changes nothing** about a time that runs.
+  it. So it is after a power cut if the disk was full and it could not be saved.
+- **Whoever sets the clock changes nothing** about a time that runs. Only if the
+  power fails within a minute after that, a time can end too early or too late.
 - **Arming does not silence it.** While it sounds, or is about to, everything
   but `alarm_trigger` needs the code, also with `code_arm_required: false`.
 - A window that is open when you arm it is not noticed until somebody closes it

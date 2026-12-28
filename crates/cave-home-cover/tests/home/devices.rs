@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The devices behind a box and what they are in the home.
 
-use crate::support::{House, TestResult};
+use crate::support::{House, Scratch, TestResult, config, home_in, quick, until, within};
+use crate::tahoma::Tahoma;
 use cave_home_cover::DeviceClass;
-use cave_home_cover::somfy::{SomfyConfig, Wish};
+use cave_home_cover::somfy::{Somfy, SomfyConfig, Wish};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub const AWNING: &str = "io://1234-1234-1234/1";
 pub const WIND: &str = "io://1234-1234-1234/2";
@@ -543,6 +546,35 @@ async fn a_device_that_cannot_be_reached_is_not_available() -> TestResult {
     house.tahoma.happens(&event("DeviceAvailableEvent"));
     house.until_state(id, "open").await?;
     house.stop().await
+}
+
+/// One that is away when the home starts was not there a moment before either.
+#[tokio::test]
+async fn a_device_that_is_away_at_the_start_has_not_gone_away() -> TestResult {
+    let mut away = awning();
+    away["available"] = json!(false);
+    let tahoma = Tahoma::start(vec![away, wind()]).await?;
+    let folder = Scratch::new()?;
+    let home = home_in(&folder)?;
+    let states: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let seen = states.clone();
+    let _listening = home.bus().async_listen_dyn(
+        "state_changed",
+        Arc::new(move |event| {
+            if event.data["entity_id"] == "cover.terrace_awning" {
+                seen.lock().push(event.data["new_state"]["state"].clone());
+            }
+        }),
+    );
+    let somfy = Somfy::start(&config(&tahoma, &folder, quick())?, &home)?;
+    until(&home, "it is known", || {
+        crate::support::state(&home, "sensor.roof_wind_speed") == "2.5"
+    })
+    .await?;
+    assert_eq!(*states.lock(), ["unavailable"]);
+    within(somfy.stop()).await?;
+    within(home.stop()).await??;
+    Ok(())
 }
 
 #[tokio::test]

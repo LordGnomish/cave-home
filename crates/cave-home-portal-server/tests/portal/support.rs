@@ -140,6 +140,7 @@ impl Control for Device {
                 Command::Lock(Lock::Lock, _) => "locked",
                 Command::Lock(..) => "unlocked",
                 Command::Climate(_) => "heat",
+                Command::Activate(_) => "2026-12-24T08:00:00+00:00",
                 Command::MediaPlayer(_) => "playing",
                 _ => return Err(ControlError::NotSupported),
             };
