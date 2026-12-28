@@ -43,7 +43,7 @@ Start with:
 
 ## What works today
 
-As of 24 December 2026. **Nobody has connected a real device yet.** "Simulated"
+As of 28 December 2026. **Nobody has connected a real device yet.** "Simulated"
 is a device that our own tests imitate, made from public documentation or from
 what a project under a permissive licence does. Where both were misread, a real
 one behaves in another way. "What a real one has said" are recordings that others
@@ -72,6 +72,7 @@ on a page of its own.
 | A garage door with OpenGarage | `opengarage:` | a simulated controller |
 | Heat pumps of Viessmann | `vicare:` | a simulated service and bus, also with what two real ones have said |
 | Garden with OpenSprinkler | `opensprinkler:` | a simulated controller |
+| The weather in the garden, from a station of Ecowitt | `ecowitt:` | simulated messages, three of them from the tests of `aioecowitt` |
 | Inverters, batteries and meters with SunSpec | `sunspec:` | simulated devices |
 | Wallboxes, by way of a running evcc | `evcc:` | a simulated evcc |
 | Microinverters, by way of an OpenDTU | `opendtu:` | a simulated OpenDTU |
@@ -111,7 +112,6 @@ whatever you write into the settings.
 | … Mopidy | `cave-home-audio-mopidy` | no |
 | … Snapcast | `cave-home-audio-snapcast` | no |
 | Televisions | `cave-home-display` | no |
-| Garden, robot mowers | `cave-home-garden` | no |
 | Health | `cave-home-wellness` | no |
 | Stocks and chores | `cave-home-household` | nothing to reach |
 | Blocking advertisements | `cave-home-dns-adguard` | no |

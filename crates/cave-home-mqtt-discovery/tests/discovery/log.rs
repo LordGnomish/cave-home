@@ -84,11 +84,16 @@ impl Subscriber for Log {
     fn exit(&self, _span: &Id) {}
 }
 
-/// The line for the device at `topic`.
+/// The line for the device at `topic`. Most need an update of the device, and what
+/// else there is to do stands in `reason`.
 fn line(topic: &str, reason: &str) -> String {
+    let step = if reason.contains(" — ") {
+        ""
+    } else {
+        " — look for an update of the device"
+    };
     format!(
-        "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason} — \
-         look for an update of the device"
+        "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason}{step}"
     )
 }
 
@@ -107,11 +112,11 @@ async fn every_reason_is_said_once_with_its_topic() -> TestResult {
     let wrong = [
         ("switch", "{".to_owned(), "what it says about itself cannot be read"),
         ("switch", format!("{{\"a\": \"{}\"}}", "x".repeat(40_000)), "it says more about itself than the hub reads"),
-        ("camera", with("name", json!("x")), "your home has nothing of this kind yet"),
+        ("camera", with("name", json!("x")), "your home has nothing of this kind yet — look for an update of your home"),
         ("switch", json!({ "name": secret }).to_string(), "it does not say its `command_topic`"),
         ("switch", with("qos", json!(secret)), "nobody can use what it says for `qos`"),
         ("switch", with("command_template", json!("{{ value")), "there is a mistake in its template `command_template`"),
-        ("switch", with("command_template", json!("{{ states('x') }}")), "its template `command_template` asks for something your hub does not have"),
+        ("switch", with("command_template", json!("{{ states('x') }}")), "its template `command_template` asks for something your hub does not have — look for an update of your home"),
         ("switch", with("command_template", json!(format!("{{{{ value }}}}{}", "x".repeat(5000)))), "its template `command_template` is too large"),
         ("number", json!({ "command_topic": "a", "min": 5, "max": 1 }).to_string(), "its `min` does not go together with its `max`"),
         ("switch", with("device", json!({ "name": secret })), "its device has neither an identifier nor a connection"),
@@ -144,7 +149,7 @@ async fn a_lock_is_left_out_unless_somebody_asks_for_it() -> TestResult {
     device.say(topic, says).await?;
     let expected = line(
         topic,
-        "locks that introduce themselves have not been tried with a real one yet; if you want it \
+        "locks that introduce themselves have not been tried with a real one yet — if you want it \
          all the same, write `locks: true` below `mqtt:` in configuration.yaml",
     );
     assert_eq!(log.take(1).await?, [expected]);
@@ -213,7 +218,7 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
     let device = plug_in(&hub, "reading").await?;
     let other = place("other");
     device.say(&other, lamp("reading")).await?;
-    let reason = "another one has the same `unique_id`";
+    let reason = "another one has the same `unique_id` — give each of them one of its own";
     assert_eq!(log.take(1).await?, [line(&other, reason)]);
     let mut part = lamp("reading");
     part["platform"] = json!("light");
@@ -229,7 +234,7 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
         line(&format!("{whole_topic} reading"), reason),
         line(
             &format!("{whole_topic} second"),
-            "your home has nothing of this kind yet",
+            "your home has nothing of this kind yet — look for an update of your home",
         ),
     ];
     assert_eq!(lines, expected);
@@ -246,7 +251,7 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
         "components": { "reading": part },
     });
     device.say(whole_topic, &whole).await?;
-    let reason = "it has introduced itself in another place already";
+    let reason = "it has introduced itself in another place already — take the older one away if it has moved";
     let expected = [line(&format!("{whole_topic} reading"), reason)];
     assert_eq!(log.take(1).await?, expected);
     hub.stop().await
@@ -268,7 +273,7 @@ async fn the_log_has_an_end() -> TestResult {
         let topic = format!("homeassistant/sensor/loud/{number}/config");
         device.say(&topic, says).await?;
     }
-    let reason = "its device has too many parts";
+    let reason = "its device has too many parts — have it introduce fewer of them";
     let expected = [line("homeassistant/sensor/loud", reason)];
     assert_eq!(log.take(1).await?, expected);
     for number in 0..1000 {

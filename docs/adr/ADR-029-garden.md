@@ -64,3 +64,16 @@ ADC raw value".
 for Automower (no local LAN API published as of 2026-05). If
 Husqvarna publishes a local API, the crate is amended to
 prefer it under Charter §9.]
+
+### 2026-12-24: the first weather station
+
+Autopilot, pending founder ratification.
+
+- Stations of Ecowitt are in the home (`cave-home-garden`, module `ecowitt`): the same
+  entities as in Home Assistant 2026.12.3 with `aioecowitt` 2026.6.0, by behaviour and
+  compared with its answers, and not by the line (see ADR-047).
+- They are local. Davis Vantage and Netatmo are still to come; the second one needs an
+  account with its maker, which ADR-046 leaves to the founder.
+- That it is windy or dry is for the rules of the household. A station that is silent is
+  not available, and the examples in docs/devices/weather-station.md do not take that
+  for calm and dry.

@@ -209,7 +209,12 @@ fn a_home_comes_back_on_a_new_card() -> TestResult {
     let error = refused(&family.say(&["restore", &copy], "card", &key)?)?;
     assert!(error.contains("--replace"), "{error}");
     let said = done(&family.say(&["restore", &copy, "--replace"], "card", &key)?)?;
-    assert!(said.contains("card.before-"), "{said}");
+    // Whoever has never typed a command copies the last line.
+    let line = said.lines().last().ok_or("nothing was said")?;
+    let aside = line.trim_start().strip_prefix("sudo rm -r ");
+    let aside = aside.ok_or_else(|| format!("no line to copy: {said}"))?;
+    assert!(aside.contains("card.before-"), "{said}");
+    assert!(Path::new(aside).is_dir(), "{said}");
     Ok(())
 }
 

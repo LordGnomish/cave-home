@@ -124,7 +124,11 @@ fn the_page_about_devices_has_nothing_that_is_not_in_the_program() -> TestResult
     for row in table("### Not in the program yet")? {
         let what = row.split('|').nth(1).unwrap_or_default().trim();
         assert!(!what.is_empty(), "{row}");
-        assert!(!devices.contains(what), "`{what}` is not in the program");
+        assert!(
+            !devices.contains(what),
+            "docs/devices/README.md speaks of `{what}`, and the README says that it is not in the \
+             program: take it out of that page, or out of the second table"
+        );
     }
     Ok(())
 }

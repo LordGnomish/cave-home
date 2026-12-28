@@ -29,11 +29,12 @@ const PASSED_ON: [&str; 7] = [
 
 /// Lines that are the sentence of an error and nothing else, by file, and the file
 /// with the sentences: those have the next step themselves.
-const SENTENCES: [(&str, &str); 7] = [
+const SENTENCES: [(&str, &str); 8] = [
     ("backup/src/backup.rs", "backup/src/error.rs"),
     ("backup/src/nightly.rs", "backup/src/error.rs"),
     ("hue/src/home/bridges.rs", "hue/src/home/pairing.rs"),
     ("hue/src/home/devices.rs", "hue/src/home/pairing.rs"),
+    ("lock/src/home/orders.rs", "lock/src/home/words.rs"),
     ("matter/src/home/keeper.rs", "matter/src/store.rs"),
     ("matter/src/home/mod.rs", "matter/src/store.rs"),
     ("zigbee/src/mesh/run.rs", "zigbee/src/mesh/mod.rs"),
@@ -100,7 +101,7 @@ fn warnings(text: &str) -> Vec<(usize, String)> {
             });
             let inside: String = inside.collect();
             let pieces = inside.split("\\\n").map(str::trim_start);
-            let line = program[..at].lines().count() + 1;
+            let line = program[..at].matches('\n').count() + 1;
             found.push((line, pieces.collect()));
         }
     }
@@ -139,8 +140,22 @@ fn an_error_that_is_passed_on_has_a_next_step() -> TestResult {
         }
     }
     assert!(count > 40, "it looks in the wrong place: {count}");
-    assert!(without.is_empty(), "{}: {without:#?}", without.len());
+    assert!(
+        without.is_empty(),
+        "these lines pass on an error and do not say what to do: write ` — ` and a next step behind \
+         it, one that is right for every error that can come there, or what the home does about \
+         it. If the error is a sentence with a next step itself, put the file into `SENTENCES`. \
+         {without:#?}"
+    );
     Ok(())
+}
+
+#[test]
+fn a_warning_is_found_in_its_line() {
+    let text =
+        "fn a() {\n    tracing::warn!(\n        \"{error}\"\n    );\n}\ntracing::error!(\"b\");";
+    let lines: Vec<usize> = warnings(text).into_iter().map(|(line, _)| line).collect();
+    assert_eq!(lines, [2, 6]);
 }
 
 /// The files with the sentences are there, and a person can do something with

@@ -283,6 +283,9 @@ mod tests {
     /// not say that it has kept that. The lamp is as it was before then.
     #[test]
     fn after_an_error_the_file_is_written_whatever_it_may_say() -> Result<(), Box<dyn Error>> {
+        // The next test hears the same line. Whether somebody listens to a line is found
+        // out once for the whole program, so somebody does here as well.
+        let _listening = tracing::subscriber::set_default(Log::default());
         let path = folder("abilities")?;
         let mut file = AbilitiesFile::open(DataFolder::take(path.as_path())?);
         file.save(lamp("Candle"));

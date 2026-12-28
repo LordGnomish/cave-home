@@ -131,6 +131,9 @@ homeassistant:
 - The certificate is shown to whoever opens its name. Whoever opens the address of your home, or a
   name such as `raspberrypi.local`, is shown the one your home makes for itself. So
   devices and phones that were set up with that one go on.
+- A device, or a proxy that checks the certificate, is to use the name in it as well,
+  and not the address of your home. A proxy may have a setting of its own for that:
+  in nginx it is `proxy_ssl_server_name on`.
 - **When the certificate has ended or cannot be read**, your home goes on with the one
   it had, or with its own. The browser then warns, and the log says which file it is.
   Your home never goes back to an open connection because of that.

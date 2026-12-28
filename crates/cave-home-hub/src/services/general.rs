@@ -74,7 +74,7 @@ fn checked(services: &ServiceRegistry, service: &str, data: &Value) -> HassResul
     }
     let mut fields_and_values = fields.iter();
     let slip = fields_and_values.find_map(|(name, value)| slip(services, service, name, value));
-    slip.map_or_else(|| Ok(Value::Object(fields)), Err)
+    slip.map_or(Ok(Value::Object(fields)), Err)
 }
 
 /// The error for the field `name` of a call, `None` if `service` of some kind of
