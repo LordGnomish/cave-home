@@ -101,6 +101,7 @@ cave-home-presence            = { path = "../cave-home-presence" }
 cave-home-unifi               = { path = "../cave-home-unifi" }
 cave-home-zigbee              = { path = "../cave-home-zigbee" }
 cave-home-water               = { path = "../cave-home-water" }
+cave-home-garden              = { path = "../cave-home-garden" }
 
 # The robot vacuums of the household.
 cave-home-vacuum              = { path = "../cave-home-vacuum" }
@@ -139,6 +140,10 @@ hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 # brings it along anyway.
 socket2    = { version = "0.6", features = ["all"] }
 
+# The hours and the days on the page about the energy: the type for a moment is
+# that of the home.
+time       = "0.3"
+
 # TLS for the apiserver listener (off by default; the plain-HTTP path is the
 # baseline). `ring` is the offline crypto provider — matching cave-home-unifi —
 # so no aws-lc-sys C/network build is pulled in.
@@ -151,6 +156,8 @@ tls = ["dep:rustls"]
 [dev-dependencies]
 # A lamp with Matter that tells everybody on this computer that it is there.
 cave-home-matter = { path = "../cave-home-matter", features = ["testing"] }
+# Moments for the tests, written as people write them.
+time = { version = "0.3", features = ["macros"] }
 # The Zigbee stick of the family in the tests.
 cave-home-zigbee-stick = { path = "../cave-home-zigbee-stick" }
 # A console of UniFi that runs on this computer, and the house it knows.

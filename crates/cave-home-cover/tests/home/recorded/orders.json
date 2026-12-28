@@ -73,5 +73,12 @@
   {"setup": "cloud_somfy_tahoma_v2_europe", "device": "io://1234-1234-6233/11447718", "service": "set_cover_position", "data": {"position": 80}, "command": "setDeployment", "parameters": [80]},
   {"setup": "cloud_somfy_tahoma_v2_europe", "device": "ogp://1234-1234-6233/16730100", "service": "set_cover_position", "data": {"position": 25}, "command": "setClosure", "parameters": [75]},
   {"setup": "local_somfy_tahoma_switch_europe_2", "device": "io://1234-5678-1516/3959838", "service": "set_cover_position", "data": {"position": 25}, "command": "setDeployment", "parameters": [75]},
-  {"setup": "local_somfy_tahoma_v2_europe", "device": "io://1234-5678-3293/7614902", "service": "set_cover_tilt_position", "data": {"tilt_position": 40}, "command": "setOrientation", "parameters": [60]}
+  {"setup": "local_somfy_tahoma_v2_europe", "device": "io://1234-5678-3293/7614902", "service": "set_cover_tilt_position", "data": {"tilt_position": 40}, "command": "setOrientation", "parameters": [60]},
+  {"setup": "cloud_nexity_rail_din_europe", "device": "io://1234-5678-1698/141613", "service": "open_cover", "data": {"speed": "slow"}, "command": "setClosureAndLinearSpeed", "parameters": [0, "lowspeed"]},
+  {"setup": "cloud_nexity_rail_din_europe", "device": "io://1234-5678-1698/141613", "service": "close_cover", "data": {"speed": "slow"}, "command": "setClosureAndLinearSpeed", "parameters": [100, "lowspeed"]},
+  {"setup": "cloud_nexity_rail_din_europe", "device": "io://1234-5678-1698/141613", "service": "set_cover_position", "data": {"position": 35, "speed": "slow"}, "command": "setClosureAndLinearSpeed", "parameters": [65, "lowspeed"]},
+  {"setup": "cloud_nexity_rail_din_europe", "device": "io://1234-5678-1698/141613", "service": "open_cover", "data": {"speed": "fast"}, "command": "open", "parameters": []},
+  {"setup": "cloud_nexity_rail_din_europe", "device": "io://1234-5678-1698/141613", "service": "close_cover", "data": {"speed": "fast"}, "command": "close", "parameters": []},
+  {"setup": "cloud_nexity_rail_din_europe", "device": "io://1234-5678-1698/141613", "service": "set_cover_position", "data": {"position": 35, "speed": "fast"}, "command": "setClosure", "parameters": [65]},
+  {"setup": "cloud_nexity_rail_din_europe", "device": "io://1234-5678-1698/141613", "service": "open_cover", "data": {"speed": "medium"}, "command": "open", "parameters": []}
 ]

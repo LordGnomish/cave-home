@@ -598,7 +598,7 @@ async fn work(
         tunnel.queue.push_back(confirmation);
         shared.news.notify_waiters();
     }
-    tunnel.queue.extend(shared.bus().secured.drain(..));
+    tunnel.queue.append(&mut shared.bus().secured);
     while let Some(telegram) = { shared.bus().to_say.pop_front() } {
         let cemi = Cemi::new(Message::Indication, telegram).encode();
         tunnel.queue.push_back(cemi.map_err(io::Error::other)?);

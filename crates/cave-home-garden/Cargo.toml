@@ -10,8 +10,22 @@ description = "cave-home-garden — garden / outdoor (Husqvarna Automower, Worx 
 
 [package.metadata.cave-home]
 upstream    = "home-assistant/core (husqvarna_automower, worx_landroid, weather integrations)"
-port-method = "spec-based (care engine) + line-by-line (vendor adapters, deferred)"
+port-method = "spec-based (care engine) + behaviour (Ecowitt); mowers and other stations deferred"
 adr         = "ADR-029"
+
+[dependencies]
+# The running home.
+cave-home-hub = { path = "../cave-home-hub" }
+parking_lot   = "0.12"
+serde_json    = "1"
+time          = { version = "0.3", features = ["formatting", "macros"] }
+tokio         = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing       = "0.1"
+
+[dev-dependencies]
+# Rules from the text of a page.
+cave-home-automation = { path = "../cave-home-automation" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

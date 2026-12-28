@@ -60,6 +60,8 @@ fn text_can_be_read_with_every_accent_colour_by_day_and_by_night() {
             }
             let contrast = look.on_accent.contrast(look.accent);
             assert!(contrast >= TEXT, "{accent} {mode:?}: {contrast:.2}");
+            let contrast = look.on_alarm.contrast(look.alarm);
+            assert!(contrast >= TEXT, "{accent} {mode:?}: {contrast:.2}");
         }
     }
 }

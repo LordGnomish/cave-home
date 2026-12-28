@@ -57,9 +57,14 @@ fn lamp() -> EntityState {
         .with_list("effect_list", ["Ding-1", "Ding-2"])
 }
 
+/// What has not said that it is a blind asks before it opens (entrances.rs).
+fn a_blind(state: &str) -> EntityState {
+    EntityState::on_off(state).with_string("device_class", "blind")
+}
+
 /// A blind that can do everything and is half way down.
 fn blind() -> EntityState {
-    EntityState::on_off("open")
+    a_blind("open")
         .with_number("position", 40.0)
         .with_number("tilt_position", 70.0)
 }
@@ -215,7 +220,7 @@ fn a_cover_offers_what_it_has_said_it_can_do() -> TestResult {
         (Some(SET_TILT_POSITION), None, Some(40.0), &["slats"]),
         (Some(255.0), Some(40.0), Some(40.0), &both),
     ] {
-        let mut state = EntityState::on_off("open");
+        let mut state = a_blind("open");
         for (name, number) in [
             ("supported_features", features),
             ("position", position),
@@ -396,7 +401,7 @@ fn what_the_page_does_not_offer_cannot_be_asked_for() -> TestResult {
         ("close_slats", ""),
         ("slats", "40"),
     ];
-    let cover = EntityState::on_off("closed").with_number("supported_features", OPEN + CLOSE);
+    let cover = a_blind("closed").with_number("supported_features", OPEN + CLOSE);
     for (domain, state) in [
         (Domain::Light, light("on", &["onoff"])),
         (Domain::Light, light("on", &["brightness"])),
@@ -596,7 +601,7 @@ fn a_slider_says_that_nobody_knows_where_it_is() -> TestResult {
     // A light that is off is at the dark end, and says so.
     let off = light("off", &["color_temp"]);
     assert!(!unknown(Domain::Light, &off, "brightness")?);
-    let somewhere = EntityState::on_off("open").with_number("supported_features", 4.0);
+    let somewhere = a_blind("open").with_number("supported_features", 4.0);
     assert!(unknown(Domain::Cover, &somewhere, "position")?);
     assert!(!unknown(Domain::Cover, &blind(), "position")?);
     Ok(())
@@ -707,7 +712,7 @@ fn a_slider_has_a_button_for_a_step_at_each_end() -> TestResult {
         // Nobody knows where it is.
         (None, [("0", nothing), ("0", nothing)]),
     ] {
-        let mut state = EntityState::on_off("open").with_number("supported_features", 15.0);
+        let mut state = a_blind("open").with_number("supported_features", 15.0);
         if let Some(position) = position {
             state = state.with_number("position", position);
         }
@@ -1008,7 +1013,7 @@ fn slats_are_open_where_the_blind_says_so() -> TestResult {
         (0.0, the_other_way, false, true),
         (100.0, the_other_way, true, false),
     ] {
-        let mut state = EntityState::on_off("closed")
+        let mut state = a_blind("closed")
             .with_number("tilt_position", tilt)
             .with_list("closed_tilt_positions", closed_at.iter().copied());
         if let Some(open_at) = open_at {
@@ -1040,7 +1045,7 @@ fn a_cover_says_how_far_it_is_open() -> TestResult {
         (100.0, "Open"),
         (0.0, "Closed"),
     ] {
-        let state = EntityState::on_off("open").with_number("position", position);
+        let state = a_blind("open").with_number("position", position);
         let panel = panel(Domain::Cover, &state, Lang::En)?;
         let about = panel.all_with_class("about");
         let about = about.first().ok_or("nothing about it")?.words();

@@ -22,7 +22,9 @@
 //! right to left does not turn what is next to it: `dir="auto"` where the name
 //! is all there is in a line, and `<bdi>` in the middle of one.
 
+mod alarm;
 mod device;
+mod energy;
 mod names;
 mod player;
 mod question;
@@ -30,7 +32,8 @@ mod room;
 mod sign_out;
 mod warmth;
 
-use crate::area::{Area, Domain, Entity, Home};
+use crate::alarm::Alarm;
+use crate::area::{Area, Domain, Entity, Home, Unshown};
 use crate::card::Card;
 use crate::dashboard::Dashboard;
 use crate::html::{Attribute, Markup};
@@ -41,13 +44,15 @@ use crate::serving::{self, Address, field};
 use crate::theme::{Mode, Theme};
 use crate::together::Kinds;
 use crate::view_mode::ViewMode;
-use crate::viewmodel::{self, EntityState, Tile};
+use crate::viewmodel::{self, ActionKind, EntityState, OPENS, Tile, UNHEARD};
 use crate::words::{self, Words};
 use question::Place;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+pub(crate) use alarm::ALARM;
 pub use device::DeviceView;
+pub use energy::{Column, Energies, Part, Time, When};
 pub use room::RoomView;
 
 /// From this many rooms on, the page begins with links to them. Fewer are
@@ -72,6 +77,9 @@ pub struct Pages<'a> {
     /// the page: it must not be anything that opens the home by itself, like
     /// the value of the cookie of a sign-in.
     pub form_token: &'a str,
+    /// What is dangerous at this moment. The pages with devices on them say it
+    /// above everything else.
+    pub alarms: &'a [Alarm],
     /// Why the form this reader has just sent has led to nothing, if it has.
     /// The page they are back on says it. That it says it once is for the
     /// server to see to.
@@ -90,6 +98,8 @@ pub struct HomeView<'a> {
     pub states: &'a HashMap<String, EntityState>,
     /// Who is looking. The page only has what [`Dashboard::for_mode`] leaves.
     pub mode: ViewMode,
+    /// Whether there is a page about its energy.
+    pub has_energy: bool,
     /// For the page of a home without a device.
     pub device_sign_in: DeviceSignIn<'a>,
 }
@@ -303,6 +313,12 @@ impl Pages<'_> {
         self.document(&self.theme.brand, Some(&address), |body| {
             body.element("header", &[], |header| {
                 header.text_in("h1", &[ANY_DIRECTION], &self.theme.brand);
+                if view.has_energy {
+                    let label = words::ENERGY.text(self.lang);
+                    header.element("nav", &[("aria-label", label)], |nav| {
+                        nav.text_in("a", &[("href", serving::ENERGY)], label);
+                    });
+                }
             });
             body.element("main", &[], |main| {
                 if sections.is_empty() {
@@ -316,9 +332,31 @@ impl Pages<'_> {
                     }
                     self.other_rooms(main, view.home);
                 }
+                self.unshown(main, view.home.unshown());
             });
             self.below(body, &address);
         })
+    }
+
+    /// The names of what is in the home and has no tile. Whoever has just added a
+    /// robot would look for it otherwise.
+    fn unshown(&self, main: &mut Markup, devices: &[Unshown]) {
+        if devices.is_empty() {
+            return;
+        }
+        main.text_in("h2", &[], words::NOT_SHOWN.text(self.lang));
+        main.element("p", &[("class", "nothing")], |p| {
+            for (number, device) in devices.iter().enumerate() {
+                p.text(if number == 0 { "" } else { ", " });
+                let unnamed = words::DEVICE_WITHOUT_NAME.text(self.lang);
+                name_in(p, shown(&device.name, unnamed));
+                if let Some(room) = &device.room {
+                    p.text(" (");
+                    name_in(p, shown(room, words::ROOM_WITHOUT_NAME.text(self.lang)));
+                    p.text(")");
+                }
+            }
+        });
     }
 
     /// The links at the top of a page: to the home, and to `room` if what the
@@ -433,6 +471,17 @@ impl Pages<'_> {
                 let button = [("class", "main"), ("type", "submit")];
                 form.text_in("button", &button, says(words::SIGN_IN));
             });
+            main.element("details", &[], |details| {
+                details.text_in("summary", &[], says(words::FORGOTTEN));
+                details.text_in("p", &[], says(words::FORGOTTEN_OTHERS));
+                details.element("p", &[], |p| {
+                    let text = says(words::FORGOTTEN_HUB);
+                    let (before, after) = text.split_once("{}").unwrap_or((text, ""));
+                    p.text(before);
+                    name_in(p, serving::SIGN_IN_FILE);
+                    p.text(after);
+                });
+            });
         })
     }
 
@@ -488,9 +537,13 @@ impl Pages<'_> {
                 ("data-lost", says(words::LOST)),
                 ("data-back", says(words::BACK)),
                 ("data-failed", says(words::FAILED)),
+                ("data-unheard", says(words::NO_REACTION)),
                 ("data-moving", says(words::MOVING)),
             ];
-            html.element("body", &connection, content);
+            html.element("body", &connection, |body| {
+                self.place_of_alarms(body);
+                content(body);
+            });
         });
         format!("<!doctype html>{}", document.finish())
     }
@@ -617,12 +670,15 @@ impl Pages<'_> {
             });
         };
 
-        // A scene is one large button.
-        if let (Domain::Scene, [run]) = (entity.domain, tile.actions.as_slice()) {
+        let asks = |kind| viewmodel::asks_first(entity.domain, state, kind);
+        let is_a_scene = entity.domain == Domain::Scene;
+        // A scene is one large button, unless it has a question.
+        if let (true, [run], false) = (is_a_scene, &*tile.actions, asks(ActionKind::Run)) {
             let attributes = [
                 ("class", "tile scene"),
                 ("method", "post"),
                 ("action", action),
+                MOVES,
             ];
             markup.element("form", &attributes, |form| {
                 hidden_fields(form, run.kind.word());
@@ -647,7 +703,6 @@ impl Pages<'_> {
                 });
                 self.status(about, entity, state, &tile);
             });
-            let asks = |kind| viewmodel::asks_first(entity.domain, state, kind);
             for one in tile.actions.iter().filter(|one| !asks(one.kind)) {
                 let mut attributes = vec![("method", "post"), ("action", action)];
                 if entity.domain.has_a_motor() {
@@ -667,7 +722,14 @@ impl Pages<'_> {
                 });
             }
             for one in tile.actions.iter().filter(|one| asks(one.kind)) {
-                self.question(div, entity, one.kind, action, Place::Tile);
+                self.question(
+                    div,
+                    entity,
+                    one.kind,
+                    action,
+                    state.list(OPENS),
+                    Place::Tile,
+                );
             }
         });
     }
@@ -683,6 +745,10 @@ impl Pages<'_> {
         }
         if !status.is_empty() {
             about.text_in("p", &[("class", "status"), ANY_DIRECTION], &status);
+        }
+        if state.text(UNHEARD).is_some() {
+            let hint = words::NEVER_HEARD.text(self.lang);
+            about.text_in("p", &[("class", "hint")], hint);
         }
         if let (true, Some(hint)) = (silent, hint(entity.domain)) {
             about.text_in("p", &[("class", "hint")], hint.text(self.lang));
@@ -741,6 +807,17 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             devices: found(&known, view.cards.iter().flat_map(devices_of)),
         })
         .collect();
+    // A scene has its place above. Only a room with nothing else keeps it, for
+    // the way there.
+    for room in &mut rooms {
+        if room
+            .devices
+            .iter()
+            .any(|entity| !is_above(entity, dashboard))
+        {
+            room.devices.retain(|entity| !is_above(entity, dashboard));
+        }
+    }
     rooms.retain(|room| !room.devices.is_empty());
 
     // In a small home the favourites may be all there is. They are not shown
@@ -777,6 +854,11 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
     sections.retain(|section| !section.devices.is_empty());
     sections.extend(rooms);
     sections
+}
+
+/// Whether `entity` is a scene that is above the rooms.
+fn is_above(entity: &Entity, dashboard: &Dashboard) -> bool {
+    entity.domain == Domain::Scene && dashboard.scenes.contains(&entity.id)
 }
 
 /// The devices behind `ids`, each once.
@@ -851,6 +933,10 @@ fn looks(entity: &Entity, state: &EntityState, tile: &Tile) -> Vec<Attribute<'st
         (false, false) => "tile",
     };
     let mut attributes = vec![("class", class)];
+    if state.text("assumed_state").is_some() {
+        // It has nothing to say about what it is asked for.
+        attributes.push(("data-guess", "yes"));
+    }
     if matches!(entity.domain, Domain::Sensor | Domain::Climate) && !silent {
         attributes.push(("data-measures", "yes"));
     }

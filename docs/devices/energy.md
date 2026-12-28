@@ -63,6 +63,23 @@ If one of the parts says nothing, the sum is unknown, and its attribute
 house than comes in, it is unknown as well: a part of the roof is not named, or
 a meter counts the other way around, and `inverted: true` puts that right.
 
+## On the page of your home
+
+"Energy" at the top of the page leads to today, this week and this month: what
+your home has used and how much of that did not come from the grid, what the roof
+has made, what came from the grid and went there, the battery and the car. A
+column for each hour or each day says where it came from, sun, battery or grid.
+The numbers are the ones you would see in Home Assistant with the same meters, but
+for [two things](../adr/ADR-040-otherwise-than-home-assistant.md) that are
+otherwise on purpose.
+
+It needs the counters, `energy` and `energy_from` and `energy_to`, and a home that
+[remembers](history.md) them. If one of them is new within the week or the month,
+all of them count from then on, and the page says since when. A part without a
+counter is named there, and so is one whose sensor does not say that it counts:
+its `state_class` has to be `total` or `total_increasing`. Without the grid, the
+roof or the battery nobody can say what your home has used.
+
 ## The washing machine runs on sun
 
 Take the names that the sensor and the switch have in your home.
@@ -84,7 +101,7 @@ automation:
 
 ## What is not possible yet
 
-- The past, as a picture on the page of your home.
+- Another day, week or month than the one it is now.
 - Prices, and rules that wait for the cheapest hour.
 - Other devices that are measured one by one, a heat pump say: they are in the
   rest of the home.
