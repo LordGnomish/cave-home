@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 20 entries under [[mapped]], 12 under [[unmapped]].
-fill_ratio          = 0.62
-fill_ratio_basis    = "20 [[mapped]] of 32 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 21 entries under [[mapped]], 12 under [[unmapped]].
+fill_ratio          = 0.64
+fill_ratio_basis    = "21 [[mapped]] of 33 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
+honest_ratio        = 1.00  # 0.64 / (0.64 + (1-0.64)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 

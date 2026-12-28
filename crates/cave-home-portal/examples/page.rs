@@ -305,6 +305,16 @@ fn some_entries(language: usize) -> Vec<ListEntry> {
     ]
 }
 
+/// The page of the first of these lists.
+fn what_to_buy(pages: &Pages<'_>, language: usize) -> String {
+    pages.list_page(&ListView {
+        id: "shopping",
+        name: ["Shopping", "Einkaufen", "Alışveriş"][language],
+        entries: Some(&some_entries(language)),
+        is_all: true,
+    })
+}
+
 /// What the arguments ask for, `None` if there is no such thing.
 fn printed(arguments: &[String]) -> Option<String> {
     if arguments == ["headers"] {
@@ -395,12 +405,7 @@ fn printed(arguments: &[String]) -> Option<String> {
             search: &some_new_devices(),
             device_sign_in: DEVICE_SIGN_IN,
         }),
-        "list" => pages.list_page(&ListView {
-            id: "shopping",
-            name: ["Shopping", "Einkaufen", "Alışveriş"][number],
-            entries: Some(&some_entries(number)),
-            is_all: true,
-        }),
+        "list" => what_to_buy(&pages, number),
         "days" => pages.days(&DaysView {
             days: &some_days(number),
             silent: &[],

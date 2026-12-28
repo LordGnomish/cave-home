@@ -278,6 +278,7 @@ fn the_home_has_the_way_to_each_list() -> TestResult {
             states: &States::new(),
             mode: ViewMode::default(),
             device_sign_in: DEVICE_SIGN_IN,
+            has_energy: false,
             has_calendars,
             lists: &lists,
         });
