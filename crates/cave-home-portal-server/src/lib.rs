@@ -94,6 +94,11 @@
 //! the browser has sent it. nginx sends events at once by itself, because the stream
 //! asks it to (`X-Accel-Buffering`).
 //!
+//! # Devices that only send
+//!
+//! A weather station leaves what it measures at an address that the home has made up
+//! ([`Entrance::deliveries`]). Without somebody who listens there is none.
+//!
 //! # The log
 //!
 //! [`Log`] gets a sentence for the person at the hub now and then, with
@@ -108,6 +113,7 @@ mod changes;
 mod codes;
 mod connection;
 mod cookies;
+mod deliveries;
 mod device;
 mod door;
 mod energy;
@@ -143,6 +149,7 @@ mod view;
 mod wish;
 mod words;
 
+pub use deliveries::{Deliveries, Delivery};
 pub use energy::EnergySource;
 pub use entrance::{Entrance, Known, KnownNames, Plain, Trust};
 pub use error::PortalError;

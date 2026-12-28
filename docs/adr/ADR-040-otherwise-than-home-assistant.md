@@ -129,7 +129,10 @@ own and is not compared here.
 | The energy of a day, a week or a month (there 2026.12.3), and a part of which nothing is known | the part counts as 0, and the sum is shown | the part is named and there is no sum; when one of the counters is new, all of them count from then on: a sum without the roof is not what the home has used | `energy/src/report.rs`, `binary/src/energies.rs` |
 | The same, and a battery behind the inverter of a roof | what it gives counts twice, as sun and as battery | it is taken out of what that inverter gives | `energy/src/report.rs` |
 | Weather without an answer (not in the program yet) | unavailable | the last forecast goes on, and `last_answer` says how old it is | `weather/src/weather.rs` |
+| A message of an Ecowitt station with one value that cannot be read (there 2026.12.3) | the whole message is lost | that value is unknown, the others count | `garden/src/ecowitt/message.rs` |
 | The forecast of a day (not in the program yet) | the hour behind noon stands for the day | the afternoon does, and four smaller points of rain, extremes and hours | top of `weather/src/forecast.rs` |
+| What stations send to `/api/webhook/` (there 2026.12.3) | any number of messages and stations; a path that nobody has is answered as if it were there | 60 messages in a minute with 16 KiB each, and eight stations, so that one that goes wrong does not keep the home busy; a path that nobody has is no page, like any other that is not there | `portal-server/src/deliveries.rs`, `garden/src/ecowitt/stations.rs` |
+| `vpd` of an Ecowitt station (there 2026.12.3) | every place behind the point that the conversion gives | one, like its other numbers: a change in the eleventh is no news for a rule or the history | `garden/src/ecowitt/message.rs` |
 
 ### Devices
 
@@ -163,7 +166,7 @@ own and is not compared here.
 | KNX: a status, a medium or a service of an interface that nobody knows yet | breaks the frame | the rest of the frame is read | `knx/src/knxip.rs` |
 | KNX: a letter beyond ASCII in a type for ASCII | the sign for what cannot be read | the letter (`ü`) | `knx/src/dpt.rs` |
 | KNX: the file | a thing may have no name at all, two may have one address | the first is told as a mistake; of two at one address the first one is in the home, and the log says why the other is not if they have a `unique_id`, otherwise that is a mistake as well | `knx/src/installation/` |
-| Rain, the wet soil of a garden, stale air | only the class `moisture` or `gas`, as a leak and gas that burns have | the same class, and `danger: false`: the page says on top of everything when there is a leak or gas, and what to do | `matter/src/home/states.rs`, `water/src/opensprinkler/view.rs`, `freeathome/src/home/things.rs` |
+| Rain, the wet soil of a garden, stale air | only the class `moisture` or `gas`, as a leak and gas that burns have | the same class, and `danger: false`: the page says on top of everything when there is a leak or gas, and what to do | `matter/src/home/states.rs`, `water/src/opensprinkler/view.rs`, `garden/src/ecowitt/sensors.rs`, `freeathome/src/home/things.rs` |
 | free@home (there `local-abbfreeathome-hass` 1.21.0; Home Assistant has none) | | twelve differences, `[[deviation]]` in the manifest: among them a lost connection is `unavailable` at the first attempt that fails, and a stop is written as the maker documents it | manifest of `freeathome` |
 | A garage door with OpenGarage | the button of the device is pressed, which turns a door that is closing round again | `open` or `close` is asked for, and nothing if the door is there already | `cover/src/garage/` |
 | Somfy: a motor of which the box does not know what it moves; a device that can stop | a cover without a class; some cannot be stopped | a `gate` until the household says what it is, because a gate asks before it opens; it can be stopped, whatever it is | `cover/src/somfy/kinds.rs` |
