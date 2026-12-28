@@ -107,40 +107,44 @@ fn does_not_take(domain: &str, service: &str, name: &str) -> String {
     format!("{domain}.{service} does not take `{name}`")
 }
 
+fn is_for_nobody(call: &str) {
+    tracing::error!(target: "cave_home_hub", "{call} is for no entity");
+}
+
 /// Carry out a call: the same service of each domain, for the entities of that
 /// domain.
 async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResponse> {
     let service = call.service.as_str();
     let refused = |why: String| invalid(GENERAL, service, &why);
-    let is_for_nobody =
-        || tracing::error!(target: "cave_home_hub", "{GENERAL}.{service} is for no entity");
+    let name = |home: &Inner| home.callers.call(GENERAL, service, &call.context);
     let mut fields = named_values(&call.data).map_err(refused)?;
     let Some(target) = Target::read(&fields).map_err(refused)? else {
-        is_for_nobody();
+        let home = running(&home)?;
+        is_for_nobody(&name(&home));
         return Ok(None);
     };
-    let (services, entities, found) = {
+    let (services, entities, found, name) = {
         let home = running(&home)?;
         let mut found = target.found(&home);
         let mut entities = take(&mut found.entities);
         entities.retain(|id, is_named| *is_named || home.is_available(id));
         found.left_out.retain(|id| home.is_available(id));
-        (home.services.clone(), entities, found)
+        (home.services.clone(), entities, found, name(&home))
     };
     // Here and once, and not again by each kind of device.
-    found.say(GENERAL, service);
+    found.say(|| name.clone());
     found.known.write(&mut fields);
     let is_switched = |id: &String| services.has_service(domain_of(id), service);
     let is_said = !found.is_whole()
         || entities.values().any(|is_named| *is_named)
         || found.left_out.iter().any(is_switched);
-    let shares = shares(&services, service, &fields, entities)?;
+    let shares = shares(&services, (service, &name), &fields, entities)?;
     if shares.is_empty() && !is_said {
         match found.places() {
-            places if places.is_empty() => is_for_nobody(),
+            places if places.is_empty() => is_for_nobody(&name),
             places => tracing::warn!(
                 target: "cave_home_hub",
-                "{GENERAL}.{service} for {places}: there is nothing that can be switched"
+                "{name} for {places}: there is nothing that can be switched"
             ),
         }
     }
@@ -163,13 +167,13 @@ async fn pass_on(home: Weak<Inner>, call: ServiceCall) -> HassResult<ServiceResp
 
 /// What `service` of each domain is told that has entities in `found`: all
 /// `fields`, or those it takes if none of its entities is named. Of what goes on
-/// [`BY_NAME`] only those that are named are told anything.
+/// [`BY_NAME`] only those that are named are told anything. `call` is for the log.
 ///
 /// # Errors
 /// There is a field that none of them is told.
 fn shares(
     services: &ServiceRegistry,
-    service: &str,
+    (service, call): (&str, &str),
     fields: &Map<String, Value>,
     found: Named,
 ) -> HassResult<Vec<(String, Map<String, Value>)>> {
@@ -194,7 +198,7 @@ fn shares(
             if !ids.is_empty() {
                 tracing::warn!(
                     target: "cave_home_hub",
-                    "{GENERAL}.{service} is not possible for {}",
+                    "{call} is not possible for {}",
                     ids.join(", ")
                 );
             }

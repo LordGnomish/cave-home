@@ -102,7 +102,8 @@ impl Messages {
             if let Err(error) = sent {
                 tracing::warn!(
                     target: "cave_home_groups",
-                    "a message of `notify.{}` did not reach `notify.{action}`: {error}",
+                    "a message of `notify.{}` did not reach `notify.{action}`: {error} — check \
+                     how that is written in the group",
                     self.name
                 );
             }

@@ -246,7 +246,10 @@ impl Esphome {
         let running = runtime.spawn(async move {
             while let Some(ended) = tasks.join_next().await {
                 if let Err(error) = ended {
-                    tracing::error!(target: TARGET, "an ESPHome device ended: {error}");
+                    tracing::error!(
+                        target: TARGET,
+                        "an ESPHome device ended: {error} — start your home again"
+                    );
                 }
             }
         });
@@ -259,7 +262,10 @@ impl Esphome {
         let Self { stop, running } = self;
         drop(stop);
         if let Err(error) = running.await {
-            tracing::error!(target: TARGET, "the ESPHome devices ended: {error}");
+            tracing::error!(
+                target: TARGET,
+                "the ESPHome devices ended: {error} — start your home again"
+            );
         }
     }
 }
