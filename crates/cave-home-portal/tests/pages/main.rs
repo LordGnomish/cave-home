@@ -8,6 +8,7 @@
 
 mod alarms;
 mod browsers;
+mod days;
 mod device;
 mod energy;
 mod entrances;
@@ -230,6 +231,7 @@ fn page_of(home: &Home, states: &States, lang: Lang) -> Result<html::Element, St
         mode: ViewMode::resident(Surface::Portal),
         has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
+        has_calendars: false,
     };
     html::document(&pages(&theme, lang).home(&view))
 }

@@ -77,7 +77,7 @@ on a page of its own.
 | Wallboxes, by way of a running evcc | `evcc:` | a simulated evcc |
 | Microinverters, by way of an OpenDTU | `opendtu:` | a simulated OpenDTU |
 | What the roofs will make, what the house takes | `solar_forecast:`, `energy:` | simulated answers and sensors |
-| Calendars, from files and the internet | `calendar:` | files and simulated servers |
+| Calendars: one of your own, files, and those on the internet | `calendar:` | files and simulated servers |
 | The sun, zones and people | `sun:`, `zone:`, `person:` | reports of our own; no phone |
 | Rules, as in Home Assistant | `automations.yaml` | rules and simulated devices |
 | Switches, timers, scenes and scripts of your own | `input_boolean:`, `timer:`, `scene:`, `script:` | the running home |

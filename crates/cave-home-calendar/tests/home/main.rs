@@ -4,6 +4,7 @@
 
 mod groups;
 mod internet;
+mod own;
 mod rules;
 mod service;
 mod start;

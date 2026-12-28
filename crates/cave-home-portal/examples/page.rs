@@ -18,6 +18,7 @@
 //! | `sign-in`, `wrong-entry`, `wrong-again`, `later-entry`, `failed-entry`, `no-cookie` | the page for signing in |
 //! | `sign-out` | the page for signing out |
 //! | `new-devices` | what the hub has found |
+//! | `days` | the next days, with what is in the calendars |
 //! | `problem-1` … `problem-9` | the pages for when something went wrong |
 //! | `event` | what an open page is sent about the devices that are named |
 //! | `file` | the file whose address is given instead of a language |
@@ -32,8 +33,8 @@ use cave_home_portal::label::Lang;
 use cave_home_portal::live;
 use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
 use cave_home_portal::page::{
-    Column, DeviceSignIn, Energies, Entry, HomeView, NewDevicesView, Pages, Problem, RoomView,
-    Time, When,
+    Column, Day, DaysView, DeviceSignIn, Energies, Entry, HomeView, NewDevicesView, Pages, Planned,
+    Problem, RoomView, Time, When,
 };
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
@@ -223,6 +224,41 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// What a family has on two days.
+fn some_days(language: usize) -> Vec<Day> {
+    let planned = |from, until, names: [&str; 3], place: [&str; 3]| Planned {
+        from,
+        until,
+        name: names[language].to_owned(),
+        place: Some(place[language].to_owned()).filter(|place| !place.is_empty()),
+        calendar: None,
+        is_certain: true,
+    };
+    let bins = ["Paper bin", "Papiertonne", "Kâğıt çöpü"];
+    let dentist = ["Dentist", "Zahnarzt", "Dişçi"];
+    let street = ["12 Main Street", "Hauptstraße 12", "Ana Cadde 12"];
+    let visit = ["Grandma is here", "Oma ist da", "Babaannem bizde"];
+    let day = |days_ahead, weekday, day, entries| Day {
+        days_ahead,
+        weekday,
+        day,
+        month: 12,
+        entries,
+    };
+    vec![
+        day(
+            0,
+            1,
+            7,
+            vec![
+                planned(None, None, bins, [""; 3]),
+                planned(Some((9, 0)), Some((9, 30)), dentist, street),
+            ],
+        ),
+        day(4, 5, 11, vec![planned(Some((18, 0)), None, visit, [""; 3])]),
+    ]
+}
+
 /// What the arguments ask for, `None` if there is no such thing.
 fn printed(arguments: &[String]) -> Option<String> {
     if arguments == ["headers"] {
@@ -280,6 +316,7 @@ fn printed(arguments: &[String]) -> Option<String> {
             mode: ViewMode::default(),
             has_energy: true,
             device_sign_in: DEVICE_SIGN_IN,
+            has_calendars: what == "home",
         }),
         room if room == "room" || pages.refused.is_some() => pages.room(&RoomView {
             room: home.area("living")?,
@@ -306,6 +343,11 @@ fn printed(arguments: &[String]) -> Option<String> {
         "new-devices" => pages.new_devices(&NewDevicesView {
             search: &some_new_devices(),
             device_sign_in: DEVICE_SIGN_IN,
+        }),
+        "days" => pages.days(&DaysView {
+            days: &some_days(number),
+            silent: &[],
+            is_all: true,
         }),
         other => pages.problem(problem(other.strip_prefix("problem-")?)?),
     })

@@ -23,6 +23,7 @@
 //! is all there is in a line, and `<bdi>` in the middle of one.
 
 mod alarm;
+mod days;
 mod device;
 mod energy;
 mod names;
@@ -52,6 +53,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 pub(crate) use alarm::ALARM;
+pub use days::{Day, DaysView, Planned};
 pub use device::DeviceView;
 pub use energy::{Column, Energies, Part, Time, When};
 pub use new_devices::NewDevicesView;
@@ -104,6 +106,8 @@ pub struct HomeView<'a> {
     pub has_energy: bool,
     /// For the page of a home without a device.
     pub device_sign_in: DeviceSignIn<'a>,
+    /// Whether the home has a calendar. Then there is a way to [`Pages::days`].
+    pub has_calendars: bool,
 }
 
 /// What a person enters in the settings of a device, so that it finds the
@@ -323,6 +327,9 @@ impl Pages<'_> {
                 }
             });
             body.element("main", &[], |main| {
+                if view.has_calendars {
+                    self.way_to_the_days(main);
+                }
                 if sections.is_empty() {
                     self.first_device(main, view.device_sign_in);
                     self.way_to_new_devices(main);
