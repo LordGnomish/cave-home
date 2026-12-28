@@ -24,14 +24,17 @@ arch=$(dpkg --print-architecture)
 memory=8192
 # shellcheck source=packaging/trial/debian14.sh
 . "$here/debian14.sh"
-gets python3
+# One of the tests clones a repository.
+gets git
 
 inside mkdir -p "$root" /trial
 (cd "$root" && git ls-files -z | tar -c --null --files-from -) | inside tar -x -C "$root"
 inside "cat > /trial/archive.tar.zst" < "$archive"
 inside "cat > /usr/bin/cargo-nextest && chmod 755 /usr/bin/cargo-nextest" < "$nextest"
 inside chown -R anna:anna "$root"
-# As somebody who is not root: some tests are about what a user may not do.
-inside sudo --login --user anna sh -c "'cd $root && cargo-nextest nextest run \
+# As somebody who is not root: some tests are about what a user may not do. On
+# Debian 14 the group of a person may change the files that they make, and the
+# home says so of its settings. The tests expect files as `sudo nano` makes them.
+inside sudo --login --user anna sh -c "'umask 022 && cd $root && cargo-nextest nextest run \
     --archive-file /trial/archive.tar.zst --extract-to $root --extract-overwrite --workspace-remap $root'"
 echo "=== The tests pass on Linux $linux."
