@@ -50,10 +50,10 @@ can go over, if it is first separated from what a home *says and hears*.
    the facts, and they give back what to do. That is the refactoring, and it is
    good for the Rust code also without any proof.
 2. **What is proved is written once.** A decision that goes over is a `.rt`
-   file in the Rust dialect with its contract. The Rust that is built for every
-   computer is made from that file by a script that leaves the contracts out,
-   and CI compares the two. So there are no two versions that can differ, and
-   no foreign call.
+   file with its contract. The Rust that is built for every computer is made
+   from that file by a script that leaves the contracts out and changes nothing
+   else, and CI compares the two. So there are no two versions that can differ,
+   and no foreign call.
 3. **The proof is a check like the others.** It runs in CI on x86-64, with a
    compiler that is built from the sources of one commit
    (`.github/workflows/rattle-toolchain.yml`). What the contract does not say is
