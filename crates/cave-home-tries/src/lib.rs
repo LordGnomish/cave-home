@@ -2,10 +2,26 @@
 //! How often somebody may try, and how long somebody waits.
 //!
 //! What decides about that stands here, apart from what talks with people and
-//! devices. It has no library, no clock, no file and no mutex.
+//! devices (ADR-050). The clock, the mutex and the words for people stay with
+//! whoever uses it.
+//!
+//! - [`code`] — the code of a household, and how often somebody may be wrong
+//!   about it.
+//! - [`pauses`] — pauses that get longer.
+//!
+//! The first sentence of each function is what it promises, and it is to be
+//! proved one day. Until then `tests/promises` goes through all cases, or through
+//! many where they cannot be counted. So that nothing else can have a say in it,
+//! there is no library here, and what the standard library has of clocks, files,
+//! mutexes and hash maps is out of reach as well: `no_std`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
 
 pub mod code;
-#[allow(clippy::must_use_candidate)]
 pub mod pauses;
+
+pub use code::{CodeCredential, CodeDigest, CodeError, CodeVerdict, LockCode};
+pub use pauses::Backoff;

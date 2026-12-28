@@ -1,24 +1,16 @@
-//! Code/PIN unlock model.
+// SPDX-License-Identifier: Apache-2.0
+//! The code of a household, and how often somebody may be wrong about it.
 //!
-//! Many residential locks accept a numeric PIN at a keypad. This module models
-//! the *value object* (a validated, bounded PIN) and the *verification
-//! contract* — comparing a presented PIN against a stored credential — without
-//! ever holding a plaintext PIN to compare against.
+//! A [`LockCode`] is what somebody types at a door. Of the right one only a
+//! [`CodeDigest`] is kept. [`CodeCredential`] compares the two, and counts the
+//! wrong ones.
 //!
-//! # Security stance (Phase 1 vs Phase 1b)
-//!
-//! cave-home does **not** store plaintext PINs. The settled credential here is
-//! an opaque digest ([`CodeDigest`]) plus a comparison that runs in time
-//! independent of how many leading bytes happen to match, so a keypad attacker
-//! cannot learn a PIN one byte at a time from timing.
-//!
-//! The digest in *this* crate is a deliberately simple, dependency-free folding
-//! function — it is **not** a cryptographic hash and must not be relied on for
-//! at-rest secrecy. Real password-grade hashing (Argon2id / scrypt, per-lock
-//! salt, a constant-time crate) is a Phase-1b adapter concern, enumerated in
-//! `parity.manifest.toml` against ADR-016. This crate owns the *contract*
-//! (validate, digest, constant-time compare, lock-out semantics); the adapter
-//! swaps in the real primitive behind the same shape.
+//! The digest is **no** cryptographic hash. It is for comparing codes in the
+//! memory of a home that runs, and for nothing that is written into a file. A
+//! hash for that (Argon2id or scrypt, with a salt) is missing: ADR-016, and
+//! `[[unmapped]]` in the `parity.manifest.toml` of cave-home-lock.
+
+use alloc::vec::Vec;
 
 /// Minimum PIN length we accept. Four digits is the residential keypad floor.
 pub const MIN_CODE_LEN: usize = 4;
@@ -51,7 +43,7 @@ impl core::fmt::Display for CodeError {
     }
 }
 
-impl std::error::Error for CodeError {}
+impl core::error::Error for CodeError {}
 
 /// A validated keypad PIN.
 ///
@@ -64,8 +56,8 @@ pub struct LockCode {
     digits: Vec<u8>,
 }
 
-// Hand-written so a PIN never lands in a log line via `{:?}`.
 impl core::fmt::Debug for LockCode {
+    /// A log shows of a code how long it is, and nothing else.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("LockCode")
             .field("len", &self.digits.len())
@@ -74,7 +66,7 @@ impl core::fmt::Debug for LockCode {
 }
 
 impl LockCode {
-    /// Validate and construct a PIN from a string of keypad digits.
+    /// Four to twelve digits are a code, and nothing else is one.
     ///
     /// # Errors
     /// Returns [`CodeError`] if the PIN is empty, outside
@@ -112,28 +104,25 @@ impl LockCode {
         self.digits.is_empty()
     }
 
-    /// Reduce this PIN to an opaque, storable digest.
+    /// The same digits have the same digest, and no two codes of up to six digits
+    /// share one.
     ///
-    /// See the module docs: this is a dependency-free fold, **not** a
-    /// cryptographic hash. The adapter swaps in real hashing in Phase 1b.
+    /// For longer codes that is not claimed: there are too many to compare each
+    /// with each, and the tests draw some.
     #[must_use]
     pub fn digest(&self) -> CodeDigest {
         CodeDigest::of(&self.digits)
     }
 }
 
-/// An opaque, storable representation of a PIN. Comparable in constant time but
-/// not reversible to the original digits by this crate.
+/// What is kept of a code to compare another one with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CodeDigest([u8; 8]);
 
 impl CodeDigest {
-    /// Fold a byte slice into a fixed-width digest. Order-sensitive and
-    /// length-sensitive so distinct PINs collide only by accident, not by
-    /// construction — but, again, this is not a security-grade hash.
+    /// Fold bytes into eight. Their order counts, and how many there are.
     fn of(bytes: &[u8]) -> Self {
-        // FNV-1a-style 64-bit fold, split into 8 bytes. Deterministic and
-        // std-only; the Phase-1b adapter replaces this with a salted KDF.
+        // FNV-1a, 64 bits. Its products are meant to wrap around.
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for &b in bytes {
             hash ^= u64::from(b);
@@ -145,11 +134,10 @@ impl CodeDigest {
         Self(hash.to_le_bytes())
     }
 
-    /// Compare two digests in time independent of where they first differ.
+    /// Two digests are the same only if all their bytes are, and each byte is
+    /// looked at, wherever the first difference is.
     ///
-    /// Both digests are the same fixed width, so this loops a constant number
-    /// of times and accumulates differences without an early return — a keypad
-    /// attacker learns nothing from how long a rejection took.
+    /// So how long a wrong code takes says nothing about how wrong it was.
     #[must_use]
     pub fn ct_eq(&self, other: &Self) -> bool {
         let mut diff: u8 = 0;
@@ -189,14 +177,14 @@ impl CodeCredential {
     /// Number of consecutive wrong PINs allowed before lock-out, by default.
     pub const DEFAULT_MAX_FAILURES: u32 = 5;
 
-    /// Enroll a credential from a validated PIN, using the default lock-out
-    /// threshold.
+    /// Nobody has been wrong yet, and the fifth wrong code in a row is one too
+    /// many.
     #[must_use]
     pub fn enroll(code: &LockCode) -> Self {
         Self::enroll_with_limit(code, Self::DEFAULT_MAX_FAILURES)
     }
 
-    /// Enroll a credential with an explicit consecutive-failure threshold.
+    /// The same with another number than five. With 0 no code is ever right.
     #[must_use]
     pub fn enroll_with_limit(code: &LockCode, max_failures: u32) -> Self {
         Self {
@@ -206,24 +194,24 @@ impl CodeCredential {
         }
     }
 
-    /// Whether the credential is currently locked out.
+    /// Whether no code is right until [`Self::reset`].
     #[must_use]
     pub const fn is_locked_out(&self) -> bool {
         self.failures >= self.max_failures
     }
 
-    /// Consecutive failed attempts since the last acceptance / reset.
+    /// How many wrong codes there have been since the last right one or the last
+    /// reset. Those that come when there were too many already do not count.
     #[must_use]
     pub const fn failure_count(&self) -> u32 {
         self.failures
     }
 
-    /// Verify a presented PIN.
+    /// After too many wrong codes in a row none is right until [`Self::reset`],
+    /// the right one included.
     ///
-    /// On a correct PIN the failure counter resets. On a wrong PIN it
-    /// increments and, once the threshold is reached, every further attempt —
-    /// correct or not — is refused with [`CodeVerdict::LockedOut`] until
-    /// [`CodeCredential::reset`] is called.
+    /// The one that is too many says [`CodeVerdict::LockedOut`] already. A right
+    /// one before it makes the count begin anew.
     pub fn verify(&mut self, presented: &LockCode) -> CodeVerdict {
         if self.is_locked_out() {
             return CodeVerdict::LockedOut;
@@ -241,8 +229,7 @@ impl CodeCredential {
         }
     }
 
-    /// Clear a lock-out and reset the failure counter (e.g. after an
-    /// administrator override or a cool-down timer elapses).
+    /// From here on nobody has been wrong.
     pub const fn reset(&mut self) {
         self.failures = 0;
     }
@@ -321,6 +308,56 @@ mod tests {
         let a = LockCode::parse("1234")?.digest();
         let b = LockCode::parse("4321")?.digest();
         assert!(!a.ct_eq(&b), "digit order must matter");
+        Ok(())
+    }
+
+    /// All 1,110,000 of them.
+    #[test]
+    fn no_two_codes_of_up_to_six_digits_share_a_digest() {
+        let mut digests = Vec::new();
+        for length in 4..=6 {
+            let all = (0..length).fold(1_u32, |all, _| all * 10);
+            for number in 0..all {
+                let mut code = [b'0'; 6];
+                let mut left = number;
+                for digit in &mut code[..length] {
+                    *digit += u8::try_from(left % 10).unwrap_or(0);
+                    left /= 10;
+                }
+                digests.push(CodeDigest::of(&code[..length]).0);
+            }
+        }
+        assert_eq!(digests.len(), 1_110_000);
+        digests.sort_unstable();
+        digests.dedup();
+        assert_eq!(digests.len(), 1_110_000);
+    }
+
+    /// Whichever byte it is, and however it differs.
+    #[test]
+    fn one_other_byte_makes_another_digest() {
+        for bytes in [[0; 8], [0xff; 8], [1, 2, 3, 4, 5, 6, 7, 8]] {
+            assert!(CodeDigest(bytes).ct_eq(&CodeDigest(bytes)));
+            for place in 0..8 {
+                for difference in 1..=0xff {
+                    let mut other = bytes;
+                    other[place] ^= difference;
+                    assert!(!CodeDigest(bytes).ct_eq(&CodeDigest(other)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrong_codes_are_counted_up_to_the_largest_number_and_no_further() -> TestResult {
+        let most = u32::MAX;
+        let mut credential = CodeCredential::enroll_with_limit(&LockCode::parse("4711")?, most);
+        credential.failures = most - 1;
+        let wrong = LockCode::parse("0815")?;
+        for _ in 0..3 {
+            assert_eq!(credential.verify(&wrong), CodeVerdict::LockedOut);
+            assert_eq!(credential.failure_count(), most);
+        }
         Ok(())
     }
 
