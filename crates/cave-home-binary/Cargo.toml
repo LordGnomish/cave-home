@@ -118,6 +118,7 @@ tracing                       = "0.1"
 cave-home-sign-in             = { path = "../cave-home-sign-in" }
 # What the home keeps of the password of a single device.
 sha2                          = "0.10"
+subtle                        = "2"
 
 # The encrypted connections: which certificate the page and the port for the devices
 # show, and the authority of the home.

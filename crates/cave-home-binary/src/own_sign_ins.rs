@@ -35,6 +35,7 @@ use std::io::{self, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use subtle::ConstantTimeEq;
 use tokio::sync::Notify;
 
 /// The list in the data folder.
@@ -409,7 +410,7 @@ impl Rights for OwnSignIns {
         let mut state = self.state();
         let own = state.devices.get_mut(username)?;
         let hash: [u8; 32] = Sha256::digest(password).into();
-        let is_right = hash == own.hash;
+        let is_right = hash.ct_eq(&own.hash).into();
         let is_first = is_right && !own.is_used;
         own.is_used |= is_right;
         drop(state);
