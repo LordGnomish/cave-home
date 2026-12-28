@@ -522,12 +522,14 @@ mod real {
 
     #[cfg(test)]
     mod tests {
-        use super::{TungsteniteConnector, WsConnector, WsRequest};
+        use super::{ANSWER, SILENCE, TungsteniteConnector, WsConnector, WsRequest};
         use crate::error::UnifiError;
         use crate::tls::ConsoleCertificate;
         use futures_util::StreamExt;
         use rustls::client::danger::ServerCertVerifier;
+        use std::time::Duration;
         use tokio::net::TcpListener;
+        use tokio::time::Instant;
         use tokio_tungstenite::accept_async;
         use tokio_tungstenite::tungstenite::Message;
 
@@ -546,14 +548,17 @@ mod real {
                 let (guest, _) = listener.accept().await?;
                 accept_async(guest).await.map_err(std::io::Error::other)
             };
+            let before = Instant::now();
             let (stream, console) = tokio::join!(connector.connect(request), console);
             let (mut stream, mut console) = (stream?, console?);
             // From here on nothing comes any more, so the clock runs by itself.
             tokio::time::pause();
-            let begun = tokio::time::Instant::now();
+            let after = Instant::now();
             let heard = stream.recv().await;
             assert!(matches!(heard, Err(UnifiError::WebSocket(_))), "{heard:?}");
-            assert_eq!(begun.elapsed().as_secs(), 30);
+            // 30 seconds after the connection was there, to the millisecond.
+            assert!(before + SILENCE + ANSWER <= Instant::now());
+            assert!(Instant::now() <= after + SILENCE + ANSWER + Duration::from_millis(1));
             // It was asked first.
             tokio::time::resume();
             let question = console.next().await.ok_or("nothing")??;
