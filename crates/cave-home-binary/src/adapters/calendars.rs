@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `calendar:`: the calendars of the home, each a file in its folder, an address on
-//! the internet, or several of these as one ([`cave_home_calendar::home`]).
+//! `calendar:`: the calendars of the home, each one that it keeps itself, a file in
+//! its folder, an address on the internet, or several of these as one
+//! ([`cave_home_calendar::home`]).
 //!
-//! Home Assistant asks for the first two in a dialogue
+//! Home Assistant asks for all but the last in a dialogue
 //! (<https://www.home-assistant.io/integrations/local_calendar/>,
 //! <https://www.home-assistant.io/integrations/remote_calendar/>), so the fields
-//! are ours; `url`, `username` and `password` have their names from there. Its
-//! own section `calendar` lists platforms, of which this home has `group`.
+//! are ours, `own` as well; `url`, `username` and `password` have their names from
+//! there. Its own section `calendar` lists platforms, of which this home has `group`.
 //!
 //! The address of a private calendar is a secret. No message here says one,
 //! whether it stands in `secrets.yaml` or not.
@@ -154,7 +155,7 @@ fn members(
     Some(Source::Group(members))
 }
 
-/// Where the calendar comes from: `file` or `url`.
+/// Where the calendar comes from: `own`, `file` or `url`.
 fn source(block: &Block<'_>, section: &Section<'_>) -> Option<Source> {
     let every = block.take("minutes", minutes);
     let sign_in = ["username", "password"]
@@ -166,7 +167,17 @@ fn source(block: &Block<'_>, section: &Section<'_>) -> Option<Source> {
         section.found.problem(&field.place, what);
         return None;
     }
+    let own = match block.field("own") {
+        Some(_) => block.take("own", Node::to_bool)?,
+        None => false,
+    };
+    if own && (file.is_some() || url.is_some()) {
+        let what = "a calendar of your own has neither `file` nor `url`";
+        section.found.problem(block.place(), what);
+        return None;
+    }
     match (file, url) {
+        (None, None) if own => Some(Source::Own),
         (Some(_), None) => {
             let path = block.take("file", |node| {
                 let path = node.to_text()?.trim();
@@ -197,7 +208,7 @@ fn source(block: &Block<'_>, section: &Section<'_>) -> Option<Source> {
                 "a calendar has either `file` or `url`"
             } else {
                 "a calendar needs a `file` in the folder of your home, or the `url` of one on \
-                 the internet"
+                 the internet, or `own: true` for one that you write yourself"
             };
             section.found.problem(block.place(), what);
             None
@@ -231,6 +242,8 @@ mod tests {
 calendar:
   - name: Ay\u{15f}e ve Ben
     file: family.ics
+  - name: Ours
+    own: true
   - name: Bins
     url: webcal://example.org/bins.ics
     minutes: 360
@@ -256,6 +269,7 @@ calendar of the choir:
                     "Ay\u{15f}e ve Ben",
                     Source::File("family.ics".into())
                 ),
+                calendar("ours", "Ours", Source::Own),
                 calendar(
                     "bins",
                     "Bins",
@@ -356,6 +370,8 @@ calendar:
   - {name: Choir, file: a.ics}
   - {name: choir, file: b.ics, color: red}
   - {name: Wrong, file: \"https://example.org/private-12345\"}
+  - {name: Ours, own: true, file: a.ics}
+  - {name: Mine, own: perhaps}
 ";
         let (settings, told) = read(text)?;
         assert_eq!(settings, None);
@@ -364,7 +380,7 @@ calendar:
             [
                 "line 2: `url` needs an address that begins with `https://`",
                 "line 3: a calendar needs a `file` in the folder of your home, or the `url` of \
-                 one on the internet",
+                 one on the internet, or `own: true` for one that you write yourself",
                 "line 4: a calendar has either `file` or `url`",
                 "line 5: `minutes` needs a whole number from 15 to 10080, not `1`",
                 "line 6: a calendar needs `name`",
@@ -373,6 +389,8 @@ calendar:
                 "line 9: there is a calendar with the name `choir` above already",
                 "line 9: `color` is not a field of a calendar",
                 "line 10: an address belongs behind `url`, and not behind `file`",
+                "line 11: a calendar of your own has neither `file` nor `url`",
+                "line 12: `own` needs `true` or `false`, not `perhaps`",
             ]
         );
         Ok(())

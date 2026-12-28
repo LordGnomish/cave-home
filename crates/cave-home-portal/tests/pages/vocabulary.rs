@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Every word a page shows is from the vocabulary of its language.
 
+use crate::days::{page_of_days, some_days};
 use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
 use crate::new_devices::{everything, page_of_new_devices};
@@ -12,7 +13,7 @@ use cave_home_portal::alarm::{Alarm, Danger};
 use cave_home_portal::area::Home;
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::newcomer::Search;
-use cave_home_portal::page::{Entry, Pages, Problem};
+use cave_home_portal::page::{DaysView, Entry, Pages, Problem};
 use cave_home_portal::serving::SIGN_IN_FILE;
 use cave_home_portal::theme::Theme;
 use cave_home_portal::words;
@@ -56,6 +57,17 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
     let (home, states) = furnished();
     let theme = Theme::default_in(lang);
     let pages = pages(&theme, lang);
+    let (days, silent) = (some_days(), ["Ding-1".to_owned()]);
+    let few = DaysView {
+        days: &days,
+        silent: &silent,
+        is_all: false,
+    };
+    let none = DaysView {
+        days: &[],
+        silent: &[],
+        is_all: true,
+    };
     let mut all = vec![
         page_of(&home, &states, lang)?,
         page_of(&Home::new(), &States::new(), lang)?,
@@ -74,6 +86,8 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         page_of_new_devices(&Search::Found(Vec::new()), lang)?,
         page_of_new_devices(&Search::NotYet, lang)?,
         page_of_new_devices(&Search::Off, lang)?,
+        page_of_days(&few, lang)?,
+        page_of_days(&none, lang)?,
     ];
     all.extend(pages_about_energy(lang)?);
     for problem in Problem::ALL {

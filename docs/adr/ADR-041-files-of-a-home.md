@@ -50,6 +50,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `weather-station.txt` | the path at which a weather station leaves what it measures, for a person to read | text, none | — | that part does not start: a sentence says why |
 | `energy.json`, `solar-forecast.json` | where the counters stood at midnight | none | — | the day begins anew |
 | `calendars-kept/` | the last answer of each calendar | none | — | as if there was none |
+| `calendars/` | the calendars that the home keeps itself, a file for each | that of the standard, `VERSION:2.0` of RFC 5545, which every calendar program reads | what the home does not know stays in the file | the calendar is not available and the file stays: nothing is added to it |
 | `notifications-accounts.json`, `notifications-sign-in.txt` | who signs in for messages; the passwords, told once | none | — | the messages do not start |
 | `notifications-messages.jsonl`, `notifications-outbox-…` | messages, and what still has to go out | none | — | a line that is not understood is left out |
 | `backup.json`, `backup-status.json` | written by `cave-home backup`: where copies go, and how the last one went | 1 | an error | the same |
