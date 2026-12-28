@@ -11,6 +11,7 @@
 use super::{Hub, Limits, Outbox, Registration, log};
 use crate::v5::packet::{ConnAckV5, ConnectV5, PacketV5};
 use crate::v5::reason::ReasonCode;
+use cave_home_sign_in::counted_as;
 use cave_home_sign_in::tries::{Rule, Tried, Tries};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
@@ -26,7 +27,7 @@ const REMEMBERED: usize = 1024;
 /// So often one of them can be wrong before it has to stand in line again.
 const FREE: u8 = 5;
 
-/// Where a device is and what it calls itself.
+/// Where a device is and what it calls itself. Here each address is one of its own.
 type Client = (IpAddr, String);
 
 /// The passwords that are tried.
@@ -82,7 +83,7 @@ impl Door {
     ) -> Tried {
         let address = address.to_canonical();
         if name.is_empty() || name.len() > LONGEST_NAME {
-            return self.tries.look_at(address, is_right).await;
+            return self.tries.look_at(counted_as(address), is_right).await;
         }
         let client = (address, name.to_owned());
         let left = self.clients().right.remove(&client);
@@ -98,7 +99,7 @@ impl Door {
             return Tried::NotNow;
         }
         let place = Place(self, client.clone());
-        let tried = self.tries.look_at(address, is_right).await;
+        let tried = self.tries.look_at(counted_as(address), is_right).await;
         drop(place);
         if tried == Tried::Right {
             let right = &mut self.clients().right;

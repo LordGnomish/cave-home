@@ -77,6 +77,9 @@ well.
    the same moment. Behind a bridge or a proxy they have one address: there each
    has one place in line, and one that was right does not stand in it again. A
    restart forgets who was wrong.
+   With IPv6 a device has as many addresses as it likes, so at the port of the
+   devices those of one network (/64) count as one. On the page wrong passwords
+   count for each address, because the whole family is in one network.
 
 10. **A device can have a sign-in of its own, and then speaks for itself alone.** Its
     name is also what it is called in its topics (`garage/…`, `cmnd/garage/…`,

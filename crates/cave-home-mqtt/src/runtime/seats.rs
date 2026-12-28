@@ -17,6 +17,7 @@ use super::Hub;
 use super::log;
 use crate::limits::ConnectionLimits;
 use crate::v5::reason::ReasonCode;
+use cave_home_sign_in::counted_as;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -34,6 +35,7 @@ const NAMED: usize = 256;
 #[derive(Default)]
 struct Taken {
     all: usize,
+    /// By what each address [counts as](counted_as).
     from: HashMap<IpAddr, usize>,
     /// The numbers of those that are above a limit.
     surplus: HashSet<u64>,
@@ -119,9 +121,8 @@ impl Hub {
         address: IpAddr,
         limits: ConnectionLimits,
     ) -> Option<Seat> {
-        // The same device can be known in two ways where a socket takes
-        // connections of both versions of IP (RFC 4291 §2.5.5.2).
-        let address = address.to_canonical();
+        let shown = address.to_canonical();
+        let address = counted_as(address);
         let mut taken = self.seats.taken();
         let from_there = taken.from.get(&address).copied().unwrap_or_default();
         // Waiting is of use where all of them are too many: the next one that
@@ -159,7 +160,7 @@ impl Hub {
         if is_news {
             match reason {
                 Some(ReasonCode::ServerBusy) => log::too_many_connections(limits.max_connections),
-                _ => log::too_many_from(address, limits.max_per_address),
+                _ => log::too_many_from(shown, limits.max_per_address),
             }
         }
         has_place.then(|| Seat {

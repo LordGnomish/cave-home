@@ -78,8 +78,11 @@
 //! # }
 //! ```
 
+mod address;
 #[cfg(feature = "tries")]
 pub mod tries;
+
+pub use address::counted_as;
 
 use std::fmt;
 use std::fs::{self, File};

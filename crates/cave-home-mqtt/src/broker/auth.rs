@@ -37,6 +37,7 @@ use crate::broker::topic::topic_matches;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
+use subtle::ConstantTimeEq;
 
 /// The operation an ACL rule governs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +159,8 @@ impl Authenticator {
         username.map_or(self.allow_anonymous, |user| {
             self.credentials
                 .get(user)
-                .is_some_and(|stored| password == Some(stored.as_slice()))
+                .zip(password)
+                .is_some_and(|(stored, password)| is_same(stored, password))
         })
     }
 
@@ -198,6 +200,12 @@ impl Authenticator {
     }
 }
 
+/// Whether two passwords are the same, in a time that says nothing about how much of
+/// them is.
+fn is_same(one: &[u8], other: &[u8]) -> bool {
+    one.ct_eq(other).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +215,19 @@ mod tests {
         a.set_anonymous(false);
         a.add_user("admin", b"s3cret");
         a
+    }
+
+    #[test]
+    fn a_password_is_right_in_full_or_not_at_all() {
+        let a = authn();
+        for wrong in ["", "s", "s3cre", "s3creT", "S3cret", "s3cret ", "x3cret"] {
+            assert!(
+                !a.authenticate(Some("admin"), Some(wrong.as_bytes())),
+                "{wrong}"
+            );
+        }
+        assert!(!a.authenticate(Some("admin"), None));
+        assert!(a.authenticate(Some("admin"), Some(b"s3cret")));
     }
 
     #[test]
