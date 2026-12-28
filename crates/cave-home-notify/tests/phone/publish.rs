@@ -89,8 +89,8 @@ async fn one_message_as_json() -> TestResult {
     let sent = json(hub.post("anna", "/")?.body(body.to_string())).await?;
     assert_eq!(sent["actions"][0]["clear"], false);
     for (body, code) in [
-        ("{", 40017),
-        ("[]", 40017),
+        ("{", 40024),
+        ("[]", 40024),
         ("{\"message\":\"a\"}", 40009),
         ("{\"topic\":\"a b\"}", 40009),
         ("{\"topic\":\"anna\",\"priority\":9}", 40007),

@@ -19,7 +19,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -565,6 +565,30 @@ async fn a_no_during_extra_heat_says_what_stays() -> TestResult {
     let mut home = Program::run(folder.path()).await?;
     home.says("Extra heat was on").await?;
     home.stop().await?;
+    Ok(())
+}
+
+/// That is of use for some days. Somebody has set the water by then.
+#[tokio::test]
+async fn a_no_long_after_extra_heat_says_nothing_of_it() -> TestResult {
+    let maker = Maker::open().await?;
+    let folder = home_with(&maker, "")?;
+    let path = folder.path().join("configuration.yaml");
+    let text = fs::read_to_string(&path)?;
+    fs::write(&path, text.replace("maker: true", "maker: false"))?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let day = 24 * 60 * 60;
+    let note = folder.path().join("heat-pump-extra-heat.json");
+    for (until, is_told) in [(now + 600, true), (now - day, true), (now - 8 * day, false)] {
+        let raised = r#"{"point":{"what":"hot_water_target","part":0},"before":47.0,"to":52.0}"#;
+        let record = format!(r#"{{"1":{{"until":{until},"lasts":7200,"raised":[{raised}]}}}}"#);
+        fs::write(&note, record)?;
+        let (checked, _) = said(&["check-config"], folder.path()).await?;
+        assert!(checked.contains("nobody has agreed yet"), "{checked}");
+        assert_eq!(checked.contains("Extra heat was on"), is_told, "{checked}");
+        // The way back is still known when somebody agrees again.
+        assert!(note.exists());
+    }
     Ok(())
 }
 

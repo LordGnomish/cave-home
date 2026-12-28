@@ -384,6 +384,10 @@ fn vicare(flags: &ConfigLayer, what: SignInOrOut) -> ExitCode {
 /// Tell a part of the home that runs to do something, with what a person
 /// answers to the questions in `asks`, and print what it says to that.
 fn give_an_order(folder: &Path, to: &str, words: &[String], asks: &[&str]) -> ExitCode {
+    // Nobody answers something for a home that is not there.
+    if let Some(Err(why)) = asks.first().map(|_| orders::is_there(folder)) {
+        return say(Err(why));
+    }
     let answers = asks.iter().map(|question| ask_for(question));
     let answers: Result<Vec<String>, String> = answers.collect();
     let line = |line: &str| println!("{line}");

@@ -10,7 +10,7 @@
 
 use super::calendars::PLATFORM;
 use super::service::{Moment, moment, unsuitable};
-use crate::feed::{Calendar, LONGEST_TEXT, home_wall};
+use crate::feed::{Calendar, LONGEST_TEXT, home_second, home_wall};
 use cave_home_hub::service::{EntityService, Field, Fields, Whom};
 use cave_home_hub::{Clock, ControlError};
 use jiff::civil::{Date, DateTime};
@@ -171,7 +171,8 @@ impl New {
     }
 
     /// The event as lines. Its times are those of the clock on the wall, as Home
-    /// Assistant writes them, but in a calendar that has a zone of its own.
+    /// Assistant writes them, but in a calendar that has a zone of its own and in the
+    /// hour that the clocks show twice.
     fn lines(&self, has_zone: bool, clock: &Clock) -> Result<String, ControlError> {
         let far = |_| unsuitable("nobody has a calendar for that time");
         let (start, end) = match self.when {
@@ -181,7 +182,9 @@ impl New {
                 let day = today.checked_add(Span::new().days(days)).map_err(far)?;
                 (whole(day), whole(day.checked_add(one).map_err(far)?))
             }
-            When::Times(start, end) if has_zone => {
+            When::Times(start, end)
+                if has_zone || is_unclear(start, clock)? || is_unclear(end, clock)? =>
+            {
                 let second = |moment: Moment| {
                     let moment = moment.at(clock)?.unix_timestamp();
                     let moment = jiff::Timestamp::from_second(moment).map_err(far)?;
@@ -225,6 +228,16 @@ impl New {
         lines.push("END:VEVENT".to_owned());
         Ok(lines.iter().map(|line| folded(line)).collect())
     }
+}
+
+/// Whether the clock on the wall shows `moment` twice, and the other one is meant
+/// when only its time is written down.
+fn is_unclear(moment: Moment, clock: &Clock) -> Result<bool, ControlError> {
+    let Moment::Second(second) = moment else {
+        return Ok(false);
+    };
+    let wall = home_wall(clock, moment.at(clock)?);
+    Ok(home_second(clock, wall) != second)
 }
 
 fn whole(day: Date) -> String {

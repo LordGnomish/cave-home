@@ -2,13 +2,15 @@
 //! Which attributes have a history of their own.
 //!
 //! In its history Home Assistant draws lines for the attributes of `climate`,
-//! `humidifier` and `water_heater` (frontend 20260429.0, `src/data/history.ts`,
+//! `humidifier` and `water_heater` (`src/data/history.ts` of the frontend,
 //! `LINE_ATTRIBUTES_TO_KEEP`). The others here are ours: brightness and white
 //! of a light, where a cover or a valve stands, how fast a fan turns, and the
-//! battery of whatever has it as an attribute.
+//! battery of whatever has it as an attribute. What an `event` was is in the
+//! logbook of Home Assistant as well (`components/logbook/const.py`,
+//! `EXPOSED_STATE_ATTRIBUTES`): its state is only when it happened.
 
 use super::LONGEST;
-use crate::store::{LAST_RESET, Number, Value};
+use crate::store::{EVENT_TYPE, LAST_RESET, Number, Value};
 use serde_json::Value as Json;
 
 /// The name of an attribute, and its unit.
@@ -44,6 +46,7 @@ pub fn kept(id: &str) -> impl Iterator<Item = Part> {
         "humidifier" => [&MOIST, &[("mode", None), ("action", None)], &[]],
         "water_heater" => [&HEATED, &[], &[]],
         "cover" | "valve" => [&PLACED, &[], &[]],
+        "event" => [&[(EVENT_TYPE, None)], &[], &[]],
         "fan" => [&[("percentage", PERCENT)], &[], &[]],
         _ => [&[], &[], &[]],
     };

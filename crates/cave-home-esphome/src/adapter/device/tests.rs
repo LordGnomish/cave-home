@@ -532,6 +532,9 @@ impl Subscriber for Log {
     fn exit(&self, _span: &Id) {}
 }
 
+/// What the log says when a device is there of which it has said that it is not.
+const ANSWERS: &str = "the device at `plug.example.com` answers now";
+
 /// The hub tries again and again, and the log is for people.
 #[tokio::test(start_paused = true)]
 async fn the_log_says_each_reason_once() -> TestResult {
@@ -557,13 +560,13 @@ async fn the_log_says_each_reason_once() -> TestResult {
                    understand; restart the device";
     assert_eq!(log.news(), [strange]);
 
-    // The two take turns, and there is nothing new in that.
+    // It is as it should be, which is news once.
     let mut plug = bench.plug(true).await?;
-    assert_eq!(log.news(), [""; 0]);
     for _ in 0..4 {
         sleep(Duration::from_secs(19)).await;
         say(&mut plug, &PingRequest {}).await?;
     }
+    assert_eq!(log.news(), [ANSWERS]);
     // It sleeps, so nobody wonders where it is.
     say(&mut plug, &DisconnectRequest::default()).await?;
     while next(&mut plug).await.is_ok() {}
@@ -581,7 +584,9 @@ async fn the_log_says_a_reason_again_after_a_good_minute() -> TestResult {
     let log = Log::default();
     let _listening = set_default(log.clone());
     let mut bench = Bench::new("log-again", None)?;
-    for (minutes, count) in [(0, 1), (0, 0), (1, 1)] {
+    let gone = "the device at `plug.example.com` cannot be reached; check that it has power and \
+                Wi-Fi";
+    for (minutes, expected) in [(0, gone), (0, ANSWERS), (1, gone)] {
         let mut plug = bench.plug(false).await?;
         for _ in 0..minutes * 6 {
             sleep(Duration::from_secs(10)).await;
@@ -590,7 +595,7 @@ async fn the_log_says_a_reason_again_after_a_good_minute() -> TestResult {
         drop(plug);
         bench.pause().await?;
         bench.pause().await?;
-        assert_eq!(log.news().len(), count, "{minutes}");
+        assert_eq!(log.news(), [expected], "{minutes}");
     }
     bench.end().await
 }

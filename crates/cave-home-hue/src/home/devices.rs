@@ -445,7 +445,9 @@ impl Connection {
         // The line comes first: whoever sees the status may say something about it.
         let before = *self.shared.status.lock();
         if before != status {
-            tracing::warn!(target: "cave_home_hue", "the bridge is not there ({status:?}): {error} (bridge {})", self.paired.digits());
+            // For whoever looks for the reason. What a person can do is in
+            // [`HueStatus::message`], which the program puts into the log.
+            tracing::info!(target: "cave_home_hue", "the bridge is not there ({status:?}): {error} (bridge {})", self.paired.digits());
         }
         *self.shared.status.lock() = status;
         self.shown.nothing_is_known()

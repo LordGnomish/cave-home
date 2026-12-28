@@ -20,6 +20,7 @@ fn files() -> Vec<String> {
         theme: &Theme::cave_home_default(),
         lang: Lang::En,
         form_token: "",
+        alarms: &[],
         refused: None,
     }
     .home(&HomeView {
@@ -27,6 +28,7 @@ fn files() -> Vec<String> {
         dashboard: &auto_dashboard(&home, Lang::En),
         states: &HashMap::new(),
         mode: ViewMode::default(),
+        has_energy: false,
         device_sign_in: DeviceSignIn {
             address: "",
             name: "",

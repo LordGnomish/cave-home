@@ -1697,6 +1697,20 @@ const DUSK: &str = r#"- triggers:
         profile: relax
 "#;
 
+/// A rule can look at another one of the same file, and turn it off.
+#[test]
+fn the_home_knows_the_rules_of_the_file() -> TestResult {
+    let data_dir = home_with_stairs()?;
+    let looks = rule("Looks").replace("light.toggle", "automation.turn_off");
+    let looks = looks.replace("light.stairs", "[automation.later, automation.never]");
+    fs::write(data_dir.path().join(RULES), looks + &rule("Later"))?;
+    let said = about_rules(data_dir.path())?;
+    let never = format!("your home does not know `automation.never` {UNKNOWN}");
+    let expected = format!("cave-home: automations.yaml, line 1, rule \"Looks\": {never}");
+    assert_eq!(said[..said.len() - 1], [expected]);
+    Ok(())
+}
+
 #[test]
 fn what_the_home_does_not_have_is_said_once_and_the_rules_are_followed() -> TestResult {
     let data_dir = home_with_stairs()?;
@@ -2458,7 +2472,8 @@ fn what_a_part_of_the_home_says_is_in_the_log_like_every_other_line() -> TestRes
             with_a_full_disk(&command)
         })?;
         home.wait_for("not saved yet")?;
-        let line = "cave-home: the names and rooms are not saved yet: File too large (os error 27)";
+        let line = "cave-home: the names and rooms are not saved yet: File too large (os error \
+                    27) — make room on the disk, and make the folder writable for cave-home";
         assert_eq!(home.printed.last().map(String::as_str), Some(line));
         home.expect_healthy()?;
 
@@ -2522,17 +2537,9 @@ fn a_hue_bridge_that_was_paired_is_a_part_of_the_home_also_when_it_is_away() -> 
     let data_dir = Scratch::new()?;
     pair_a_bridge_that_is_away(data_dir.path())?;
     let said = about_the_bridge(data_dir.path(), "is not responding")?;
-    assert_eq!(said.len(), 3, "{said:#?}");
-    assert_eq!(said[0], "cave-home: your home connects to your Hue bridge");
-    // Two parts of the home say the others, and either can be the first.
-    let is_there = |is_it: &dyn Fn(&str) -> bool| said[1..].iter().any(|line| is_it(line));
-    let reason = |line: &str| line.contains("the bridge is not there");
-    assert!(is_there(&reason), "{said:#?}");
-    assert!(is_there(&|line| line == AWAY), "{said:#?}");
-    assert!(
-        !is_there(&|line| line.contains("a-key-of-this-test")),
-        "{said:#?}"
-    );
+    // Once, in words that somebody can do something with.
+    let connects = "cave-home: your home connects to your Hue bridge";
+    assert_eq!(said, [connects, AWAY]);
     Ok(())
 }
 

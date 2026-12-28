@@ -59,6 +59,9 @@ pub struct Found {
     /// - `individual_address`: of a KNX gateway on its line
     /// - `place`: where a printer says it is
     /// - `maker`: of a stick
+    /// - `radio`: of a Zigbee stick that the home cannot talk to yet, `znp`,
+    ///   `deconz` or `zigate`
+    /// - `unit`: the number an inverter answers to, if it is not 1
     pub details: BTreeMap<String, String>,
     /// In what other ways the same device was seen.
     pub also: Vec<Kind>,

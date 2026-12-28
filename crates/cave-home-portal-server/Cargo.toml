@@ -20,7 +20,7 @@ cave-home-hub     = { path = "../cave-home-hub" }
 # The pages, and what a server has to send with them.
 cave-home-portal  = { path = "../cave-home-portal" }
 # The sign-in for the people of the home: made at the first start, in a file.
-cave-home-sign-in = { path = "../cave-home-sign-in" }
+cave-home-sign-in = { path = "../cave-home-sign-in", features = ["tries"] }
 # What a home is called, and whose addresses belong together.
 cave-home-tls     = { path = "../cave-home-tls" }
 

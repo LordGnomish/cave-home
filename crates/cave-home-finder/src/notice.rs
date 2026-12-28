@@ -18,6 +18,11 @@ const FREE_AT_HOME: &str =
 /// The same for a Zigbee stick: it says which ones fit.
 const ZIGBEE: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/zigbee.md";
 
+/// The same for a robot vacuum. It can sign in at the home, or have its address
+/// in the settings.
+const ROBOT_VACUUMS: &str =
+    "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/robot-vacuums.md";
+
 /// The same for a `UniFi` console, which needs an account for the home, and for the
 /// cameras and doorbells that belong to it.
 const UNIFI: &str = "https://github.com/LordGnomish/cave-home/blob/main/docs/devices/unifi.md";
@@ -137,12 +142,35 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::Wled, Some(ip)) => Step::Line(wled(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
+        (Kind::SolarInverter, Some(ip)) => Step::Line(sunspec(found, ip)),
+        (Kind::RobotVacuum, _) => Step::Page(ROBOT_VACUUMS.to_owned()),
+        (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _)
+            if found.details.contains_key("radio") =>
+        {
+            Step::NotYet
+        }
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _) => Step::Page(ZIGBEE.to_owned()),
         (Kind::UnifiConsole | Kind::UnifiCamera | Kind::UnifiDoorbell, _) => {
             Step::Page(UNIFI.to_owned())
         }
         _ => Step::NotYet,
     }
+}
+
+/// The section for one inverter of `SolarEdge`.
+fn sunspec(found: &Found, ip: IpAddr) -> String {
+    // Without one it is the usual one of these inverters, which is not the usual
+    // one of the section.
+    let port = port(found).unwrap_or(1502);
+    let port = if port == 502 {
+        String::new()
+    } else {
+        format!(", port: {port}")
+    };
+    let unit = found.details.get("unit");
+    let unit = unit.map_or_else(String::new, |unit| format!(", units: {unit}"));
+    let name = section_name(found);
+    format!("sunspec {name}: {{host: {ip}{port}{unit}}}")
 }
 
 /// The section for one device. Its name is behind that of the section, so that
@@ -167,11 +195,15 @@ fn wled(found: &Found, ip: IpAddr) -> String {
 
 /// The port of a device, if it is not the `usual` one, which need not be there.
 fn other_port(found: &Found, usual: u16) -> Option<u16> {
+    port(found).filter(|port| *port != usual)
+}
+
+fn port(found: &Found) -> Option<u16> {
     let Place::Network(addresses) = &found.place else {
         return None;
     };
     let port = addresses.first()?.port();
-    (![0, usual].contains(&port)).then_some(port)
+    (port != 0).then_some(port)
 }
 
 /// What stands behind the name of a section for this device alone. One without a
@@ -218,6 +250,11 @@ const NOT_YET: [&str; 3] = [
     "dein Hub kann es noch nicht aufnehmen — was er kann, steht in {}",
     "hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor",
 ];
+const ANOTHER_STICK: [&str; 3] = [
+    "your hub cannot talk to this one yet — {} says which ones fit",
+    "dein Hub kann mit diesem noch nicht sprechen — welche passen, steht in {}",
+    "hub'ın bununla henüz konuşamıyor — hangilerinin uyduğu {} sayfasında yazıyor",
+];
 const ONLY_SEEN: [&str; 3] = [
     "there is nothing to do: your hub only sees it",
     "es ist nichts zu tun: dein Hub sieht es nur",
@@ -243,6 +280,7 @@ fn sentence(found: &Found, step: &Step, language: Language) -> String {
         (_, Step::Line(line)) => (BY_A_LINE, line.as_str()),
         (_, Step::AtDevice(address)) => (AT_THE_DEVICE, address.as_str()),
         (_, Step::Page(page)) => (BY_A_PAGE, page.as_str()),
+        (_, Step::NotYet) if found.details.contains_key("radio") => (ANOTHER_STICK, ZIGBEE),
         (_, Step::NotYet) => (NOT_YET, WHAT_IT_CAN),
         (_, Step::Nothing) => (ONLY_SEEN, ""),
     };
@@ -350,15 +388,57 @@ mod tests {
     }
 
     #[test]
+    fn a_stick_with_another_radio_cannot_be_taken_in_yet() {
+        for kind in [Kind::ZigbeeStick, Kind::ZigbeeOrThreadStick] {
+            let mut stick = Found {
+                place: Place::Stick("/dev/ttyUSB0".into()),
+                ..found(kind, &[])
+            };
+            let step = |stick: &Found| Notice::of(stick, Language::English, "").step;
+            assert_eq!(step(&stick), Step::Page(ZIGBEE.to_owned()));
+            stick.details = BTreeMap::from([("radio".to_owned(), "znp".to_owned())]);
+            assert_eq!(step(&stick), Step::NotYet);
+            // The page says which ones fit.
+            for language in Language::ALL {
+                let todo = Notice::of(&stick, language, "").todo;
+                assert!(todo.contains(ZIGBEE), "{todo}");
+                assert!(!todo.contains(WHAT_IT_CAN), "{todo}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_solar_inverter_has_a_section_with_its_port_and_its_number() {
+        let mut inverter = Found {
+            unique_id: "roof 7".to_owned(),
+            ..found(Kind::SolarInverter, &["192.0.2.10:1502"])
+        };
+        let step = |device: &Found| Notice::of(device, Language::English, "").step;
+        let expected = "sunspec roof_7: {host: 192.0.2.10, port: 1502}";
+        assert_eq!(step(&inverter), Step::Line(expected.to_owned()));
+        inverter.details = BTreeMap::from([("unit".to_owned(), "3".to_owned())]);
+        let expected = "sunspec roof_7: {host: 192.0.2.10, port: 1502, units: 3}";
+        assert_eq!(step(&inverter), Step::Line(expected.to_owned()));
+        // The one that the section has without a word, and none.
+        inverter.details.clear();
+        for (address, port) in [("192.0.2.10:502", ""), ("192.0.2.10:0", ", port: 1502")] {
+            inverter.place = found(Kind::SolarInverter, &[address]).place;
+            let expected = format!("sunspec roof_7: {{host: 192.0.2.10{port}}}");
+            assert_eq!(step(&inverter), Step::Line(expected));
+        }
+    }
+
+    #[test]
     fn the_pages_are_there() {
         assert!(todo(Kind::FreeAtHome, "").ends_with("docs/devices/free-at-home.md"));
         assert!(todo(Kind::ZigbeeStick, "").ends_with("docs/devices/zigbee.md"));
+        assert!(todo(Kind::RobotVacuum, "").ends_with("docs/devices/robot-vacuums.md"));
         // The console has the cameras and the doorbell.
         for kind in [Kind::UnifiConsole, Kind::UnifiCamera, Kind::UnifiDoorbell] {
             let todo = todo(kind, "");
             assert!(todo.ends_with("docs/devices/unifi.md"), "{todo}");
         }
-        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE, UNIFI] {
+        for page in [WHAT_IT_CAN, FREE_AT_HOME, ZIGBEE, ROBOT_VACUUMS, UNIFI] {
             let path = page.split_once("/blob/main/").map_or("", |(_, path)| path);
             let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             assert!(repository.join(path).is_file(), "{page}");
@@ -462,6 +542,7 @@ mod tests {
             AT_THE_DEVICE,
             BY_A_PAGE,
             NOT_YET,
+            ANOTHER_STICK,
             ONLY_SEEN,
             AT_HOME,
             IGNORED,

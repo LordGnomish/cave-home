@@ -232,6 +232,8 @@ fn a_calendar_that_does_not_answer_is_named() -> TestResult {
             "Ding-8 cannot be reached right now. Its entries are missing here."
         ]
     );
+    // A name from right to left does not turn the sentence around.
+    assert_eq!(each(&page, "bdi"), silent);
     let says = page.only("main")?.words();
     assert!(!says.contains(words::NOTHING_PLANNED.text(Lang::En)));
     Ok(())
@@ -276,6 +278,7 @@ fn a_home_with_a_calendar_has_the_way_to_the_page() -> TestResult {
                 dashboard: &auto_dashboard(home, Lang::En),
                 states,
                 mode: ViewMode::default(),
+                has_energy: false,
                 device_sign_in: DEVICE_SIGN_IN,
                 has_calendars,
             });

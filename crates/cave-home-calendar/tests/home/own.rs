@@ -157,6 +157,47 @@ async fn when_an_event_is() -> TestResult {
     Ok(())
 }
 
+/// The hour that the clocks show twice: an event is in the one that was meant.
+#[tokio::test]
+async fn in_the_night_in_which_the_clocks_go_back() -> TestResult {
+    let config = CalendarsConfig {
+        calendars: vec![ours()],
+    };
+    let rig = Rig::new(Scratch::new()?, (START, "Europe/Berlin"), config, "[]").await?;
+    for (start, end) in [
+        ("2027-10-31T02:15:00+01:00", "2027-10-31T03:00:00+01:00"),
+        ("2027-10-31T02:30:00+02:00", "2027-10-31T02:30:00+01:00"),
+        ("2027-10-31T02:45:00+02:00", "2027-10-31T02:15:00+01:00"),
+    ] {
+        let event = json!({ "summary": "x", "start_date_time": start, "end_date_time": end });
+        add(&rig, event).await?;
+        let events = events(&rig).await?;
+        let is_there = |event: &Value| event["start"] == start && event["end"] == end;
+        assert!(events.iter().any(is_there), "{start} {end}: {events:?}");
+    }
+    rig.stop().await?;
+    Ok(())
+}
+
+/// A rule that runs again and again does not fill the disk. The next day there is
+/// room again.
+#[tokio::test]
+async fn a_rule_that_never_stops() -> TestResult {
+    let rig = rig(Scratch::new()?, "[]").await?;
+    let event = || json!({ "summary": "x", "in": { "days": 1 } });
+    for _ in 0..500 {
+        add(&rig, event()).await?;
+    }
+    let before = fs::read(file(&rig.scratch))?;
+    let told = add(&rig, event()).await.err().ok_or("it was added")?;
+    assert!(told.contains("500 events in one day"), "{told}");
+    assert_eq!(fs::read(file(&rig.scratch))?, before);
+    rig.hands.pass(minutes(24 * 60));
+    add(&rig, event()).await?;
+    rig.stop().await?;
+    Ok(())
+}
+
 /// Nothing is added then, and the sentence says why.
 #[tokio::test]
 async fn events_that_make_no_sense() -> TestResult {

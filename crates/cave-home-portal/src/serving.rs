@@ -14,6 +14,8 @@
 //! | `POST` [`ACTION`] or [`Address::Room`] with a word of [`Together`] as its [`field::ACTION`], [`field::TOKEN`], and [`field::NAMED`] for everything closed | the same, for everything in the home or in the room |
 //! | `POST` [`Address::Room`] with [`RENAME`] as its [`field::ACTION`], [`field::NAME`], [`field::TOKEN`] | the same |
 //! | `POST` [`Address::Room`] with [`REMOVE_ROOM`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`HOME`], or as for [`ACTION`] |
+//! | `GET` [`Time::path`] | [`Pages::energy`], with [`PAGE_HEADERS`] |
+//! | `GET` [`NEW_DEVICES`] | [`Pages::new_devices`], with [`PAGE_HEADERS`] |
 //! | `GET` [`DAYS`] | [`Pages::days`], with [`PAGE_HEADERS`] |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
@@ -42,8 +44,11 @@
 //! [`Together`]: crate::together::Together
 //! [`Pages::device`]: crate::page::Pages::device
 //! [`Pages::room`]: crate::page::Pages::room
+//! [`Pages::new_devices`]: crate::page::Pages::new_devices
 //! [`Pages::days`]: crate::page::Pages::days
 //! [`Pages::sign_out`]: crate::page::Pages::sign_out
+//! [`Time::path`]: crate::page::Time::path
+//! [`Pages::energy`]: crate::page::Pages::energy
 //! [`Pages::home`]: crate::page::Pages::home
 //! [`Pages::sign_in`]: crate::page::Pages::sign_in
 //! [`Pages::problem`]: crate::page::Pages::problem
@@ -51,7 +56,7 @@
 //! [`Problem::place`]: crate::page::Problem::place
 //! [`Problem::status`]: crate::page::Problem::status
 
-use crate::palette::{Colour, Palette, WHITES};
+use crate::palette::{Colour, Palette, WHITES, sources};
 use crate::theme::{Mode, Theme};
 use std::borrow::Cow;
 use std::fmt::Write;
@@ -68,6 +73,9 @@ pub const EVENTS: &str = "/events";
 /// The page for signing in, and where its form goes.
 pub const SIGN_IN: &str = "/sign-in";
 
+/// The file on the hub that has the password of the family.
+pub const SIGN_IN_FILE: &str = "portal-sign-in.txt";
+
 /// The page about the encrypted connection ([`crate::trust`]). Anybody can open it.
 pub const TRUST: &str = "/certificate";
 
@@ -78,11 +86,19 @@ pub const TRUST_FILE: &str = "/certificate/cave-home.crt";
 /// By this a phone knows what to do with it.
 pub const TRUST_FILE_TYPE: &str = "application/x-x509-ca-cert";
 
+/// The page about the energy of the home today. [`Time::path`] has the others.
+///
+/// [`Time::path`]: crate::page::Time::path
+pub const ENERGY: &str = "/energy";
+
 /// The page with what is in the calendars for the next days.
 pub const DAYS: &str = "/days";
 
 /// The page for signing out, and where its forms go.
 pub const SIGN_OUT: &str = "/sign-out";
+
+/// The page about what the hub has found and is not in the home yet.
+pub const NEW_DEVICES: &str = "/new-devices";
 
 /// The word that gives a device or a room another name, in
 /// [`field::ACTION`].
@@ -413,6 +429,7 @@ fn colours(accent: Colour) -> (String, String) {
     let variables = |mode| {
         let look = Palette::new(accent, mode);
         let [warm, white, cold] = WHITES;
+        let [sun, battery, grid] = sources(mode);
         [
             ("page", look.page),
             ("tile", look.tile),
@@ -424,9 +441,14 @@ fn colours(accent: Colour) -> (String, String) {
             ("quiet", look.quiet),
             ("accent", look.accent),
             ("on-accent", look.on_accent),
+            ("alarm", look.alarm),
+            ("on-alarm", look.on_alarm),
             ("warm", warm),
             ("white", white),
             ("cold", cold),
+            ("sun", sun),
+            ("battery", battery),
+            ("grid", grid),
         ]
         .map(|(name, colour)| format!("--{name}: {colour};"))
         .join(" ")

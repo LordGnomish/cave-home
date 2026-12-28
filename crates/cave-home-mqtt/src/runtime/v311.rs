@@ -56,7 +56,7 @@ where
         Opening::Other => return false,
     }
     tx.speaks_v311();
-    let Some(admitted) = admit(hub, first, tx, limits) else {
+    let Some(admitted) = admit(hub, first, tx, limits).await else {
         return true;
     };
     let registration = registration.insert(admitted);
@@ -146,7 +146,7 @@ where
             let frame = &rest[..length];
             served += length;
             match registration {
-                None => match admit(hub, frame, tx, limits) {
+                None => match admit(hub, frame, tx, limits).await {
                     Some(admitted) => *registration = Some(admitted),
                     None => break 'connection,
                 },
@@ -234,7 +234,7 @@ fn refuse(tx: &Outbox, reason_code: ReasonCode) {
 /// Returns the registration of the accepted connection, `None` when the
 /// connection is to be closed: the CONNECT breaks §3.1 and gets no CONNACK
 /// (`[MQTT-3.1.4-1]`), or it has been refused with one.
-fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registration> {
+async fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registration> {
     let limits = Limits {
         // Too many altogether, or from this address: there is one return code
         // for both, 0x03, Server unavailable (§3.2.2.3).
@@ -244,7 +244,7 @@ fn admit(hub: &Hub, frame: &[u8], tx: &Outbox, limits: Limits) -> Option<Registr
         ..limits
     };
     match connect_packet(frame).ok()?.into_v5() {
-        Ok(connect) => hub.connect(connect, tx, limits),
+        Ok(connect) => hub.sign_in(connect, tx, limits).await,
         Err(reason_code) => {
             refuse(tx, reason_code);
             None

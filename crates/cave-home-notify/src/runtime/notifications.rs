@@ -84,6 +84,9 @@ impl Notifications {
         let (settings, accounts, post, ways) = opened??;
         let takes = ways.clone();
         post.forward(Box::new(move |message, shared| takes.take(message, shared)));
+        for remark in settings.remarks() {
+            tracing::warn!(target: "cave_home_notify", "{remark}");
+        }
         let (closing, closes) = watch::channel(false);
         let bus = home.bus().clone();
         let answered = Box::new(move |says| {

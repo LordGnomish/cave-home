@@ -23,6 +23,13 @@ A device that can encrypt its connection takes port `8883` instead: [how that
 works, and how to allow nothing else](https.md). Keep port 1883 inside the network
 of your home.
 
+If a device stays away because its user or its password is wrong, the log of your
+home says so, with the address of the device. After five wrong passwords your home
+takes longer to answer that address, ten seconds at most. Once you have put the
+password right, the device is in with its next try. Devices at other addresses notice
+nothing of it. Behind a bridge or a proxy all devices have one address: there a device
+that comes for the first time can take a few minutes.
+
 ## Who introduces itself
 
 - **[OpenMQTTGateway](https://docs.openmqttgateway.com/integrate/home_assistant.html)**

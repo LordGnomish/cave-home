@@ -5,8 +5,9 @@
 use super::address::{Address, mark};
 use super::create::{CREATE_EVENT, New, create_event};
 use super::fetch::{self, Answer, Failure, Marks};
+use super::group;
 use super::kept::{Kept, Shelf};
-use super::service::{answer, get_events, said_later};
+use super::service::{answer, get_events, said_later, unsuitable};
 use super::{CalendarConfig, CalendarError, CalendarsConfig, OFTEN, Source};
 use crate::feed::{Calendar, Event, MAX_BYTES, Problem, Read};
 use cave_home_hub::service::ServiceHandle;
@@ -14,6 +15,7 @@ use cave_home_hub::{Attributes, CalendarEvent, Clock, ControlError, Home, NewEnt
 use parking_lot::Mutex;
 use reqwest::Client;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io::{ErrorKind, Read as _};
@@ -47,6 +49,10 @@ const MOST_TOLD: usize = 10;
 /// The most events that are looked at for a rule at once.
 const MOST: usize = 1000;
 
+/// The most events that are added to a calendar in a day. A rule that runs again and
+/// again would write the whole file each time, until the disk is worn out.
+const MOST_A_DAY: usize = 500;
+
 /// The calendars of a home. A clone is the same one.
 ///
 /// They are to be stopped before the home ([`stop`](Self::stop)). If they are
@@ -68,9 +74,12 @@ struct Inner {
 struct Known {
     config: CalendarConfig,
     entity: OwnEntity,
-    /// `None` until somebody has been able to read it.
+    /// `None` until somebody has been able to read it, and always for a group.
     calendar: Mutex<Option<Arc<Calendar>>>,
     shown: Mutex<Option<View>>,
+    /// How long the clock had been running when somebody added an event, for those of
+    /// the last day.
+    added: Mutex<Vec<Duration>>,
 }
 
 /// What the home shows of a calendar.
@@ -218,9 +227,10 @@ impl cave_home_hub::Calendars for Rules {
     ) -> Option<Vec<CalendarEvent>> {
         let inner = self.0.upgrade()?;
         let mut known = inner.known.iter();
-        let known = known.find(|known| known.entity.id().as_deref() == Some(entity_id))?;
-        let calendar = known.calendar.lock().clone()?;
-        let events = calendar.events(inner.home.clock(), from, to, MOST);
+        let known = known.find(|known| known.is(entity_id))?;
+        let events = inner
+            .read(known)?
+            .events(inner.home.clock(), from, to, MOST);
         let event = |event: &Event| CalendarEvent {
             start: event.start,
             end: event.end,
@@ -253,6 +263,7 @@ impl Inner {
                 entity,
                 calendar: Mutex::new(found.calendar.clone()),
                 shown: Mutex::default(),
+                added: Mutex::default(),
                 config,
             });
             all.push(found);
@@ -272,7 +283,7 @@ impl Inner {
             async move {
                 let calendars = calendars.ok_or_else(gone)?;
                 let known = calendars.known.iter().find(|known| known.config.id == id);
-                let calendar = known.and_then(|known| known.calendar.lock().clone());
+                let calendar = known.and_then(|known| calendars.read(known));
                 let calendar = calendar.ok_or_else(gone)?;
                 let clock = calendars.home.clock().clone();
                 drop(calendars);
@@ -297,12 +308,31 @@ impl Inner {
         Ok((inner, all))
     }
 
+    /// What there is of `known`: what somebody has read last, or that of all in
+    /// the group, also through others, each once. `None` if there is nothing yet.
+    fn read(&self, known: &Known) -> Option<group::Read> {
+        let mut seen = BTreeSet::new();
+        let (mut next, mut found) = (vec![known], Vec::new());
+        while let Some(known) = next.pop() {
+            if !seen.insert(known.config.id.as_str()) {
+                continue;
+            }
+            if let Source::Group(ids) = &known.config.source {
+                let one = |id: &String| self.known.iter().find(|known| known.is(id));
+                next.extend(ids.iter().rev().filter_map(one));
+            } else {
+                found.extend(known.calendar.lock().clone());
+            }
+        }
+        group::Read::of(found)
+    }
+
     /// Show what the calendars say at this moment. Returns how long that stays
     /// so.
     async fn look(&self) -> Duration {
         let mut pause = LOOK;
         for known in &self.known {
-            let Some(calendar) = known.calendar.lock().clone() else {
+            let Some(calendar) = self.read(known) else {
                 continue;
             };
             let clock = self.home.clock();
@@ -319,10 +349,16 @@ impl Inner {
                 let left = Duration::try_from(edge - now).unwrap_or_default();
                 pause = pause.min(left);
             }
-            let view = View::of(next.as_ref(), now, &known.config.source);
-            self.home
-                .bus()
-                .in_turn(&mut || known.show(&calendar, &view));
+            let mut view = View::of(next.as_ref(), now, &known.config.source);
+            if let Source::Group(ids) = &known.config.source {
+                view.attributes.insert("entity_id".to_owned(), json!(ids));
+            }
+            self.home.bus().in_turn(&mut || {
+                // There may be a newer one, and somebody looks at that soon.
+                if self.read(known).is_some_and(|newest| newest.is(&calendar)) {
+                    known.show(&view);
+                }
+            });
         }
         pause
     }
@@ -337,7 +373,18 @@ impl Inner {
         }
         let clock = self.home.clock();
         let added = self.shelf.change_own(id, |before| {
+            let now = clock.running();
+            let mut added = known.added.lock();
+            added.retain(|then| now.saturating_sub(*then) < DAY);
+            if added.len() >= MOST_A_DAY {
+                return Err(NotAdded::No(unsuitable(
+                    "there were 500 events in one day, so no more are added until tomorrow — a \
+                     rule may run again and again",
+                )));
+            }
             let (text, calendar) = new.put_into(before, clock).map_err(NotAdded::No)?;
+            added.push(now);
+            drop(added);
             Ok((text, calendar))
         });
         match added {
@@ -383,16 +430,12 @@ fn gone() -> ControlError {
 }
 
 impl Known {
-    /// Show `view`, which is of `calendar`, unless there is a newer one.
-    fn show(&self, calendar: &Arc<Calendar>, view: &View) {
-        let is_newest = self
-            .calendar
-            .lock()
-            .as_ref()
-            .is_some_and(|newest| Arc::ptr_eq(newest, calendar));
-        if !is_newest {
-            return;
-        }
+    /// Whether it is `entity_id` in the home.
+    fn is(&self, entity_id: &str) -> bool {
+        self.entity.id().as_deref() == Some(entity_id)
+    }
+
+    fn show(&self, view: &View) {
         let before = self.shown.lock().replace(view.clone());
         if before.as_ref() != Some(view) {
             let state = if view.is_on { "on" } else { "off" };
@@ -517,12 +560,15 @@ async fn follow(calendars: Weak<Inner>, place: usize, found: Found) {
             };
             asker.follow(calendars, place, every, found.pause).await;
         }
+        // Those in it are followed.
+        Source::Group(_) => {}
     }
 }
 
 /// What there is of the calendar at the start.
 fn first_look(config: &CalendarConfig, shelf: &Shelf, clock: &Clock) -> Found {
     match &config.source {
+        Source::Group(_) => Found::default(),
         Source::File(_) | Source::Own => {
             let mut reader = FileReader::of(config, shelf);
             let calendar = reader.look().map(Arc::new);
@@ -635,7 +681,11 @@ impl FileReader {
             }
             Err(why) => {
                 let name = &self.name;
-                tracing::warn!(target: "cave_home_calendar", "the calendar `{name}` cannot be read: {why}");
+                tracing::warn!(
+                    target: "cave_home_calendar",
+                    "the calendar `{name}` cannot be read: {why} — look at the file, and at its \
+                     name in your settings"
+                );
                 None
             }
         }
@@ -788,7 +838,8 @@ impl Asker<'_> {
             if let Err(error) = put {
                 tracing::warn!(
                     target: "cave_home_calendar",
-                    "the calendar `{name}` cannot be kept for the next start of your home ({error})"
+                    "the calendar `{name}` cannot be kept for the next start of your home \
+                     ({error}) — make room on the disk, and make the folder writable for cave-home"
                 );
                 // The next answer is a whole one, and is written then.
                 marks = Marks::default();

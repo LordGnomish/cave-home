@@ -21,6 +21,7 @@ mod strftime;
 mod text;
 mod times;
 pub(crate) mod value;
+mod work;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock, Weak};
@@ -55,9 +56,11 @@ fn both(
 ) {
     let filter = answer.clone();
     env.add_filter(name, move |value: JinjaValue, given: Rest<JinjaValue>| {
+        work::goes_through_all(&value)?;
         filter(&value, &Given::new(given, names)?)
     });
     env.add_function(name, move |value: JinjaValue, given: Rest<JinjaValue>| {
+        work::goes_through_all(&value)?;
         answer(&value, &Given::new(given, names)?)
     });
 }
@@ -126,6 +129,7 @@ pub(crate) const OF_THE_HOME: [&str; 25] = [
 
 fn environment(home: &Weak<StateMachine>, is_limited: bool) -> Environment<'static> {
     let mut env = Environment::new();
+    env.set_fuel(Some(work::STEPS));
     env.set_formatter(|out, _, value| {
         out.write_str(&value::printed(value))
             .map_err(JinjaError::from)
@@ -234,9 +238,11 @@ impl Template {
         })?;
         let env = self.state_machine.templates();
         let env = env.get(&self.state_machine, self.is_limited);
+        work::begin();
         let text = env
             .template_from_str(&written.template)
             .and_then(|template| template.render(variables))
+            .and_then(|text| work::goes_through(0).map(|()| text))
             .map_err(|e| HassError::TemplateError(e.to_string()))?;
         if text.len() > LONGEST {
             let long = "the template gives more text than there is room for";

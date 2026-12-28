@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The page with what is in the calendars for the next days.
 
-use super::{ANY_DIRECTION, Pages, shown};
+use super::{ANY_DIRECTION, Pages, name_in, shown};
 use crate::html::Markup;
 use crate::icon;
 use crate::label::Lang;
@@ -68,8 +68,13 @@ impl Pages<'_> {
                 main.text_in("h1", &[], says(words::NEXT_DAYS));
                 for name in silent {
                     let name = shown(name, says(words::CALENDAR));
-                    let text = says(words::SILENT_CALENDAR).replacen("{}", name, 1);
-                    main.text_in("p", &[("class", "missing")], &text);
+                    main.element("p", &[("class", "missing")], |p| {
+                        let text = says(words::SILENT_CALENDAR);
+                        let (before, behind) = text.split_once("{}").unwrap_or(("", text));
+                        p.text(before);
+                        name_in(p, name);
+                        p.text(behind);
+                    });
                 }
                 if days.is_empty() && silent.is_empty() {
                     let nothing = says(words::NOTHING_PLANNED);

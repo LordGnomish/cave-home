@@ -19,8 +19,8 @@ calendar:
 ```
 
 `Ours` is `calendar.ours` in your rules, `Family` is `calendar.family`, and `Bins`
-is `calendar.bins`. The
-state is `on` while something in the calendar goes on, and `off` otherwise.
+is `calendar.bins`. The state is `on` while something in the calendar goes on, and
+`off` otherwise.
 
 ## The next days on a page
 
@@ -62,7 +62,8 @@ The calendar is the file `calendars/ours.ics` in the data folder of your home, a
 it is in the copies of your home as well. Other calendar programs can open it. To
 take something out, delete the lines from its `BEGIN:VEVENT` to its `END:VEVENT`;
 your home reads the file again within a minute. When you take the calendar out of
-the settings, the file stays. With another name in the settings it is another
+the settings, the file stays. No more than 500 events are added in a day, so that a
+rule that runs again and again does no harm. With another name in the settings it is another
 calendar: give the file the new name, too.
 
 ## A file
@@ -97,6 +98,24 @@ already, so that the server only sends a new one.
 If the server does not answer, your home goes by what it has read last, also
 after a restart, and tries again later. A calendar in your own network can have
 an address with `http://`. Such an address is not protected on its way.
+
+## Several calendars as one
+
+A group has the events of all calendars in it, so that one rule can go by all of
+them:
+
+```yaml
+calendar:
+  - {name: Family, file: family.ics}
+  - {name: Bins, file: bins.ics}
+  - platform: group
+    name: Everything
+    entities: [calendar.family, calendar.bins]
+```
+
+`calendar.everything` shows what goes on or comes next in any of them. A group
+can have other groups in it. It is not on the page with the next days, because its
+calendars are there themselves.
 
 ## Rules
 

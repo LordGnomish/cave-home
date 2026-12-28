@@ -121,6 +121,9 @@ pub struct Timing {
     /// doubles each time, up to `retry_most`.
     pub retry: Duration,
     pub retry_most: Duration,
+    /// How often a device is asked what it can do. Somebody may have changed that
+    /// at the device.
+    pub learn: Duration,
     /// How long after an order a lock is asked where it is, one time after the
     /// other.
     pub lock_looks: [Duration; 4],
@@ -141,6 +144,7 @@ impl Default for Timing {
             look: Duration::from_secs(60),
             retry: Duration::from_secs(1),
             retry_most: Duration::from_secs(30),
+            learn: Duration::from_secs(24 * 3600),
             lock_looks: [2, 5, 10, 20].map(Duration::from_secs),
             lock_silence: Duration::from_secs(5 * 60),
             settle: Duration::from_millis(1500),
@@ -183,8 +187,9 @@ pub enum MeshError {
     #[error("`{}` is damaged — put a saved copy of it back", path.display())]
     Damaged { path: PathBuf },
     #[error(
-        "`{}` cannot be saved ({reason}) — make the data folder writable for cave-home",
-        path.display()
+        "`{}` cannot be saved ({reason}) — {}",
+        path.display(),
+        to_save(reason)
     )]
     NotSaved { path: PathBuf, reason: io::Error },
     /// The computer has no random numbers to give.
@@ -222,6 +227,14 @@ pub enum MeshError {
     Refused,
 }
 
+/// What a person does about a file that cannot be saved.
+fn to_save(reason: &io::Error) -> &'static str {
+    match reason.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "make room on the disk",
+        _ => "make the data folder writable for cave-home",
+    }
+}
+
 /// Why messages to the stick fail, as a [`MeshError`].
 impl From<NcpError> for MeshError {
     fn from(error: NcpError) -> Self {
@@ -251,6 +264,9 @@ pub enum MeshStatus {
 /// What happens in the network.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MeshEvent {
+    /// A device has joined, for the first time or once more. What it is, it tells
+    /// later.
+    Joined(Eui64),
     /// A device has told what it is, for the first time or anew.
     Device(Device),
     /// Whether a device can be reached.
@@ -359,13 +375,17 @@ struct Known {
     since: Instant,
     /// Told when it says something: a sleeping device can be reached then.
     awake: Arc<Notify>,
+    /// Held by everything that waits for it to take a message or to answer.
+    wanted: Arc<()>,
     /// Whether somebody is asking it what it is.
     interviewed: bool,
     /// How often it has joined as if for the first time. What it was told
     /// before that, it does not know any more.
     joins: u32,
     /// Whether somebody is asking it for its values.
-    refreshed: bool,
+    refresh: Refresh,
+    /// When it was asked last what it can do, `None` if not since the start.
+    learned: Option<Instant>,
     looks: Looks,
     /// Held by whoever has a command for one of its endpoints: one at a time,
     /// so that none overtakes another.
@@ -374,6 +394,15 @@ struct Known {
     commands: HashMap<u8, u64>,
     /// The command it has sent last: a repeat has the same number.
     last_command: Option<(u16, u8, Instant)>,
+}
+
+/// Whether a device is being asked for its values.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Refresh {
+    Over,
+    Runs,
+    /// Something has happened since it began, so it is asked once more.
+    Again,
 }
 
 /// The questions to a silent device whether it is there.
@@ -406,9 +435,11 @@ impl Known {
             heard: None,
             since: Instant::now(),
             awake: Arc::default(),
+            wanted: Arc::default(),
             interviewed: false,
             joins: 0,
-            refreshed: false,
+            refresh: Refresh::Over,
+            learned: None,
             looks: Looks::default(),
             turns: HashMap::new(),
             commands: HashMap::new(),
@@ -727,6 +758,21 @@ impl Mesh {
     ) -> Result<(), MeshError> {
         self.inner
             .order(address, endpoint, cluster, command, payload)
+            .await
+    }
+
+    /// Ask a device for the values of attributes, now or not at all: a sleeping one
+    /// is not waited for.
+    #[cfg(feature = "home")]
+    pub(crate) async fn read_now(
+        &self,
+        address: Eui64,
+        endpoint: u8,
+        cluster: u16,
+        attributes: &[u16],
+    ) -> Result<Vec<(u16, AttributeValue)>, MeshError> {
+        self.inner
+            .read(address, endpoint, cluster, attributes, Urgency::Order)
             .await
     }
 

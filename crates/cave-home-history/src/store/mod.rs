@@ -16,6 +16,8 @@
 //! - A damaged file costs its own content and nothing else. It is set aside
 //!   under a name that begins with `damaged-`, and the log of the program
 //!   names it. Of a file of which only a part is damaged the rest is kept.
+//!   What the disk does not read is asked for again: it counts as damaged only
+//!   after ten tidyings in a row.
 //! - A full disk stops the writing and nothing else. What happens meanwhile
 //!   stays in memory, up to some 200,000 states, and is written when there is
 //!   room again.
@@ -215,7 +217,7 @@ mod tests;
 pub use history::{FOLDER_NAME, History};
 pub use page::{Amount, Moment, NoSpan, Page, Series, Span, Stretch};
 pub use query::{Entity, EntityStates, Event, Known, Point, StateAt, Statistics};
-pub use value::{Change, Description, Entry, LAST_RESET, Number, Value, part, split};
+pub use value::{Change, Description, EVENT_TYPE, Entry, LAST_RESET, Number, Value, part, split};
 pub use zone::{Period, Zone};
 
 use crate::retention::{RetentionPolicy, Tier};
@@ -264,8 +266,7 @@ pub struct Keep {
 
 impl Default for Keep {
     /// Ten days, two months and ten years. Ten days is also what Home
-    /// Assistant keeps in detail (`purge_keep_days` of its recorder, release
-    /// 2026.5.2).
+    /// Assistant keeps in detail (`purge_keep_days` of its recorder).
     fn default() -> Self {
         Self {
             detail_days: 10,

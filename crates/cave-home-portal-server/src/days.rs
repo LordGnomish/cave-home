@@ -2,9 +2,10 @@
 //! What is in the calendars of the home for the next days.
 //!
 //! The calendars are asked like by a rule, with `calendar.get_events`, one after
-//! the other: one that does not answer leaves the others as they are.
+//! the other: one that does not answer leaves the others as they are. A group is
+//! not asked, because the calendars in it are.
 
-use cave_home_hub::{Clock, Home};
+use cave_home_hub::{Clock, Home, State};
 use cave_home_portal::page::{Day, Planned};
 use serde_json::{Value, json};
 use time::format_description::well_known::{Iso8601, Rfc3339};
@@ -57,14 +58,22 @@ struct Span {
     until: u16,
 }
 
+/// The calendars of `home`, without the groups of them. A group names what is in it,
+/// but not before one of these has been read.
+fn calendars(home: &Home) -> Vec<State> {
+    let mut all = home.states().all(Some("calendar"));
+    all.retain(|calendar| !calendar.attributes.contains_key("entity_id"));
+    all
+}
+
 /// Whether `home` has a calendar.
 pub fn are_there(home: &Home) -> bool {
-    !home.states().all(Some("calendar")).is_empty()
+    !calendars(home).is_empty()
 }
 
 /// Ask every calendar of `home`.
 pub async fn of(home: &Home) -> Ahead {
-    let calendars = home.states().all(Some("calendar"));
+    let calendars = calendars(home);
     let today = home.clock().now().date();
     let mut silent = Vec::new();
     let mut events = Vec::new();

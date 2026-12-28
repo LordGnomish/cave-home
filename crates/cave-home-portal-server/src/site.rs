@@ -3,6 +3,8 @@
 
 mod days;
 mod device;
+mod energy;
+mod new_devices;
 mod room;
 mod sign_out;
 
@@ -10,6 +12,7 @@ use crate::answer::{self, Answer};
 use crate::asked::{self, Done};
 use crate::changes::Changes;
 use crate::codes::Codes;
+use crate::energy::EnergySource;
 use crate::events::Events;
 use crate::form::Form;
 use crate::language;
@@ -18,18 +21,18 @@ use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn, Way};
-use crate::settings::HubAddress;
+use crate::settings::{HubAddress, NewDevices};
 use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
-use crate::tries::{Tried, Tries};
-use crate::view::View;
+use crate::view::{self, View};
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
-use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem};
+use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem, Time};
 use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
+use cave_home_sign_in::tries::{Tried, Tries};
 use hyper::body::Incoming;
 use hyper::header::{ACCEPT, HOST};
 use hyper::{HeaderMap, Method, Request, StatusCode};
@@ -47,6 +50,7 @@ pub struct Site {
     pub hub_address: HubAddress,
     pub device_name: String,
     pub password_file: String,
+    pub new_devices: NewDevices,
     pub home: Home,
     pub changes: Arc<Changes>,
     pub sessions: Arc<Sessions>,
@@ -55,6 +59,7 @@ pub struct Site {
     pub tries: Tries,
     pub origins: Origins,
     pub refusals: Refusals,
+    pub energy: Option<Arc<dyn EnergySource>>,
     /// How many codes each lock has had.
     pub codes: Codes,
 }
@@ -99,13 +104,15 @@ impl Site {
                     serving::DAYS => self.next_days(&reader).await,
                     serving::SIGN_IN => self.entrance(&reader),
                     serving::SIGN_OUT => self.way_out(&reader),
+                    serving::NEW_DEVICES => self.new_devices(&reader, &host).await,
                     serving::EVENTS => match Address::of_events(request.uri().query()) {
                         Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                         None => reader.problem(Problem::NoPage),
                     },
-                    path => match Address::of(path) {
-                        Some(Address::Device(id)) => self.device(&reader, &id),
-                        Some(Address::Room(id)) => self.room(&reader, &id),
+                    path => match (Address::of(path), Time::of(path)) {
+                        (Some(Address::Device(id)), _) => self.device(&reader, &id),
+                        (Some(Address::Room(id)), _) => self.room(&reader, &id),
+                        (_, Some(time)) => self.energy(&reader, time).await,
                         _ => serving::file(path)
                             .map_or_else(|| reader.problem(Problem::NoPage), answer::file),
                     },
@@ -161,14 +168,20 @@ impl Site {
         let Some(signed_in) = self.find(reader.cookies.clone()) else {
             return answer::see_other(serving::SIGN_IN);
         };
-        let view = View::of(&self.home);
+        let view = View::of(&self.home).with(&self.changes);
         let hub_address = self.hub_address.get();
         let token = signed_in.cookie.form_token();
-        let html = reader.pages(&token).home(&HomeView {
+        let alarms = &view::alarms(&self.home, &self.changes);
+        let pages = Pages {
+            alarms,
+            ..reader.pages(&token)
+        };
+        let html = pages.home(&HomeView {
             home: &view.home,
             dashboard: &auto_dashboard(&view.home, reader.lang),
             states: &view.states,
             mode: ViewMode::resident(Surface::Portal),
+            has_energy: self.energy_source().is_some(),
             device_sign_in: DeviceSignIn {
                 address: &found_at(host, &hub_address),
                 name: &self.device_name,
@@ -312,6 +325,7 @@ impl Reader {
             theme: &self.theme,
             lang: self.lang,
             form_token,
+            alarms: &[],
             refused: match self.message {
                 Some(Message::Refused(problem)) => Some(problem),
                 _ => None,

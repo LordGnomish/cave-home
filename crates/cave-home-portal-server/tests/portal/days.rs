@@ -122,6 +122,38 @@ async fn one_calendar_alone_is_not_named() -> TestResult {
     hub.stop().await
 }
 
+/// What is in a group is in its calendars, and they are there themselves.
+#[tokio::test]
+async fn a_group_says_nothing_a_second_time() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = hub_in(&folder).await?;
+    write(folder.path(), "family", &[("Party", whole("20261224"))])?;
+    let one = |name: &str, source| CalendarConfig {
+        id: name.to_lowercase(),
+        name: name.to_owned(),
+        source,
+    };
+    let config = CalendarsConfig {
+        calendars: vec![
+            one("Family", Source::File("family.ics".into())),
+            one(
+                "Everything",
+                Source::Group(vec!["calendar.family".to_owned()]),
+            ),
+        ],
+    };
+    let calendars = Calendars::start(config, hub.home.clone()).await?;
+    assert!(hub.home.states().is_state("calendar.everything", "on"));
+    let page = hub.signed_in("en").await?.get("/days").await?.body;
+    assert_eq!(page.matches("Party").count(), 1, "{page}");
+    // There is one calendar, so nobody has to know which one it is.
+    for name in ["Family", "Everything"] {
+        assert!(!page.contains(name), "{name}: {page}");
+    }
+    calendars.stop().await;
+    hub.stop().await
+}
+
 /// The others are there all the same.
 #[tokio::test]
 async fn a_calendar_that_nobody_can_read_is_named() -> TestResult {
@@ -140,7 +172,10 @@ async fn a_calendar_that_nobody_can_read_is_named() -> TestResult {
     // The log would have a line for one that nobody has read, at every visit.
     let asked: Vec<_> = asked.try_iter().collect();
     assert_eq!(asked, [json!(["calendar.family"])]);
-    assert!(page.contains("Bins cannot be reached right now."), "{page}");
+    assert!(
+        page.contains("<bdi>Bins</bdi> cannot be reached right now."),
+        "{page}"
+    );
     assert!(!page.contains("Family"), "{page}");
     assert!(!page.contains(words::NOTHING_PLANNED.text(Lang::En)));
     calendars.stop().await;

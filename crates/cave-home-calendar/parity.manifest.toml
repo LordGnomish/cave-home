@@ -56,6 +56,10 @@ upstream = "homeassistant/components/calendar/entity.py::CalendarEntity (state, 
 ours     = "src/home/calendars.rs::View — `on` while an event goes on, else `off` with the next one of the coming five years (365 days for a remote calendar there)"
 
 [[mapped]]
+upstream = "homeassistant/components/group/calendar.py::CalendarGroup"
+ours     = "src/home/{group,calendars}.rs — compared by tools/compare.py of cave-home-groups (tests/compared)"
+
+[[mapped]]
 upstream = "homeassistant/components/calendar/services.py::async_get_events_service"
 ours     = "src/home/service.rs — at most 5000 events in an answer, each with its `status` if the calendar says one; what is cancelled is not there"
 
