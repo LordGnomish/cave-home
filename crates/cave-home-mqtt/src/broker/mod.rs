@@ -622,6 +622,12 @@ impl Broker {
         Ok((reach.served, actions))
     }
 
+    /// Keep nothing on `topic` any more. Unlike with an empty retained message
+    /// (§3.3.1.3) nobody hears of it.
+    pub fn forget_retained(&mut self, topic: &str) {
+        self.retained.clear(topic);
+    }
+
     /// Whether the topic rules let the client `client_id` do `action` on
     /// `topic`. They are asked with the user name of its connection, and not
     /// at all for a client inside the process.

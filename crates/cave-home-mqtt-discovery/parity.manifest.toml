@@ -69,7 +69,7 @@ ours     = "src/entity.rs. At most 128 with 16 KiB"
 
 [[mapped]]
 upstream = "entity.py::MqttEntity.async_publish_with_config, schemas.py::valid_message_expiry_interval — how a device is told what somebody wants of it: `qos`, `retain` and `message_expiry_interval`"
-ours     = "src/entity.rs::Way, src/adapter.rs. What opens something and does not say how long a message counts is told for ten seconds, once and not kept (docs/adr/ADR-040)"
+ours     = "src/entity.rs::Way, src/adapter.rs. What opens something and does not say how long a message counts is told for ten seconds, once and not kept, unless a valve is to close (docs/adr/ADR-040)"
 
 [[mapped]]
 upstream = "entity.py::device_info_from_specifications, schemas.py::MQTT_ENTITY_DEVICE_INFO_SCHEMA — the device with identifiers, connections, names, versions, suggested area and the one it is reached by"

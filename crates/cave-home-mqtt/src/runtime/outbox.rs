@@ -874,6 +874,17 @@ mod tests {
         assert_eq!((account.bytes, account.offered), (0, 0));
     }
 
+    /// What a subscription brings stands in its way as well.
+    #[tokio::test(start_paused = true)]
+    async fn a_message_does_not_wait_too_long_behind_what_was_offered() {
+        let (outbox, mut inbox) = outbox(100 * BARE);
+        assert!(outbox.offer(publish("picture", b"")));
+        let order = message_for(2, QoS::AtMostOnce, "unlock");
+        assert_eq!(outbox.send(PacketV5::Publish(order)), Ok(()));
+        advance(Duration::from_secs(2)).await;
+        assert_eq!(messages(&mut inbox), [(String::new(), None)]);
+    }
+
     /// It is sent at once. That it is worth nothing a moment later is no reason to
     /// leave it out now.
     #[tokio::test(start_paused = true)]

@@ -116,7 +116,7 @@ impl Keeper {
         self.show()?;
         // What has no value at the moment may have one again. But a relay that
         // is a lamp now, or half of a blind, is not a switch any more.
-        self.shown.forget(&mac, |domain, unique_id| {
+        self.shown.forget(&mac, true, |domain, unique_id| {
             [thing::SWITCH, thing::LIGHT, thing::COVER, thing::EVENT].contains(&domain)
                 || unique_id.ends_with("-input")
         })?;

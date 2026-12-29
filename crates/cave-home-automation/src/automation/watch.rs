@@ -95,7 +95,7 @@ pub struct Around {
 
 /// A trigger that is attached to a home. It ends when this is dropped.
 ///
-/// # Upstream: `homeassistant/helpers/trigger.py::async_initialize_triggers`
+/// # Upstream: `homeassistant/helpers/trigger/__init__.py::async_initialize_triggers`
 #[must_use = "a trigger that nobody holds has ended"]
 pub struct Attached {
     watches: Vec<Watching>,
@@ -178,7 +178,8 @@ impl Around {
             target: "cave_home_automation::triggers",
             automation = %self.follower.id(),
             %error,
-            "a trigger has no answer and starts nothing until it has one"
+            "a trigger has no answer and starts nothing until it has one — look at how it is \
+             written"
         );
     }
 }
@@ -1505,7 +1506,7 @@ struct Entities<'e> {
 }
 
 impl Entities<'_> {
-    /// # Upstream: `homeassistant/helpers/trigger.py::EntityTriggerBase`
+    /// # Upstream: `homeassistant/helpers/trigger/entity_trigger.py::EntityTriggerBase`
     fn judge(&self, sides: &Sides) -> Verdict {
         let new = sides.new.as_ref();
         let is_valid = new.is_some_and(|state| self.is_valid(state));

@@ -4,10 +4,10 @@
 use crate::client::{Browser, Client};
 use cave_home_hub::command::{Fan, Lock};
 use cave_home_hub::{
-    Attributes, BoxFuture, Command, Control, ControlError, Home, HomeConfig, NewEntity,
+    Attributes, BoxFuture, Clock, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
 use cave_home_portal_server::{
-    DeviceAccess, EnergySource, Entrance, Log, Portal, PortalConfig, PreparedPortal,
+    DeviceAccess, EnergySource, Entrance, Log, NewDevices, Portal, PortalConfig, PreparedPortal,
 };
 use serde_json::Value;
 use std::future::Future;
@@ -195,7 +195,15 @@ impl Hub {
         config: PortalConfig,
         lines: Lines,
     ) -> Result<Self, TestError> {
-        Self::start_through(listener, Entrance::default(), config, lines)
+        Self::start_through(listener, Entrance::default(), config, lines, None)
+    }
+
+    /// [`start`](Self::start) for a home that finds this.
+    pub async fn start_finding(folder: &Path, look: NewDevices) -> Result<Self, TestError> {
+        let (config, lines) = settings(folder);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let prepared = PreparedPortal::prepare(config)?.with_new_devices(look);
+        Self::start_prepared(listener, prepared, folder, lines, None)
     }
 
     /// [`start`](Self::start) for a home that counts its energy.
@@ -225,7 +233,14 @@ impl Hub {
         folder: &Path,
     ) -> Result<Self, TestError> {
         let (config, lines) = settings(folder);
-        Self::start_through(listener, entrance, config, lines)
+        Self::start_through(listener, entrance, config, lines, None)
+    }
+
+    /// [`start`](Self::start) for a home that goes by `clock`.
+    pub async fn start_by(clock: Clock, folder: &Path) -> Result<Self, TestError> {
+        let (config, lines) = settings(folder);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        Self::start_through(listener, Entrance::default(), config, lines, Some(clock))
     }
 
     fn start_through(
@@ -233,11 +248,27 @@ impl Hub {
         entrance: Entrance,
         config: PortalConfig,
         lines: Lines,
+        clock: Option<Clock>,
+    ) -> Result<Self, TestError> {
+        let folder = config.data_dir.clone();
+        let prepared = PreparedPortal::prepare(config)?.with_entrance(entrance);
+        Self::start_prepared(listener, prepared, &folder, lines, clock)
+    }
+
+    fn start_prepared(
+        listener: TcpListener,
+        prepared: PreparedPortal,
+        folder: &Path,
+        lines: Lines,
+        clock: Option<Clock>,
     ) -> Result<Self, TestError> {
         let address = listener.local_addr()?;
-        let data_dir = config.data_dir.clone();
-        let prepared = PreparedPortal::prepare(config)?.with_entrance(entrance);
-        let home = Home::start(HomeConfig { data_dir })?;
+        let data_dir = folder.to_owned();
+        let home = Home::prepare(HomeConfig { data_dir })?;
+        let home = match clock {
+            Some(clock) => home.with_clock(clock).start(),
+            None => home.start(),
+        };
         Ok(Self {
             password: prepared.sign_in().password().to_owned(),
             portal: prepared.start(listener, home.clone()),

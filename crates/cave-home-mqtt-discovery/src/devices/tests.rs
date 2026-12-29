@@ -537,6 +537,7 @@ fn what_opens_something_counts_for_ten_seconds() -> TestResult {
     let opens = [
         ("lock", "unlock", json!({})),
         ("valve", "open_valve", json!({})),
+        ("valve", "open_valve", json!({ "reports_position": true })),
         (
             "alarm_control_panel",
             "alarm_disarm",
@@ -556,6 +557,9 @@ fn what_opens_something_counts_for_ten_seconds() -> TestResult {
         ("cover", "close_cover", cover("shutter")),
         ("switch", "turn_on", json!({})),
         ("button", "press", json!({})),
+        // Water that runs on does more harm than a valve that closes late.
+        ("valve", "close_valve", json!({})),
+        ("valve", "close_valve", json!({ "reports_position": true })),
     ];
     let mut told = |kind: &str, service: &str, more: &Value, time: Option<u32>| {
         let mut says = json!({ "name": "a", "command_topic": "c", "qos": 2, "retain": true });
@@ -581,11 +585,13 @@ fn what_opens_something_counts_for_ten_seconds() -> TestResult {
         qos: QoS::ExactlyOnce,
         retain: true,
         counts_for: None,
+        clears: false,
     };
     let ten_seconds = Way {
         qos: QoS::AtMostOnce,
         retain: false,
         counts_for: Some(Duration::from_secs(10)),
+        clears: true,
     };
     // Whoever knows better how long it counts, says so.
     let an_hour = Way {

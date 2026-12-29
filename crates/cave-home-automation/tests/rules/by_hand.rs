@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A rule that somebody starts by hand, as the action `automation.trigger` of
-//! Home Assistant does (`async_trigger` in `components/automation/__init__.py`
-//! of release 2026.5.2).
+//! Home Assistant does (`async_trigger` in `components/automation/entity.py`).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

@@ -58,6 +58,7 @@ mod mailbox;
 mod outbox;
 mod saving;
 mod seats;
+mod sign_in;
 mod timer;
 pub mod tls;
 mod v311;
@@ -666,6 +667,8 @@ struct Hub {
     saver: tokio::sync::Mutex<()>,
     /// How many network connections there are.
     seats: Seats,
+    /// The passwords that are tried.
+    door: sign_in::Door,
 }
 
 /// One `serve_*` call of a [`Server`], or the task of one connection, for
@@ -705,6 +708,7 @@ impl Hub {
             save_due: watch::Sender::new(None),
             saver: tokio::sync::Mutex::new(()),
             seats: Seats::default(),
+            door: sign_in::Door::default(),
         })
     }
 
@@ -1043,7 +1047,7 @@ async fn read_stream<R>(
         }
         Ok(_) | Err(_) => return,
     };
-    let Some(admitted) = hub.connect(connect, tx, limits) else {
+    let Some(admitted) = hub.sign_in(connect, tx, limits).await else {
         return;
     };
     let registration = registration.insert(admitted);
@@ -1317,6 +1321,16 @@ impl Limits {
 /// already comes again however old it is (`[MQTT-4.3.3-7]`), and one at `QoS` 1 or
 /// 2 has been sent as soon as it is in the queue of the connection. Messages of
 /// 3.1.1 clients do not expire, and to them the interval is not sent.
+///
+/// # Wrong passwords
+///
+/// After five wrong ones from one address the next password from there is looked
+/// at after a second, and each further one after twice as long, up to ten. A right
+/// one is the end of it, and so is a quarter of an hour without a wrong one. Sixteen
+/// clients of an address can wait like that, each once; one more is told at once that
+/// the server is busy. Clients at other addresses, and those that are connected, do
+/// not notice it, and a client that was right from that address does not wait there the
+/// next time.
 ///
 /// # The log
 ///

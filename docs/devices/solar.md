@@ -10,6 +10,10 @@ Many inverters speak SunSpec over the network, among them those of Fronius,
 SMA, SolarEdge and Kostal. Switch it on in the settings of the inverter: it is
 called `Modbus TCP`, sometimes `Modbus` or `SunSpec`.
 
+Your hub finds an inverter of SolarEdge by itself once that is on:
+`sudo cave-home found` shows the line to write for it. For the others, look up the
+address yourself.
+
 | Maker | `port` | `units` | In the settings of the inverter |
 | ----- | ------ | ------- | ------------------------------- |
 | [Fronius](https://manuals.fronius.com/html/4204102649/en-US.html) | `502` | `1`, and `200` for its Smart Meter, if nobody has changed it; `240` on older inverters | `Modbus` is on, over `TCP` |

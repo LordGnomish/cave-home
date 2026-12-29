@@ -148,17 +148,15 @@ pub struct Way {
     /// How long a message counts. After that the broker does not hand it out any
     /// more. `None`: it does not say.
     pub counts_for: Option<Duration>,
+    /// Whether the broker keeps nothing at the topic any more once the device has
+    /// been told.
+    pub clears: bool,
 }
 
 impl Way {
     /// The one of the announcement.
-    ///
-    /// What opens something is told for a moment, whatever is said about `qos` and
-    /// `retain`: with either of them the broker keeps an order for a device that is
-    /// away, and a door would open when nobody expects it any more. A device that
-    /// knows better how long its orders count, one that sleeps for example, says it.
-    fn read(fields: Fields<'_>, thing: &Thing) -> Result<Self, Problem> {
-        let said = Self {
+    fn read(fields: Fields<'_>) -> Result<Self, Problem> {
+        Ok(Self {
             qos: match fields.count("qos", 0)? {
                 None | Some(0) => QoS::AtMostOnce,
                 Some(1) => QoS::AtLeastOnce,
@@ -167,16 +165,27 @@ impl Way {
             },
             retain: fields.is("retain", false)?,
             counts_for: expiry(fields)?,
-        };
-        Ok(if said.counts_for.is_none() && thing.opens_something() {
-            Self {
-                qos: QoS::AtMostOnce,
-                retain: false,
-                counts_for: Some(ORDER_LIFETIME),
-            }
-        } else {
-            said
+            clears: false,
         })
+    }
+
+    /// The one for `wish` of `thing`, where the announcement says this one.
+    ///
+    /// What opens something is told for a moment, whatever is said about `qos` and
+    /// `retain`: with either of them the broker keeps an order for a device that is
+    /// away, and a door would open when nobody expects it any more. A device that
+    /// knows better how long its orders count, one that sleeps for example, says it.
+    fn of(self, thing: &Thing, wish: &Wish) -> Self {
+        if self.counts_for.is_some() || !thing.opens_something(wish) {
+            return self;
+        }
+        Self {
+            qos: QoS::AtMostOnce,
+            retain: false,
+            counts_for: Some(ORDER_LIFETIME),
+            // That a valve is to close may be kept there, and is over with this.
+            clears: self.retain,
+        }
     }
 }
 
@@ -252,7 +261,7 @@ impl Entity {
             return Err(Problem::Value("entity_category"));
         }
         fields.is("visible_by_default", true)?;
-        let way = Way::read(fields, &thing)?;
+        let way = Way::read(fields)?;
         let icon = fields.text("icon")?;
         if icon.as_ref().is_some_and(|icon| !icon.contains(':')) {
             return Err(Problem::Value("icon"));
@@ -463,10 +472,11 @@ impl Entity {
         };
         let mut thing = self.thing.clone();
         let told = thing.ask(wish, &around)?;
+        let way = self.way.of(&self.thing, wish);
         let message = |(topic, payload): Told| Message {
             topic,
             payload,
-            way: self.way,
+            way,
         };
         Ok((told.into_iter().map(message).collect(), thing))
     }

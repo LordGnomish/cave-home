@@ -269,8 +269,8 @@ impl AshFramer {
     /// The next frame that has arrived, or what is wrong with it.
     pub fn next_frame(&mut self) -> Option<Result<AshFrame>> {
         let body = self.waiting.pop_front()?;
-        Some(body.map_or_else(
-            || Err(ZigbeeError::Integrity("ash frame spoilt on the line")),
+        Some(body.map_or(
+            Err(ZigbeeError::Integrity("ash frame spoilt on the line")),
             |body| Self::decode(&body),
         ))
     }

@@ -32,6 +32,7 @@ use crate::fields::{Fields, Problem};
 use crate::template::{NoResult, Said, Template, Variables};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::Attributes;
+use cave_home_hub::command::Valve as ValveWish;
 use minijinja::Value;
 use regex::{Regex, RegexBuilder};
 use serde_json::Value as Json;
@@ -381,12 +382,16 @@ impl Thing {
         }
     }
 
-    /// Whether it opens something, so that an order must not come later than
-    /// somebody expects it. An alarm that is switched off opens the house.
-    pub fn opens_something(&self) -> bool {
-        match self {
-            Self::Lock(_) | Self::Valve(_) | Self::Alarm(_) => true,
-            Self::Cover(cover) => !cover.is_a_blind(),
+    /// Whether `wish` is for something that opens, so that the order must not come
+    /// later than somebody expects it. An alarm that is switched off opens the house.
+    /// That a valve is to close is no such order: water that runs on does more harm
+    /// than a valve that closes late.
+    pub fn opens_something(&self, wish: &Wish) -> bool {
+        match (self, wish) {
+            (Self::Valve(_), Wish::Valve(ValveWish::Close)) => false,
+            (Self::Valve(_), Wish::Valve(ValveWish::Position(to))) => to.get() > 0,
+            (Self::Lock(_) | Self::Valve(_) | Self::Alarm(_), _) => true,
+            (Self::Cover(cover), _) => !cover.is_a_blind(),
             _ => false,
         }
     }

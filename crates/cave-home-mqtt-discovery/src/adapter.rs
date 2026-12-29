@@ -146,7 +146,7 @@ impl MqttDiscovery {
         if let Err(error) = &ended {
             tracing::error!(
                 target: "cave_home_mqtt_discovery",
-                "the devices that introduce themselves ended: {error}"
+                "the devices that introduce themselves ended: {error} — start your home again"
             );
         }
         ended.is_err()
@@ -433,7 +433,12 @@ impl Running {
         let mut is_heard = false;
         for message in &asked.messages {
             let (topic, payload) = (&message.topic, message.payload.clone());
-            let Way { qos, retain, .. } = message.way;
+            let Way {
+                qos,
+                retain,
+                clears,
+                ..
+            } = message.way;
             let publisher = message.way.counts_for.map_or_else(
                 || self.publisher.clone(),
                 |time| self.publisher.expiring_after(time),
@@ -445,7 +450,13 @@ impl Running {
             };
             match told {
                 Ok(Accepted::NoSubscribers) if !retain => {}
-                Ok(_) => is_heard = true,
+                Ok(_) => {
+                    is_heard = true;
+                    if clears {
+                        // It fails if the broker has ended, and keeps nothing then.
+                        let _ = self.publisher.forget_retained(topic).await;
+                    }
+                }
                 Err(error) => return Err(AskError::Unreachable(error.to_string())),
             }
         }

@@ -12,7 +12,8 @@ use super::things::{Looks, PLATFORM, Report, Which};
 use super::words::{NotDone, one_line};
 use super::{LOG, MAX_DEVICES};
 use cave_home_hub::{
-    Attributes, Context, Control, Event, EventOrigin, Home, NewEntity, OwnEntity, Refused,
+    Attributes, Context, Control, DeviceInfo, Event, EventOrigin, Home, NewEntity, OwnEntity,
+    Refused,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -195,10 +196,10 @@ impl Board {
 
     /// What the home knows of the lock `id` from before.
     pub fn remembers(&self, id: NukiId) -> Option<Remembered> {
-        let identifier = (PLATFORM.to_owned(), id.to_string());
-        let devices = self.home.devices().list().into_iter();
-        let mut devices = devices.filter(|device| device.identifiers.contains(&identifier));
-        let device = devices.next()?;
+        let device = self.home.devices().find(&DeviceInfo {
+            identifiers: vec![(PLATFORM.to_owned(), id.to_string())],
+            ..DeviceInfo::default()
+        })?;
         let (kind, model) = codes::known_model(device.model.as_deref()?)?;
         Some(Remembered {
             kind,
@@ -304,7 +305,11 @@ impl Place {
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
                     let name = one_line(&entity.name).unwrap_or_default();
-                    tracing::error!(target: LOG, "`{name}` is left out: {error}");
+                    tracing::error!(
+                        target: LOG,
+                        "`{name}` is left out: {error} — start your home again, and update it if \
+                         that does not help"
+                    );
                 }
             }
         }

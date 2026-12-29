@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+name: debian-14
+
+# The tests of the workspace on the Linux that cave-home is made for, that of
+# Debian 14 (ADR-003, ADR-043). GitHub's own machines have an older one, so they
+# run in a virtual machine. For every change of the program on main, for a pull
+# request that changes how this is done, and by hand. A pull request has the same
+# tests in ci.yml, on the older Linux.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".config/nextest.toml"
+      - "packaging/trial/**"
+      - ".github/workflows/debian-14.yml"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".config/nextest.toml"
+      - "packaging/trial/debian14.sh"
+      - "packaging/trial/tests.sh"
+      - ".github/workflows/debian-14.yml"
+
+permissions:
+  contents: read
+
+# On main the one that runs goes on, and the last of those that wait is next.
+concurrency:
+  group: debian-14-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: cargo test (Debian 14)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # As in ci.yml: faster, and smaller.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: install rust stable
+        run: rustup update stable && rustup default stable
+      - name: install cargo-nextest
+        env:
+          VERSION: 0.9.154
+          SHA256: 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31
+        run: |
+          curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/nextest.tar.gz" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/nextest.tar.gz" --directory "$HOME/.cargo/bin"
+      - name: build the tests
+        run: cargo nextest archive --workspace --all-targets --archive-file "$RUNNER_TEMP/tests.tar.zst"
+      - name: a virtual machine
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq --no-install-recommends qemu-utils cloud-image-utils qemu-system-x86 >/dev/null
+          sudo chmod 666 /dev/kvm
+      - name: cargo test, on Linux 7.1 or newer
+        # 75: Debian has no image today. A pull request does not wait for that, and
+        # main does.
+        run: |
+          result=0
+          packaging/trial/tests.sh "$RUNNER_TEMP/tests.tar.zst" || result=$?
+          if [ "$result" = 75 ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "::warning title=The tests did not run on Debian 14::Debian has no image today. This is no fault of the change."
+            exit 0
+          fi
+          exit "$result"

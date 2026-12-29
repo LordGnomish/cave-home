@@ -1,5 +1,8 @@
 # Coverage matrix — fresh-impl audit (2026-05-28)
 
+> [How to read the reports in this folder](../README.md): this one says nothing
+> about what a home can do.
+
 Generated 62 per-crate matrices from a read-only audit at `94f8dec`. Each agent parsed the crate's `parity.manifest.toml`, then verified every `[[mapped]]` `ours=` symbol actually exists in source (anti-drift check), counted test fns, and listed the ADR-dispositioned gaps.
 
 **Honest-ratio program reminder:** `honest = fill / (fill + (1-fill)*(1-adr_justified))`. A gap only stops hurting the score if it carries a `priority` + `note` disposition; paperwork cannot raise the score above real `fill`.

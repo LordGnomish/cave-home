@@ -645,15 +645,7 @@ impl Devices {
 
     /// `device` as the home has it, if it does.
     fn known(&self, device: &DeviceInfo) -> Option<DeviceEntry> {
-        let devices = self.home.devices().list();
-        devices.into_iter().find(|known| {
-            let mut identifiers = device.identifiers.iter();
-            identifiers.any(|name| known.identifiers.contains(name))
-                || device
-                    .connections
-                    .iter()
-                    .any(|name| known.connections.contains(name))
-        })
+        self.home.devices().find(device)
     }
 
     /// The room `device` is in, or will be once the home knows it.
@@ -776,7 +768,7 @@ impl Devices {
         };
         if held.is_left() && entity.description.left_to.is_none() {
             held.is_said_to_be_left = false;
-            self.look_at = self.look_at.or(Some(now.0 + SOON));
+            self.look_at = self.look_at.or_else(|| Some(now.0 + SOON));
         }
         held.device = device;
         held.within = within;
@@ -812,7 +804,7 @@ impl Devices {
         let is_shown = self.is_ours(held) && held.entity.description.is_wanted;
         if held.is_left() {
             // The others of its device follow.
-            self.look_at = self.look_at.or(Some(now.0 + SOON));
+            self.look_at = self.look_at.or_else(|| Some(now.0 + SOON));
             self.say_that_it_is_left(number);
         } else if !self.is_ours(held) && !self.is_of_one_left(held) {
             tracing::info!(
@@ -1039,7 +1031,7 @@ impl Devices {
 
     /// Something was added to the home, or removed from it.
     pub fn has_changed(&mut self, now: Instant) {
-        self.look_at = self.look_at.or(Some(now + SOON));
+        self.look_at = self.look_at.or_else(|| Some(now + SOON));
     }
 
     /// The devices that the hub speaks to itself now.

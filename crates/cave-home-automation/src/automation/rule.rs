@@ -194,7 +194,7 @@ impl Rule {
 
 /// A new context for what follows from that of `cause`.
 ///
-/// # Upstream: `homeassistant/components/automation/__init__.py::async_trigger`
+/// # Upstream: `homeassistant/components/automation/entity.py::async_trigger`
 fn following(cause: Option<&Context>) -> Context {
     Context::with_links(None, cause.map(|cause| cause.id.clone()))
 }
@@ -287,7 +287,8 @@ impl Rule {
                     target: "cave_home_automation::engine",
                     automation = %self.id,
                     %error,
-                    "a variable has no answer, and the automation is not started"
+                    "a variable has no answer, and the automation is not started — look at its \
+                     `variables`"
                 );
                 None
             }
@@ -402,7 +403,9 @@ impl Rule {
                     target: "cave_home_automation::engine",
                     automation = %self.id,
                     %error,
-                    "automation actions failed"
+                    "a step of the automation has failed, and what comes after it is left out — \
+                     look at \
+                     that step"
                 );
                 automation.error_count += 1;
             }
@@ -428,7 +431,7 @@ impl Rule {
 
     /// Has the entity that stands for the rule say how it is.
     ///
-    /// # Upstream: `homeassistant/components/automation/__init__.py::AutomationEntity`
+    /// # Upstream: `homeassistant/components/automation/entity.py::AutomationEntity`
     pub fn show(&self) {
         let Some(entity_id) = &self.entity_id else {
             return;
@@ -442,7 +445,13 @@ impl Rule {
             let sm = &self.home.sm;
             let shown = sm.async_set_internal(entity_id, state.to_owned(), attributes, false, None);
             if let Err(error) = shown {
-                tracing::error!(target: "cave_home_automation::engine", %error);
+                tracing::error!(
+                    target: "cave_home_automation::engine",
+                    automation = %self.id,
+                    %error,
+                    "the automation works and cannot be shown — start your home again, and update \
+                     it if that does not help"
+                );
             }
         });
     }
@@ -573,6 +582,12 @@ impl Beginner {
         if let Some(entity_id) = &rule.entity_id {
             data["entity_id"] = json!(entity_id);
         }
+        let trigger = self.variables.get("trigger");
+        let source = trigger.and_then(|trigger| trigger.get_attr("description").ok());
+        if let Some(source) = source.as_ref().and_then(Jinja::as_str) {
+            data["source"] = json!(source);
+        }
+        data["item_id"] = json!(rule.id);
         let event = Event::new(
             EVENT_AUTOMATION_TRIGGERED.to_owned(),
             data,

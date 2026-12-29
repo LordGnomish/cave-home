@@ -382,6 +382,23 @@ impl Publisher {
         self.send(topic, payload.into(), qos, true).await
     }
 
+    /// Have the broker keep nothing on `topic` any more. Nobody hears of it: the
+    /// empty message that [`Self::publish_retained`] takes for that goes to the
+    /// devices as well, and one that waits there for its orders may take it for one.
+    ///
+    /// # Errors
+    /// [`LocalClientError::Closed`].
+    pub async fn forget_retained(&self, topic: &str) -> Result<(), LocalClientError> {
+        consume_budget().await;
+        self.hub.enter(|state| {
+            if !state.is_current(&self.registration) {
+                return Err(LocalClientError::Closed);
+            }
+            state.broker.forget_retained(topic);
+            Ok(())
+        })
+    }
+
     async fn send(
         &self,
         topic: &str,

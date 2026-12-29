@@ -55,13 +55,13 @@ and everything that takes time unit-testable without sockets.
 - ✅ `cargo test -p cave-home-mqtt` — **531** unit/integration tests pass, 113
   of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
   is there after a restart (`tests/storage/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+354** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+368** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
   takeover and the maximum packet size for both versions on every
   listener; 22 a property in the wrong packet, the limits on one packet
-  and the wait for CONNECT; 4 the memory a decoded packet takes; 45 what
+  and the wait for CONNECT; 4 the memory a decoded packet takes; 46 what
   waits for a connection, the time closing takes and a WebSocket message
   of many packets, 3 of them by the memory it takes; 7 a connection that
   stalls, 6 of them for both versions on every listener; 12 the Will of a
@@ -70,16 +70,17 @@ and everything that takes time unit-testable without sockets.
   listener, 2 over a stream in memory, 8 the period and the registry
   without sockets or a clock, 1 a wait that begins after the end of the
   period; 9 the stop of a server: 6 over sockets on every listener, 3 the
-  registry; 11 what a listener does after an error of `accept`; 46 the
-  client inside the process: 29 next to devices of both versions over TCP,
+  registry; 11 what a listener does after an error of `accept`; 47 the
+  client inside the process: 30 next to devices of both versions over TCP,
   13 its mailbox, 3 the lock of the registry and the length of a packet, 1
   the memory it holds; 42 the sessions and the retained messages: 34 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
-  for everybody; 28 what is there after a restart of the server, 16 of them
+  for everybody; 12 the time that wrong passwords take; 28 what is there after a
+  restart of the server, 16 of them
   with real files, slow and broken disks and a program that is killed, and the
   limits on connections, subscriptions and unreleased messages, a hook that
-  panics on a packet). 885 total; the
+  panics on a packet). 899 total; the
   tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
   those of a connection that stalls about 25,
@@ -1171,6 +1172,8 @@ What was decided where they leave room:
   the attempt to write it would end the connection of every subscriber.
 - *`publish_retained` is a method of its own,* not a flag: a command that is
   retained by mistake is carried out each time the lamp connects.
+  `forget_retained` removes one and tells nobody: the empty message that removes one
+  as well goes to the devices too.
 - *An order can count for a moment only* (`Publisher::expiring_after`, the
   Message Expiry Interval of 5.0). What opens something, or sets it in motion, is
   published with `ORDER_LIFETIME`, ten seconds, and at QoS 0: a device that was

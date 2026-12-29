@@ -486,6 +486,55 @@ async fn an_order_for_a_lock_that_is_away_does_not_wait_for_it() -> TestResult {
     hub.stop().await
 }
 
+/// Water that runs on does more harm than a valve that closes late. One that asks
+/// for it hears that it is to close when it is back, and not that it is to open.
+#[tokio::test]
+async fn a_valve_that_is_away_is_closed_when_it_is_back() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let valve = Ear::at(&hub.server, "garden/set").await?;
+    let device = hub.device("garden").await?;
+    let says = json!({ "command_topic": "garden/set", "name": "Garden", "qos": 1 });
+    device
+        .say("homeassistant/valve/garden/config", says)
+        .await?;
+    hub.until_it_is("valve.garden", "unknown").await?;
+    valve.loses_connection().await?;
+    let garden = json!({ "entity_id": "valve.garden" });
+    hub.call("valve.close_valve", garden.clone()).await?;
+    let said = hub.refused("valve.open_valve", garden).await?;
+    assert!(said.contains("not connected"), "{said}");
+    let mut valve = Ear::is_back(&hub.server).await?;
+    let told = ("CLOSE".to_owned(), QoS::AtLeastOnce, None);
+    assert_eq!(valve.hears().await?, told);
+    hub.stop().await
+}
+
+/// That it is to close is kept for it if it asks for that, until it is opened
+/// again: it would close later, each time it connects.
+#[tokio::test]
+async fn a_valve_that_has_been_opened_does_not_hear_the_order_before() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut valve = hub.device("garden").await?;
+    let says = json!({ "command_topic": "garden/set", "name": "Garden", "retain": true });
+    valve.say("homeassistant/valve/garden/config", says).await?;
+    hub.until_it_is("valve.garden", "unknown").await?;
+    let garden = json!({ "entity_id": "valve.garden" });
+    hub.call("valve.close_valve", garden.clone()).await?;
+    // It is not there, and stays closed.
+    hub.refused("valve.open_valve", garden.clone()).await?;
+    valve.listen("garden/set").await?;
+    assert_eq!(valve.hear().await?.1, "CLOSE");
+    hub.call("valve.open_valve", garden).await?;
+    assert_eq!(valve.hear().await?.1, "OPEN");
+    let mut again = hub.device("again").await?;
+    again.listen("garden/set").await?;
+    valve.say("garden/set", "news").await?;
+    assert_eq!(again.hear().await?.1, "news");
+    hub.stop().await
+}
+
 /// One that sleeps says for how long an order is to wait for it.
 #[tokio::test]
 async fn a_valve_can_say_how_long_an_order_counts() -> TestResult {

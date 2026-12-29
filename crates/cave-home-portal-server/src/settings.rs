@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the program that starts the home says to the Portal.
 
+use cave_home_portal::newcomer::Search;
 use parking_lot::Mutex;
 use std::fmt;
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -58,6 +60,40 @@ impl HubAddress {
 
     pub(crate) fn get(&self) -> String {
         self.0.lock().clone()
+    }
+}
+
+/// Says what the hub has found and is not in the home yet.
+///
+/// Somebody is asked each time the page is opened, so what is on it is true at that
+/// moment.
+#[derive(Clone)]
+pub struct NewDevices(Arc<dyn Fn() -> io::Result<Search> + Send + Sync>);
+
+impl NewDevices {
+    /// `look` may read a file: it is called where that keeps nobody waiting. Its error
+    /// is a sentence for the log.
+    pub fn new(look: impl Fn() -> io::Result<Search> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(look))
+    }
+
+    pub(crate) async fn look(&self) -> io::Result<Search> {
+        let look = self.0.clone();
+        let search = tokio::task::spawn_blocking(move || look()).await;
+        search.map_err(io::Error::other)?
+    }
+}
+
+impl Default for NewDevices {
+    /// For a home that does not look.
+    fn default() -> Self {
+        Self::new(|| Ok(Search::Off))
+    }
+}
+
+impl fmt::Debug for NewDevices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewDevices").finish_non_exhaustive()
     }
 }
 

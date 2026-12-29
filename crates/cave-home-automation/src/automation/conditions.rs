@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Portions of Home Assistant (Apache-2.0): copyright the authors of Home Assistant
-//! Condition AST — port of `homeassistant/helpers/condition.py`.
+//! Condition AST — port of `homeassistant/helpers/condition/conditions.py`.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/condition.py`
+//! # Upstream: `homeassistant/helpers/condition/conditions.py`
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,14 +20,14 @@ use crate::template::Variables;
 
 /// AST of a condition expression.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/condition.py`
+/// # Upstream: `homeassistant/helpers/condition/conditions.py`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "condition", rename_all = "snake_case")]
 pub enum Condition {
     /// Entity is in one of the given states. For one that does not exist there
     /// is no answer, here and in the conditions below.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::async_state`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::async_state`
     State {
         entity_id: String,
         /// State value (or list of accepted values).
@@ -38,7 +38,7 @@ pub enum Condition {
     /// `milliseconds`: `for` of Home Assistant. What counts is the state it is
     /// in now, also if the one before is one of them as well.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::state` (`for_period`)
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::state` (`for_period`)
     Lasting {
         entity_id: String,
         state: ConditionStateValue,
@@ -48,7 +48,7 @@ pub enum Condition {
     /// Entity numeric state is within bounds. An entity that is not there
     /// (`unavailable`, `unknown`) is not.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::async_numeric_state`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::async_numeric_state`
     NumericState {
         entity_id: String,
         #[serde(default)]
@@ -60,7 +60,7 @@ pub enum Condition {
     /// Template renders `true`, in upper or lower case. Nothing else meets
     /// the condition, not a number and not the word `on`.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::async_template`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::async_template`
     Template { value_template: String },
 
     /// It is `after` or later, and not yet `before`: two times of day,
@@ -80,7 +80,7 @@ pub enum Condition {
     /// ([`StateMachine::clock`]). On a day on which it is turned back an hour
     /// comes twice, and it belongs to the window both times.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::time`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::time`
     Time {
         #[serde(default)]
         after: Option<String>,
@@ -92,24 +92,24 @@ pub enum Condition {
     /// night belong to the day they are in: at one o'clock in the night to
     /// Sunday it is Sunday.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::time`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::time`
     Weekday { weekday: Vec<Weekday> },
 
     /// All children must evaluate true. One without an answer counts only if
     /// no other one is false.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::async_and_from_config`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::async_and_from_config`
     And { conditions: Vec<Self> },
 
     /// Any child evaluating true is enough, also next to one without an answer.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::async_or_from_config`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::async_or_from_config`
     Or { conditions: Vec<Self> },
 
     /// None of the children may evaluate true. One without an answer counts
     /// only if no other one is.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::async_not_from_config`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::async_not_from_config`
     Not { conditions: Vec<Self> },
 }
 
@@ -193,7 +193,7 @@ impl Condition {
 /// the others are asked as well, and the first error is that of the whole only
 /// if none of them says it.
 ///
-/// # Upstream: `homeassistant/helpers/condition.py::{And,Or,Not}ConditionChecker`
+/// # Upstream: `homeassistant/helpers/condition/conditions.py::{And,Or,Not}ConditionChecker`
 pub(super) fn any_is(
     answers: impl Iterator<Item = HassResult<bool>>,
     wanted: bool,
@@ -212,7 +212,7 @@ pub(super) fn any_is(
 /// The state of `entity_id`. Without one there is nothing to say, not even
 /// that it is not in a certain state: a mistyped id must not meet a `not`.
 ///
-/// # Upstream: `homeassistant/helpers/condition.py::state`
+/// # Upstream: `homeassistant/helpers/condition/conditions.py::state`
 pub(super) fn known(sm: &StateMachine, entity_id: &str) -> HassResult<State> {
     sm.get(entity_id)
         .ok_or_else(|| HassError::ConditionError(format!("unknown entity {entity_id}")))

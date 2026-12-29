@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Whole rules and what happens in a home, compared with release 2026.5.2 of
-//! Home Assistant. The rules and the courses of events are ours
+//! Whole rules and what happens in a home, compared with Home
+//! Assistant. The rules and the courses of events are ours
 //! (`courses/*.txt`); which actions the release calls, when and with which
 //! data was written down by `tests/tools/upstream.py` (`courses/*.json`).
 
@@ -251,6 +251,12 @@ async fn compare(text: &str, upstream: &str) -> TestResult {
             expected.clone()
         };
         let ours = calls(course).await?;
+        // What Home Assistant does not take any more goes on here, as before: with one
+        // mistake a home would follow none of its rules.
+        if *expected == "refused" {
+            assert!(ours.is_array(), "{}: {ours}", course.name);
+            continue;
+        }
         if in_order(&ours)? != in_order(expected)? {
             others.push(format!("{}\n  is {ours}\n not {expected}\n", course.name));
         }

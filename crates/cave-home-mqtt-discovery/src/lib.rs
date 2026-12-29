@@ -104,6 +104,8 @@
 //!   cover that does not say that it is a blind, a curtain, a shade or a shutter. No
 //!   gate opens later, when nobody stands in front of it any more. A switch or a
 //!   button that moves a gate does not say so, and is told like every other one.
+//!   Only that a valve is to close goes out as it asks for: water that runs on does
+//!   more harm than a valve that closes late.
 //! - **After a restart** of the hub things that were there before are there at
 //!   once, `unavailable` until they have introduced themselves again. The order
 //!   in which the broker hands out what it has kept does not matter. When the

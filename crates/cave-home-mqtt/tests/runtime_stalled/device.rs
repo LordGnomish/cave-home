@@ -6,7 +6,7 @@ use super::{TestError, TestResult, within};
 use cave_home_mqtt::runtime::Server;
 use cave_home_mqtt::runtime::tls::acceptor_from_pem;
 use futures_util::{SinkExt, StreamExt};
-use socket2::{SockFilter, SockRef, Socket};
+use socket2::{SockRef, Socket};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -63,8 +63,8 @@ pub const KINDS: [Kind; 6] = [
 /// How the connection of a device stalls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stall {
-    /// Nothing that is sent to it arrives, as if it had lost its Wi-Fi: a filter
-    /// on its socket takes no segment (socket(7), `SO_ATTACH_FILTER`).
+    /// Nothing that is sent to it arrives, as if it had lost its Wi-Fi: its socket
+    /// drops whatever can have come over a router ([`FROM_NEXT_DOOR`]).
     OutOfReach,
     /// It is there and does not read, and its socket takes only a little.
     ReadsNothing,
@@ -72,8 +72,10 @@ pub enum Stall {
 
 pub const STALLS: [Stall; 2] = [Stall::OutOfReach, Stall::ReadsNothing];
 
-/// A filter that takes 0 bytes of everything: `BPF_RET | BPF_K`.
-const NOTHING: SockFilter = SockFilter::new(0x06, 0, 0, 0);
+/// The lowest time to live of a segment that the socket takes (ip(7),
+/// `IP_MINTTL`). The system sends with 64, so that nothing arrives. This needs no
+/// rights: a filter on the socket does where only root may load one.
+const FROM_NEXT_DOOR: u32 = 255;
 
 // ---- packets ----------------------------------------------------------------------
 
@@ -223,7 +225,7 @@ pub struct Device {
     pub stall: Stall,
     pub version: Version,
     link: Link,
-    /// Its socket, for the filter.
+    /// Its socket, to stall it.
     socket: Socket,
 }
 
@@ -232,7 +234,7 @@ impl Device {
     /// more for it than that nobody asks what it hears.
     pub fn stalls(&self) -> io::Result<()> {
         match self.stall {
-            Stall::OutOfReach => self.socket.attach_filter(&[NOTHING]),
+            Stall::OutOfReach => self.socket.set_min_ttl_v4(FROM_NEXT_DOOR),
             Stall::ReadsNothing => Ok(()),
         }
     }
@@ -240,7 +242,7 @@ impl Device {
     /// It is back.
     pub fn goes_on(&self) -> io::Result<()> {
         match self.stall {
-            Stall::OutOfReach => self.socket.detach_filter(),
+            Stall::OutOfReach => self.socket.set_min_ttl_v4(0),
             Stall::ReadsNothing => Ok(()),
         }
     }
