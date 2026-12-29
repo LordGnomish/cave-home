@@ -6,6 +6,10 @@ name: release
 # for every change of the program on main; and by hand. The packages are kept with the run for 30 days, and each is an
 # update of the one before it. For a tag `v*` they also go on a draft release,
 # which a person looks at and publishes.
+#
+# A release needs the lane and the job cargo test of ci.yml, both green on the
+# same commit. A pull request is checked on its merge with main. The build uses
+# the Rust of the digest that the lane published, or it is red.
 
 on:
   push:
@@ -41,8 +45,233 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  ready:
+    name: the lane and cargo test of this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.wait.outputs.commit }}
+      rust: ${{ steps.wait.outputs.rust }}
+    steps:
+      # For a pull request this is its merge with main.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: wait for the lane and cargo test
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BRANCH: ${{ github.head_ref }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          event = os.environ["GITHUB_EVENT_NAME"]
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          if event == "pull_request":
+              lookup, want_event, want_branch = os.environ["PR_HEAD"], "pull_request", os.environ["PR_BRANCH"]
+          else:
+              lookup, want_event, want_branch = os.environ["GITHUB_SHA"], "push", "main"
+          if not lookup or not want_branch:
+              raise SystemExit("there is no commit to look up")
+
+          def api(path):
+              request = urllib.request.Request(
+                  "https://api.github.com" + path,
+                  headers={
+                      "Authorization": "Bearer " + token,
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response)
+
+          def latest_run(workflow):
+              query = urllib.parse.urlencode(
+                  {"head_sha": lookup, "event": want_event, "per_page": "20"}
+              )
+              data = api(f"/repos/{repo}/actions/workflows/{workflow}/runs?{query}")
+              runs = []
+              for run in data.get("workflow_runs", []):
+                  head = run.get("head_repository") or {}
+                  if (
+                      run.get("head_sha") == lookup
+                      and run.get("event") == want_event
+                      and run.get("head_branch") == want_branch
+                      and run.get("path") == f".github/workflows/{workflow}"
+                      and head.get("full_name") == repo
+                  ):
+                      runs.append(run)
+              if not runs:
+                  return None
+              runs.sort(key=lambda run: (run["id"], run.get("run_attempt", 1)), reverse=True)
+              return runs[0]
+
+          def named_job(run, name):
+              attempt = run.get("run_attempt", 1)
+              jobs = api(
+                  f"/repos/{repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100"
+              ).get("jobs", [])
+              found = [job for job in jobs if job.get("name") == name]
+              if len(found) > 1:
+                  raise SystemExit(f"the job {name} stands twice in run {run['id']}")
+              if found and str(found[0].get("run_attempt", attempt)) != str(attempt):
+                  raise SystemExit(f"the job {name} belongs to another attempt")
+              return found[0] if found else None
+
+          def one_artifact(run, name):
+              data = api(f"/repos/{repo}/actions/runs/{run['id']}/artifacts?per_page=100")
+              found = [item for item in data.get("artifacts", []) if item.get("name") == name]
+              if len(found) != 1:
+                  raise SystemExit(f"the artifact {name} is not there exactly once")
+              if found[0].get("expired"):
+                  raise SystemExit(f"the artifact {name} has expired")
+
+          def read_record(path, keys):
+              with open(path, encoding="utf-8") as file:
+                  lines = file.read().splitlines()
+              if len(lines) != len(keys):
+                  raise SystemExit(f"{path} does not have the expected lines")
+              record = {}
+              for line in lines:
+                  key, separator, value = line.partition("=")
+                  if separator != "=" or key in record:
+                      raise SystemExit(f"{path} is not a record")
+                  record[key] = value
+              if set(record) != set(keys):
+                  raise SystemExit(f"{path} is not a record")
+              return record
+
+          def check_record(record, run, workflow):
+              if record["commit"] != commit:
+                  raise SystemExit("the record belongs to another commit")
+              if record["repository"] != repo or record["workflow"] != workflow:
+                  raise SystemExit("the record belongs to another workflow")
+              if record["event"] != want_event:
+                  raise SystemExit("the record belongs to another event")
+              if record["run_id"] != str(run["id"]):
+                  raise SystemExit("the record belongs to another run")
+              if record["attempt"] != str(run.get("run_attempt", 1)):
+                  raise SystemExit("the record belongs to another attempt")
+
+          deadline = time.time() + 90 * 60
+          lane_run = ci_run = None
+          while time.time() < deadline:
+              try:
+                  lane_run = latest_run("rattle-lane.yml")
+                  ci_run = latest_run("ci.yml")
+                  cargo = None
+                  if ci_run is not None:
+                      if ci_run.get("status") == "completed" and ci_run.get("conclusion") == "cancelled":
+                          raise SystemExit("the latest run of ci.yml was cancelled")
+                      cargo_job = named_job(ci_run, "cargo test")
+                      if ci_run.get("status") == "completed" and cargo_job is None:
+                          raise SystemExit("the job cargo test of ci.yml is missing on this commit")
+                      if cargo_job is not None and cargo_job.get("status") == "completed":
+                          cargo = cargo_job.get("conclusion")
+                          if cargo != "success":
+                              raise SystemExit("the job cargo test of ci.yml is not green on this commit")
+                      if (
+                          ci_run.get("status") == "completed"
+                          and ci_run.get("conclusion") != "success"
+                          and cargo == "success"
+                      ):
+                          raise SystemExit("the run of ci.yml is not green on this commit")
+                  if lane_run is not None and lane_run.get("status") == "completed":
+                      if lane_run.get("conclusion") == "cancelled":
+                          raise SystemExit("the latest run of the lane was cancelled")
+                      lane_job = named_job(lane_run, "lane")
+                      if lane_job is None:
+                          raise SystemExit("the job lane is missing on this commit")
+                      if lane_job.get("status") != "completed" or lane_job.get("conclusion") != "success":
+                          raise SystemExit("the job lane is not green on this commit")
+                      if (
+                          cargo == "success"
+                          and ci_run is not None
+                          and ci_run.get("status") == "completed"
+                          and ci_run.get("conclusion") == "success"
+                          and lane_run.get("conclusion") == "success"
+                      ):
+                          break
+              except (urllib.error.URLError, TimeoutError, OSError) as error:
+                  raise SystemExit(f"the results of this commit cannot be read: {error}") from None
+              time.sleep(60)
+          else:
+              raise SystemExit("the lane or the job cargo test of ci.yml is missing on this commit")
+
+          again_lane = latest_run("rattle-lane.yml")
+          again_ci = latest_run("ci.yml")
+          if (
+              again_lane is None
+              or again_ci is None
+              or again_lane["id"] != lane_run["id"]
+              or again_ci["id"] != ci_run["id"]
+              or again_lane.get("run_attempt") != lane_run.get("run_attempt")
+              or again_ci.get("run_attempt") != ci_run.get("run_attempt")
+          ):
+              raise SystemExit("the latest runs changed while the release waited")
+
+          one_artifact(lane_run, "rattle-lane")
+          one_artifact(ci_run, "cargo-test")
+          folder = os.path.join(os.environ["RUNNER_TEMP"], "records")
+          os.makedirs(folder, exist_ok=True)
+          subprocess.check_call(
+              ["gh", "run", "download", str(lane_run["id"]), "--name", "rattle-lane", "--dir", folder + "/lane"]
+          )
+          subprocess.check_call(
+              ["gh", "run", "download", str(ci_run["id"]), "--name", "cargo-test", "--dir", folder + "/cargo"]
+          )
+          again_lane = latest_run("rattle-lane.yml")
+          again_ci = latest_run("ci.yml")
+          if (
+              again_lane is None
+              or again_ci is None
+              or again_lane["id"] != lane_run["id"]
+              or again_ci["id"] != ci_run["id"]
+              or again_lane.get("run_attempt") != lane_run.get("run_attempt")
+              or again_ci.get("run_attempt") != ci_run.get("run_attempt")
+              or again_lane.get("status") != lane_run.get("status")
+              or again_ci.get("status") != ci_run.get("status")
+              or again_lane.get("conclusion") != lane_run.get("conclusion")
+              or again_ci.get("conclusion") != ci_run.get("conclusion")
+          ):
+              raise SystemExit("the latest runs changed after the records were read")
+          lane = read_record(
+              folder + "/lane/rattle-lane.txt",
+              ["commit", "repository", "workflow", "event", "run_id", "attempt", "rust"],
+          )
+          cargo_record = read_record(
+              folder + "/cargo/cargo-test.txt",
+              ["commit", "repository", "workflow", "event", "run_id", "attempt"],
+          )
+          check_record(lane, lane_run, "rattle-lane.yml")
+          check_record(cargo_record, ci_run, "ci.yml")
+          if re.fullmatch(r"[0-9a-f]{64}", lane["rust"]) is None:
+              raise SystemExit("the digest of stable Rust is not 64 hex digits")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"commit={commit}\n")
+              out.write(f"rust={lane['rust']}\n")
+          print(f"{commit}: stable Rust {lane['rust']}")
+          PY
+
   build:
     name: build the package (${{ matrix.arch }})
+    needs: ready
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -64,12 +293,104 @@ jobs:
             version=$(packaging/version.sh --of-commit)
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: install rust stable
-        run: rustup update stable && rustup default stable
+      - name: stable Rust from the official channel
+        run: |
+          rustup_home="$RUNNER_TEMP/rustup-home"
+          cargo_home="$RUNNER_TEMP/cargo-home"
+          if [ -e "$rustup_home" ] || [ -e "$cargo_home" ]; then
+            echo "the homes for Rust are not empty" >&2
+            exit 1
+          fi
+          mkdir "$rustup_home" "$cargo_home"
+          curl --fail --silent --show-error --location --retry 5 \
+            --output "$RUNNER_TEMP/rustup-init" \
+            "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
+          curl --fail --silent --show-error --location --retry 5 \
+            --output "$RUNNER_TEMP/rustup-init.sha256" \
+            "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256"
+          expected=$(awk '{print $1}' "$RUNNER_TEMP/rustup-init.sha256")
+          echo "$expected  $RUNNER_TEMP/rustup-init" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          RUSTUP_HOME="$rustup_home" CARGO_HOME="$cargo_home" RUSTUP_INIT_SKIP_PATH_CHECK=yes \
+            "$RUNNER_TEMP/rustup-init" -y --default-toolchain stable --profile minimal --no-modify-path
+          rustc="$rustup_home/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc"
+          if [ ! -x "$rustc" ]; then
+            echo "stable Rust is not in the new home" >&2
+            exit 1
+          fi
+          echo "RUSTC=$rustc" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$rustup_home" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$cargo_home" >> "$GITHUB_ENV"
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+      - name: the release keeps overflow-checks
+        run: |
+          python3 - <<'PY'
+          import os, re, tomllib
+          from pathlib import Path
+
+          OFF = re.compile(r"overflow-checks\s*=\s*(?:off|false|no|0)\b", re.I)
+
+          def walk(node, where):
+              if isinstance(node, dict):
+                  if node.get("overflow-checks") is False:
+                      raise SystemExit(f"{where} switches overflow-checks off")
+                  for key, value in node.items():
+                      if "rustflags" in str(key):
+                          text = " ".join(value) if isinstance(value, list) else str(value)
+                          if OFF.search(text.replace("\x1f", " ")):
+                              raise SystemExit(f"{where} switches overflow-checks off")
+                      walk(value, where)
+              elif isinstance(node, list):
+                  for value in node:
+                      walk(value, where)
+
+          root = tomllib.loads(Path("Cargo.toml").read_text())
+          if root.get("profile", {}).get("release", {}).get("overflow-checks") is not True:
+              raise SystemExit("Cargo.toml does not set overflow-checks = true for the release")
+          for path in [Path("Cargo.toml"), Path(".cargo/config.toml"), Path(".cargo/config"), *Path("crates").glob("*/Cargo.toml")]:
+              if path.is_file():
+                  walk(tomllib.loads(path.read_text()), str(path))
+          env = os.environ.get("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "")
+          if env.lower() in ("false", "0", "off", "no"):
+              raise SystemExit("the environment switches overflow-checks off")
+          for name in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+              if OFF.search(os.environ.get(name, "").replace("\x1f", " ")):
+                  raise SystemExit(f"{name} switches overflow-checks off")
+          PY
+      - name: this is the Rust of the lane
+        env:
+          LANE_RUST: ${{ needs.ready.outputs.rust }}
+          LANE_COMMIT: ${{ needs.ready.outputs.commit }}
+        run: |
+          python3 -I - "$RUSTC" <<'PY'
+          import importlib.util
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location("rattle_lane", "scripts/rattle-lane.py")
+          lane = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(lane)
+          digest = lane.sha256_of_rust(Path(sys.argv[1]))
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          if commit != os.environ["LANE_COMMIT"]:
+              raise SystemExit("this build is not of the commit of the lane")
+          if digest != os.environ["LANE_RUST"]:
+              raise SystemExit("this build is not of the Rust of the lane")
+          print(f"{commit}: stable Rust {digest}")
+          PY
+      - name: cargo and rustup are the ones of this run
+        run: |
+          test "$(command -v rustup)" = "$CARGO_HOME/bin/rustup"
+          test "$(command -v cargo)" = "$CARGO_HOME/bin/cargo"
+          rustup --version
+          cargo --version
       - name: build the package
         run: packaging/build.sh --arch ${{ matrix.arch }} --version "$VERSION"
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
       # For whoever carries the package over on a stick (docs/install.md).
       - name: its checksum
         run: cd target/packages && sha256sum -- *.deb | tee SHA256SUMS

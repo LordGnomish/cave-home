@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every crate stands here. The first ones are compiled by Rattle as they are; what a
+# crate puts behind a feature is not part of that. The others come after "not", with
+# the reason. scripts/rattle-lane.py reads this.
+cave-home-audio-mass
+cave-home-audio-mopidy
+cave-home-audio-snapcast
+cave-home-camera
+cave-home-cluster
+cave-home-containerd-rs
+cave-home-controller-manager-rs
+cave-home-display
+cave-home-dns-adguard
+cave-home-dns-unbound
+cave-home-doorbell
+cave-home-files
+cave-home-helm-controller-rs
+cave-home-history
+cave-home-hvac
+cave-home-integrations
+cave-home-kine-rs
+cave-home-klipper-lb-rs
+cave-home-knx
+cave-home-lock
+cave-home-mobile
+cave-home-node-discovery
+cave-home-notify
+cave-home-sign-in
+cave-home-solar-evcc
+cave-home-solar-forecast
+cave-home-solar-hoymiles
+cave-home-solar-sunspec
+cave-home-traefik-rs
+cave-home-tries
+cave-home-unifi-access
+cave-home-unifi-network
+cave-home-unifi-protect
+cave-home-unifi-talk
+cave-home-voice
+cave-home-wellness
+not cave-home-air-quality: needs cave-home-hub, cave-home-energy, serde_json and 3 more
+not cave-home-alarm: needs cave-home-hub, cave-home-configuration, cave-home-core and 7 more
+not cave-home-apiserver-rs: uses include! and include_bytes!, which Rattle does not know
+not cave-home-automation: needs async-trait, fancy-regex, futures and 11 more
+not cave-home-backup: needs cave-home-hub, age, jiff and 8 more
+not cave-home-binary: needs tokio, cave-home-orchestration, cave-home-apiserver-rs and 38 more
+not cave-home-calendar: needs cave-home-automation, cave-home-hub, jiff and 10 more
+not cave-home-cni-flannel: needs nix on Linux
+not cave-home-configuration: needs granit-parser
+not cave-home-core: needs deunicode, parking_lot, serde and 8 more
+not cave-home-coredns-rs: needs tokio, serde, serde_json
+not cave-home-cover: needs cave-home-hub, cave-home-core, cave-home-freeathome and 9 more
+not cave-home-devices: needs cave-home-hub, cave-home-mqtt, cave-home-tasmota and 3 more
+not cave-home-energy: needs cave-home-hub, base64, http-body-util and 9 more
+not cave-home-esphome: needs prost
+not cave-home-finder: needs fastrand, http-body-util, hyper and 10 more
+not cave-home-free-home: needs serde_json
+not cave-home-freeathome: needs cave-home-free-home, cave-home-hub, cave-home-core and 14 more
+not cave-home-garden: needs cave-home-hub, parking_lot, serde_json and 3 more
+not cave-home-groups: needs cave-home-automation, cave-home-configuration, cave-home-core and 6 more
+not cave-home-helpers: needs cave-home-automation, cave-home-core, cave-home-hub and 10 more
+not cave-home-household: needs cave-home-hub, parking_lot, serde and 6 more
+not cave-home-hub: needs cave-home-automation, cave-home-core, futures and 9 more
+not cave-home-hue: needs async-trait, parking_lot, serde and 4 more
+not cave-home-hue-bridge-emu: needs parking_lot, rand, serde and 4 more
+not cave-home-jarvis: needs async-trait, parking_lot, serde and 3 more
+not cave-home-kube-proxy-rs: needs thiserror, sha2, base32 and 3 more
+not cave-home-kubelet-rs: needs async-trait, parking_lot, thiserror and 1 more
+not cave-home-lighting-wled: needs serde, serde_json
+not cave-home-matter: needs aes, async-trait, ccm and 13 more
+not cave-home-mqtt: needs bytes, thiserror, rustix
+not cave-home-mqtt-discovery: needs cave-home-hub, cave-home-mqtt, minijinja and 6 more
+not cave-home-orchestration: needs aes-gcm, hkdf, ml-kem and 3 more
+not cave-home-pool: is empty
+not cave-home-portal: takes files into the program that lie outside src
+not cave-home-portal-server: needs cave-home-hub, cave-home-portal, cave-home-tls and 12 more
+not cave-home-presence: needs cave-home-automation, cave-home-hub, parking_lot and 5 more
+not cave-home-scheduler-rs: needs async-trait, parking_lot, thiserror and 1 more
+not cave-home-shelly: needs cave-home-hub, futures, parking_lot and 12 more
+not cave-home-stick-port: needs rustix and tokio
+not cave-home-tasmota: needs serde_json, thiserror
+not cave-home-tesla: needs async-trait, parking_lot, serde and 3 more
+not cave-home-tls: needs cave-home-tls-provider, parking_lot, rcgen and 6 more
+not cave-home-tls-provider: needs ring, rustls, rustls-webpki
+not cave-home-tracker: needs chrono, clap, serde and 3 more
+not cave-home-unifi: needs cave-home-hub, async-trait, base64 and 15 more
+not cave-home-vacuum: needs cave-home-core, cave-home-hub, cave-home-mqtt and 8 more
+not cave-home-water: needs cave-home-hub, parking_lot, serde and 9 more
+not cave-home-wearable: is empty
+not cave-home-weather: needs cave-home-automation, cave-home-hub, flate2 and 8 more
+not cave-home-zigbee: needs async-trait, aes, bytes and 8 more
+not cave-home-zigbee-stick: needs tokio
+not cave-home-zwave: needs cave-home-stick-port and tokio
+not cave-home-zwave-stick: needs tokio
