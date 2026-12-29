@@ -54,9 +54,9 @@ const NO_COLOUR: Colour = control::PLAIN_WHITE;
 
 /// Where the forms of a device go, and what each of them sends.
 pub(super) struct Forms<'a> {
-    address: String,
-    device: &'a str,
-    token: &'a str,
+    pub address: String,
+    pub device: &'a str,
+    pub token: &'a str,
     /// Whether the device has a motor.
     moves: bool,
 }
@@ -372,6 +372,11 @@ impl Pages<'_> {
                     self.code(panel, forms, *is_of_digits, *action);
                 }
             }
+            Control::Alarm {
+                is_of_digits,
+                actions,
+                open,
+            } => self.guard(panel, forms, *is_of_digits, actions, open),
         }
     }
 
@@ -752,28 +757,41 @@ impl Pages<'_> {
         let class = [("class", "control code")];
         forms.form(panel, &class, action.word(), |form| {
             let id = format!("{}-{}", field::CODE, action.word());
-            let label = [("class", "label"), ("for", &*id)];
-            form.text_in("label", &label, self.says(words::CODE));
-            let mut input = vec![
-                // Not "password": Firefox would offer to keep it, as the one for
-                // all of the home (tried with 162). The style sheet hides it.
-                ("type", "text"),
-                ("id", &*id),
-                ("name", field::CODE),
-                ("autocomplete", "off"),
-                // Nobody sees what a phone would make of it.
-                ("autocapitalize", "none"),
-                ("autocorrect", "off"),
-                ("spellcheck", "false"),
-                ("required", ""),
-            ];
-            if is_of_digits {
-                input.push(("inputmode", "numeric"));
-            }
-            form.void("input", &input);
+            self.code_field(form, &id, is_of_digits, true);
             let button = [("type", "submit")];
             form.text_in("button", &button, action.caption(self.lang));
         });
+    }
+
+    /// The field for a code, with its label.
+    pub(super) fn code_field(
+        &self,
+        form: &mut Markup,
+        id: &str,
+        is_of_digits: bool,
+        is_required: bool,
+    ) {
+        let label = [("class", "label"), ("for", id)];
+        form.text_in("label", &label, self.says(words::CODE));
+        let mut input = vec![
+            // Not "password": Firefox would offer to keep it, as the one for
+            // all of the home (tried with 162). The style sheet hides it.
+            ("type", "text"),
+            ("id", id),
+            ("name", field::CODE),
+            ("autocomplete", "off"),
+            // Nobody sees what a phone would make of it.
+            ("autocapitalize", "none"),
+            ("autocorrect", "off"),
+            ("spellcheck", "false"),
+        ];
+        if is_required {
+            input.push(("required", ""));
+        }
+        if is_of_digits {
+            input.push(("inputmode", "numeric"));
+        }
+        form.void("input", &input);
     }
 }
 

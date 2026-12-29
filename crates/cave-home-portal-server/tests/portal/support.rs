@@ -2,7 +2,7 @@
 //! What the tests share: a data folder, and a home with its Portal in it.
 
 use crate::client::{Browser, Client};
-use cave_home_hub::command::{Fan, Lock};
+use cave_home_hub::command::{Alarm, Fan, Lock};
 use cave_home_hub::{
     Attributes, BoxFuture, Clock, Command, Control, ControlError, Home, HomeConfig, NewEntity,
 };
@@ -142,6 +142,8 @@ impl Control for Device {
                 Command::Climate(_) => "heat",
                 Command::Activate(_) => "2026-12-24T08:00:00+00:00",
                 Command::MediaPlayer(_) => "playing",
+                Command::Alarm(Alarm::Disarm, _) => "disarmed",
+                Command::Alarm(..) => "arming",
                 _ => return Err(ControlError::NotSupported),
             };
             let _ = self.asked.send(command);
@@ -320,6 +322,18 @@ impl Hub {
         state: &str,
         does: Does,
     ) -> Result<(String, UnboundedReceiver<Command>), TestError> {
+        self.add_of("test", domain, name, state, does)
+    }
+
+    /// The same for a device of this `platform`.
+    pub fn add_of(
+        &self,
+        platform: &str,
+        domain: &str,
+        name: &str,
+        state: &str,
+        does: Does,
+    ) -> Result<(String, UnboundedReceiver<Command>), TestError> {
         let (sender, asked) = unbounded_channel();
         let device = Arc::new(Device {
             home: self.home.clone(),
@@ -327,9 +341,13 @@ impl Hub {
             does,
             asked: sender,
         });
-        let id = self
-            .home
-            .add_entity(entity(domain, name), Some(device.clone()))?;
+        let id = self.home.add_entity(
+            NewEntity {
+                platform: platform.to_owned(),
+                ..entity(domain, name)
+            },
+            Some(device.clone()),
+        )?;
         device.id.set(id.clone())?;
         self.report(&id, state, Value::Object(serde_json::Map::new()))?;
         Ok((id, asked))

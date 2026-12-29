@@ -131,7 +131,8 @@ pub const LONGEST_ABSENCE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// when a session ends.
 pub const LONGEST_COOKIE: Duration = Duration::from_secs(400 * 24 * 60 * 60);
 
-/// So many codes a lock takes one after the other before it has moved. Five are
+/// So many codes a lock takes one after the other before it has moved, and an
+/// alarm of another maker before it has been turned off. Five are
 /// for a person who has to look twice, as for a password.
 pub const CODES_IN_A_ROW: u32 = Rule::PEOPLE.of_one_address.free;
 
