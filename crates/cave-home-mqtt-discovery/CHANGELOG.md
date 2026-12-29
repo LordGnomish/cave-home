@@ -14,3 +14,6 @@
   most, and a quarter of that for one device. That is enough for thousands of
   things. A device there is no room for is left out, and the log names it once.
   What your home knows from before has twice that room, so that it comes back.
+- Scenes that a device or a bridge keeps, and lawn mowers, are in your home. A mower
+  that cannot be reached is not started later.
+- A day, a time of day, or both, can be set on a device that has one.

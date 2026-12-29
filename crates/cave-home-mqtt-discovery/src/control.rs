@@ -161,16 +161,23 @@ fn wanted(command: Command) -> Result<Wish, ControlError> {
             Lock::Open => Wish::Unlatch { code },
         },
         Command::Press => Wish::Press,
+        // How long that may take is not in the format, and Home Assistant does not say
+        // so either.
+        Command::Activate(_) => Wish::Activate,
         Command::Select(option) => Wish::Choose(option),
         Command::Number(value) => Wish::Value(value),
         Command::Fan(fan) => Wish::Fan(fan),
         Command::Valve(valve) => Wish::Valve(valve),
         Command::Siren(siren) => Wish::Siren(siren),
         Command::Vacuum(vacuum) => Wish::Vacuum(vacuum),
+        Command::LawnMower(mower) => Wish::LawnMower(mower),
         Command::Humidifier(humidifier) => Wish::Humidifier(humidifier),
         Command::WaterHeater(heater) => Wish::WaterHeater(heater),
         Command::Alarm(alarm, code) => Wish::Alarm { alarm, code },
         Command::Text(text) => Wish::Text(text),
+        Command::Date(date) => Wish::Date(date),
+        Command::Time(time) => Wish::Time(time),
+        Command::DateTime(moment) => Wish::DateTime(moment),
         // No announcement says that it takes any other version, or that it
         // keeps what is there first.
         Command::Install(install) if install.version.is_none() && !install.backup => Wish::Install,

@@ -13,10 +13,12 @@ pub mod cover;
 pub mod event;
 pub mod fan;
 pub mod humidifier;
+pub mod lawn_mower;
 pub mod light;
 pub mod lock;
 pub mod number;
 mod part;
+pub mod scene;
 pub mod select;
 pub mod sensor;
 pub mod siren;
@@ -27,17 +29,18 @@ pub mod update;
 pub mod vacuum;
 pub mod valve;
 pub mod water_heater;
+pub mod when;
 
 use crate::fields::{Fields, Problem};
 use crate::template::{NoResult, Said, Template, Variables};
 use crate::wish::{AskError, Wish};
 use cave_home_hub::Attributes;
-use cave_home_hub::command::Valve as ValveWish;
+use cave_home_hub::command::{LawnMower as MowerWish, Valve as ValveWish};
 use minijinja::Value;
 use regex::{Regex, RegexBuilder};
 use serde_json::Value as Json;
 use std::time::Instant;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime, Time};
 
 /// The most bytes of a word that a device says of itself. No state is longer.
 pub const LONGEST: usize = 255;
@@ -296,6 +299,11 @@ pub enum Thing {
     Alarm(alarm::Alarm),
     Text(text::Text),
     Update(update::Update),
+    Scene(scene::Scene),
+    LawnMower(lawn_mower::LawnMower),
+    Date(Box<when::When<Date>>),
+    Time(Box<when::When<Time>>),
+    DateTime(Box<when::When<OffsetDateTime>>),
 }
 
 /// The same for every kind.
@@ -323,6 +331,11 @@ macro_rules! each {
             Self::Alarm($kind) => $what,
             Self::Text($kind) => $what,
             Self::Update($kind) => $what,
+            Self::Scene($kind) => $what,
+            Self::LawnMower($kind) => $what,
+            Self::Date($kind) => $what,
+            Self::Time($kind) => $what,
+            Self::DateTime($kind) => $what,
         }
     };
 }
@@ -351,6 +364,11 @@ impl Thing {
             "alarm_control_panel" => Self::Alarm(Kind::read(fields)?),
             "text" => Self::Text(Kind::read(fields)?),
             "update" => Self::Update(Kind::read(fields)?),
+            "scene" => Self::Scene(Kind::read(fields)?),
+            "lawn_mower" => Self::LawnMower(Kind::read(fields)?),
+            "date" => Self::Date(Box::new(Kind::read(fields)?)),
+            "time" => Self::Time(Box::new(Kind::read(fields)?)),
+            "datetime" => Self::DateTime(Box::new(Kind::read(fields)?)),
             _ => return Err(Problem::Kind),
         })
     }
@@ -378,19 +396,25 @@ impl Thing {
             "alarm_control_panel" => "MQTT Alarm",
             "text" => "MQTT Text",
             "update" => "MQTT Update",
+            "scene" => "MQTT Scene",
+            "lawn_mower" => "MQTT Lawn Mower",
+            "date" => "MQTT Date",
+            "time" => "MQTT Time",
+            "datetime" => "MQTT Date/Time",
             _ => "MQTT Event",
         }
     }
 
-    /// Whether `wish` is for something that opens, so that the order must not come
-    /// later than somebody expects it. An alarm that is switched off opens the house.
+    /// Whether the order for `wish` must not come later than somebody expects it: it
+    /// is for something that opens, or that has blades. An alarm that is switched off opens the house.
     /// That a valve is to close is no such order: water that runs on does more harm
     /// than a valve that closes late.
-    pub fn opens_something(&self, wish: &Wish) -> bool {
+    pub fn is_for_now(&self, wish: &Wish) -> bool {
         match (self, wish) {
             (Self::Valve(_), Wish::Valve(ValveWish::Close)) => false,
             (Self::Valve(_), Wish::Valve(ValveWish::Position(to))) => to.get() > 0,
-            (Self::Lock(_) | Self::Valve(_) | Self::Alarm(_), _) => true,
+            (Self::Lock(_) | Self::Valve(_) | Self::Alarm(_), _)
+            | (Self::LawnMower(_), Wish::LawnMower(MowerWish::Start)) => true,
             (Self::Cover(cover), _) => !cover.is_a_blind(),
             _ => false,
         }
@@ -415,7 +439,15 @@ impl Thing {
             Self::WaterHeater(_) => water_heater::WaterHeater::OWN_ATTRIBUTES,
             Self::Alarm(_) => alarm::Alarm::OWN_ATTRIBUTES,
             Self::Text(_) => text::Text::OWN_ATTRIBUTES,
-            Self::Switch(_) | Self::BinarySensor(_) | Self::Button(_) | Self::Update(_) => &[],
+            Self::Switch(_)
+            | Self::BinarySensor(_)
+            | Self::Button(_)
+            | Self::Update(_)
+            | Self::Scene(_)
+            | Self::LawnMower(_)
+            | Self::Date(_)
+            | Self::Time(_)
+            | Self::DateTime(_) => &[],
         }
     }
 
@@ -469,7 +501,11 @@ impl Thing {
             (Self::Alarm(now), Self::Alarm(before)) => now.take_over(before),
             (Self::Text(now), Self::Text(before)) => now.take_over(before),
             (Self::Update(now), Self::Update(before)) => now.take_over(before),
-            // A button has nothing to remember, and the kind of a thing is a
+            (Self::LawnMower(now), Self::LawnMower(before)) => now.take_over(before),
+            (Self::Date(now), Self::Date(before)) => now.take_over(before),
+            (Self::Time(now), Self::Time(before)) => now.take_over(before),
+            (Self::DateTime(now), Self::DateTime(before)) => now.take_over(before),
+            // A button and a scene have nothing to remember, and the kind of a thing is a
             // part of its topic.
             _ => {}
         }

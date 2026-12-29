@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::entity::{Message, Way};
-use cave_home_hub::HomeConfig;
+use cave_home_hub::{Clock, HomeConfig};
 use cave_home_mqtt::broker::topic::topic_matches;
 use cave_home_mqtt::packet::QoS;
 use serde::Deserialize;
@@ -84,10 +84,13 @@ impl Folder {
         Ok(Self(path))
     }
 
+    /// Its clocks are set as those of the Home Assistant that was asked.
     fn home(&self) -> Result<Home, TestError> {
-        Ok(Home::start(HomeConfig {
+        let config = HomeConfig {
             data_dir: self.0.clone(),
-        })?)
+        };
+        let clock = Clock::system().in_zone("America/Los_Angeles")?;
+        Ok(Home::prepare(config)?.with_clock(clock).start())
     }
 }
 
@@ -274,7 +277,7 @@ fn differences(given: &Answer, expected: &Answer) -> Vec<String> {
 
 /// What Home Assistant does otherwise, by the name of the case and the number
 /// of the step, and why.
-const OTHERWISE: [(&str, usize, &str); 28] = [
+const OTHERWISE: [(&str, usize, &str); 29] = [
     ("again, json", 2, COLORLESS),
     ("again, json", 3, COLORLESS),
     ("again, json", 4, OLD_SCHEMA),
@@ -288,6 +291,7 @@ const OTHERWISE: [(&str, usize, &str); 28] = [
     ("fan with a speed", 10, NO_SPEED),
     ("vacuum that can do everything", 7, NOTHING_DONE),
     ("vacuum that is told nothing", 1, NOTHING_DONE),
+    ("scene without a word", 1, NOTHING_DONE),
     ("humidifier with modes", 6, NOTHING_DONE),
     ("water heater with a mode and a switch", 3, NOTHING_DONE),
     ("alarm with a code", 8, NOTHING_DONE),
@@ -530,10 +534,14 @@ fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
 /// Home Assistant has the broker keep it for the device if that says so (`qos`,
 /// `retain`), and a door could open when nobody stands in front of it any more.
 #[test]
-fn what_opens_something_counts_for_ten_seconds() -> TestResult {
+fn what_nobody_expects_later_counts_for_ten_seconds() -> TestResult {
     let folder = Folder::new("moment")?;
     let mut room = Room::new(folder.home()?)?;
     let cover = |class: &str| json!({ "device_class": class });
+    let mower = json!({
+        "start_mowing_command_topic": "c", "pause_command_topic": "c", "stop_command_topic": "c",
+        "dock_command_topic": "c",
+    });
     let opens = [
         ("lock", "unlock", json!({})),
         ("valve", "open_valve", json!({})),
@@ -549,6 +557,8 @@ fn what_opens_something_counts_for_ten_seconds() -> TestResult {
         ("cover", "open_cover", cover("window")),
         // It can be a gate.
         ("cover", "open_cover", json!({})),
+        // Its blades turn.
+        ("lawn_mower", "start_mowing", mower.clone()),
     ];
     let others = [
         ("cover", "open_cover", cover("blind")),
@@ -557,6 +567,10 @@ fn what_opens_something_counts_for_ten_seconds() -> TestResult {
         ("cover", "close_cover", cover("shutter")),
         ("switch", "turn_on", json!({})),
         ("button", "press", json!({})),
+        ("scene", "turn_on", json!({ "payload_on": "ON" })),
+        ("lawn_mower", "pause", mower.clone()),
+        ("lawn_mower", "stop", mower.clone()),
+        ("lawn_mower", "dock", mower),
         // Water that runs on does more harm than a valve that closes late.
         ("valve", "close_valve", json!({})),
         ("valve", "close_valve", json!({ "reports_position": true })),

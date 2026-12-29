@@ -62,10 +62,13 @@
 //! | `lock` | with a code, and opening the door |
 //! | `climate` | with one temperature or two, humidity, modes, presets, fan and swing |
 //! | `number`, `select`, `text` | everything |
+//! | `date`, `time`, `datetime` | as ISO 8601 writes them, with `timezone` |
 //! | `fan` | with speeds, presets, turning and direction |
 //! | `valve` | with a position |
 //! | `siren` | with tones, duration and volume |
+//! | `scene` | everything |
 //! | `vacuum` | without its rooms |
+//! | `lawn_mower` | everything |
 //! | `humidifier`, `water_heater` | with modes |
 //! | `alarm_control_panel` | with a code, that is compared here or by the device |
 //! | `update` | with what is new, and beginning it |
@@ -100,9 +103,10 @@
 //!   (`message_expiry_interval`). It is told in the way it asks for (`qos`,
 //!   `retain`), so the broker can keep a command until it is back. What opens
 //!   something and does not say how long a command counts is told for ten seconds, at
-//!   `QoS` 0 and not retained, whatever it asks for: a lock, a valve, an alarm, and a
-//!   cover that does not say that it is a blind, a curtain, a shade or a shutter. No
-//!   gate opens later, when nobody stands in front of it any more. A switch or a
+//!   `QoS` 0 and not retained, whatever it asks for: a lock, a valve, an alarm, a
+//!   lawn mower that is to start, and a cover that does not say that it is a blind, a
+//!   curtain, a shade or a shutter. No gate opens later, when nobody stands in front
+//!   of it any more. A switch, a scene or a
 //!   button that moves a gate does not say so, and is told like every other one.
 //!   Only that a valve is to close goes out as it asks for: water that runs on does
 //!   more harm than a valve that closes late.
@@ -178,7 +182,7 @@
 //!
 //! # What is not here
 //!
-//! The other kinds (`camera`, `date`, `infrared`, `lawn_mower`, `scene` and
+//! The other kinds (`camera`, `image`, `infrared`, `notify` and
 //! more), and what
 //! has no entity (`tag`). A rule cannot say `trigger: device` for a button yet;
 //! it waits for the event. Units of a sensor stay: a thermometer in degrees
