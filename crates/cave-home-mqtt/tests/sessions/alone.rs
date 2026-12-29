@@ -85,6 +85,30 @@ fn her_connection_and_her_session_from_before_end_with_the_first_one_of_her_own(
     }
 }
 
+/// The connection from before has not been closed yet, and she is called something else
+/// now. What says that the old one is gone is still heard, once.
+#[test]
+fn the_will_of_her_connection_from_before_is_published() {
+    let mut broker = broker();
+    broker.connect(signed_in("guest", hello("watcher", 0)));
+    broker.handle("watcher", subscribe("lamp/there", AtMostOnce));
+    let will = Will {
+        topic: "lamp/there".to_owned(),
+        payload: Bytes::from_static(b"Offline"),
+        qos: AtMostOnce,
+        retain: false,
+        properties: vec![],
+    };
+    broker.connect(ConnectV5 {
+        will: Some(will),
+        ..signed_in("guest", hello("door", 0))
+    });
+    let told = broker.connect(signed_in("anna", hello("door", 0)));
+    assert_eq!(sent(&told, "watcher"), ["Offline"]);
+    let told = broker.network_disconnect("door");
+    assert_eq!(sent(&told, "watcher"), [""; 0]);
+}
+
 #[test]
 fn whoever_names_her_client_identifier_is_somebody_else() {
     let mut broker = broker();
