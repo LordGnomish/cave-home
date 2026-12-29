@@ -5,6 +5,7 @@
 use crate::days::{page_of_days, some_days};
 use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
+use crate::list::{page_of_a_list, some_entries};
 use crate::new_devices::{bridge, page_of_new_devices};
 use crate::{
     States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, page_of_a_room,
@@ -54,6 +55,8 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
         ("room", page_with_a_question(Lang::En)?),
         ("new devices", page_of_new_devices(&bridge(), Lang::En)?),
         ("days", page_of_days(&the_days, Lang::En)?),
+        ("list", page_of_a_list(Some(&some_entries()), Lang::En)?),
+        ("list", page_of_a_list(None, Lang::En)?),
     ];
     for (domain, state) in devices_with_a_page() {
         pages.push(("device", page_of_a_device(domain, state, Lang::En)?));

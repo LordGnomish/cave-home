@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 21 entries under [[mapped]], 12 under [[unmapped]].
-fill_ratio          = 0.64
-fill_ratio_basis    = "21 [[mapped]] of 33 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 22 entries under [[mapped]], 12 under [[unmapped]].
+fill_ratio          = 0.65
+fill_ratio_basis    = "22 [[mapped]] of 34 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.64 / (0.64 + (1-0.64)*(1-1.00))
+honest_ratio        = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -109,6 +109,10 @@ ours = "src/energy.rs, src/site/energy.rs"
 [[mapped]]
 spec = "The page with the next days: every calendar of the home, but no group of them, is asked with calendar.get_events, from now on. An event is on each of its days by the clock of the home, for fourteen days with today. A calendar that does not answer is named. 500 entries and 200 characters of a name are the most"
 ours = "src/days.rs, src/site/days.rs"
+
+[[mapped]]
+spec = "The page of a list: what is left as it came, and what is done with the newest first, 500 entries at most. Its forms call todo.add_item, update_item, remove_item and remove_completed_items. What is on the list and still to do is not written down once more, and an entry that is gone meanwhile is no error"
+ours = "src/lists.rs, src/site/list.rs"
 
 [[mapped]]
 spec = "Signing out, here or everywhere: the sessions end with their open pages, and the browser drops the cookie. The answer waits until it is written down: a file that cannot be written is removed, and if that is not possible either they are out until the next start, and the page for signing in says so. Whoever knows the password can sign in again"

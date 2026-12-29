@@ -133,6 +133,7 @@ read_for  = [
     "cave-home-groups",
     "cave-home-helpers",
     "cave-home-history",
+    "cave-home-household",
     "cave-home-hub",
     "cave-home-hue",
     "cave-home-hvac",

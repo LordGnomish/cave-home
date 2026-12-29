@@ -18,6 +18,7 @@
 //! | `sign-in`, `wrong-entry`, `wrong-again`, `later-entry`, `failed-entry`, `no-cookie` | the page for signing in |
 //! | `sign-out` | the page for signing out |
 //! | `new-devices` | what the hub has found |
+//! | `list` | what to buy |
 //! | `days` | the next days, with what is in the calendars |
 //! | `problem-1` … `problem-9` | the pages for when something went wrong |
 //! | `event` | what an open page is sent about the devices that are named |
@@ -31,10 +32,11 @@ use cave_home_portal::area::{Area, Domain, Entity, Home};
 use cave_home_portal::autogen::auto_dashboard;
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
+use cave_home_portal::moment::Moment;
 use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
 use cave_home_portal::page::{
-    Column, Day, DaysView, DeviceSignIn, Energies, Entry, HomeView, NewDevicesView, Pages, Planned,
-    Problem, RoomView, Time, When,
+    Column, Day, DaysView, DeviceSignIn, Due, Energies, Entry, HomeView, ListEntry, ListLink,
+    ListView, NewDevicesView, Pages, Planned, Problem, RoomView, Time, When,
 };
 use cave_home_portal::serving;
 use cave_home_portal::theme::Theme;
@@ -261,6 +263,60 @@ fn some_days(language: usize) -> Vec<Day> {
     ]
 }
 
+fn some_lists(language: usize) -> Vec<ListLink> {
+    let link = |id: &str, names: [&str; 3]| ListLink {
+        id: id.to_owned(),
+        name: names[language].to_owned(),
+    };
+    vec![
+        link("shopping", ["Shopping", "Einkaufen", "Alışveriş"]),
+        link("jobs", ["Things to do", "Zu erledigen", "Yapılacaklar"]),
+    ]
+}
+
+/// What a family has to buy.
+fn some_entries(language: usize) -> Vec<ListEntry> {
+    let entry = |id: &str, names: [&str; 3], is_done| ListEntry {
+        id: id.to_owned(),
+        name: names[language].to_owned(),
+        about: None,
+        due: None,
+        is_done,
+    };
+    let tomorrow = Moment {
+        days_ago: -1,
+        year: 2026,
+        month: 12,
+        day: 8,
+        hour: 0,
+        minute: 0,
+    };
+    let about = [
+        "For grandma's visit",
+        "Für Omas Besuch",
+        "Babaannemin ziyareti için",
+    ];
+    vec![
+        entry("1", ["Milk", "Milch", "Süt"], false),
+        ListEntry {
+            about: Some(about[language].to_owned()),
+            due: Some(Due::Day(tomorrow)),
+            ..entry("2", ["Cherry cake", "Kirschkuchen", "Vişneli kek"], false)
+        },
+        entry("3", ["Bread", "Brot", "Ekmek"], true),
+    ]
+}
+
+/// The page of the first of these lists.
+fn what_to_buy(pages: &Pages<'_>, language: usize) -> String {
+    pages.list_page(&ListView {
+        id: "shopping",
+        name: ["Shopping", "Einkaufen", "Alışveriş"][language],
+        entries: Some(&some_entries(language)),
+        is_all: true,
+    })
+}
+
 /// What the arguments ask for, `None` if there is no such thing.
 fn printed(arguments: &[String]) -> Option<String> {
     if arguments == ["headers"] {
@@ -319,6 +375,11 @@ fn printed(arguments: &[String]) -> Option<String> {
             has_energy: true,
             device_sign_in: DEVICE_SIGN_IN,
             has_calendars: what == "home",
+            lists: &if what == "home" {
+                some_lists(number)
+            } else {
+                Vec::new()
+            },
         }),
         room if room == "room" || pages.refused.is_some() => pages.room(&RoomView {
             room: home.area("living")?,
@@ -347,6 +408,7 @@ fn printed(arguments: &[String]) -> Option<String> {
             was_added: false,
             device_sign_in: DEVICE_SIGN_IN,
         }),
+        "list" => what_to_buy(&pages, number),
         "days" => pages.days(&DaysView {
             days: &some_days(number),
             silent: &[],

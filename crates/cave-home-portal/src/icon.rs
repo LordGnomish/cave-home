@@ -101,11 +101,24 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
         ("door", _) => {
             r#"<path d="M3.4 20.4h17.2M6.4 20.4V5a1.8 1.8 0 0 1 1.8-1.8h7.6A1.8 1.8 0 0 1 17.6 5v15.4M14 12.2h.1"/>"#
         }
-        ("calendar", _) => {
-            r#"<path d="M4.4 6.2h15.2v13.4H4.4zM4.4 10.4h15.2M8.4 3.8v3.6M15.6 3.8v3.6"/>"#
-        }
         ("dots", _) => {
             r#"<circle cx="5.4" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.6" cy="12" r="1.7"/>"#
+        }
+        _ => of_a_plan(name),
+    }
+}
+
+/// The same for what a family has written down: its lists and its calendars.
+fn of_a_plan(name: &str) -> &'static str {
+    match name {
+        "list" => {
+            r#"<path d="M9.4 6.6h10.2M9.4 12h10.2M9.4 17.4h10.2M4.6 6.6h1M4.6 12h1M4.6 17.4h1"/>"#
+        }
+        "to-tick" => r#"<circle cx="12" cy="12" r="8.4"/>"#,
+        "ticked" => r#"<circle cx="12" cy="12" r="8.4"/><path d="M8.2 12.2l2.7 2.7 5-5.4"/>"#,
+        "cross" => r#"<path d="M7 7l10 10M17 7L7 17"/>"#,
+        "calendar" => {
+            r#"<path d="M4.4 6.2h15.2v13.4H4.4zM4.4 10.4h15.2M8.4 3.8v3.6M15.6 3.8v3.6"/>"#
         }
         _ => {
             r#"<path d="M3.2 11.2L12 3.8l8.8 7.4M5.6 9.4v10.4h12.8V9.4M9.6 19.8v-4.4a2.4 2.4 0 0 1 4.8 0v4.4"/>"#
@@ -130,7 +143,7 @@ mod tests {
         }
         // The rooms the documentation of `Area` names, and the view for what
         // has no room (autogen.rs).
-        for room in ["sofa", "bed", "kitchen", "door", "dots", "calendar"] {
+        for room in ["sofa", "bed", "kitchen", "door", "dots", "calendar", "list"] {
             let shapes = drawing(room, false);
             assert!(!seen.contains(&shapes), "{room}");
             seen.push(shapes);

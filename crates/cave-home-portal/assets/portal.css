@@ -1064,8 +1064,10 @@ input[type="text"] {
 
 /* ---- the next days ---- */
 
+/* One below the other, also where there is room: they are in the order of time. */
 .plan {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.625rem;
   max-width: 40rem;
   margin: 0;
@@ -1089,6 +1091,72 @@ input[type="text"] {
 
 .when {
   font-variant-numeric: tabular-nums;
+}
+
+/* An entry of a list: a wide button that ticks it off, and a small one that
+   takes it away. */
+.plan .entry {
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+}
+
+.entry form:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.entry form {
+  display: flex;
+  margin: 0;
+}
+
+.entry button {
+  min-height: 3.25rem;
+  border-color: transparent;
+  border-radius: 1.25rem;
+  background: none;
+}
+
+.entry .tick {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.entry .away {
+  width: 3.25rem;
+  padding: 0;
+  color: var(--quiet);
+}
+
+.tick > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tick .what,
+.tick .more {
+  display: block;
+}
+
+.tick .more {
+  font-weight: 400;
+}
+
+.tick svg {
+  margin-right: 0.75rem;
+  color: var(--quiet);
+}
+
+.new {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 40rem;
+  margin: 0.875rem 0 1.25rem;
+}
+
+.of-a-list .second {
+  max-width: 40rem;
 }
 
 /* What the page does not have. */

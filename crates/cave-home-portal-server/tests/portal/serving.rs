@@ -35,6 +35,7 @@ fn files() -> Vec<String> {
             password_file: "",
         },
         has_calendars: false,
+        lists: &[],
     });
     page.split('"')
         .filter(|value| value.starts_with("/assets/"))
