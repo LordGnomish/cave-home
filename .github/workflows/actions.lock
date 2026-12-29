@@ -11,6 +11,9 @@ workflows:
     '.github/workflows/rattle-lane.yml':
         - 'actions/checkout@v7'
         - 'actions/upload-artifact@v7'
+    '.github/workflows/rattle-proofs.yml':
+        - 'actions/cache@v6'
+        - 'actions/checkout@v7'
     '.github/workflows/rattle-toolchain-part.yml':
         - 'actions/checkout@v7'
         - 'actions/download-artifact@v8'
@@ -36,6 +39,11 @@ dependencies:
         commit: 'sha1-508db95dd578ae2727ebd6217d5ba78e4fbda05d'
         owner_id: 44036562
         repo_id: 760701061
+    'actions/cache@v6':
+        ref: 'v6'
+        commit: 'sha1-55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
+        owner_id: 44036562
+        repo_id: 215566462
     'actions/checkout@v7':
         ref: 'v7'
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'

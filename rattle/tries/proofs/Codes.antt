@@ -1,0 +1,159 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Four to twelve digits are a code, and two codes are the same only if all their digits are.
+-- After as many wrong ones in a row as are allowed none is right.
+
+from Prim.Native.Nat use bit_or, bit_xor, min, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.tries.specs.Codes use
+    AllWrong, Credential, NoCode, accepted, after_codes, all_digits, credential, empty, how_long,
+    is_digit, is_same, locked_out, not_digits, on_places, read, too_long, too_short, verify
+from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
+from native.Bool use eqb
+from native.List use drop, length, length-append, length-drop, set, take
+from std.Bool use cond, false, not, true, ◌&&◌
+from std.List use List, [], foldl, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+-- ---- What is a code
+
+-- The bytes from "0" to "9"
+abbrev pub AllDigits : List ℕ → Type 0
+AllDigits [] = Unit
+AllDigits (sign ∷ later) = (48 ≤ sign) × (sign ≤ 57) × AllDigits later
+
+all_digits_are : (typed : List ℕ) → (all_digits typed ≡ true) ↔ AllDigits typed
+all_digits_are [] = grind
+all_digits_are (sign ∷ later) = grind (all_digits_are later)
+
+-- When this becomes of what somebody types
+abbrev pub IsSo : (typed : List ℕ) → List ℕ ⊎ NoCode → Type 0
+IsSo typed (inl code) =
+    (4 ≤ length typed) × (length typed ≤ 12) × AllDigits typed × (code ≡ on_places 12 typed)
+IsSo typed (inr empty) = length typed ≡ 0
+IsSo typed (inr too_short) = (1 ≤ length typed) × (length typed < 4)
+IsSo typed (inr too_long) = 12 < length typed
+IsSo typed (inr not_digits) = (4 ≤ length typed) × (length typed ≤ 12) × ¬ AllDigits typed
+
+pub four_to_twelve_digits :
+    (typed : List ℕ) (it : List ℕ ⊎ NoCode) → (read typed ≡ it) ↔ IsSo typed it
+four_to_twelve_digits typed it = grind (all_digits_are typed)
+
+-- ---- Which codes are the same
+
+is_same_if : (a b : List ℕ) → (is_same a b ≡ true) ↔ (a ≡ b)
+is_same_if [] b = grind
+is_same_if (x ∷ xs) [] = grind
+is_same_if (x ∷ xs) (y ∷ ys) = grind (is_same_if xs ys)
+
+kept_apart : (places : ℕ) (a b : List ℕ)
+    → length a ≤ places
+    → length b ≤ places
+    → AllDigits a
+    → AllDigits b
+    → on_places places a ≡ on_places places b
+    → a ≡ b
+kept_apart zero a b = grind
+kept_apart (suc more) [] b = grind
+kept_apart (suc more) (x ∷ xs) [] = grind
+kept_apart (suc more) (x ∷ xs) (y ∷ ys) = grind (kept_apart more xs ys)
+
+-- Two people have typed the same code only if they have typed the same.
+pub only_the_same_digits : (a b code other : List ℕ)
+    → read a ≡ inl code
+    → read b ≡ inl other
+    → (is_same code other ≡ true) ↔ (a ≡ b)
+only_the_same_digits a b code other is_a is_b =
+    grind (four_to_twelve_digits a (inl code), four_to_twelve_digits b (inl other),
+      is_same_if code other, kept_apart 12 a b)
+
+-- So a code with one digit more is another one, a 0 as well.
+pub one_digit_more : (typed : List ℕ) (digit : ℕ) (code other : List ℕ)
+    → read typed ≡ inl code
+    → read (typed ++ [ digit ]) ≡ inl other
+    → is_same code other ≡ false
+one_digit_more typed digit code other is_one is_other =
+    grind (only_the_same_digits typed (typed ++ [ digit ]) code other is_one is_other,
+      length-append typed [ digit ])
+
+counted : (places many : ℕ) (typed : List ℕ)
+    → length typed ≤ places
+    → AllDigits typed
+    → foldl (λ many sign. many + cond (not (eqb sign 0)) 1 0) many (on_places places typed)
+      ≡ many + length typed
+counted zero many typed = grind
+counted (suc more) many [] = grind (counted more many [])
+counted (suc more) many (sign ∷ later) = grind (counted more (many + 1) later)
+
+-- What a log shows of a code is how many digits were typed.
+pub as_long_as_typed : (typed code : List ℕ) → read typed ≡ inl code → how_long code ≡ length typed
+as_long_as_typed typed code is_code =
+    grind (four_to_twelve_digits typed (inl code), counted 12 0 typed)
+
+-- ---- Who has been wrong about it
+
+-- After too many wrong ones none is right, whatever it is. With none allowed none ever is.
+pub none_is_right :
+    (it : Credential) (code : List ℕ) → it.allowed ≤ it.wrong → verify it code ≡ (locked_out, it)
+none_is_right it code too_many = grind
+
+-- Before that the right one is, and then as many may be wrong as at the beginning.
+pub the_right_one : (it : Credential) (code : List ℕ)
+    → it.wrong < it.allowed
+    → is_same code it.code ≡ true
+    → verify it code ≡ (accepted, credential it.code 0 it.allowed)
+the_right_one it code few is_right = grind
+
+-- A wrong one is told that it was too many if it is the last that is allowed.
+pub the_last_one : (it : Credential) (code : List ℕ)
+    → it.wrong < it.allowed
+    → is_same code it.code ≡ false
+    → ((verify it code).0 ≡ locked_out) ↔ (it.wrong + 1 ≡ it.allowed)
+the_last_one it code few is_wrong = grind
+
+-- However many wrong ones there are in a row: they count until there are as many as are allowed.
+pub wrong_in_a_row : (codes : List (List ℕ)) (it : Credential)
+    → it.wrong ≤ it.allowed
+    → AllWrong it.code codes
+    → after_codes it codes
+      ≡ credential it.code (min (it.wrong + length codes) it.allowed) it.allowed
+wrong_in_a_row [] it = grind
+wrong_in_a_row (code ∷ later) it = grind (wrong_in_a_row later (verify it code).1)
+
+-- ---- For the two loops of the program
+
+-- Two codes that have been the same so far still are if these two signs are the same.
+pub nothing_differs : (diff x y : ℕ) → eqb (bit_or diff (bit_xor x y)) 0 ≡ (eqb diff 0 && eqb x y)
+nothing_differs diff x y = grind (bit_or-eq-zero_iff diff (bit_xor x y), bit_xor-eq-zero_iff x y)
+
+-- One more sign is kept at its place.
+pub one_more_sign : (places place : ℕ) (typed later : List ℕ) (sign : ℕ)
+    → place < places
+    → drop place typed ≡ sign ∷ later
+    → (set (on_places places (take place typed)) place sign
+        ≡ on_places places (take (suc place) typed))
+      × (drop (suc place) typed ≡ later)
+one_more_sign zero place typed later sign = grind
+one_more_sign (suc more) zero [] later sign = grind
+one_more_sign (suc more) zero (x ∷ xs) later sign = grind
+one_more_sign (suc more) (suc place) [] later sign = grind
+one_more_sign (suc more) (suc place) (x ∷ xs) later sign =
+    grind (one_more_sign more place xs later sign)
+
+-- The first `count` signs are digits, and each is kept at its place. The others are still to come.
+abbrev pub Written : (typed digits : List ℕ) (count : ℕ) (left : List ℕ) → Type 0
+Written typed digits count left =
+    (digits ≡ on_places 12 (take count typed))
+    × (left ≡ drop count typed)
+    × (all_digits left ≡ all_digits typed)
+
+pub one_more_is_written : (typed digits : List ℕ) (count : ℕ) (left later : List ℕ) (sign : ℕ)
+    → Written typed digits count left
+    → length typed ≤ 12
+    → left ≡ sign ∷ later
+    → is_digit sign ≡ true
+    → (count < 12) × Written typed (set digits count sign) (count + 1) later
+one_more_is_written typed digits count left later sign so_far short is_next is_fine =
+    let is_inside : count < 12 = grind (length-drop count typed) in
+    let next = one_more_sign 12 count typed later sign is_inside (sym so_far.1 ∙ is_next) in
+    (is_inside, grind_qf only (next, so_far, is_next, is_fine))

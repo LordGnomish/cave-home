@@ -1,0 +1,85 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The code of a household, and how often somebody may be wrong about it.
+-- What somebody types is seen as the list of its bytes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], foldl, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+-- ---- What is a code
+
+-- From 0 to 9
+abbrev pub is_digit : ℕ → Bool
+is_digit sign = leb 0x30 sign && leb sign 0x39
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (sign ∷ later) = is_digit sign && all_digits later
+
+-- What is kept of a code: a digit at each place, and a 0 byte at each one after the last
+abbrev pub on_places : (places : ℕ) → List ℕ → List ℕ
+on_places zero _ = []
+on_places (suc more) [] = 0 ∷ on_places more []
+on_places (suc more) (sign ∷ later) = sign ∷ on_places more later
+
+-- Why something is no code
+pub data NoCode : Type 0 where
+  empty too_short too_long not_digits : NoCode
+
+-- Four to twelve digits are a code, and nothing else is one.
+abbrev pub read : (typed : List ℕ) → List ℕ ⊎ NoCode
+read typed =
+    cond (eqb (length typed) 0) (inr empty)
+      (cond (ltb (length typed) 4) (inr too_short)
+        (cond (ltb 12 (length typed)) (inr too_long)
+          (cond (all_digits typed) (inl (on_places 12 typed)) (inr not_digits))))
+
+-- Two codes are the same only if they have the same at each place.
+abbrev pub is_same : List ℕ → List ℕ → Bool
+is_same [] [] = true
+is_same [] (_ ∷ _) = false
+is_same (_ ∷ _) [] = false
+is_same (x ∷ xs) (y ∷ ys) = eqb x y && is_same xs ys
+
+-- How many digits a code has
+abbrev pub how_long : (code : List ℕ) → ℕ
+how_long code = foldl (λ many sign. many + cond (not (eqb sign 0)) 1 0) 0 code
+
+-- ---- Who has been wrong about it
+
+pub data Verdict : Type 0 where
+  accepted rejected locked_out : Verdict
+
+-- The right code, how many wrong ones there have been in a row, and how many are allowed
+pub record Credential : Type 0 where
+  pub code : List ℕ
+  pub wrong : ℕ
+  pub allowed : ℕ
+
+abbrev pub credential : (code : List ℕ) (wrong allowed : ℕ) → Credential
+credential it many most = record { code = it; wrong = many; allowed = most }
+
+-- What is said of a code, and who has been wrong then. After as many wrong ones as are
+-- allowed none is right, and the last of them is told so already.
+abbrev pub verify : Credential → (code : List ℕ) → Verdict × Credential
+verify it code =
+    cond (leb it.allowed it.wrong) (locked_out, it)
+      (cond (is_same code it.code)
+        (accepted, credential it.code 0 it.allowed)
+        (cond (leb it.allowed (it.wrong + 1)) locked_out rejected,
+          credential it.code (it.wrong + 1) it.allowed))
+
+-- ---- Many codes, one after the other
+
+abbrev pub after_codes : Credential → List (List ℕ) → Credential
+after_codes it [] = it
+after_codes it (code ∷ later) = after_codes (verify it code).1 later
+
+abbrev pub AllWrong : (right : List ℕ) → List (List ℕ) → Type 0
+AllWrong _ [] = Unit
+AllWrong right (code ∷ later) = (is_same code right ≡ false) × AllWrong right later

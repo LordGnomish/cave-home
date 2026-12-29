@@ -1,0 +1,136 @@
+# What is proved about the rules in rattle/ (ADR-050), and that the Rust in crates/
+# is made of them. rattle/README.md says what this checks and what it does not.
+name: rattle
+
+on:
+  push:
+    branches: [main]
+    paths: ["rattle/**", "tools/rattle/**", "crates/cave-home-tries/src/**", "scripts/rattle-lane.toml", "scripts/rattle-lane.lock", ".github/workflows/rattle-proofs.yml"]
+  pull_request:
+    branches: [main]
+    paths: ["rattle/**", "tools/rattle/**", "crates/cave-home-tries/src/**", "scripts/rattle-lane.toml", "scripts/rattle-lane.lock", ".github/workflows/rattle-proofs.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rattle-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  theorems:
+    name: the rules keep what they promise
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: what scripts/rattle-lane.toml pins
+        id: pins
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+
+          for name, pin in tomllib.load(open("scripts/rattle-lane.toml", "rb")).items():
+              print(f"{name}={pin}")
+          PY
+
+      - name: the proof checker's sources
+        run: |
+          git init --quiet upstream
+          cd upstream
+          git config remote.origin.url https://github.com/anthropics/rattle
+          git sparse-checkout set antt
+          git fetch --quiet --depth 1 --filter=blob:none origin "${{ steps.pins.outputs.rattle }}"
+          git checkout --quiet FETCH_HEAD
+
+      - name: the proof checker, if this commit of it was built before
+        id: built
+        uses: actions/cache@v6
+        with:
+          path: antt-program
+          key: antt-${{ steps.pins.outputs.rattle }}-${{ runner.arch }}
+
+      - name: build it
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: upstream/antt
+        run: |
+          cargo build --release --locked -p antt
+          mkdir ../../antt-program
+          cp target/release/antt ../../antt-program/
+
+      - name: check every sentence
+        run: python3 tools/rattle/check_theorems.py rattle upstream/antt antt-program/antt
+
+  program:
+    name: the program keeps the rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: what scripts/rattle-lane.toml pins
+        id: pins
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import tomllib
+
+          for name, pin in tomllib.load(open("scripts/rattle-lane.toml", "rb")).items():
+              print(f"{name}={pin}")
+          PY
+
+      # The same release as in rattle-lane.yml.
+      - name: the pinned compiler, Bazel and sources of Rattle
+        run: |
+          git init --quiet upstream
+          git -C upstream fetch --quiet --depth 1 https://github.com/anthropics/rattle "${{ steps.pins.outputs.rattle }}"
+          git -C upstream checkout --quiet FETCH_HEAD
+          curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/rattle.tar.gz" \
+            https://github.com/rattle-tools/rattle-toolchain/releases/download/v0.2.0/rattle-0.2.0-linux-x86_64.tar.gz
+          mkdir upstream/rattle/build
+          tar --extract --gzip --to-stdout --file "$RUNNER_TEMP/rattle.tar.gz" \
+            rattle-0.2.0-linux-x86_64/rattle/build/rattle > upstream/rattle/build/rattle
+          echo "${{ steps.pins.outputs.compiler }}  upstream/rattle/build/rattle" | sha256sum --check
+          curl --fail --silent --show-error --location --retry 5 --output "$RUNNER_TEMP/bazel" \
+            https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-x86_64
+          echo "${{ steps.pins.outputs.bazel }}  $RUNNER_TEMP/bazel" | sha256sum --check
+          chmod +x upstream/rattle/build/rattle "$RUNNER_TEMP/bazel"
+
+      # The logic and the library of Rattle are proved once, and not for each change.
+      - uses: actions/cache/restore@v6
+        id: before
+        with:
+          path: ~/.cache/rattle-proofs
+          key: proofs-${{ steps.pins.outputs.compiler }}
+
+      - name: prove it
+        working-directory: rattle
+        run: |
+          echo "build --disk_cache=$HOME/.cache/rattle-proofs" > user.bazelrc
+          "$RUNNER_TEMP/bazel" build //...
+          bazel-bin/whole/whole
+
+      - name: what is open
+        if: failure()
+        working-directory: rattle
+        run: '"$RUNNER_TEMP/bazel" run //tries:tries.dev'
+
+      - uses: actions/cache/save@v6
+        if: always() && steps.before.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/rattle-proofs
+          key: proofs-${{ steps.pins.outputs.compiler }}
+
+  rust:
+    name: the Rust is made of it
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: install rust stable
+        run: rustup update stable && rustup default stable && rustup component add rustfmt
+      - name: the tests of the scripts
+        run: python3 tools/rattle/test_plain_rust.py && python3 tools/rattle/test_promises.py
+      - name: what is in crates/ is what it makes, and nothing else
+        run: python3 tools/rattle/plain_rust.py --check rattle/tries/src crates/cave-home-tries/src
+      - name: nothing that is promised has gone
+        run: python3 tools/rattle/promises.py --check rattle/tries

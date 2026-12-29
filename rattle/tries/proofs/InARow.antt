@@ -1,0 +1,128 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- However many codes somebody sends to a lock that does not move, and whenever they
+-- begin: it takes so many in a row, and then no more than one in each pause.
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.tries.specs.InARow use
+    Row, InOrder, IsRule, Rule, after, codes_at, rule, taken
+from native.Bool use leb, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use le_refl, mul-le-mul_right
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- One code less at once is one pause less.
+one_less : (row codes wait : ℕ) → codes < row → (row - codes) * wait ≡ wait + (row - (codes + 1)) * wait
+one_less row codes wait less =
+    let split : row - codes ≡ 1 + (row - (codes + 1)) = omega in
+    let out : (1 + (row - (codes + 1))) * wait ≡ wait + (row - (codes + 1)) * wait = omega in
+    ap (λ n. n * wait) split ∙ out
+
+the_first : (row wait : ℕ) → 1 ≤ row → row * wait ≡ wait + (row - 1) * wait
+the_first row wait some =
+    let split : row ≡ 1 + (row - 1) = omega in
+    let out : (1 + (row - 1)) * wait ≡ wait + (row - 1) * wait = omega in
+    ap (λ n. n * wait) split ∙ out
+
+none_free : (row codes wait : ℕ) → row ≤ codes → (row - codes) * wait ≡ 0
+none_free row codes wait enough =
+    let none : row - codes ≡ 0 = omega in
+    let out : 0 * wait ≡ 0 = omega in
+    ap (λ n. n * wait) none ∙ out
+
+goes_on : (times : List ℕ) (begin end : ℕ) → InOrder begin times end → begin ≤ end
+goes_on [] begin end order = order
+goes_on (now ∷ later) begin end order =
+    let rest = goes_on later now end order.1 in
+    omega (order.0, rest)
+
+-- What the lock may take from here on: the codes that it still has free, and one in each
+-- pause after the last one
+abbrev Keeps : Rule → List ℕ → (end : ℕ) → Row → Type 0
+Keeps r times end it = taken r it times * r.pause ≤ (r.in_a_row - it.codes) * r.pause + (end - it.last)
+
+one_code :
+    (r : Rule) → IsRule r → (now : ℕ) (later : List ℕ) (it : Row) (end : ℕ) → it.last ≤ now → now ≤ end
+    → Keeps r later end it → ((codes : ℕ) → Keeps r later end (codes_at codes now))
+    → (old few waited : Bool)
+    → leb r.count_for (now - it.last) ≡ old → ltb (cond old 0 it.codes) r.in_a_row ≡ few → leb r.pause (now - it.last) ≡ waited
+    → (cond (few || waited) 1 0
+        + taken r (cond (few || waited) (codes_at (min (cond old 0 it.codes + 1) (2 ^ 32 - 1)) now) it) later)
+        * r.pause
+      ≤ (r.in_a_row - it.codes) * r.pause + (end - it.last)
+-- It is not taken, and nothing has changed.
+one_code r is now later it end came ends same next old false false _ _ _ = omega same
+-- Those before are forgotten: it is the first one of so many.
+one_code r is now later it end came ends same next true true waited forgot _ _ =
+    let long : r.count_for ≤ now - it.last = (leb-eq-true_iff _ _).0 forgot in
+    let first = next 1 in
+    omega (long, first, the_first r.in_a_row r.pause is.0, is.2)
+one_code r is now later it end came ends same next true false true _ few _ =
+    absurd (omega ((ltb-eq-false_iff _ _).0 few, is.0))
+-- It is one of so many.
+one_code r is now later it end came ends same next false true waited _ few _ =
+    let free : it.codes < r.in_a_row = (ltb-eq-true_iff _ _).0 few in
+    let count : min (it.codes + 1) (2 ^ 32 - 1) ≡ it.codes + 1 = omega (free, is.1) in
+    let less = one_less r.in_a_row it.codes r.pause free in
+    rw count (omega (next (it.codes + 1), less))
+-- The pause is over.
+one_code r is now later it end came ends same next false false true _ few waited =
+    let enough : r.in_a_row ≤ it.codes = (ltb-eq-false_iff _ _).0 few in
+    let long : r.pause ≤ now - it.last = (leb-eq-true_iff _ _).0 waited in
+    let codes : ℕ = min (it.codes + 1) (2 ^ 32 - 1) in
+    let none = none_free r.in_a_row codes r.pause (omega (enough, is.1)) in
+    omega (next codes, none, long)
+
+pub from_there :
+    (r : Rule) → IsRule r → (times : List ℕ) (it : Row) (begin end : ℕ) → it.last ≤ begin
+    → InOrder begin times end → Keeps r times end it
+from_there r is [] it begin end before order = omega
+from_there r is (now ∷ later) it begin end before order =
+    one_code r is now later it end (omega (before, order.0)) (goes_on later now end order.1)
+      (from_there r is later it now end (omega (before, order.0)) order.1)
+      (λ codes. from_there r is later (codes_at codes now) now end (le_refl _) order.1)
+      _ _ _ refl refl refl
+
+one_in_the_time :
+    (r : Rule) → IsRule r → (now : ℕ) (later : List ℕ) (it : Row) (begin end : ℕ) → begin ≤ now → now ≤ end
+    → taken r it later * r.pause ≤ r.in_a_row * r.pause + (end - now)
+    → ((codes : ℕ) → Keeps r later end (codes_at codes now))
+    → (count : ℕ) (is_taken : Bool)
+    → (cond is_taken 1 0 + taken r (cond is_taken (codes_at (min (count + 1) (2 ^ 32 - 1)) now) it) later) * r.pause
+      ≤ r.in_a_row * r.pause + (end - begin)
+one_in_the_time r is now later it begin end came ends same next count false = omega same
+one_in_the_time r is now later it begin end came ends same next count true =
+    let codes : ℕ = min (count + 1) (2 ^ 32 - 1) in
+    let fewer : (r.in_a_row - codes) * r.pause ≤ (r.in_a_row - 1) * r.pause = mul-le-mul_right r.pause omega in
+    omega (next codes, fewer, the_first r.in_a_row r.pause is.0)
+
+-- Whenever somebody begins to count: so many codes, and one more for each pause until the end
+pub never_more :
+    (r : Rule) → IsRule r → (times : List ℕ) (it : Row) (begin end : ℕ) → it.last ≤ begin
+    → InOrder begin times end → taken r it times * r.pause ≤ r.in_a_row * r.pause + (end - begin)
+never_more r is [] it begin end before order = omega
+never_more r is (now ∷ later) it begin end before order =
+    one_in_the_time r is now later it begin end order.0 (goes_on later now end order.1)
+      (never_more r is later it now end (omega (before, order.0)) order.1)
+      (λ codes. from_there r is later (codes_at codes now) now end (le_refl _) order.1)
+      _ _
+
+-- ---- With the numbers of the page
+
+abbrev second : ℕ
+second = 10 ^ 9
+
+abbrev pub page : Rule
+page = rule 5 (60 * second) (900 * second)
+
+-- In no hour more than 65, whatever the lock has had before
+pub in_an_hour :
+    (times : List ℕ) (it : Row) (begin : ℕ) → it.last ≤ begin
+    → InOrder begin times (begin + 3600 * second) → taken page it times ≤ 65
+in_an_hour times it begin before order =
+    omega (never_more page (omega, omega, omega) times it begin (begin + 3600 * second) before order)
+
+-- A lock that has moved takes as many again.
+pub begins_anew : (r : Rule) → IsRule r → (it : Row) (now : ℕ) → after r it now true ≡ codes_at 1 now
+begins_anew r is it now = grind is.0

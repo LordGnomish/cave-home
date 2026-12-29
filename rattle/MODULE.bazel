@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The rules of cave-home that are proved. README.md says how to build this."""
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../upstream/rattle",
+)

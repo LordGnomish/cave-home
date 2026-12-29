@@ -1,0 +1,13 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How the program's own types are seen by the rules. A span of time is a number of nanoseconds.
+
+from Rattle.core.specs.Numbers.Int.Duration use nanos
+from Rattle.tries.specs.InARow use Row, Rule, codes_at, rule
+from Rattle.tries.types use in_a_row-CodesInARow as CodesInARow, in_a_row-LockRule as LockRule
+
+abbrev pub rule_of : LockRule → Rule
+rule_of it = rule it.in_a_row (nanos it.pause) (nanos it.count_for)
+
+abbrev pub row_of : CodesInARow → Row
+row_of it = codes_at it.codes (nanos it.last)

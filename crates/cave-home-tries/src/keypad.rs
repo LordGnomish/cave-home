@@ -53,8 +53,8 @@ impl Keypad {
     /// With the numbers of a door: after five wrong codes in a row nobody gets in
     /// with a code for five minutes. And also:
     ///
-    /// - In no time as long as the pause are more wrong codes compared than that,
-    ///   unless a right one came in between.
+    /// - In any time shorter than the pause no more wrong codes are compared than
+    ///   that, unless a right one came in between.
     /// - What is no code of 4 to 12 digits is no try, and changes nothing.
     /// - When the pause is over the right code is right, whatever was typed
     ///   meanwhile, unless no code ever is

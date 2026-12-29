@@ -12,7 +12,7 @@ upstream_license = "n/a"
 adr              = "ADR-016, ADR-050"
 spec_sources     = [
     "docs/adr/ADR-016-lock.md — what opens a door is critical for safety",
-    "docs/adr/ADR-050-rattle-in-steps.md — what decides stands apart from what talks, and is to be proved",
+    "docs/adr/ADR-050-rattle-in-steps.md — what decides stands apart from what talks, and is proved",
     "docs/devices/nuki.md — what a household is told about its code",
 ]
 ported_at        = "2026-12-28"
@@ -20,12 +20,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 4 entries under [[mapped]], 2 under [[unmapped]].
-fill_ratio          = 0.67
-fill_ratio_basis    = "4 [[mapped]] of 6 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 5 entries under [[mapped]], 1 under [[unmapped]].
+fill_ratio          = 0.83
+fill_ratio_basis    = "5 [[mapped]] of 6 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this program
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+honest_ratio        = 1.00  # 0.83 / (0.83 + (1-0.83)*(1-1.00))
 
 [[mapped]]
 spec = "A code of 4 to 12 digits that no log shows, compared to the end wherever it differs first; after as many wrong ones in a row as are allowed none is right"
@@ -43,12 +43,11 @@ ours = "src/in_a_row.rs"
 spec = "Pauses that are twice as long each time, up to a longest one"
 ours = "src/pauses.rs"
 
+[[mapped]]
+spec = "ADR-050: what the functions promise is proved, and the Rust is made of the files that are"
+ours = "rattle/tries"
+
 [[unmapped]]
 area     = "Who waits after wrong passwords, and the other waits of the home that get longer"
 priority = "deferred"
 note     = "How long a pause is comes from here in cave-home-sign-in and cave-home-alarm (src/tries.rs, src/home/tries.rs). When one begins and when it is forgotten stands in both, and most adapters have a few lines of their own. They can move here one at a time."
-
-[[unmapped]]
-area     = "The proof of what the functions promise"
-priority = "deferred"
-note     = "ADR-050: for now tests hold it. A proof needs the compiler of Rattle in CI."

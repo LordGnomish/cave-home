@@ -224,15 +224,15 @@ ours         = "src/machine.rs::tests::redundant_in_flight_command_rejected"
 
 [[spec_test]]
 designed_for = "Keypad PIN validation boundaries (length / digits-only)"
-ours         = "cave-home-tries, src/code.rs::tests"
+ours         = "cave-home-tries, src/code/tests.rs"
 
 [[spec_test]]
 designed_for = "Brute-force lock-out: refuses even the correct PIN once locked out"
-ours         = "cave-home-tries, src/code.rs::tests::locked_out_refuses_even_correct_pin"
+ours         = "cave-home-tries, src/code/tests.rs::locked_out_refuses_even_correct_pin"
 
 [[spec_test]]
 designed_for = "No-plaintext: a PIN never leaks through Debug"
-ours         = "cave-home-tries, src/code.rs::tests::debug_never_reveals_digits"
+ours         = "cave-home-tries, src/code/tests.rs::debug_never_reveals_digits"
 
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"

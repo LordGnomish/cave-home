@@ -1,0 +1,123 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A keypad that takes no code for a while after too many wrong ones.
+-- Every time is a number of nanoseconds since one moment.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.tries.specs.Codes use
+    Credential, Verdict, accepted, credential, is_same, locked_out, read, rejected, verify
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- What somebody is told. If it is `closed`, no code is taken for so much longer.
+pub data Answer : Type 0 where
+  right wrong missing : Answer
+  closed : (left : ℕ) → Answer
+
+-- A keypad: its code and who has been wrong about it, how long no code is taken after too
+-- many wrong ones, and since when none is taken
+pub record Pad : Type 0 where
+  pub credential : Credential
+  pub pause : ℕ
+  pub since : Option ℕ
+
+abbrev pub pad : Credential → (pause : ℕ) (since : Option ℕ) → Pad
+pad it long begun = record { credential = it; pause = long; since = begun }
+
+-- How much of the pause is left
+abbrev pub left : Pad → (now : ℕ) → ℕ
+left it now = elim it.since [ none ↦ 0 | some since ↦ it.pause - (now - since) ]
+
+-- After a pause it is as if nobody had been wrong.
+abbrev pub opened : Pad → Pad
+opened it = elim it.since [
+  | none ↦ it
+  | some _ ↦ pad (credential it.credential.code 0 it.credential.allowed) it.pause none
+]
+
+-- What becomes of a code. With the wrong one that is too many the pause begins.
+abbrev pub told : Pad → (now : ℕ) → Verdict × Credential → Answer × Pad
+told it _ (accepted, after) = (right, pad after it.pause none)
+told it _ (rejected, after) = (wrong, pad after it.pause none)
+told it now (locked_out, after) = (closed it.pause, pad after it.pause (some now))
+
+-- What becomes of what somebody types, or of nothing. What is no code is no try.
+abbrev pub taken : Pad → (now : ℕ) (typed : Option (List ℕ)) → Answer × Pad
+taken it _ none = (missing, it)
+taken it now (some typed) = elim (read typed) [
+  | inl code ↦ told it now (verify it.credential code)
+  | inr _ ↦ (wrong, it)
+]
+
+-- The same at any time, and what the keypad is then. While the pause lasts nothing is taken.
+abbrev pub check : Pad → (typed : Option (List ℕ)) (now : ℕ) → Answer × Pad
+check it typed now =
+    cond (eqb (left it now) 0) (taken (opened it) now typed) (closed (left it now), it)
+
+-- ---- Many tries, one after the other
+
+-- What somebody types, or nothing, and when
+pub record Try : Type 0 where
+  pub typed : Option (List ℕ)
+  pub now : ℕ
+
+abbrev pub said : Pad → Try → Answer
+said it try = (check it try.typed try.now).0
+
+abbrev pub after_one : Pad → Try → Pad
+after_one it try = (check it try.typed try.now).1
+
+abbrev pub answers : Pad → List Try → List Answer
+answers _ [] = []
+answers it (try ∷ later) = said it try ∷ answers (after_one it try) later
+
+abbrev pub after_all : Pad → List Try → Pad
+after_all it [] = it
+after_all it (try ∷ later) = after_all (after_one it try) later
+
+abbrev pub times : List Try → List ℕ
+times [] = []
+times (try ∷ later) = try.now ∷ times later
+
+-- Whether it is a code, and whether it is this one
+abbrev pub is_code : Option (List ℕ) → Bool
+is_code none = false
+is_code (some typed) = elim (read typed) [ inl _ ↦ true | inr _ ↦ false ]
+
+abbrev pub is_the_code : (code : List ℕ) → Option (List ℕ) → Bool
+is_the_code _ none = false
+is_the_code code (some typed) = elim (read typed) [ inl it ↦ is_same it code | inr _ ↦ false ]
+
+-- Whether a code that is typed now is compared with the right one
+abbrev pub is_open : Pad → (now : ℕ) → Bool
+is_open it now = eqb (left it now) 0 && ltb (opened it).credential.wrong it.credential.allowed
+
+-- How many of them are
+abbrev pub compared : Pad → List Try → ℕ
+compared _ [] = 0
+compared it (try ∷ later) =
+    cond (is_open it try.now && is_code try.typed) 1 0 + compared (after_one it try) later
+
+-- Nobody types this code, and nobody gets in.
+abbrev pub NobodyTypes : (code : List ℕ) → List Try → Type 0
+NobodyTypes _ [] = Unit
+NobodyTypes code (try ∷ later) = (is_the_code code try.typed ≡ false) × NobodyTypes code later
+
+abbrev pub NobodyIn : Pad → List Try → Type 0
+NobodyIn _ [] = Unit
+NobodyIn it (try ∷ later) = (said it try ≢ right) × NobodyIn (after_one it try) later
+
+-- Each comes less than the pause after `since`.
+abbrev pub Meanwhile : (since pause : ℕ) → List Try → Type 0
+Meanwhile _ _ [] = Unit
+Meanwhile since long (try ∷ later) = (try.now - since < long) × Meanwhile since long later
+
+-- What everybody is told then: that it is closed, and for how much longer
+abbrev pub closed_since : (since pause : ℕ) → List Try → List Answer
+closed_since _ _ [] = []
+closed_since since long (try ∷ later) =
+    closed (long - (try.now - since)) ∷ closed_since since long later

@@ -14,10 +14,14 @@ use core::time::Duration;
 /// It is in whole milliseconds. If `first` is less than one, there are no pauses.
 #[must_use]
 pub fn pause_after(before: u32, first: Duration, longest: Duration) -> Duration {
-    let in_millis = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
     let factor = 1u64.checked_shl(before).unwrap_or(u64::MAX);
     let pause = in_millis(first).saturating_mul(factor);
     Duration::from_millis(pause.min(in_millis(longest)))
+}
+
+/// Whole milliseconds, up to the largest number of them.
+fn in_millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Pauses that get longer, up to a longest one.
@@ -54,58 +58,4 @@ impl Backoff {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn first_delay_is_base() {
-        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
-        assert_eq!(b.next_delay(), Duration::from_secs(1));
-    }
-
-    #[test]
-    fn delay_doubles_each_attempt() {
-        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
-        assert_eq!(b.next_delay(), Duration::from_secs(1));
-        assert_eq!(b.next_delay(), Duration::from_secs(2));
-        assert_eq!(b.next_delay(), Duration::from_secs(4));
-    }
-
-    #[test]
-    fn caps_at_max() {
-        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(5));
-        for _ in 0..10 {
-            assert!(b.next_delay() <= Duration::from_secs(5));
-        }
-        assert_eq!(b.next_delay(), Duration::from_secs(5));
-    }
-
-    #[test]
-    fn reset_returns_to_base() {
-        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
-        b.next_delay();
-        b.next_delay();
-        b.reset();
-        assert_eq!(b.attempt, 0);
-        assert_eq!(b.next_delay(), Duration::from_secs(1));
-    }
-
-    #[test]
-    fn after_more_pauses_than_can_be_counted_it_is_still_the_longest() {
-        let mut b = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
-        b.attempt = u32::MAX - 1;
-        for _ in 0..3 {
-            assert_eq!(b.next_delay(), Duration::from_secs(60));
-            assert_eq!(b.attempt, u32::MAX);
-        }
-    }
-
-    #[test]
-    fn attempt_counts_up() {
-        let mut b = Backoff::new(Duration::from_millis(100), Duration::from_secs(1));
-        assert_eq!(b.attempt, 0);
-        b.next_delay();
-        assert_eq!(b.attempt, 1);
-    }
-}
+mod tests;

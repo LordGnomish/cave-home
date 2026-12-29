@@ -1,0 +1,29 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What stays so in each turn of the program's loops
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.tries.crate.given use code-impl-LockCode-ct_eq-given, code-impl-LockCode-parse-given
+from Rattle.tries.crate.proofs.Codes use Written
+from Rattle.tries.specs.Codes use is_same
+from native.Bool use eqb
+from native.List use drop
+from std.Bool use ◌&&◌
+from std.Path use ◌≡◌
+
+-- What has been read is written down.
+abbrev pub code-impl-LockCode-parse {𝓁} : code-impl-LockCode-parse-given {𝓁, _}
+code-impl-LockCode-parse = record {
+  loop-place = λ now.
+      Written now.args.raw.now now.digits now.place-iterator.count now.place-iterator.source;
+}
+
+-- The codes are the same if nothing has differed so far and what follows is the same.
+abbrev pub code-impl-LockCode-ct_eq {𝓁} : code-impl-LockCode-ct_eq-given {𝓁, _}
+code-impl-LockCode-ct_eq = record {
+  loop-place = λ now.
+      let one = now.fields_of-self.digits in
+      let other = now.fields_of-other.digits in
+      (eqb now.diff 0 && is_same (drop now.place one) (drop now.place other)) ≡ is_same one other;
+}

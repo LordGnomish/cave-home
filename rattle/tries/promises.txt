@@ -1,0 +1,173 @@
+# What is promised here, by name. Written by tools/rattle/promises.py.
+
+specs/Codes.antt
+    is_digit
+    all_digits
+    on_places
+    NoCode
+    read
+    is_same
+    how_long
+    Verdict
+    Credential
+    credential
+    verify
+    after_codes
+    AllWrong
+
+specs/InARow.antt
+    Rule
+    rule
+    Row
+    codes_at
+    counted
+    takes
+    after
+    taken
+    InOrder
+    IsRule
+
+specs/Keypad.antt
+    Answer
+    Pad
+    pad
+    left
+    opened
+    told
+    taken
+    check
+    Try
+    said
+    after_one
+    answers
+    after_all
+    times
+    is_code
+    is_the_code
+    is_open
+    compared
+    NobodyTypes
+    NobodyIn
+    Meanwhile
+    closed_since
+
+specs/Pauses.antt
+    millis
+    pause
+    Backoff
+    pauses_at
+    one_more
+
+specs/Seen.antt
+    rule_of
+    row_of
+
+proofs/Codes.antt
+    AllDigits
+    all_digits_are
+    IsSo
+    four_to_twelve_digits
+    is_same_if
+    kept_apart
+    only_the_same_digits
+    one_digit_more
+    counted
+    as_long_as_typed
+    none_is_right
+    the_right_one
+    the_last_one
+    wrong_in_a_row
+    nothing_differs
+    one_more_sign
+    Written
+    one_more_is_written
+
+proofs/InARow.antt
+    one_less
+    the_first
+    none_free
+    goes_on
+    Keeps
+    one_code
+    from_there
+    one_in_the_time
+    never_more
+    second
+    page
+    in_an_hour
+    begins_anew
+
+proofs/Invariants.antt
+    code-impl-LockCode-parse
+    code-impl-LockCode-ct_eq
+
+proofs/Keypad.antt
+    gets_in
+    begins_anew
+    says_what_is_so
+    stays_closed
+    closed_for_the_pause
+    right_after_the_pause
+    whoever_knows_the_code
+    nobody_in
+    no_sooner
+    over_is_over
+    no_try
+    goes_on
+    free
+    counts
+    at_most
+    never_more
+    second
+    IsDoor
+    at_a_door
+    in_less_than_five_minutes
+    in_a_day
+    five_wrong
+    ten_in_five_minutes
+
+proofs/Pauses.antt
+    most
+    the_first_one
+    twice_as_long
+    never_longer
+    never_shorter
+    as_long
+    as_far_as_it_counts
+
+proofs/Program.antt
+    code-impl-LockCode-parse-loop-place-init
+    code-impl-LockCode-parse-loop-place-preserved
+    code-impl-LockCode-parse-returns
+    code-impl-LockCode-len-returns
+    code-impl-LockCode-ct_eq-loop-place-preserved
+    pauses-pause_after-returns
+
+src/code.rt
+    CodeError::core::fmt::Display::fmt: nothing
+    LockCode::core::fmt::Debug::fmt: nothing
+    LockCode::parse: total, ensures
+    LockCode::len: total, ensures
+    LockCode::ct_eq: total, ensures
+    CodeCredential::enroll: total, ensures
+    CodeCredential::enroll_with_limit: total, ensures
+    CodeCredential::is_locked_out: total, ensures
+    CodeCredential::failure_count: total, ensures
+    CodeCredential::verify: total, ensures answer, ensures state
+    CodeCredential::reset: total, ensures
+
+src/in_a_row.rt
+    CodesInARow::new: total, ensures
+    CodesInARow::takes_one: total, ensures answer, ensures state
+    CodesInARow::has_had_enough: total, ensures
+
+src/keypad.rt
+    Keypad::new: total, ensures
+    Keypad::check: total, ensures answer, ensures state
+
+src/pauses.rt
+    pause_after: total, ensures
+    in_millis: total, ensures
+    Backoff::new: total, ensures
+    Backoff::next_delay: total, ensures pause, ensures state
+    Backoff::reset: total, ensures

@@ -1,0 +1,3 @@
+# What Bazel leaves here
+/bazel-*
+/user.bazelrc

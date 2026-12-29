@@ -1,0 +1,56 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- How many codes a lock takes that does not say whether one was wrong.
+-- Every time is a number of nanoseconds since one moment.
+
+from Prim.Native.Nat use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, false, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- What a lock allows: so many codes in a row, and after those one in each pause.
+-- After `count_for` without a code the ones before are forgotten.
+pub record Rule : Type 0 where
+  pub in_a_row : ℕ
+  pub pause : ℕ
+  pub count_for : ℕ
+
+abbrev pub rule : ℕ → ℕ → ℕ → Rule
+rule row wait forget = record { in_a_row = row; pause = wait; count_for = forget }
+
+-- What a lock has had: how many codes have not worked, and when the last one came.
+pub record Row : Type 0 where
+  pub codes : ℕ
+  pub last : ℕ
+
+abbrev pub codes_at : ℕ → ℕ → Row
+codes_at many when = record { codes = many; last = when }
+
+-- How many of them still count when the next one comes
+abbrev pub counted : Rule → Row → (now : ℕ) → (has_moved : Bool) → ℕ
+counted r it now has_moved = cond (has_moved || leb r.count_for (now - it.last)) 0 it.codes
+
+-- Whether the lock takes that one
+abbrev pub takes : Rule → Row → (now : ℕ) → (has_moved : Bool) → Bool
+takes r it now has_moved = ltb (counted r it now has_moved) r.in_a_row || leb r.pause (now - it.last)
+
+-- What it has had then. A code that is not taken changes nothing.
+abbrev pub after : Rule → Row → (now : ℕ) → (has_moved : Bool) → Row
+after r it now has_moved =
+    cond (takes r it now has_moved) (codes_at (min (counted r it now has_moved + 1) (2 ^ 32 - 1)) now) it
+
+-- ---- Many codes, one after the other
+
+-- How many of the codes that come at these times are taken while the lock does not move
+abbrev pub taken : Rule → Row → List ℕ → ℕ
+taken _ _ [] = 0
+taken r it (now ∷ later) = cond (takes r it now false) 1 0 + taken r (after r it now false) later
+
+-- None comes before `begin` or after `end`, and none before the one before it.
+abbrev pub InOrder : (begin : ℕ) → List ℕ → (end : ℕ) → Type 0
+InOrder begin [] end = begin ≤ end
+InOrder begin (now ∷ later) end = (begin ≤ now) × InOrder now later end
+
+-- Forgetting is no faster than waiting, and the numbers fit into the program.
+abbrev pub IsRule : Rule → Type 0
+IsRule r = (1 ≤ r.in_a_row) × (r.in_a_row < 2 ^ 32) × (r.in_a_row * r.pause ≤ r.count_for)
