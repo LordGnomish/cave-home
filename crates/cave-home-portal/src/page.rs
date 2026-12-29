@@ -26,6 +26,7 @@ mod alarm;
 mod days;
 mod device;
 mod energy;
+mod guard;
 mod names;
 mod new_devices;
 mod player;
@@ -38,6 +39,7 @@ use crate::alarm::Alarm;
 use crate::area::{Area, Domain, Entity, Home, Unshown};
 use crate::card::Card;
 use crate::dashboard::Dashboard;
+use crate::guard::is_loud;
 use crate::html::{Attribute, Markup};
 use crate::icon;
 use crate::label::{Lang, Phrase};
@@ -195,6 +197,8 @@ pub enum Problem {
     /// The lock has had so many codes that did not work that it takes none at
     /// the moment.
     TooManyCodes,
+    /// The alarm has had as many.
+    TooManyCodesForTheAlarm,
     /// Something was to open that people come in by, and nobody has said yes to
     /// that.
     AskFirst,
@@ -210,7 +214,7 @@ pub enum Problem {
 
 impl Problem {
     /// Every problem there is a page for.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::NoPage,
         Self::OldPage,
         Self::NoDevice,
@@ -221,6 +225,7 @@ impl Problem {
         Self::NotPressed,
         Self::WrongCode,
         Self::TooManyCodes,
+        Self::TooManyCodesForTheAlarm,
         Self::AskFirst,
         Self::NoRoom,
         Self::RoomExists,
@@ -241,7 +246,7 @@ impl Problem {
             | Self::NotDone
             | Self::NotPressed
             | Self::WrongCode => 422,
-            Self::TooManyCodes => 429,
+            Self::TooManyCodes | Self::TooManyCodesForTheAlarm => 429,
             Self::SilentDevice | Self::NotAll => 503,
             Self::Hub => 500,
         }
@@ -260,6 +265,9 @@ impl Problem {
             Self::NotPressed => (words::NOT_PRESSED, words::NOT_PRESSED_NEXT),
             Self::WrongCode => (words::WRONG_CODE, words::WRONG_CODE_NEXT),
             Self::TooManyCodes => (words::NO_CODE_NOW, words::NO_CODE_NOW_NEXT),
+            Self::TooManyCodesForTheAlarm => {
+                (words::ALARM_NO_CODE_NOW, words::ALARM_NO_CODE_NOW_NEXT)
+            }
             Self::AskFirst => (words::ASK_FIRST, words::ASK_FIRST_NEXT),
             Self::NoRoom => (words::GONE_ROOM, words::NO_PAGE_NEXT),
             Self::RoomExists => (words::ROOM_EXISTS, words::OTHER_NAME_NEXT),
@@ -832,6 +840,11 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
             devices: found(&known, view.cards.iter().flat_map(devices_of)),
         })
         .collect();
+    // The alarm has a place of its own. It is only in a room if somebody has
+    // brought it there.
+    for room in rooms.iter_mut().filter(|room| room.room.is_none()) {
+        room.devices.retain(|entity| entity.domain != Domain::Alarm);
+    }
     // A scene has its place above. Only a room with nothing else keeps it, for
     // the way there.
     for room in &mut rooms {
@@ -858,7 +871,18 @@ fn sections<'a>(home: &'a Home, dashboard: &'a Dashboard, lang: Lang) -> Vec<Sec
         favourites.clear();
     }
 
+    let alarms = home.entities().iter();
     let mut sections = vec![
+        Section {
+            id: "guard".to_owned(),
+            class: None,
+            heading: words::ALARM.text(lang),
+            icon: None,
+            room: None,
+            devices: alarms
+                .filter(|entity| entity.domain == Domain::Alarm)
+                .collect(),
+        },
         Section {
             id: "favourites".to_owned(),
             class: None,
@@ -941,7 +965,8 @@ const fn hint(domain: Domain) -> Option<Words> {
         | Domain::Cover
         | Domain::Climate
         | Domain::Camera
-        | Domain::MediaPlayer => Some(words::CHECK_POWER),
+        | Domain::MediaPlayer
+        | Domain::Alarm => Some(words::CHECK_POWER),
         Domain::Lock | Domain::Sensor | Domain::BinarySensor => Some(words::CHECK_BATTERY),
         Domain::Scene => None,
     }
@@ -967,6 +992,9 @@ fn looks(entity: &Entity, state: &EntityState, tile: &Tile) -> Vec<Attribute<'st
     }
     if viewmodel::is_an_entrance(entity.domain, state) {
         attributes.push(("data-door", "yes"));
+    }
+    if entity.domain == Domain::Alarm && !silent && is_loud(state) {
+        attributes.push(("data-loud", "yes"));
     }
     attributes
 }

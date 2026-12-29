@@ -13,7 +13,7 @@ use cave_home_portal::newcomer::{Needs, NewDevice, Search, Sort};
 use cave_home_portal::page::Problem;
 use cave_home_portal_server::{NewDevices, NotAdded};
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -86,8 +86,13 @@ impl Newcomers {
         Box::pin(async { added.await.unwrap_or_else(|error| Err(of_the_hub(&error))) })
     }
 
-    async fn add(&self, id: &str) -> Result<(), NotAdded> {
+    /// Adds the device `id`, once.
+    pub async fn add(&self, id: &str) -> Result<(), NotAdded> {
         let _turn = self.turns.lock().await;
+        if self.just_added().iter().any(|one| one == id) {
+            // Somebody has pressed twice, or two people have.
+            return Ok(());
+        }
         let folder = self.folder.clone();
         let found = spawn_blocking(move || saved::list(&folder)).await;
         let found = found.map_err(|error| of_the_hub(&error))?;
@@ -96,7 +101,7 @@ impl Newcomers {
         let device = new.find(|one| one.id == id && one.standing == Standing::New);
         // Somebody else has added it, or it has gone.
         let device = device.ok_or(NotAdded {
-            problem: Problem::NoDevice,
+            problem: Problem::OldPage,
             reason: None,
         })?;
         match way_in(&device) {
@@ -104,7 +109,7 @@ impl Newcomers {
                 let paired = PairedBridge::pair(&self.folder, &address).await;
                 paired.map_err(|error| not_paired(&error))?;
             }
-            Some(WayIn::LightStrip(line)) => self.light_strip(line).await?,
+            Some(WayIn::LightStrip(line, address)) => self.light_strip(line, address).await?,
             None => {
                 return Err(NotAdded {
                     problem: Problem::NotPossible,
@@ -116,24 +121,28 @@ impl Newcomers {
         Ok(())
     }
 
-    /// Writes the strip in `line` down, and has the home connect to it.
-    async fn light_strip(&self, line: String) -> Result<(), NotAdded> {
+    /// Writes the strip in `line` down, and has the home connect to it at `address`.
+    async fn light_strip(&self, line: String, address: IpAddr) -> Result<(), NotAdded> {
         let folder = self.folder.clone();
         let part = spawn_blocking(move || {
             configuration::add(&folder, &line)?;
-            Ok(adapters::read_again(&folder, LIGHT_STRIPS))
+            let part = adapters::read_again(&folder, LIGHT_STRIPS);
+            // Something else in the settings may keep it out.
+            Ok(part.filter(|part| {
+                let mut all = part.known()(&folder).into_iter();
+                all.any(|strip| strip.addresses.contains(&address))
+            }))
         });
         let part = part.await.map_err(|error| of_the_hub(&error))?;
         let part = part.map_err(|error: io::Error| of_the_hub(&error))?;
-        // It is written down, and something else in the settings keeps it out.
-        let missing = part.is_none();
+        if part.is_none() {
+            // The strips that the home has go on as they are.
+            let reason = "it stands in added-devices.yaml, and the settings keep it out; \
+                          `cave-home check-config` says why";
+            return Err(of_the_hub(&reason));
+        }
         if let Some(again) = &self.again {
             again.with(LIGHT_STRIPS, part).await;
-        }
-        if missing {
-            let reason = "it stands in added-devices.yaml, and the settings have a mistake; \
-                          `cave-home check-config` names it";
-            return Err(of_the_hub(&reason));
         }
         Ok(())
     }
@@ -143,24 +152,22 @@ impl Newcomers {
 enum WayIn {
     /// It gives a key to whoever asks at this address, once its button is pressed.
     Bridge(String),
-    /// Its line in the file of the devices that were added.
-    LightStrip(String),
+    /// Its line in the file of the devices that were added, and where it is.
+    LightStrip(String, IpAddr),
 }
 
 /// The way for `found`, `None` if the page has none yet.
 fn way_in(found: &Found) -> Option<WayIn> {
+    let Place::Network(addresses) = &found.place else {
+        return None;
+    };
+    let address = addresses.iter().find(|one| one.is_ipv4())?;
     match (found.kind, step(found)) {
-        (Kind::HueBridge, Step::Command(_)) => {
-            let Place::Network(addresses) = &found.place else {
-                return None;
-            };
-            let address = addresses.iter().find(|one| one.is_ipv4())?;
-            Some(WayIn::Bridge(match address {
-                one if [0, 443].contains(&one.port()) => one.ip().to_string(),
-                one => SocketAddr::to_string(one),
-            }))
-        }
-        (Kind::Wled, Step::Line(line)) => Some(WayIn::LightStrip(line)),
+        (Kind::HueBridge, Step::Command(_)) => Some(WayIn::Bridge(match address {
+            one if [0, 443].contains(&one.port()) => one.ip().to_string(),
+            one => SocketAddr::to_string(one),
+        })),
+        (Kind::Wled, Step::Line(line)) => Some(WayIn::LightStrip(line, address.ip())),
         _ => None,
     }
 }
@@ -368,7 +375,57 @@ mod tests {
         assert_eq!(kept_out.problem, Problem::Hub);
         assert!(kept_out.reason.unwrap_or_default().contains("check-config"));
         let gone = gone.err().ok_or("it was added")?;
-        assert_eq!(gone.problem, Problem::NoDevice);
+        assert_eq!(gone.problem, Problem::OldPage);
+        Ok(())
+    }
+
+    /// Every bridge is at 443, so that needs no word.
+    #[test]
+    fn a_bridge_is_asked_where_it_was_found() {
+        for (place, expected) in [
+            ("192.0.2.31:443", "192.0.2.31"),
+            ("192.0.2.31:0", "192.0.2.31"),
+            ("192.0.2.31:8443", "192.0.2.31:8443"),
+        ] {
+            let mut bridge = found(Kind::HueBridge);
+            bridge.place = Place::Network(place.parse().into_iter().collect());
+            let way = way_in(&bridge);
+            assert!(matches!(way, Some(WayIn::Bridge(way)) if way == expected));
+        }
+    }
+
+    /// A request can have any id in it, and what is at home is not added once more. A
+    /// strip that says several addresses has the one that is in its line.
+    #[tokio::test]
+    async fn only_what_is_new_is_added() -> TestResult {
+        let name = format!("cave-home-only-new-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&folder)?;
+        let found = r#"{"version": 1, "found": [
+            {"id": "wled:1", "kind": "wled", "name": null, "model": null, "unique_id": "1",
+             "place": {"network": ["[2001:db8::1]:80", "192.0.2.32:80"]}, "ids": ["service:1"]},
+            {"id": "wled:2", "kind": "wled", "name": null, "model": null, "unique_id": "2",
+             "place": {"network": ["192.0.2.33:80"]}, "ids": ["service:2"],
+             "standing": "at_home"}]}"#;
+        std::fs::write(folder.join("found-devices.json"), found)?;
+        let home = Newcomers::new(folder.clone(), true, None);
+        let at_home = home.add("wled:2").await;
+        let new = home.add("wled:1").await;
+        let shown = home.look();
+        // The finder has had time to notice it, and in this test there is none.
+        tokio::time::pause();
+        tokio::time::advance(JUST_ADDED).await;
+        let shown_later = home.look();
+        let written = std::fs::read_to_string(folder.join("added-devices.yaml"));
+        std::fs::remove_dir_all(&folder)?;
+        let problem = at_home.err().map(|refused| refused.problem);
+        assert_eq!(problem, Some(Problem::OldPage));
+        assert_eq!(new, Ok(()));
+        assert_eq!(shown?, Search::Found(Vec::new()));
+        assert_ne!(shown_later?, Search::Found(Vec::new()));
+        let written = written?;
+        assert!(written.ends_with("\nwled 1: 192.0.2.32\n"), "{written}");
+        assert!(!written.contains("192.0.2.33"), "{written}");
         Ok(())
     }
 

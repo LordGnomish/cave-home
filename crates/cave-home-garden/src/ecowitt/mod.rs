@@ -20,7 +20,7 @@ mod stations;
 mod worked_out;
 
 pub use message::Heard;
-pub use stations::{Listener, MOST_STATIONS, SILENT_AFTER, Stations, StationsConfig};
+pub use stations::{GONE_AFTER, Listener, MOST_STATIONS, SILENT_AFTER, Stations, StationsConfig};
 
 /// What the home calls this family.
 const PLATFORM: &str = "ecowitt";

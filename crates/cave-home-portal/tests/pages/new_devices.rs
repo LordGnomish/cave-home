@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the hub has found and is not in the home yet.
 
+use crate::serving::style_sheet;
 use crate::{DEVICE_SIGN_IN, FORM_TOKEN, States, TestResult, furnished, html, page_of, pages};
 use cave_home_portal::area::Home;
 use cave_home_portal::label::Lang;
@@ -131,6 +132,17 @@ fn a_device_that_can_be_added_has_a_button() -> TestResult {
         // Nobody has to go to the hub for these.
         assert!(!says.contains(words::WHO_ADDS_THEM.text(lang)), "{says}");
     }
+    Ok(())
+}
+
+/// Tiles stand side by side on a wide page. These have no room for that: a sentence
+/// was as wide as a word there, and a button was wider than its device.
+#[test]
+fn on_a_wide_page_they_stand_one_below_the_other_as_well() -> TestResult {
+    let sheet = style_sheet()?;
+    let (_, rule) = sheet.split_once("\n.found {").ok_or("no rule")?;
+    let (rule, _) = rule.split_once('}').ok_or("a rule without an end")?;
+    assert!(rule.contains("--columns: 1;"), "{rule}");
     Ok(())
 }
 

@@ -54,11 +54,12 @@ impl Refusal {
         Self { problem, reason }
     }
 
-    /// The lock `id` has had too many codes, and was not asked with the next one.
+    /// The lock or the alarm `id` has had too many codes, and was not asked with
+    /// the next one.
     pub fn no_more_codes(id: &str) -> Self {
         let why = "it has had five codes that did not work, so the next one has to wait";
         Self {
-            problem: Problem::TooManyCodes,
+            problem: no_code_now(id),
             reason: Some(format!("{id}: {why}")),
         }
     }
@@ -76,11 +77,12 @@ impl Refusal {
         Self::because(problem, error)
     }
 
-    /// The same for the lock `id`, which was asked with this `code`. The reason
-    /// does not have it: a lock may repeat what somebody has typed.
+    /// The same for the lock or the alarm `id`, which was asked with this `code`.
+    /// The reason does not have it: a lock may repeat what somebody has typed.
     pub fn of_a_code(mut self, id: &str, code: &str) -> Self {
         if self.problem == Problem::WrongCode {
-            self.reason = Some(format!("{id}: the code does not suit the lock"));
+            let what = if is_an_alarm(id) { "alarm" } else { "lock" };
+            self.reason = Some(format!("{id}: the code does not suit the {what}"));
         } else if !code.is_empty() {
             // An empty one would be between all letters.
             self.reason = self.reason.map(|reason| reason.replace(code, "…"));
@@ -99,20 +101,33 @@ impl Refusal {
 fn meant(id: &str, said: &str) -> Problem {
     let is = |error: ControlError| said == error.to_string();
     let begins_with = |error: &ControlError| said.starts_with(&error.to_string());
-    let is_a_lock = id.starts_with("lock.");
+    let takes_codes = id.starts_with("lock.") || is_an_alarm(id);
     if begins_with(&NO_WAY) {
         Problem::SilentDevice
     } else if begins_with(&NOT_DONE) {
         Problem::NotDone
     } else if begins_with(&NO_CODE_NOW) {
-        Problem::TooManyCodes
+        no_code_now(id)
     } else if said == Code::UNSUITABLE || begins_with(&WRONG_CODE) {
         Problem::WrongCode
-    } else if is_a_lock && said != Code::UNREADABLE_FORMAT && !is(ControlError::NotSupported) {
+    } else if takes_codes && said != Code::UNREADABLE_FORMAT && !is(ControlError::NotSupported) {
         Problem::NotDone
     } else {
         Problem::NotPossible
     }
+}
+
+/// A lock and an alarm have sentences of their own for that.
+fn no_code_now(id: &str) -> Problem {
+    if is_an_alarm(id) {
+        Problem::TooManyCodesForTheAlarm
+    } else {
+        Problem::TooManyCodes
+    }
+}
+
+fn is_an_alarm(id: &str) -> bool {
+    id.starts_with("alarm_control_panel.")
 }
 
 /// There is no way to a device, for a reason that is still to come.
@@ -313,6 +328,27 @@ mod tests {
         }
         let refusal = Refusal::from(Problem::OldPage).of_a_code("lock.a", "2580");
         assert_eq!(refusal, Problem::OldPage.into());
+    }
+
+    /// What an alarm of another maker says is about the code or anything else, as
+    /// with a lock.
+    #[test]
+    fn an_alarm_that_was_asked_with_a_code() {
+        let id = "alarm_control_panel.house";
+        for (why, problem, reason) in [
+            (
+                Code::UNSUITABLE,
+                Problem::WrongCode,
+                "the code does not suit the alarm",
+            ),
+            ("2580 is not it", Problem::NotDone, "… is not it"),
+        ] {
+            let error = ControlError::Unsuitable(why.to_owned());
+            let error = HassError::msg(format!("{id}: {error}"));
+            let refusal = Refusal::of_a_device(id, &error).of_a_code(id, "2580");
+            assert_eq!(refusal.problem, problem, "{error}");
+            assert_eq!(refusal.reason, Some(format!("{id}: {reason}")));
+        }
     }
 
     #[tokio::test(start_paused = true)]

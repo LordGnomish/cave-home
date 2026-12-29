@@ -237,11 +237,22 @@ fn packet(first: u8, body: &[&[u8]]) -> Result<Vec<u8>, TestError> {
 }
 
 /// PUBLISH at `QoS` 0 from a 5.0 client, without properties (§3.3), with a
-/// payload of any length: the Remaining Length takes as many bytes as it
-/// needs (§1.5.5).
+/// payload of any length.
 fn publish(topic: &str, payload: &[u8]) -> Vec<u8> {
+    publish_with(&[0x00], topic, payload)
+}
+
+/// The same with one property: for how many seconds it counts (0x02, Message
+/// Expiry Interval, §3.3.2.3.3).
+fn publish_for(seconds: u8, topic: &str, payload: &[u8]) -> Vec<u8> {
+    publish_with(&[0x05, 0x02, 0x00, 0x00, 0x00, seconds], topic, payload)
+}
+
+/// `properties` has its length in front. The Remaining Length takes as many bytes
+/// as it needs (§1.5.5).
+fn publish_with(properties: &[u8], topic: &str, payload: &[u8]) -> Vec<u8> {
     let topic = field(topic);
-    let mut left = topic.len() + 1 + payload.len();
+    let mut left = topic.len() + properties.len() + payload.len();
     let mut out = vec![0x30];
     loop {
         let digit = u8::try_from(left % 128).unwrap_or(0);
@@ -253,7 +264,7 @@ fn publish(topic: &str, payload: &[u8]) -> Vec<u8> {
         out.push(digit | 0x80);
     }
     out.extend(topic);
-    out.push(0x00);
+    out.extend_from_slice(properties);
     out.extend_from_slice(payload);
     out
 }
@@ -336,11 +347,16 @@ impl Device {
         Ok(within("sending", self.0.write_all(bytes)).await??)
     }
 
+    /// The next `length` bytes from the hub.
+    async fn next(&mut self, length: usize) -> Result<Vec<u8>, TestError> {
+        let mut received = vec![0_u8; length];
+        within("an answer of the hub", self.0.read_exact(&mut received)).await??;
+        Ok(received)
+    }
+
     /// The next bytes from the hub must be `expected`.
     async fn expect(&mut self, expected: &[u8]) -> TestResult {
-        let mut received = vec![0_u8; expected.len()];
-        within("an answer of the hub", self.0.read_exact(&mut received)).await??;
-        assert_eq!(received, expected);
+        assert_eq!(self.next(expected.len()).await?, expected);
         Ok(())
     }
 
@@ -493,8 +509,11 @@ async fn only_the_home_tells_it(data_dir: &Path, name: &str) -> TestResult {
         let call = services.call("lock", "unlock", Some(data), None, false);
         call.await.map(drop)
     });
-    lock.expect(&publish("nuki/2B00F1C4/lockAction", b"1"))
-        .await?;
+    // The ten seconds for which the command counts begin when somebody asks, and a
+    // busy machine takes some of them.
+    let told = |left| publish_for(left, "nuki/2B00F1C4/lockAction", b"1");
+    let heard = lock.next(told(10).len()).await?;
+    assert!((5..=10).any(|left| heard == told(left)), "{heard:02x?}");
     lock.send(&publish("nuki/2B00F1C4/commandResponse", b"0"))
         .await?;
     within("the answer of the lock", asked).await???;

@@ -18,6 +18,38 @@ pub enum Lang {
     Tr,
 }
 
+impl Lang {
+    /// The text of a message that came without one.
+    #[cfg(feature = "runtime")]
+    pub(crate) const fn without_text(self) -> &'static str {
+        match self {
+            Self::En => "triggered",
+            Self::De => "Es gibt etwas Neues",
+            Self::Tr => "Yeni bir şey var",
+        }
+    }
+
+    /// The text of a message with the file `name` and without a text.
+    #[cfg(feature = "runtime")]
+    pub(crate) fn file_came(self, name: &str) -> String {
+        match self {
+            Self::En => format!("You received a file: {name}"),
+            Self::De => format!("Eine Datei ist da: {name}"),
+            Self::Tr => format!("Bir dosya geldi: {name}"),
+        }
+    }
+
+    /// What a phone shows until it has fetched the message itself.
+    #[cfg(feature = "runtime")]
+    pub(crate) const fn new_message(self) -> &'static str {
+        match self {
+            Self::En => "New message",
+            Self::De => "Neue Nachricht",
+            Self::Tr => "Yeni mesaj",
+        }
+    }
+}
+
 impl Priority {
     /// A short, plain-language label for this priority — what the household
     /// sees, never a number or a protocol word.
@@ -67,6 +99,21 @@ mod tests {
 
     fn topic(name: &str) -> Result<Topic, crate::topic::TopicError> {
         Topic::new(name)
+    }
+
+    /// The texts of the messages are in the table of the home as well.
+    #[cfg(feature = "runtime")]
+    #[test]
+    fn the_table_has_the_same_texts() {
+        let table = include_str!("../../../docs/ui-language.md");
+        for text in [
+            |lang: Lang| lang.without_text().to_owned(),
+            |lang: Lang| lang.file_came("{}"),
+            |lang: Lang| lang.new_message().to_owned(),
+        ] {
+            let row = [Lang::Tr, Lang::En, Lang::De].map(text).join(" | ");
+            assert!(table.contains(&format!("| {row} |")), "{row}");
+        }
     }
 
     #[test]

@@ -17,9 +17,11 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod airgradient;
 mod alarm;
 mod announced;
 mod calendars;
+mod cameras;
 mod ecowitt;
 mod energy;
 mod esphome;
@@ -49,6 +51,7 @@ mod vicare;
 mod wled;
 mod zigbee;
 
+pub use cameras::Cameras;
 pub use finder::{looks, where_it_is_off};
 pub use unifi::to_ask as unifi_console;
 pub use vicare::{account, for_its_user, forget_the_account};
@@ -87,6 +90,7 @@ const ALL: &[Entry] = &[
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<ecowitt::WeatherStations>(),
+    entry::<airgradient::AirMonitors>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
@@ -200,6 +204,8 @@ pub struct With {
     pub deliveries: Deliveries,
     /// Where the page asks what the home remembers.
     pub memory: Memory,
+    /// The one with the cameras says so here, and whoever shows them asks.
+    pub cameras: Cameras,
     /// What the adapters of this home have. [`Adapters::start`] fills it.
     pub at_home: AtHome,
 }
@@ -553,6 +559,7 @@ fn about(name: &str, started: &Result<(), NotNow>, told: &mut Option<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::newcomers::Newcomers;
     use cave_home_finder::{Found, Kind, Language, Notice, Standing, Step};
     use cave_home_hub::HomeConfig;
     use std::collections::BTreeMap;
@@ -565,7 +572,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 30] = [
+    const FINDS: [(&str, &[Kind]); 31] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -582,6 +589,7 @@ mod tests {
         ("your light strips", &[Kind::Wled]),
         ("your OpenSprinkler", &[]),
         ("your weather station", &[]),
+        ("your monitors for the air", &[Kind::AirMonitor]),
         (
             "your inverters and meters with SunSpec",
             &[Kind::SolarInverter],
@@ -735,6 +743,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }))
         }
 
@@ -749,6 +758,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }
         }
     }
@@ -877,6 +887,50 @@ mod tests {
         // The home stops, and nothing begins any more.
         again.with("a", Some(Box::new(actor("a", &diary)))).await;
         expect(&diary, &[]);
+        Ok(())
+    }
+
+    /// Somebody has written something wrong next to the devices of the page since the
+    /// start. The strips that the home has go on without the new one, and nobody reads
+    /// that it is being added.
+    #[tokio::test]
+    async fn a_strip_that_is_kept_out_takes_no_other_along() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let write = |name: &str, text: &str| std::fs::write(place.0.folder.join(name), text);
+        let found = r#"{"version": 1, "found": [{"id": "wled:1", "kind": "wled",
+            "name": null, "model": null, "unique_id": "1",
+            "place": {"network": ["127.0.0.3:9"]}, "ids": ["service:1"]}]}"#;
+        write("found-devices.json", found)?;
+        let parts: Vec<Box<dyn Part>> = vec![Box::new(actor(LIGHT_STRIPS, &diary))];
+        let adapters = Adapters::start(parts, place.with()).await;
+        let home = Newcomers::new(place.0.folder.clone(), true, adapters.again());
+        diary.take();
+        for by_hand in ["", "wled: 127.0.0.2:9\n"] {
+            write("configuration.yaml", by_hand)?;
+            write("added-devices.yaml", "wled a: 127.0.0.4:9/x\n")?;
+            let refused = home.add("wled:1").await.err().ok_or("it was added")?;
+            assert!(refused.reason.unwrap_or_default().contains("check-config"));
+            expect(&diary, &[]);
+        }
+        // Once that is corrected it is a part of the home, and of a second press
+        // nobody notices anything.
+        write("added-devices.yaml", "wled a: 127.0.0.4:9\n")?;
+        let ends = ["stops", "has stopped"].map(|what| format!("{LIGHT_STRIPS} {what}"));
+        home.add("wled:1")
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        expect(&diary, &[(0, &ends[0]), (0, &ends[1])]);
+        let written = std::fs::read(place.0.folder.join("added-devices.yaml"))?;
+        write("added-devices.yaml", "")?;
+        home.add("wled:1")
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(
+            std::fs::read(place.0.folder.join("added-devices.yaml"))?,
+            b""
+        );
+        assert!(String::from_utf8(written)?.ends_with("\nwled 1: 127.0.0.3:9\n"));
+        adapters.stop().await;
         Ok(())
     }
 

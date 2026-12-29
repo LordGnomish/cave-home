@@ -67,9 +67,13 @@
 //!
 //! Fields that change nothing here are taken, and a [`Note`] says so: `trace`
 //! and `hide_entity` of a rule, `max` of one that runs once at a time, `alias`
-//! of a condition, a step and an option, `metadata` of a step,
-//! `response_variable` of `stop`, and `continue_on_timeout` without a
-//! `timeout`.
+//! of a condition, a step and an option, `note` wherever it can stand,
+//! `metadata` of a step, `response_variable` of `stop`, and
+//! `continue_on_timeout` without a `timeout`.
+//!
+//! What Home Assistant does not take any more, and a home here has taken, goes on
+//! as before: with one problem there are no rules, so a newer program would take
+//! all of them away.
 //!
 //! # Texts without quotes
 //!

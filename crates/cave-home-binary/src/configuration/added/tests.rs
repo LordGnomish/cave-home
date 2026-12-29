@@ -62,6 +62,7 @@ fn the_same_device_counts_as_it_is_written_by_hand() -> io::Result<()> {
         ("wled: 192.0.2.32\n", "wled shelf: 192.0.2.32\n"),
         ("wled: [192.0.2.32]\n", "wled shelf: 192.0.2.32:80\n"),
         ("wled: 192.0.2.32:80\n", "wled shelf: \"192.0.2.32\"\n"),
+        ("wled: http://192.0.2.32/\n", "wled shelf: 192.0.2.32\n"),
     ] {
         let mut reading = home_of(&[(BY_HAND, by_hand), (FILE_NAME, added)])?;
         let found = reading.section("wled", |section| Some(section.items().count()));
@@ -94,6 +95,14 @@ fn a_mistake_in_one_file_leaves_the_other_as_it_is() -> io::Result<()> {
         told[0].starts_with("line 1: `wled` needs an address"),
         "{told:?}"
     );
+    // First what the household has written.
+    let (found, told) = strips(&[(BY_HAND, "wled: here\n"), wrong])?;
+    assert_eq!(found, None);
+    assert!(told[0].starts_with("line 1: "), "{told:?}");
+    assert!(
+        told[1].starts_with("added-devices.yaml, line 1: "),
+        "{told:?}"
+    );
     // What was right before counts, and what was added beside it.
     let before = (BEFORE, "wled: 192.0.2.30\n");
     let (found, _) = strips(&[(BY_HAND, "wled: here\n"), before, added])?;
@@ -101,12 +110,34 @@ fn a_mistake_in_one_file_leaves_the_other_as_it_is() -> io::Result<()> {
     Ok(())
 }
 
+/// Each is right by itself, and there cannot be both.
+#[test]
+fn what_does_not_go_with_the_other_file_is_left_out() -> io::Result<()> {
+    let by_hand = (BY_HAND, "wled: 192.0.2.30\n");
+    let mut reading = home_of(&[by_hand, (FILE_NAME, "wled shelf: 192.0.2.32\n")])?;
+    let found = reading.section("wled", |section| {
+        let all = addresses(section);
+        if let [_, more, ..] = section.nodes.as_slice() {
+            section.found.problem(&more.place, "one is enough");
+        }
+        Some(all)
+    });
+    assert_eq!(found, some(&["192.0.2.30"]));
+    let told = told(reading);
+    assert!(told[0].contains("one is enough"), "{told:?}");
+    Ok(())
+}
+
 #[test]
 fn a_file_that_nobody_can_read_is_told_and_the_home_has_the_rest() -> io::Result<()> {
-    let by_hand = (BY_HAND, "wled: 192.0.2.30\n");
-    let (found, told) = strips(&[by_hand, (FILE_NAME, "wled shelf: [\n")])?;
+    let files = [
+        (BY_HAND, "wled: 192.0.2.30\n"),
+        (FILE_NAME, "wled shelf: [\n"),
+    ];
+    let (found, told) = strips(&files)?;
     assert_eq!(found, some(&["192.0.2.30"]));
     assert!(told[0].starts_with("added-devices.yaml, line "), "{told:?}");
+    assert_eq!(home_of(&files)?.finish().left_out, [FILE_NAME]);
     Ok(())
 }
 
@@ -247,11 +278,39 @@ fn a_line_that_is_no_single_device_is_not_written() -> io::Result<()> {
         "wled a: 192.0.2.32\nautomation: []",
         "automation: []",
         "wled a",
+        "wled a:",
+        "wled a: 192.0.2.32\n",
         "wled a: [",
         "# wled a: 192.0.2.32",
     ] {
         assert!(add(&folder.0, line).is_err(), "{line:?}");
     }
     assert!(!folder.0.join(FILE_NAME).exists());
+    Ok(())
+}
+
+/// Somebody has written more about it than the page would.
+#[test]
+fn a_device_of_several_lines_is_left_as_it_is() -> io::Result<()> {
+    let folder = Folder::new()?;
+    let theirs = "wled a:\n  host: 192.0.2.32\nwled b: 192.0.2.33\n";
+    fs::write(folder.0.join(FILE_NAME), theirs)?;
+    assert!(add(&folder.0, "wled a: 192.0.2.40").is_err());
+    assert_eq!(folder.text()?, theirs);
+    Ok(())
+}
+
+/// Whoever can write into it brings devices into the home, as with the other files.
+#[test]
+fn a_file_that_others_can_change_is_told() -> io::Result<()> {
+    let folder = Folder::new()?;
+    add(&folder.0, "wled a: 192.0.2.32")?;
+    let says = || told(Reading::of(&folder.0)).join("\n");
+    let warns = |told: &str| told.contains("added-devices.yaml can be changed by other users");
+    assert!(!warns(&says()));
+    let open = fs::Permissions::from_mode(0o622);
+    fs::set_permissions(folder.0.join(FILE_NAME), open)?;
+    let told = says();
+    assert!(warns(&told), "{told}");
     Ok(())
 }

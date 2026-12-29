@@ -7,7 +7,7 @@
 //!
 //! # From the top to the bottom
 //!
-//! - [`home`]: the devices as entities, as Home Assistant 2026.5.2 has them.
+//! - [`home`]: the devices as entities, as Home Assistant has them.
 //! - [`commissioner`]: how a device gets into the home. [`attestation`] looks
 //!   at who has made it, [`store`] keeps the key of the home and the devices.
 //! - [`discovery`] and [`codes`]: which devices are there, and what the code on
@@ -33,9 +33,10 @@
 //!
 //! # Where it comes from
 //!
-//! The behaviour is that of `connectedhomeip` v1.3.0.0, read together with
-//! `rs-matter` and `matter.js` 0.18.2 (all Apache-2.0), and tested with the
-//! published vectors of the first. The structure is our own. `rs-matter` is not
+//! The behaviour is that of `connectedhomeip`, read together with `rs-matter`
+//! and `matter.js` (all Apache-2.0), and tested with the published vectors of
+//! the first. `parity.manifest.toml` says in which releases. The structure is
+//! our own. `rs-matter` is not
 //! a dependency: its releases need a newer Rust than this project, and they are
 //! made for the side of the device.
 //!

@@ -35,6 +35,9 @@
 
 use crate::broker::topic::topic_matches;
 use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+use subtle::ConstantTimeEq;
 
 /// The operation an ACL rule governs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,9 +60,51 @@ struct AclRule {
     allow: bool,
 }
 
+/// Whoever knows more about single users than the rules here do, and can learn it
+/// while the broker runs. It is asked first, and `None` leaves the answer to the
+/// password list and the rules.
+///
+/// It is asked while everybody else waits, like a
+/// [`BrokerHook`](crate::broker::hooks::BrokerHook), and must not call the broker.
+pub trait Rights: Send + Sync {
+    /// Whether `password` is the one of `username`.
+    fn signs_in(&self, username: &str, password: &[u8]) -> Option<bool>;
+
+    /// Whether `username` may say `payload` on `topic`, now or as a Will.
+    fn may_say(&self, username: Option<&str>, topic: &str, payload: &[u8]) -> Option<bool>;
+
+    /// Whether `username` may hear what is said on `topic`, which is a Topic Filter
+    /// when it subscribes.
+    fn may_hear(&self, username: Option<&str>, topic: &str) -> Option<bool>;
+
+    /// Whether `username` shares its password with nobody. Then nobody else takes over
+    /// its connections, nor it those of others.
+    fn is_alone(&self, _username: &str) -> bool {
+        false
+    }
+
+    /// Whether nobody but `username` says anything on its topics from now on. What
+    /// others have left there is forgotten then. This is asked when it connects, and
+    /// true once.
+    fn begins(&self, _username: &str) -> bool {
+        false
+    }
+}
+
+/// The one that is asked, if there is one.
+#[derive(Default)]
+struct Asked(Option<Arc<dyn Rights>>);
+
+impl fmt::Debug for Asked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0.is_some() { "Some" } else { "None" })
+    }
+}
+
 /// Username/password verification plus an ordered topic ACL.
 #[derive(Debug, Default)]
 pub struct Authenticator {
+    asked: Asked,
     credentials: HashMap<String, Vec<u8>>,
     allow_anonymous: bool,
     default_allow: bool,
@@ -67,6 +112,11 @@ pub struct Authenticator {
 }
 
 impl Authenticator {
+    /// Have `rights` asked before everything that is set here.
+    pub fn ask(&mut self, rights: Arc<dyn Rights>) {
+        self.asked = Asked(Some(rights));
+    }
+
     pub const fn set_anonymous(&mut self, allow: bool) {
         self.allow_anonymous = allow;
     }
@@ -114,10 +164,16 @@ impl Authenticator {
     /// enabled.
     #[must_use]
     pub fn authenticate(&self, username: Option<&str>, password: Option<&[u8]>) -> bool {
+        if let (Some(rights), Some(user)) = (&self.asked.0, username) {
+            if let Some(is_right) = rights.signs_in(user, password.unwrap_or_default()) {
+                return is_right;
+            }
+        }
         username.map_or(self.allow_anonymous, |user| {
             self.credentials
                 .get(user)
-                .is_some_and(|stored| password == Some(stored.as_slice()))
+                .zip(password)
+                .is_some_and(|(stored, password)| is_same(stored, password))
         })
     }
 
@@ -126,6 +182,36 @@ impl Authenticator {
     /// determines the verdict; otherwise the default applies.
     #[must_use]
     pub fn authorize(&self, username: Option<&str>, action: AclAction, topic: &str) -> bool {
+        let asked = self.asked.0.as_ref();
+        let answer = asked.and_then(|rights| match action {
+            AclAction::Publish => rights.may_say(username, topic, &[]),
+            AclAction::Subscribe => rights.may_hear(username, topic),
+        });
+        answer.unwrap_or_else(|| self.go_by_the_rules(username, action, topic))
+    }
+
+    /// Whether `username` may say `payload` on `topic`.
+    #[must_use]
+    pub fn may_say(&self, username: Option<&str>, topic: &str, payload: &[u8]) -> bool {
+        let asked = self.asked.0.as_ref();
+        let answer = asked.and_then(|rights| rights.may_say(username, topic, payload));
+        answer.unwrap_or_else(|| self.go_by_the_rules(username, AclAction::Publish, topic))
+    }
+
+    /// Whether `username` shares its password with nobody ([`Rights::is_alone`]).
+    pub(super) fn is_alone(&self, username: &str) -> bool {
+        let asked = self.asked.0.as_ref();
+        asked.is_some_and(|rights| rights.is_alone(username))
+    }
+
+    /// Whether what others have left for `username` is to be forgotten
+    /// ([`Rights::begins`]).
+    pub(super) fn begins(&self, username: Option<&str>) -> bool {
+        let asked = self.asked.0.as_ref().zip(username);
+        asked.is_some_and(|(rights, username)| rights.begins(username))
+    }
+
+    fn go_by_the_rules(&self, username: Option<&str>, action: AclAction, topic: &str) -> bool {
         for rule in &self.rules {
             let user_ok = rule
                 .username
@@ -140,6 +226,12 @@ impl Authenticator {
     }
 }
 
+/// Whether two passwords are the same, in a time that says nothing about how much of
+/// them is.
+fn is_same(one: &[u8], other: &[u8]) -> bool {
+    one.ct_eq(other).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +241,19 @@ mod tests {
         a.set_anonymous(false);
         a.add_user("admin", b"s3cret");
         a
+    }
+
+    #[test]
+    fn a_password_is_right_in_full_or_not_at_all() {
+        let a = authn();
+        for wrong in ["", "s", "s3cre", "s3creT", "S3cret", "s3cret ", "x3cret"] {
+            assert!(
+                !a.authenticate(Some("admin"), Some(wrong.as_bytes())),
+                "{wrong}"
+            );
+        }
+        assert!(!a.authenticate(Some("admin"), None));
+        assert!(a.authenticate(Some("admin"), Some(b"s3cret")));
     }
 
     #[test]
@@ -197,5 +302,44 @@ mod tests {
         a.allow_any(AclAction::Subscribe, "public/#");
         assert!(a.authorize(None, AclAction::Subscribe, "public/news"));
         assert!(!a.authorize(None, AclAction::Subscribe, "private/news"));
+    }
+
+    /// Knows bob, who speaks about himself, and nobody else.
+    struct Bob;
+
+    impl Rights for Bob {
+        fn signs_in(&self, username: &str, password: &[u8]) -> Option<bool> {
+            (username == "bob").then(|| password == b"hello")
+        }
+
+        fn may_say(&self, username: Option<&str>, topic: &str, payload: &[u8]) -> Option<bool> {
+            (username == Some("bob")).then(|| topic == "bob" && payload != b"no")
+        }
+
+        fn may_hear(&self, username: Option<&str>, topic: &str) -> Option<bool> {
+            (username == Some("bob")).then(|| topic == "bob/#")
+        }
+    }
+
+    #[test]
+    fn whoever_knows_more_about_a_user_is_asked_first() {
+        let mut a = authn();
+        a.set_default_allow(false);
+        a.add_user("bob", b"from the list");
+        a.allow_any(AclAction::Publish, "#");
+        a.ask(Arc::new(Bob));
+        assert!(a.authenticate(Some("bob"), Some(b"hello")));
+        assert!(!a.authenticate(Some("bob"), Some(b"from the list")));
+        assert!(!a.authenticate(Some("bob"), None));
+        assert!(a.may_say(Some("bob"), "bob", b"yes"));
+        assert!(!a.may_say(Some("bob"), "bob", b"no"));
+        assert!(!a.may_say(Some("bob"), "admin", b"yes"));
+        assert!(a.authorize(Some("bob"), AclAction::Subscribe, "bob/#"));
+        assert!(!a.authorize(Some("bob"), AclAction::Subscribe, "#"));
+        // The others go by the list and the rules.
+        assert!(a.authenticate(Some("admin"), Some(b"s3cret")));
+        assert!(!a.authenticate(None, None));
+        assert!(a.may_say(Some("admin"), "bob", b"no"));
+        assert!(!a.authorize(Some("admin"), AclAction::Subscribe, "bob/#"));
     }
 }

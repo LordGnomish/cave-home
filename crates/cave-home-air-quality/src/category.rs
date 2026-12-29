@@ -23,13 +23,8 @@ pub enum AirCategory {
     Hazardous,
 }
 
-/// A UI language. Charter §6.3 requires EN + DE + TR from M1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lang {
-    En,
-    De,
-    Tr,
-}
+/// The language of the home, as all its adapters have it.
+pub use cave_home_energy::Lang;
 
 impl AirCategory {
     /// Map a numeric AQI to its band.

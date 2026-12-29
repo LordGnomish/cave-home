@@ -21,6 +21,7 @@
 //! [so many](Rule::waiting) altogether. One more is not looked at and does not count:
 //! its browser is told at once to try again in a moment.
 
+use cave_home_tries::pause_after;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -167,9 +168,7 @@ impl Past {
     /// When the next try can be looked at.
     fn next(&self, pace: &Pace) -> Option<Instant> {
         let pauses = self.wrong.checked_sub(pace.free)?;
-        // From the tenth on it is the longest one anyway.
-        let pause = pace.first_pause * 2_u32.pow(pauses.min(10));
-        Some(self.last? + pause.min(pace.longest_pause))
+        Some(self.last? + pause_after(pauses, pace.first_pause, pace.longest_pause))
     }
 
     /// Whether the next try has to wait.

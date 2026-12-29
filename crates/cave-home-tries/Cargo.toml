@@ -1,0 +1,19 @@
+[package]
+name              = "cave-home-tries"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+repository.workspace   = true
+description = "cave-home-tries — how often somebody may try a code at a door, and how long somebody waits: it only decides, without a clock, a file, a mutex or a library (first-party, no upstream port)"
+
+[package.metadata.cave-home]
+upstream    = "none"
+port-method = "first-party"
+adr         = "ADR-016, ADR-050"
+
+# There is no [dependencies] here, and that is meant to stay so.
+
+[lints]
+workspace = true

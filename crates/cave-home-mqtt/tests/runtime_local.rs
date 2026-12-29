@@ -692,6 +692,29 @@ async fn a_retained_message_waits_for_devices_that_come_later() -> TestResult {
     Ok(())
 }
 
+/// The empty message that removes one as well would be heard.
+#[tokio::test]
+async fn nobody_hears_that_a_retained_message_is_forgotten() -> TestResult {
+    let home = Served::open().await?;
+    let mut hub = home.hub(&["cmnd/#"]).await?;
+    let publisher = hub.publisher();
+    for topic in ["cmnd/tap", "cmnd/lamp"] {
+        publisher
+            .publish_retained(topic, "OFF", QoS::AtLeastOnce)
+            .await?;
+    }
+    publisher.forget_retained("cmnd/tap").await?;
+    let heard = [live("cmnd/tap", b"OFF"), live("cmnd/lamp", b"OFF")];
+    assert_eq!(hub.all(), heard);
+    let mut later = home.local("later").await?;
+    later.subscribe("cmnd/#").await?;
+    assert_eq!(later.all(), [stored("cmnd/lamp", b"OFF")]);
+    drop(hub);
+    let closed = publisher.forget_retained("cmnd/lamp").await;
+    assert_eq!(closed, Err(LocalClientError::Closed));
+    Ok(())
+}
+
 /// What `publish` returns says that the broker has the message, and whether
 /// anybody is subscribed to it (5.0 §3.4.2.1, 0x00 and 0x10).
 #[tokio::test]

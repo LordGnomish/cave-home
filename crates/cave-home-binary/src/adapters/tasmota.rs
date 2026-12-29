@@ -25,7 +25,11 @@ impl Adapter for Tasmota {
         let later = |why: String| NotNow::Later(Some(why));
         let client = devices.client("tasmota").await;
         let client = client.map_err(|error| later(error.to_string()))?;
-        let running = Self::Running::start(client, with.home.clone()).await;
+        let owners = devices.clone();
+        let can_have = move |called: &str, address: &str, is_elsewhere| {
+            owners.can_have(called, address, is_elsewhere)
+        };
+        let running = Self::Running::start_with(client, with.home.clone(), can_have).await;
         running.map_err(|error| later(error.to_string()))
     }
 

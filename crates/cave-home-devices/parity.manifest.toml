@@ -193,7 +193,7 @@ designed_for = "A lamp that says for one connection that it has no light: its ru
 ours         = "tests/tasmota/removed.rs"
 
 [[spec_test]]
-designed_for = "Commands: topic, payload, QoS and order; the right output; no brightness for what cannot be dimmed; a device nobody reaches; an order nobody waits for; a device that has just come back"
+designed_for = "Commands: topic, payload, QoS, order and how long they count; the right output; no brightness for what cannot be dimmed; a device nobody reaches; an order nobody waits for; a device that has just come back"
 ours         = "tests/tasmota/commands.rs"
 
 [[spec_test]]

@@ -29,6 +29,7 @@ fn a_day() -> Energies {
         from_battery: Some(1.5),
         to_battery: Some(8.0),
         since: None,
+        silent: Vec::new(),
         missing: Vec::new(),
         columns: columns.collect(),
     }
@@ -65,10 +66,14 @@ pub fn pages_about_energy(lang: Lang) -> Result<Vec<Element>, String> {
         column.sun = 2.0;
     }
     week.since = Some(When::Hour(6));
+    week.silent = vec![(Part::Battery, When::Hour(10))];
+    let mut alone = a_week_without_a_meter();
+    alone.cars = Some(3.0);
     Ok(vec![
         page(Time::Today, &a_day(), lang)?,
         page(Time::Week, &week, lang)?,
         page(Time::Week, &a_week_without_a_meter(), lang)?,
+        page(Time::Week, &alone, lang)?,
         page(Time::Month, &Energies::default(), lang)?,
     ])
 }
@@ -164,6 +169,60 @@ fn a_time_that_is_not_known_from_its_begin_says_since_when() -> TestResult {
         let main = page(Time::Week, &week, lang)?.only("main")?.words();
         assert!(main.contains(says), "{main}");
     }
+    Ok(())
+}
+
+/// The home knows until when it was known, and names the part it is about.
+#[test]
+fn a_part_that_says_nothing_any_more_is_named_with_its_time() -> TestResult {
+    let mut day = a_day();
+    day.silent = vec![(Part::Sun, When::Hour(10))];
+    for (lang, says) in [
+        (Lang::En, "Sun: nothing heard since 10:00"),
+        (Lang::De, "Sonne: nichts mehr gehört seit 10:00"),
+        (Lang::Tr, "Güneş: son haber 10:00"),
+    ] {
+        let main = page(Time::Today, &day, lang)?.only("main")?.words();
+        assert!(main.contains(says), "{main}");
+        // What was until then is still there.
+        assert!(main.contains(words::HAS_USED.text(lang)), "{main}");
+    }
+    Ok(())
+}
+
+/// Nobody waits an hour for a counter that the home is not to remember.
+#[test]
+fn a_page_with_nothing_to_show_says_what_is_missing() -> TestResult {
+    let nothing = Energies {
+        missing: vec![Part::Grid, Part::Sun],
+        ..Energies::default()
+    };
+    let main = page(Time::Today, &nothing, Lang::En)?.only("main")?.words();
+    assert!(main.contains("Not known: Grid, Sun"), "{main}");
+    assert!(!main.contains(words::NOTHING_YET.text(Lang::En)), "{main}");
+    Ok(())
+}
+
+/// "Of that" is said after what it is a part of.
+#[test]
+fn a_car_in_a_house_that_is_not_known_stands_for_itself() -> TestResult {
+    let mut week = a_week_without_a_meter();
+    (week.missing, week.cars) = (vec![Part::Grid], Some(3.0));
+    let page = page(Time::Week, &week, Lang::En)?;
+    let names: Vec<String> = page.all("dt").iter().map(|name| name.words()).collect();
+    assert_eq!(names, ["Made by the sun", "Into the car"]);
+    Ok(())
+}
+
+/// On a narrow phone a cell has room for a number and for nothing more.
+#[test]
+fn the_unit_is_said_once_for_the_whole_table() -> TestResult {
+    let page = page(Time::Today, &a_day(), Lang::De)?;
+    let table = page.only("table")?;
+    assert_eq!(table.only("caption")?.words(), "kWh");
+    let cells = table.all("td");
+    assert_eq!(cells[1].words(), "0,25");
+    assert!(cells.iter().all(|cell| !cell.words().contains("kWh")));
     Ok(())
 }
 

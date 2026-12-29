@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a lock that is connected to the home is told, and what becomes of it.
 
+use crate::ear::Ear;
 use crate::lock::{ID, Lock, but, front_door};
 use crate::support::{FRONT_DOOR, Hub, Scratch, TestResult, error};
 use cave_home_lock::home::{NukiConfig, Pace};
@@ -239,6 +240,34 @@ async fn a_command_is_sent_so_that_nobody_keeps_it() -> TestResult {
     assert_eq!((heard.qos, heard.retained), (0, false));
     lock.tells("commandResponse", "0").await?;
     asked.await??;
+    hub.stop().await
+}
+
+/// The ten seconds that Nuki recommends begin when somebody has asked. A command
+/// that has waited for the lock counts for what is left of them.
+#[tokio::test]
+async fn a_command_says_how_long_it_counts() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lock = Lock::at(&hub).await?;
+    let mut ear = Ear::at(hub.address, &format!("nuki/{ID}/lockAction")).await?;
+    let first = hub.asks("lock.unlock", json!({}));
+    assert_eq!(lock.is_told().await?, "1");
+    let second = hub.asks("lock.lock", json!({}));
+    let (command, left) = ear.hears().await?;
+    assert_eq!(command, "1");
+    // Ten, or less on a machine that is very busy.
+    assert!(matches!(left, Some(5..=10)), "{left:?}");
+    // The lock takes more than a second.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    lock.tells("commandResponse", "0").await?;
+    first.await??;
+    assert_eq!(lock.is_told().await?, "2");
+    let (command, left) = ear.hears().await?;
+    assert_eq!(command, "2");
+    assert!(matches!(left, Some(1..=9)), "{left:?}");
+    lock.tells("commandResponse", "0").await?;
+    second.await??;
     hub.stop().await
 }
 

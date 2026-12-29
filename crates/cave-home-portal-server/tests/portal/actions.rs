@@ -63,6 +63,7 @@ pub const fn what(problem: Problem) -> Words {
         Problem::NotPressed => words::NOT_PRESSED,
         Problem::WrongCode => words::WRONG_CODE,
         Problem::TooManyCodes => words::NO_CODE_NOW,
+        Problem::TooManyCodesForTheAlarm => words::ALARM_NO_CODE_NOW,
         Problem::AskFirst => words::ASK_FIRST,
         Problem::NoRoom => words::GONE_ROOM,
         Problem::RoomExists => words::ROOM_EXISTS,

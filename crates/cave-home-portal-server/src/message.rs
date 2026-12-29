@@ -85,6 +85,7 @@ impl Message {
                 Problem::NotPressed => "not-pressed",
                 Problem::WrongCode => "wrong-code",
                 Problem::TooManyCodes => "too-many-codes",
+                Problem::TooManyCodesForTheAlarm => "too-many-codes-for-the-alarm",
                 Problem::AskFirst => "ask-first",
                 Problem::NoRoom => "no-room",
                 Problem::RoomExists => "room-exists",

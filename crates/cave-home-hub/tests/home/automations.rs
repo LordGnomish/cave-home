@@ -215,12 +215,15 @@ async fn a_rule_that_begins_is_heard() -> TestResult {
         }),
     );
     pass(&home, &motion)?;
-    for (name, entity_id) in [
-        ("Akşam ışığı", "automation.aksam_isigi"),
-        ("Hall 2", "automation.hall_2"),
-        ("…", "automation.automation_3"),
+    for (id, name, entity_id) in [
+        ("1", "Akşam ışığı", "automation.aksam_isigi"),
+        ("Hall 2", "Hall 2", "automation.hall_2"),
+        ("3", "…", "automation.automation_3"),
     ] {
-        let expected = json!({ "name": name, "entity_id": entity_id });
+        let expected = json!({
+            "name": name, "entity_id": entity_id, "item_id": id,
+            "source": format!("state of {motion}"),
+        });
         assert_eq!(within(heard.recv()).await?, Some(expected));
         assert_eq!(within(asked.recv()).await?, Some(ON));
     }
