@@ -26,17 +26,16 @@ pub enum Door {
 }
 
 /// What the device says of the way in front of the door. A device with the
-/// sensor has three answers, and one that has no sensor is a fourth case.
+/// sensor says clear or blocked; everything else is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
-    /// The device has no sensor for it, and says nothing of it.
-    NoSensor,
     /// The way is clear.
     Clear,
     /// Something is in the way of the door.
     Blocked,
-    /// Nobody knows: `obstruct_valid` is anything but missing or 1, or there
-    /// is no value (`null`), or the value is neither 0 nor 1.
+    /// Nobody knows: the device says nothing of the way — no sensor, or one
+    /// that has failed — or `obstruct_valid` is anything but missing or 1, or
+    /// `obstruct` is `null` or neither 0 nor 1.
     Unknown,
 }
 
@@ -139,10 +138,8 @@ impl Said {
                 _ => Door::Unknown,
             },
             way: match said.get("obstruct") {
-                // A device without the sensor says nothing of the way.
-                None => Way::NoSensor,
-                // A sensor that says `null` is not "no sensor": nobody knows.
-                Some(Value::Null) => Way::Unknown,
+                // No sensor at all, or a sensor that says `null`: nobody knows.
+                None | Some(Value::Null) => Way::Unknown,
                 Some(_) => match (way_counts, number("obstruct")) {
                     (true, Some(0)) => Way::Clear,
                     (true, Some(1)) => Way::Blocked,
@@ -311,9 +308,9 @@ mod tests {
             let said = Said::read(&said).ok_or("no device")?;
             Ok(said.way)
         };
-        // No sensor at all.
-        assert_eq!(way_of(json!({}))?, Way::NoSensor);
-        assert_eq!(way_of(json!({ "obstruct_valid": 1 }))?, Way::NoSensor);
+        // No sensor at all: nobody knows.
+        assert_eq!(way_of(json!({}))?, Way::Unknown);
+        assert_eq!(way_of(json!({ "obstruct_valid": 1 }))?, Way::Unknown);
         // A value that counts.
         assert_eq!(
             way_of(json!({ "obstruct": 0, "obstruct_valid": 1 }))?,
@@ -379,8 +376,8 @@ mod tests {
             way_of(json!({ "obstruct": "shut", "obstruct_valid": 1 }))?,
             Way::Unknown
         );
-        // `obstruct` that holds `null` is a sensor that says nothing, not
-        // "no sensor": nobody knows.
+        // `obstruct` that holds `null` is a sensor that says nothing: nobody
+        // knows.
         assert_eq!(way_of(json!({ "obstruct": null }))?, Way::Unknown);
         assert_eq!(
             way_of(json!({ "obstruct": null, "obstruct_valid": 1 }))?,
