@@ -223,7 +223,6 @@ def read_table(path: Path) -> tuple[dict[str, str], list[str]]:
         name, reason = name.strip(), reason.strip()
         if not reason:
             errors.append(f"{path}:{number}: line has no reason: {name}")
-            continue
         if name in reasons:
             errors.append(f"{path}:{number}: duplicate line for {name}")
             continue
