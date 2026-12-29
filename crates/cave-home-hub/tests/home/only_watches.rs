@@ -6,6 +6,7 @@
 use crate::support::{
     Scratch, TestError, TestResult, call, entity, has_run, next_step, notes, within,
 };
+use cave_home_automation::rules;
 use cave_home_automation::service::{ServiceSchema, service_handler};
 use cave_home_hub::service::{Asked, EntityService, Whom};
 use cave_home_hub::{
@@ -13,7 +14,9 @@ use cave_home_hub::{
     SupportsResponse,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::future::ready;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -66,17 +69,26 @@ fn hello_schema() -> ServiceSchema {
 }
 
 /// The action that calls `service` of `domain` with `data`.
-fn service_call(domain: &str, service: &str, data: Value) -> Value {
-    json!({ "action": "service", "domain": domain, "service": service, "data": data })
+fn service_call(domain: &str, service: &str, data: &Value) -> Value {
+    json!({ "action": "service", "domain": domain, "service": service, "data": data.clone() })
 }
 
 /// A rule with `id` that begins at the event `go` and does `actions`.
-fn rule_of(id: &str, actions: Value) -> Result<AutomationConfig, serde_json::Error> {
+fn rule_of(id: &str, actions: &Value) -> Result<AutomationConfig, serde_json::Error> {
     serde_json::from_value(json!({
         "id": id,
         "triggers": [{ "platform": "event", "event_type": "go" }],
-        "actions": actions,
+        "actions": actions.clone(),
     }))
+}
+
+/// Begin the rules of a household file, written as a household writes it.
+fn follow(home: &Home, text: &str) -> TestResult {
+    let file = rules::from_text(text).map_err(|problems| format!("{problems:?}"))?;
+    for rule in file.rules {
+        home.automations().add(rule.config)?;
+    }
+    Ok(())
 }
 
 /// Begin the rules of a test.
@@ -454,9 +466,9 @@ async fn a_rule_with_two_services_sends_both_refused_events_in_their_order() -> 
     );
     let rule = rule_of(
         "two",
-        json!([
-            service_call("light", "turn_on", json!({ "entity_id": lamp.clone() })),
-            service_call("light", "turn_off", json!({ "entity_id": lamp })),
+        &json!([
+            service_call("light", "turn_on", &json!({ "entity_id": lamp.clone() })),
+            service_call("light", "turn_off", &json!({ "entity_id": lamp })),
         ]),
     )?;
     home.automations().add(rule)?;
@@ -490,15 +502,17 @@ async fn a_delay_between_two_services_lets_the_second_come_after_it() -> TestRes
             let _ = sender.send(event.data.clone());
         }),
     );
-    let rule = rule_of(
-        "wait_between",
-        json!([
-            service_call("light", "turn_on", json!({ "entity_id": lamp.clone() })),
-            json!({ "action": "delay", "delay": 2 }),
-            service_call("light", "turn_off", json!({ "entity_id": lamp })),
-        ]),
-    )?;
-    home.automations().add(rule)?;
+    let yaml = r#"
+- id: wait_between
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: light.turn_on
+      target: {entity_id: LAMP}
+    - delay: {milliseconds: 500}
+    - action: light.turn_off
+      target: {entity_id: LAMP}
+"#;
+    follow(&home, &yaml.replace("LAMP", &lamp))?;
     go(&home);
     let first = within(heard.recv())
         .await?
@@ -531,11 +545,11 @@ async fn a_service_that_is_not_there_between_two_ends_the_rule() -> TestResult {
     );
     let rule = rule_of(
         "gone",
-        json!([
-            service_call("light", "turn_on", json!({ "entity_id": lamp.clone() })),
-            service_call("light", "toggle", json!({ "entity_id": lamp.clone() })),
-            service_call("ghost", "noop", json!({})),
-            service_call("light", "turn_off", json!({ "entity_id": lamp })),
+        &json!([
+            service_call("light", "turn_on", &json!({ "entity_id": lamp.clone() })),
+            service_call("light", "toggle", &json!({ "entity_id": lamp.clone() })),
+            service_call("ghost", "noop", &json!({})),
+            service_call("light", "turn_off", &json!({ "entity_id": lamp })),
         ]),
     )?;
     home.automations().add(rule)?;
@@ -585,11 +599,11 @@ async fn wrong_data_between_two_services_ends_the_rule() -> TestResult {
     );
     let rule = rule_of(
         "bad_data",
-        json!([
-            service_call("light", "turn_on", json!({ "entity_id": lamp.clone() })),
-            service_call("light", "toggle", json!({ "entity_id": lamp.clone() })),
-            service_call("test", "greet", json!({})),
-            service_call("light", "turn_off", json!({ "entity_id": lamp })),
+        &json!([
+            service_call("light", "turn_on", &json!({ "entity_id": lamp.clone() })),
+            service_call("light", "toggle", &json!({ "entity_id": lamp.clone() })),
+            service_call("test", "greet", &json!({})),
+            service_call("light", "turn_off", &json!({ "entity_id": lamp })),
         ]),
     )?;
     home.automations().add(rule)?;
@@ -634,9 +648,9 @@ async fn the_same_rule_in_a_home_that_does_more_asks_both_controls() -> TestResu
     home.report(&lamp_b, "off", Attributes::new())?;
     let rule = rule_of(
         "both",
-        json!([
-            service_call("light", "turn_on", json!({ "entity_id": lamp_a })),
-            service_call("light", "turn_off", json!({ "entity_id": lamp_b })),
+        &json!([
+            service_call("light", "turn_on", &json!({ "entity_id": lamp_a })),
+            service_call("light", "turn_off", &json!({ "entity_id": lamp_b })),
         ]),
     )?;
     home.automations().add(rule)?;
@@ -658,24 +672,15 @@ async fn a_rule_in_a_loop_and_in_a_choice_goes_through_both() -> TestResult {
             let _ = sender.send(event.data.clone());
         }),
     );
-    let rule = rule_of(
-        "looped",
-        json!([
-            {
-                "action": "repeat",
-                "count": 3,
-                "sequence": [ service_call("light", "turn_on", json!({ "entity_id": lamp.clone() })) ],
-            },
-            {
-                "action": "choose",
-                "options": [
-                    { "sequence": [ service_call("light", "turn_off", json!({ "entity_id": lamp })) ] }
-                ],
-                "default": [],
-            },
-        ]),
-    )?;
-    home.automations().add(rule)?;
+    let yaml = r#"
+- id: looped
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - repeat: {count: 3, sequence: [{action: light.turn_on, target: {entity_id: LAMP}}]}
+    - choose: [{conditions: [], sequence: [{action: light.turn_off, target: {entity_id: LAMP}}]}]
+      default: []
+"#;
+    follow(&home, &yaml.replace("LAMP", &lamp))?;
     go(&home);
     for expected in ["turn_on", "turn_on", "turn_on", "turn_off"] {
         let event = within(heard.recv())
@@ -703,10 +708,10 @@ async fn a_rule_that_listens_to_call_service_has_its_own_call_refused_too() -> T
     );
     let first_rule = rule_of(
         "first",
-        json!([service_call(
+        &json!([service_call(
             "light",
             "turn_on",
-            json!({ "entity_id": lamp.clone() })
+            &json!({ "entity_id": lamp.clone() })
         )]),
     )?;
     home.automations().add(first_rule)?;
@@ -718,8 +723,8 @@ async fn a_rule_that_listens_to_call_service_has_its_own_call_refused_too() -> T
             "event_data": { "domain": "light", "service": "turn_on" },
         }],
         "actions": [
-            service_call("light", "toggle", json!({ "entity_id": lamp.clone() })),
-            service_call("light", "turn_off", json!({ "entity_id": lamp })),
+            service_call("light", "toggle", &json!({ "entity_id": lamp.clone() })),
+            service_call("light", "turn_off", &json!({ "entity_id": lamp })),
         ],
     }))?;
     home.automations().add(second_rule)?;
@@ -776,21 +781,18 @@ async fn what_a_service_that_only_answers_says_is_there_for_the_next_steps() -> 
             let _ = heard_sender.send(event.data.clone());
         }),
     );
-    let rule = rule_of(
-        "read_then_note",
-        json!([
-            {
-                "action": "service",
-                "domain": "test",
-                "service": "only_read",
-                "data": {},
-                "response_variable": "got",
-            },
-            service_call("test", "note", json!({ "text": "{{ got.word }}" })),
-            service_call("test", "note", json!({ "text": "after" })),
-        ]),
-    )?;
-    home.automations().add(rule)?;
+    let yaml = r#"
+- id: read_then_note
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.only_read
+      response_variable: got
+    - action: test.note
+      data: {text: "{{ got.word }}"}
+    - action: test.note
+      data: {text: "after"}
+"#;
+    follow(&home, &yaml)?;
     go(&home);
     let read = within(heard.recv())
         .await?
@@ -831,6 +833,13 @@ async fn a_step_that_wants_an_answer_of_a_refused_service_gets_an_empty_one() ->
     let (_scratch, home, lamp, _asked) = watching("light")?;
     home.services().register(
         "test",
+        "both",
+        service_handler(|_call| async move { Ok(Some(json!({ "word": "hello" }))) }),
+        None,
+        SupportsResponse::Optional,
+    );
+    home.services().register(
+        "test",
         "needs_word",
         service_handler(|_call| async move { Ok(None) }),
         Some(hello_schema()),
@@ -843,26 +852,24 @@ async fn a_step_that_wants_an_answer_of_a_refused_service_gets_an_empty_one() ->
             let _ = sender.send(event.data.clone());
         }),
     );
-    let rule = rule_of(
-        "empty_answer",
-        json!([
-            {
-                "action": "service",
-                "domain": "light",
-                "service": "turn_on",
-                "data": { "entity_id": lamp.clone() },
-                "response_variable": "got",
-            },
-            service_call("light", "toggle", json!({ "entity_id": lamp.clone() })),
-            service_call("test", "needs_word", json!({ "word": "{{ got.word }}" })),
-        ]),
-    )?;
-    home.automations().add(rule)?;
+    let yaml = r#"
+- id: empty_answer
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.both
+      response_variable: got
+    - action: light.toggle
+      target: {entity_id: LAMP}
+    - action: test.needs_word
+      data: {word: "{{ got.word }}"}
+"#;
+    follow(&home, &yaml.replace("LAMP", &lamp))?;
     go(&home);
     let first = within(heard.recv())
         .await?
         .ok_or("no first call_service event")?;
-    assert_eq!(first["service"], json!("turn_on"));
+    assert_eq!(first["domain"], json!("test"));
+    assert_eq!(first["service"], json!("both"));
     assert_eq!(first["only_watched"], json!(true));
     let second = within(heard.recv())
         .await?
@@ -876,6 +883,102 @@ async fn a_step_that_wants_an_answer_of_a_refused_service_gets_an_empty_one() ->
     assert!(
         heard.try_recv().is_err(),
         "a call was sent for the step that cannot work with the empty answer"
+    );
+    Ok(())
+}
+
+/// In a home that does more than watch, a handler that says `OnlyWatches`
+/// itself ends the rule, and the run counts as failed: the rule goes on behind
+/// a refusal only when it is this home that has refused the service.
+#[tokio::test]
+async fn a_handler_that_says_only_watches_in_a_home_that_does_more_ends_the_rule() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.home()?;
+    assert!(!home.only_watches());
+    home.services().register(
+        "test",
+        "spy",
+        service_handler(|_call| async move {
+            Err(HassError::OnlyWatches {
+                domain: "test".to_owned(),
+                service: "spy".to_owned(),
+            })
+        }),
+        None,
+        SupportsResponse::None,
+    );
+    let yaml = r#"
+- id: spied
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.spy
+"#;
+    follow(&home, &yaml)?;
+    go(&home);
+    has_failed(&home, "spied", 1).await?;
+    assert_eq!(
+        home.automations().get("spied").map(|rule| rule.run_count),
+        Some(0)
+    );
+    Ok(())
+}
+
+/// In a home that only watches, a service that only answers is carried out,
+/// but when its handler refuses with the name of another service, the rule
+/// ends there: the refusal is passed over only when it names the service that
+/// was called.
+#[tokio::test]
+async fn a_refusal_of_another_service_ends_the_rule_in_a_home_that_only_watches() -> TestResult {
+    let (_scratch, home, lamp, _asked) = watching("light")?;
+    home.services().register(
+        "test",
+        "read",
+        service_handler(|_call| async move {
+            Err(HassError::OnlyWatches {
+                domain: "light".to_owned(),
+                service: "turn_on".to_owned(),
+            })
+        }),
+        None,
+        SupportsResponse::Only,
+    );
+    let (sender, mut heard) = unbounded_channel();
+    let _listening = home.bus().async_listen_dyn(
+        "call_service",
+        Arc::new(move |event: &Event| {
+            let _ = sender.send(event.data.clone());
+        }),
+    );
+    let yaml = r#"
+- id: misnamed
+  triggers: [{trigger: event, event_type: go}]
+  actions:
+    - action: test.read
+      response_variable: got
+    - action: light.turn_on
+      target: {entity_id: LAMP}
+"#;
+    follow(&home, &yaml.replace("LAMP", &lamp))?;
+    go(&home);
+    // The reading service is carried out, and its event has no `only_watched`.
+    let read = within(heard.recv())
+        .await?
+        .ok_or("no event of the reading service")?;
+    assert_eq!(read["service"], json!("read"));
+    assert!(read.get("only_watched").is_none(), "{read}");
+    // The rule ends at the refusal that names another service: no call after
+    // it, and the run counts as failed.
+    has_failed(&home, "misnamed", 1).await?;
+    next_step(&home).await?;
+    assert!(
+        heard.try_recv().is_err(),
+        "a call was sent after the refusal that names another service"
+    );
+    assert_eq!(
+        home.automations()
+            .get("misnamed")
+            .map(|rule| rule.run_count),
+        Some(0)
     );
     Ok(())
 }
@@ -895,10 +998,10 @@ async fn a_rule_that_begins_in_a_home_that_only_watches_says_only_watched_and_is
     );
     let rule = rule_of(
         "watched",
-        json!([service_call(
+        &json!([service_call(
             "light",
             "turn_on",
-            json!({ "entity_id": lamp })
+            &json!({ "entity_id": lamp })
         )]),
     )?;
     home.automations().add(rule)?;
@@ -912,30 +1015,116 @@ async fn a_rule_that_begins_in_a_home_that_only_watches_says_only_watched_and_is
     Ok(())
 }
 
-/// The services that say of themselves that they only answer, by name. A new
-/// one makes this test red, until somebody has looked whether it really only
-/// reads.
-#[test]
-fn only_these_services_say_of_themselves_that_they_only_answer() -> TestResult {
-    let scratch = Scratch::new()?;
-    let home = scratch.home()?;
-    let mut only: Vec<String> = Vec::new();
-    for (domain, list) in home.services().services() {
-        for (name, service) in list {
-            if service.supports_response == SupportsResponse::Only {
-                only.push(format!("{domain}.{name}"));
-            }
+/// Every `.rs` file below `dir`.
+fn below(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            below(&path, files);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            files.push(path);
         }
     }
-    only.sort();
-    assert_eq!(
-        only,
-        vec![
+}
+
+/// The words in `"` on a line, in their order.
+fn quoted(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('"') {
+        let after = &rest[open + 1..];
+        let mut close = None;
+        let mut escaped = false;
+        for (at, c) in after.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                close = Some(at);
+                break;
+            }
+        }
+        let Some(close) = close else {
+            break;
+        };
+        words.push(after[..close].to_owned());
+        rest = &after[close + 1..];
+    }
+    words
+}
+
+/// The services that say of themselves that they only answer, by name and by
+/// the file that registers them. A home without an integration has none of
+/// them — each one is registered by a crate of its own — so this looks at the
+/// source: every line with `SupportsResponse::Only` that is no comparison, and
+/// only what stands before the first `mod tests` of its file. A new one makes
+/// this test red, until somebody has looked whether it really only reads.
+#[test]
+fn only_these_services_say_of_themselves_that_they_only_answer() -> TestResult {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("no folder above the hub")?;
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(crates)? {
+        let src = entry?.path().join("src");
+        if src.is_dir() {
+            below(&src, &mut files);
+        }
+    }
+    files.sort();
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file)?;
+        // What stands behind the first `mod tests` of a file does not count.
+        let before = match text.find("mod tests") {
+            Some(at) => &text[..at],
+            None => text.as_str(),
+        };
+        let mut has_one = false;
+        let mut services: Vec<String> = Vec::new();
+        for line in before.lines() {
+            if !line.contains("SupportsResponse::Only") {
+                continue;
+            }
+            // A comparison is no registration.
+            if line.contains("==") || line.contains("!=") {
+                continue;
+            }
+            has_one = true;
+            // The domain and the service are the first two words in quotes on
+            // the line, as in `register("weather", "get_forecasts", …,
+            // SupportsResponse::Only)`.
+            let words = quoted(line);
+            if let [domain, service, ..] = words.as_slice() {
+                services.push(format!("{domain}.{service}"));
+            }
+        }
+        if has_one {
+            let name = file
+                .strip_prefix(crates)
+                .map_err(|_| "a file outside the crates folder")?
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            services.sort();
+            found.insert(name, services);
+        }
+    }
+    let expected: BTreeMap<String, Vec<String>> = [
+        (
+            "cave-home-calendar/src/home/service.rs",
             "calendar.get_events",
-            "schedule.get_schedule",
-            "todo.get_items",
-            "weather.get_forecasts",
-        ]
-    );
+        ),
+        ("cave-home-helpers/src/running.rs", "schedule.get_schedule"),
+        ("cave-home-household/src/home/service.rs", "todo.get_items"),
+        ("cave-home-weather/src/service.rs", "weather.get_forecasts"),
+    ]
+    .into_iter()
+    .map(|(file, service)| (file.to_owned(), vec![service.to_owned()]))
+    .collect();
+    assert_eq!(found, expected);
     Ok(())
 }

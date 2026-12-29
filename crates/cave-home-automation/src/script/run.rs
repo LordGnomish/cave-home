@@ -386,13 +386,37 @@ impl Run {
             .home
             .services
             .call(domain, service, data, context, wants_answer);
-        // A home that only watches refuses the call with an error of its own:
-        // the rule goes on behind it, and the answer of the step is empty.
-        match call.await {
+        let answer = call.await;
+        // A home that only watches refuses the call with an error of its own,
+        // and the rule goes on behind it, as if the service had been carried
+        // out and had said nothing: the answer of the step is empty. Only when
+        // it is this home that has refused this very service — a handler could
+        // give the same error in a home that does more, and then a mistake
+        // would look like a success.
+        if let Err(error) = &answer
+            && self.is_refusal_of_this_home(error, domain, service)
+        {
+            return Ok(Json::Null);
+        }
+        match answer {
             Ok(answer) => Ok(answer.unwrap_or_default()),
-            Err(HassError::OnlyWatches { .. }) => Ok(Json::Null),
             Err(error) => Err(error),
         }
+    }
+
+    /// Whether `error` is the refusal of this home that only watches, and
+    /// names `domain.service`, the service that was called.
+    fn is_refusal_of_this_home(&self, error: &HassError, domain: &str, service: &str) -> bool {
+        let HassError::OnlyWatches {
+            domain: refused,
+            service: named,
+        } = error
+        else {
+            return false;
+        };
+        self.home.services.only_watching()
+            && refused.eq_ignore_ascii_case(domain)
+            && named.eq_ignore_ascii_case(service)
     }
 
     /// # Upstream: `homeassistant/helpers/script.py::_async_do_step_repeat`
