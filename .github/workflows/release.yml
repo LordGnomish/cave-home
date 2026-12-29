@@ -48,7 +48,7 @@ jobs:
       matrix:
         arch: [arm64, amd64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: every package is an update of the one before it
@@ -78,7 +78,7 @@ jobs:
         run: >
           packaging/build.sh --arch ${{ matrix.arch }} --version 0.0.0+20260101000000.0000000
           --program target/packaging/*/release/cave-home --out target/older
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.arch }}
           path: |
@@ -86,7 +86,7 @@ jobs:
             target/packages/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: older-${{ matrix.arch }}
           path: target/older/*.deb
@@ -104,14 +104,14 @@ jobs:
       matrix:
         arch: [arm64, amd64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: package-${{ matrix.arch }}
           path: package
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: older-${{ matrix.arch }}
           path: older
@@ -146,14 +146,14 @@ jobs:
       matrix:
         arch: [arm64, amd64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: package-${{ matrix.arch }}
           path: package
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: older-${{ matrix.arch }}
           path: older
@@ -171,7 +171,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: package-*
           merge-multiple: true
