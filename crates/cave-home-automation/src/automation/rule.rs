@@ -588,6 +588,11 @@ impl Beginner {
             data["source"] = json!(source);
         }
         data["item_id"] = json!(rule.id);
+        // In a home that only watches, nobody should take this run for
+        // something that has happened.
+        if rule.home.services.only_watching() {
+            data["only_watched"] = json!(true);
+        }
         let event = Event::new(
             EVENT_AUTOMATION_TRIGGERED.to_owned(),
             data,

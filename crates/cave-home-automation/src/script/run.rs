@@ -386,7 +386,13 @@ impl Run {
             .home
             .services
             .call(domain, service, data, context, wants_answer);
-        Ok(call.await?.unwrap_or_default())
+        // A home that only watches refuses the call with an error of its own:
+        // the rule goes on behind it, and the answer of the step is empty.
+        match call.await {
+            Ok(answer) => Ok(answer.unwrap_or_default()),
+            Err(HassError::OnlyWatches { .. }) => Ok(Json::Null),
+            Err(error) => Err(error),
+        }
     }
 
     /// # Upstream: `homeassistant/helpers/script.py::_async_do_step_repeat`

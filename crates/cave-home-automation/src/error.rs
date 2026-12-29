@@ -35,6 +35,13 @@ pub enum HassError {
     #[error("service validation error: {0}")]
     ServiceValidationError(String),
 
+    /// The home only watches, so the service was refused and not carried out.
+    /// It carries the name of the service, so that nobody has to search the
+    /// sentence for it. A rule goes on behind this refusal, as if the service
+    /// had been carried out and had said nothing.
+    #[error("{domain}.{service}: this home only watches, so it is not carried out")]
+    OnlyWatches { domain: String, service: String },
+
     /// Template rendering failed.
     ///
     /// # Upstream: `homeassistant/exceptions.py::TemplateError`
