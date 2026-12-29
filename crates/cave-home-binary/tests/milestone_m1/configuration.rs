@@ -112,12 +112,10 @@ fn lines(folder: &Path, expected: &[&str]) -> Vec<String> {
     lines.collect()
 }
 
-/// One rule that waits for an event that never comes: `kettle` is nothing
-/// that ever happens, so a home that follows this rule does nothing, at any
+/// A rule that waits for an event that never comes, so it does nothing at any
 /// time of the day.
-fn a_rule_that_waits_for_an_event_that_never_comes() -> &'static str {
-    "{alias: Tea, triggers: [{trigger: event, event_type: kettle}], actions: [{delay: 1}]}"
-}
+const TEA: &str =
+    "{alias: Tea, triggers: [{trigger: event, event_type: kettle}], actions: [{delay: 1}]}";
 
 /// A home as a family would write it: its place, two sets of rules, a zone, two
 /// people and a KNX installation, in several files, with a secret.
@@ -351,7 +349,7 @@ async fn a_home_without_the_file_is_as_it_was() -> TestResult {
     let expected = lines(folder.path(), &[&format!("{without}, with no rules.")]);
     assert_eq!(check(folder.path())?, (expected, 0));
     // One command is enough for everything that a start reads.
-    let rule = format!("- {}\n", a_rule_that_waits_for_an_event_that_never_comes());
+    let rule = format!("- {TEA}\n");
     write(&folder, "automations.yaml", &rule)?;
     let expected = lines(folder.path(), &[&format!("{without}, with 1 rule.")]);
     assert_eq!(check(folder.path())?, (expected, 0));
@@ -452,11 +450,10 @@ sun:
 /// goes on with what it had, until the slip is corrected.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_section_with_a_mistake_is_as_it_was_before() -> TestResult {
-    let rule = a_rule_that_waits_for_an_event_that_never_comes();
     let good = format!(
         "homeassistant: {{latitude: 48.21, longitude: 16.37}}\n\
          zone: [{{name: School, latitude: 48.22, longitude: 16.36}}]\n\
-         automation: [{rule}]\n"
+         automation: [{TEA}]\n"
     );
     let folder = home_with(&[(FILE, &good)])?;
     let path = folder.path();
@@ -544,9 +541,8 @@ async fn a_section_with_a_mistake_is_as_it_was_before() -> TestResult {
 async fn a_copy_that_cannot_be_used_is_told_in_one_line() -> TestResult {
     let rules = |mood: &str| {
         format!(
-            "automation: [{{{}, mood: {}}}]\n",
-            a_rule_that_waits_for_an_event_that_never_comes(),
-            mood
+            "automation: [{{alias: Tea, triggers: [{{trigger: event, event_type: kettle}}], actions: \
+             [{{delay: 1}}], mood: {mood}}}]\n"
         )
     };
     let folder = home_with(&[(FILE, &rules("dark")), (COPY, &rules("bright"))])?;
@@ -752,7 +748,7 @@ fn rules_can_come_from_many_files() -> TestResult {
 /// not.
 #[test]
 fn a_file_with_rules_that_nobody_reads_is_told_by_its_check() -> TestResult {
-    let rules = format!("- {}\n", a_rule_that_waits_for_an_event_that_never_comes());
+    let rules = format!("- {TEA}\n");
     let folder = home_with(&[
         (FILE, "automation: !include others.yaml\n"),
         ("others.yaml", &rules),
@@ -1009,13 +1005,15 @@ fn a_mistake_in_a_knx_installation_has_its_place() -> TestResult {
 /// has them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rules_in_a_file_of_their_own_keep_their_own_copy() -> TestResult {
-    let rules = format!("- {}\n", a_rule_that_waits_for_an_event_that_never_comes());
+    // It never begins, and it asks for the sun, so the home has to know its place.
+    let rules = "- alias: Tea\n  triggers: [{trigger: event, event_type: kettle}]\n  conditions: \
+                 [{condition: sun, after: sunset}]\n  actions: [{delay: 1}]\n";
     let folder = home_with(&[
         (
             FILE,
             "homeassistant: {latitude: 48.21, longitude: 16.37}\nautomation: !include rules.yaml\n",
         ),
-        ("rules.yaml", &rules),
+        ("rules.yaml", rules),
     ])?;
     let path = folder.path();
     let follows = |lines: &[String]| lines.last().cloned().ok_or("it said nothing");
@@ -1059,7 +1057,7 @@ async fn rules_in_a_file_of_their_own_keep_their_own_copy() -> TestResult {
 /// slip is, and the rules have a copy of their own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slip_does_not_hide_where_the_rules_are() -> TestResult {
-    let rules = format!("- {}\n", a_rule_that_waits_for_an_event_that_never_comes());
+    let rules = format!("- {TEA}\n");
     let settings = "sun:\nautomation: !include rules.yaml\n";
     let folder = home_with(&[(FILE, settings), ("rules.yaml", &rules)])?;
     let path = folder.path();
@@ -1112,7 +1110,7 @@ async fn a_slip_does_not_hide_where_the_rules_are() -> TestResult {
 /// from before stay until it is corrected, however often the home starts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rules_that_move_into_a_file_with_a_slip_stay_as_they_were() -> TestResult {
-    let tea = a_rule_that_waits_for_an_event_that_never_comes();
+    let tea = TEA;
     let folder = home_with(&[(FILE, &format!("automation: [{tea}]\n"))])?;
     let path = folder.path();
     said(path).await?;
@@ -1139,7 +1137,7 @@ async fn rules_that_move_into_a_file_with_a_slip_stay_as_they_were() -> TestResu
 /// from long ago do not come back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rules_that_were_taken_out_stay_out() -> TestResult {
-    let tea = format!("[{}]\n", a_rule_that_waits_for_an_event_that_never_comes());
+    let tea = format!("[{TEA}]\n");
     let folder = home_with(&[("automations.yaml", &tea)])?;
     let path = folder.path();
     let last = |lines: Vec<String>| lines.last().cloned().ok_or("it said nothing");
