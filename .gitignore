@@ -25,3 +25,6 @@ Thumbs.db
 
 # What Python keeps of its scripts.
 __pycache__/
+
+# A clone of github.com/anthropics/rattle, for rattle/.
+/upstream/

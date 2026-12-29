@@ -1,0 +1,4 @@
+# What Bazel leaves here
+/bazel-*
+/MODULE.bazel.lock
+/user.bazelrc

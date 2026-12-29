@@ -20,6 +20,9 @@ concurrency:
 env:
   # The newest commit of github.com/anthropics/rattle on 28 December 2026.
   RATTLE: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+  # The run of rattle-toolchain.yml that has built its compiler, and the compiler.
+  BUILT_BY: "52359868748"
+  COMPILER: f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
 
 jobs:
   theorems:
@@ -55,6 +58,54 @@ jobs:
 
       - name: check every sentence
         run: python3 tools/rattle/check_theorems.py rattle upstream/antt antt-program/antt
+
+  program:
+    name: the program keeps the rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: the sources of Rattle
+        run: |
+          git init --quiet upstream
+          git -C upstream fetch --quiet --depth 1 https://github.com/anthropics/rattle "$RATTLE"
+          git -C upstream checkout --quiet FETCH_HEAD
+
+      - name: its compiler
+        uses: actions/download-artifact@v8
+        with:
+          name: rattle-x86_64-linux
+          run-id: ${{ env.BUILT_BY }}
+          github-token: ${{ github.token }}
+          path: compiler
+
+      - name: put it where the rules look for it
+        run: |
+          echo "$COMPILER  compiler/rattle" | sha256sum --check
+          mkdir -p upstream/rattle/build
+          install --mode 755 compiler/rattle upstream/rattle/build/rattle
+
+      # The logic and the library of Rattle are proved once, and not for each change.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/rattle-proofs
+          key: proofs-${{ env.COMPILER }}-${{ hashFiles('rattle/**') }}
+          restore-keys: proofs-${{ env.COMPILER }}-
+
+      - name: prove it
+        working-directory: rattle
+        run: |
+          echo "build --disk_cache=$HOME/.cache/rattle-proofs" > user.bazelrc
+          bazel build //...
+
+      - name: what is open
+        if: failure()
+        working-directory: rattle
+        run: bazel run //tries:tries.dev
 
   rust:
     name: the script that makes Rust of it
