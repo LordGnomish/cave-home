@@ -89,6 +89,8 @@ fn is_read(path: &Path, mut expected: SqliteStore) -> TestResult {
     compare(&found, &expected)?;
     let lamp = found.range(&RangeRequest::key(b"/lamps/kitchen"))?;
     assert_eq!(lamp.kvs[0].value, b"dimmed");
+    let door = found.watch_after(&RangeRequest::key(b"/doors/front"), 4)?;
+    assert_eq!(door[0].prev_value, b"locked");
     next_days(&mut found)?;
     next_days(&mut expected)?;
     compare(&found, &expected)?;
