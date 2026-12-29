@@ -14,6 +14,8 @@ pub enum Trouble {
     NoPassword,
     /// The password the hub knows is not right.
     WrongPassword,
+    /// It lets nobody in for some minutes: somebody has tried wrong passwords.
+    Locked,
     /// It is not the device that was meant.
     OtherDevice,
     /// It is in the home by another address already.
@@ -46,6 +48,11 @@ impl Trouble {
                 "Its password is another one. Tell your home the right one.",
                 "Sein Passwort ist ein anderes. Sag deinem Zuhause das richtige.",
                 "Şifresi başka. Evine doğru şifreyi söyle.",
+            ],
+            Self::Locked => [
+                "It lets nobody in for some minutes, because a wrong password was tried too often. Your home tries again by itself.",
+                "Es lässt einige Minuten niemanden herein, weil zu oft ein falsches Passwort versucht wurde. Dein Zuhause versucht es von selbst wieder.",
+                "Çok sık yanlış şifre denendiği için birkaç dakika kimseyi içeri almıyor. Evin kendiliğinden yeniden dener.",
             ],
             Self::OtherDevice => [
                 "Another device has this address now. Check the address of the one you want.",

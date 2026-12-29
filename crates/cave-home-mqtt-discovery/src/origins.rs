@@ -97,8 +97,8 @@ impl Origins {
             }
             Err(error) => tracing::warn!(
                 target: "cave_home_mqtt_discovery",
-                "`{}` cannot be read ({error}), so your home learns anew where your devices \
-                 introduce themselves: each one that does so first is the right one",
+                "`{}` cannot be read ({error}) — your home learns anew where your devices \
+                 introduce themselves, and each one that does so first is the right one",
                 path.display()
             ),
         }
@@ -167,7 +167,7 @@ impl Origins {
         if !std::mem::replace(&mut self.has_failed, true) {
             tracing::warn!(
                 target: "cave_home_mqtt_discovery",
-                "where your devices introduce themselves is not saved yet ({error}): your home \
+                "where your devices introduce themselves is not saved yet ({error}) — your home \
                  tries it again every minute"
             );
         }
@@ -273,6 +273,9 @@ mod tests {
         origins.has_changed();
         origins.finish(|| announced("c")).await;
         assert!(fs::read_to_string(folder.join(FILE_NAME))?.contains("\"c\""));
+        // What it says already is not written again.
+        origins.write(announced("c"));
+        assert!(origins.writing.is_none());
         fs::remove_dir_all(&folder)?;
         Ok(())
     }

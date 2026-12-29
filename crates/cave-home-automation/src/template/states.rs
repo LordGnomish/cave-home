@@ -14,7 +14,7 @@ use serde_json::Value as Json;
 
 use super::dates::Stamp;
 use super::python::{Given, error, is_equal, is_iterable};
-use super::seen;
+use super::{seen, work};
 use crate::clock::Clock;
 use crate::context::Context;
 use crate::state::{STATE_UNAVAILABLE, STATE_UNKNOWN, State, StateMachine};
@@ -39,7 +39,10 @@ fn all(home: &Home, domain: Option<&str>) -> Result<Vec<State>, Error> {
         Some(domain) => seen::domain(domain),
         None => seen::everything(),
     }
+    // Nobody looks once it was too much: a loop goes on behind an error here.
+    work::goes_through(0)?;
     let mut all = there(home)?.all(domain);
+    work::goes_through(all.len())?;
     all.sort_by(|a, b| a.entity_id.cmp(&b.entity_id));
     Ok(all)
 }

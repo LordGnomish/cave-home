@@ -2,7 +2,7 @@
 //! Valves of radiators, thermostats and air conditioners: Thermostat (ZCL
 //! revision 8, 6.3).
 //!
-//! The attributes are those of `components/climate` of Home Assistant 2026.5.2.
+//! The attributes are those of `components/climate` of Home Assistant 2026.12.3.
 
 use cave_home_hub::command::{Climate, HvacMode, Temperature};
 use cave_home_hub::feature::climate as can;
@@ -100,6 +100,7 @@ pub fn state(kind: Thermostat, value: &Values<'_>) -> (String, Attributes) {
     let mut attributes = Attributes::from([
         ("hvac_modes".to_owned(), json!(words)),
         ("supported_features".to_owned(), json!(features)),
+        ("temperature_unit".to_owned(), json!("°C")),
         ("min_temp".to_owned(), json!(least)),
         ("max_temp".to_owned(), json!(most)),
         ("temperature".to_owned(), json!(target)),
@@ -163,7 +164,7 @@ impl Heater {
         }
         let read = self
             .mesh
-            .read(self.address, self.endpoint, CLIMATE, &[SYSTEM_MODE])
+            .read_now(self.address, self.endpoint, CLIMATE, &[SYSTEM_MODE])
             .await;
         let values = read.map_err(refused)?;
         let system = values.first().and_then(|(_, value)| value.as_u64());

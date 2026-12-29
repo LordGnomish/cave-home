@@ -4,6 +4,7 @@
 use crate::announcement::filters;
 use crate::control::{Asked, Order};
 use crate::devices::{Devices, Now, not_connected};
+use crate::entity::Way;
 use crate::origins::Origins;
 use crate::wish::AskError;
 use cave_home_hub::{Event, Home, ListenerHandle, Refused};
@@ -151,7 +152,7 @@ impl MqttDiscovery {
         if let Err(error) = &ended {
             tracing::error!(
                 target: "cave_home_mqtt_discovery",
-                "the devices that introduce themselves ended: {error}"
+                "the devices that introduce themselves ended: {error} — start your home again"
             );
         }
         ended.is_err()
@@ -457,16 +458,30 @@ impl Running {
         let mut is_heard = false;
         for message in &asked.messages {
             let (topic, payload) = (&message.topic, message.payload.clone());
-            let told = if message.retain {
-                self.publisher
-                    .publish_retained(topic, payload, message.qos)
-                    .await
+            let Way {
+                qos,
+                retain,
+                clears,
+                ..
+            } = message.way;
+            let publisher = message.way.counts_for.map_or_else(
+                || self.publisher.clone(),
+                |time| self.publisher.expiring_after(time),
+            );
+            let told = if retain {
+                publisher.publish_retained(topic, payload, qos).await
             } else {
-                self.publisher.publish(topic, payload, message.qos).await
+                publisher.publish(topic, payload, qos).await
             };
             match told {
-                Ok(Accepted::NoSubscribers) if !message.retain => {}
-                Ok(_) => is_heard = true,
+                Ok(Accepted::NoSubscribers) if !retain => {}
+                Ok(_) => {
+                    is_heard = true;
+                    if clears {
+                        // It fails if the broker has ended, and keeps nothing then.
+                        let _ = self.publisher.forget_retained(topic).await;
+                    }
+                }
                 Err(error) => return Err(AskError::Unreachable(error.to_string())),
             }
         }

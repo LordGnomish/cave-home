@@ -10,28 +10,39 @@ use hyper::http::request::Parts;
 pub struct Params<'r> {
     headers: &'r HeaderMap,
     query: Vec<(String, String)>,
+    /// What counts in the place of the headers with these names.
+    instead: Vec<(&'static str, String)>,
 }
 
 impl<'r> Params<'r> {
     pub fn of(request: &'r Parts) -> Self {
         let query = request.uri.query().unwrap_or_default();
         let query = form_urlencoded::parse(query.as_bytes())
-            .map(|(name, value)| (name.to_lowercase(), value.into_owned()))
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
             .collect();
         Self {
             headers: &request.headers,
             query,
+            instead: Vec::new(),
         }
+    }
+
+    /// Let `value` count in the place of the header `name`.
+    pub fn set(&mut self, name: &'static str, value: String) {
+        self.instead.push((name, value));
     }
 
     /// The first of `names` that says something, among the headers first.
     pub fn get(&self, names: &[&str]) -> Option<String> {
         let header = names.iter().find_map(|name| {
-            let value = String::from_utf8_lossy(self.headers.get(*name)?.as_bytes());
-            let value = decoded(value.trim());
-            // A header of RFC 9218 has this name too, and says something about
-            // the request.
-            let is_other = *name == "priority" && (value == "i" || value.starts_with("u="));
+            let set = self.instead.iter().find(|(set, _)| set == name);
+            let value = if let Some((_, value)) = set {
+                value.into()
+            } else {
+                String::from_utf8_lossy(self.headers.get(*name)?.as_bytes())
+            };
+            let value = decoded(value.trim()).trim().to_owned();
+            let is_other = *name == "priority" && is_about_request(&value);
             (!value.is_empty() && !is_other).then_some(value)
         });
         header.or_else(|| self.query(names))
@@ -64,6 +75,17 @@ impl<'r> Params<'r> {
     }
 }
 
+/// Whether `priority` is the header of RFC 9218 with this name, which says how
+/// urgent the request is, and not the message: `u=3, i`.
+fn is_about_request(priority: &str) -> bool {
+    priority.split(',').all(|part| {
+        let part = part.trim();
+        let urgency = part.strip_prefix("u=");
+        matches!(part, "i" | "i=?0" | "i=?1")
+            || urgency.is_some_and(|it| !it.is_empty() && it.bytes().all(|it| it.is_ascii_digit()))
+    })
+}
+
 /// `text` with the words of RFC 2047 in it written out: `=?UTF-8?B?…?=`. What
 /// is none stays as it is.
 fn decoded(text: &str) -> String {
@@ -92,15 +114,18 @@ fn encoded_word(text: &str) -> Option<(String, &str)> {
     let (charset, text) = text.split_once('?')?;
     let (encoding, text) = text.split_once('?')?;
     let (word, after) = text.split_once("?=")?;
-    if !charset.eq_ignore_ascii_case("utf-8") && !charset.eq_ignore_ascii_case("us-ascii") {
-        return None;
-    }
     let bytes = match encoding {
         "B" | "b" => STANDARD.decode(word).ok()?,
         "Q" | "q" => quoted_printable(word)?,
         _ => return None,
     };
-    Some((String::from_utf8(bytes).ok()?, after))
+    let word = match charset.to_lowercase().as_str() {
+        "utf-8" | "us-ascii" => String::from_utf8_lossy(&bytes).into_owned(),
+        // Its letters are the first 256 of Unicode.
+        "iso-8859-1" => bytes.into_iter().map(char::from).collect(),
+        _ => return None,
+    };
+    Some((word, after))
 }
 
 fn quoted_printable(word: &str) -> Option<Vec<u8>> {
@@ -123,7 +148,17 @@ fn quoted_printable(word: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::decoded;
+    use super::{decoded, is_about_request};
+
+    #[test]
+    fn a_priority_of_the_request_is_not_that_of_the_message() {
+        for text in ["u=1", "i", "i=?1", "u=3, i", "i=?0,u=2"] {
+            assert!(is_about_request(text), "{text}");
+        }
+        for text in ["", "1", "high", "u=", "u=a", "u=1, high", "i=?2", "u=1,"] {
+            assert!(!is_about_request(text), "{text}");
+        }
+    }
 
     #[test]
     fn words_in_a_header_are_written_out() {
@@ -133,7 +168,8 @@ mod tests {
             ("a =?utf-8?q?=C3=A4_b?= c", "a ä b c"),
             ("=?UTF-8?B?w6Q=?= =?UTF-8?Q?=C3=A4?=", "ää"),
             ("=?UTF-8?Q?=C?=", "=?UTF-8?Q?=C?="),
-            ("=?UTF-8?Q?=ff?=", "=?UTF-8?Q?=ff?="),
+            ("=?UTF-8?Q?=ff?=", "\u{fffd}"),
+            ("=?ISO-8859-1?B?5PY=?=", "äö"),
             ("=?koi8-r?Q?a?=", "=?koi8-r?Q?a?="),
             ("=?", "=?"),
             ("=?=?UTF-8?Q?a?=", "=?a"),

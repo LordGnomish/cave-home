@@ -377,8 +377,12 @@ impl Maker<'_> {
 
     fn alarm(&self, pairing: Pairing, part: Part, class: &str) -> Option<Thing> {
         let state = flag(self.channel, pairing).map(on_off);
-        let look = look(state, json!({ "device_class": class }));
-        self.part("binary_sensor", pairing, part, look)
+        let mut shown = json!({ "device_class": class });
+        if matches!(part, Part::Rain | Part::MuchCarbonDioxide | Part::ManyVoc) {
+            // Not in Home Assistant. By its class it would be a leak, or gas that burns.
+            shown["danger"] = json!(false);
+        }
+        self.part("binary_sensor", pairing, part, look(state, shown))
     }
 
     fn measured(&self, pairing: Pairing, part: Part, (class, unit): Measure) -> Option<Thing> {

@@ -45,10 +45,10 @@ async fn start(scratch: &Scratch, locks: Option<bool>) -> Result<Hub, TestError>
     Ok(hub)
 }
 
-fn known(from: &str) -> String {
+pub fn known(from: &str) -> String {
     format!(
-        "your home knows it from `{from}`, and it stays with that one: if it has moved, send an \
-         empty message to its old place"
+        "your home knows it from `{from}`, and it stays with that one — if it has moved, send an \
+         empty message to its old place, and if not, give it a `unique_id` of its own"
     )
 }
 
@@ -203,19 +203,99 @@ async fn a_thing_can_move() -> TestResult {
     Ok(())
 }
 
+/// That it moves is written down as well, for a hub that ends before it is
+/// announced again.
+#[tokio::test]
+async fn a_thing_can_move_while_the_hub_is_off() -> TestResult {
+    for (says_so, has_restarted) in [("", false), (r#"{"migrate_discovery":true}"#, true)] {
+        let scratch = Scratch::new()?;
+        let mut hub = start(&scratch, None).await?;
+        let _first = announce(&hub, "switch", "first").await?;
+        until_the_file(&scratch, |kept| kept.contains("switch/first")).await?;
+        if has_restarted {
+            hub.stop().await?;
+            hub = start(&scratch, None).await?;
+        }
+        let somebody = hub.device("somebody").await?;
+        somebody.say(&topic("switch", "first"), says_so).await?;
+        until_the_file(&scratch, |kept| !kept.contains("switch/first")).await?;
+        hub.stop().await?;
+        let hub = start(&scratch, None).await?;
+        let second = announce(&hub, "switch", "second").await?;
+        second.say_for_later("second/state", "ON").await?;
+        hub.until_it_is("switch.door", "on").await?;
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+/// Whatever is written down while something is away, its place is there as well.
+#[tokio::test]
+async fn a_thing_that_is_away_keeps_its_place() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = start(&scratch, None).await?;
+    drop(announce(&hub, "switch", "first").await?);
+    hub.until_it_is("switch.door", "unknown").await?;
+    hub.stop().await?;
+    let hub = start(&scratch, None).await?;
+    drop(announce(&hub, "light", "other").await?);
+    until_the_file(&scratch, |kept| kept.contains("light/other")).await?;
+    hub.stop().await?;
+
+    let (log, _guard) = Log::new();
+    let hub = start(&scratch, None).await?;
+    let _second = announce(&hub, "switch", "second").await?;
+    let reason = known("homeassistant/switch/first/config");
+    let expected = line(&topic("switch", "second"), &reason);
+    assert_eq!(log.take(1).await?, [expected]);
+    hub.stop().await
+}
+
+/// With another `discovery_prefix` in the settings of the home everything is at
+/// another place, and nobody listens at the old one.
+#[tokio::test]
+async fn with_another_prefix_every_place_is_learned_anew() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = start(&scratch, None).await?;
+    drop(announce(&hub, "switch", "first").await?);
+    hub.until_it_is("switch.door", "unknown").await?;
+    hub.stop().await?;
+    let mut hub = Hub::without_adapter(&scratch, Arc::new(broker()))?;
+    let settings = Settings {
+        prefix: "house".to_owned(),
+        ..Settings::default()
+    };
+    hub.listen_with(settings).await?;
+    let first = hub.device("first").await?;
+    first
+        .say("house/switch/first/config", says("first"))
+        .await?;
+    hub.until_it_is("switch.door", "unknown").await?;
+    until_the_file(&scratch, |kept| kept.contains("house/switch/first")).await?;
+    hub.stop().await
+}
+
 /// Many a hub ends with a power cut, so it does not wait for the stop.
 #[tokio::test]
 async fn it_is_written_soon() -> TestResult {
     let scratch = Scratch::new()?;
     let hub = start(&scratch, None).await?;
     let _first = announce(&hub, "switch", "first").await?;
+    until_the_file(&scratch, |kept| kept.contains("switch/first")).await?;
+    hub.stop().await
+}
+
+/// Wait until the file in `scratch` is as it should be.
+async fn until_the_file(
+    scratch: &Scratch,
+    is_so: impl Fn(&str) -> bool + Send + Sync,
+) -> TestResult {
     let path = scratch.path().join(FILE);
-    let is_written = || fs::read_to_string(&path).is_ok_and(|kept| kept.contains("switch/first"));
+    let is_written = || fs::read_to_string(&path).is_ok_and(|kept| is_so(&kept));
     crate::support::within("the file", async {
         while !is_written() {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
-    .await?;
-    hub.stop().await
+    .await
 }

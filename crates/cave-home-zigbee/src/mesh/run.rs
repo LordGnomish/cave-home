@@ -14,11 +14,11 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use super::abilities::LOCK;
 use super::device::NOWHERE;
 use super::file::{Devices, Key, StoredNetwork};
-use super::interview::{BASIC, ZCL_VERSION, is_asked_by_buttons};
-use super::talk::Urgency;
+use super::interview::{BASIC, KEEP_ALIVE, POLL_CONTROL, ZCL_VERSION, is_asked_by_buttons};
+use super::talk::{Letter, Urgency};
 use super::{
-    Device, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent, MeshStatus,
-    Question, Stage, State, addresses, zdo,
+    Device, Endpoint, Eui64, HOME_AUTOMATION, HUB_ENDPOINT, Inner, Known, MeshError, MeshEvent,
+    MeshStatus, Question, Refresh, Stage, State, addresses, zdo,
 };
 use crate::attribute_reporting::ReportAttributes;
 use crate::ezsp::ncp::{
@@ -34,6 +34,12 @@ use crate::zcl::frame::{Direction, FrameType, ZclFrame};
 
 /// How long a stick may take until its network is up, and for a scan.
 const NETWORK: Duration = Duration::from_secs(15);
+
+/// How long a device that sleeps is to look for its messages often, in quarters of
+/// a second: ten seconds, the default of the document (ZCL revision 8, 3.16.4.2).
+/// More than its maker allows it refuses altogether.
+const FAST_POLL: u16 = 40;
+const QUARTER: Duration = Duration::from_millis(250);
 
 /// `sl_zigbee_ezsp_config_id_t`: what the stick is to have room for. A stick
 /// that has no room for as much keeps what it has.
@@ -243,9 +249,22 @@ impl Inner {
             HUB_ENDPOINT,
             HOME_AUTOMATION,
             0x0005,
-            &[0x0000, 0x0003, 0x0005, 0x0006, 0x0008, 0x0300],
+            &[0x0000, 0x0003, 0x0005, 0x0006, 0x0008, KEEP_ALIVE, 0x0300],
             &[
-                0x0001, 0x0003, 0x0006, 0x0008, 0x0300, 0x0400, 0x0402, 0x0405, 0x0406, 0x0500,
+                0x0001,
+                0x0003,
+                0x0006,
+                0x0008,
+                POLL_CONTROL,
+                0x0101,
+                0x0102,
+                0x0201,
+                0x0300,
+                0x0400,
+                0x0402,
+                0x0405,
+                0x0406,
+                0x0500,
             ],
         )
         .await?;
@@ -408,7 +427,7 @@ impl Inner {
         }
         for address in known {
             let inner = self.clone();
-            self.spawn(async move { inner.refresh(address, Urgency::Look).await });
+            self.spawn(async move { inner.renew(address, Urgency::Look).await });
         }
     }
 
@@ -434,7 +453,7 @@ impl Inner {
     }
 
     /// Find those of which nothing has been heard for long.
-    fn look_around(self: &Arc<Self>) {
+    pub fn look_around(self: &Arc<Self>) {
         let timing = self.config.timing;
         let now = Instant::now();
         let since = |known: &Known| {
@@ -442,6 +461,21 @@ impl Inner {
                 .heard
                 .map_or(Duration::MAX, |heard| now.saturating_duration_since(heard))
         };
+        // Those that sleep are asked when they are awake.
+        let to_learn = self.with(|state| {
+            addresses(state, |known| {
+                known.available
+                    && known.device.stage == Stage::Configured
+                    && known
+                        .learned
+                        .is_none_or(|last| last.elapsed() >= timing.learn)
+                    && known.device.endpoints.iter().any(Endpoint::is_changeable)
+            })
+        });
+        for address in to_learn {
+            let inner = self.clone();
+            self.spawn(async move { inner.learn_again(address).await });
+        }
         let silent = self.with(|state| {
             state.forget_silent(now);
             state.count_from_now();
@@ -455,7 +489,8 @@ impl Inner {
             }
             let silent = addresses(state, |known| {
                 let device = &known.device;
-                let is_asked = known.looks.open || known.refreshed || known.interviewed;
+                let is_asked =
+                    known.looks.open || known.refresh != Refresh::Over || known.interviewed;
                 !device.is_sleepy()
                     && !device.left
                     && since(known) >= timing.silence
@@ -538,6 +573,7 @@ impl Inner {
         }
         if update == DeviceUpdate::Join {
             // It has been set back, and knows nothing of what it was told.
+            self.with(|state| state.tell(&MeshEvent::Joined(address)));
             self.with_known(address, |known| {
                 known.joins += 1;
                 if known.device.stage == Stage::Configured {
@@ -635,7 +671,7 @@ impl Inner {
         self.interview(address);
         if back {
             let inner = self.clone();
-            self.spawn(async move { inner.refresh(address, Urgency::Question).await });
+            self.spawn(async move { inner.renew(address, Urgency::Question).await });
         }
     }
 
@@ -751,7 +787,9 @@ impl Inner {
                 self.tell_values(address, aps.source_endpoint, aps.cluster, &report.records);
             }
         } else if is_general {
-            answer = if frame.command_id == 0x00 {
+            answer = if frame.command_id == 0x00 && aps.cluster == KEEP_ALIVE {
+                still_there(&frame)
+            } else if frame.command_id == 0x00 {
                 nothing_to_read(&frame)
             } else {
                 default_response(&frame, 0x81)
@@ -771,17 +809,72 @@ impl Inner {
                 }
                 _ => {}
             }
+        } else if aps.cluster == POLL_CONTROL && to_client && frame.command_id == 0x00 {
+            // A sleeping device asks whether the hub is there (Check-in). While
+            // something waits for it, it is to look for its messages often (ZCL
+            // revision 8, 3.16.5.3): whoever keeps them for it does so for a few
+            // seconds alone.
+            let [low, high] = FAST_POLL.to_le_bytes();
+            let payload = if self.is_wanted(address) {
+                let (inner, endpoint) = (self.clone(), aps.source_endpoint);
+                self.spawn(async move { inner.let_sleep(address, endpoint).await });
+                vec![1, low, high]
+            } else {
+                vec![0, 0, 0]
+            };
+            answer = ZclFrame::cluster_specific(frame.tsn, 0x00, payload);
+            answer.control.disable_default_response = true;
         } else if is_of_a_lock && frame.command_id == 0x20 {
             // Something has happened at the door (7.3.2.16.27). How it is now, the
             // lock says when it is asked.
             let inner = self.clone();
-            self.spawn(async move { inner.refresh(address, Urgency::Question).await });
+            self.spawn(async move { inner.something_happened(address).await });
         } else if !to_client && is_asked_by_buttons(aps.cluster) {
             self.button(address, aps, &frame);
         } else {
             answer = default_response(&frame, 0x81);
         }
         self.answer(&incoming, &frame, answer);
+    }
+
+    /// Whether something waits for a device.
+    fn is_wanted(&self, address: Eui64) -> bool {
+        let is_held = self.with_known(address, |known| Arc::strong_count(&known.wanted) > 1);
+        is_held.unwrap_or(false)
+    }
+
+    /// Tell a device that it can sleep again, as soon as nothing has waited for it
+    /// for a moment (Fast Poll Stop, ZCL revision 8, 3.16.5.4). After its time it
+    /// does so by itself.
+    async fn let_sleep(&self, address: Eui64, endpoint: u8) {
+        let end = Instant::now() + QUARTER * u32::from(FAST_POLL);
+        let mut quiet = 0;
+        while quiet < 2 {
+            sleep(QUARTER).await;
+            if Instant::now() >= end {
+                return;
+            }
+            quiet = if self.is_wanted(address) {
+                0
+            } else {
+                quiet + 1
+            };
+        }
+        let short = self.with_known(address, |known| known.device.short);
+        let message = |sequence, _: u16| {
+            let mut frame = ZclFrame::cluster_specific(sequence, 0x01, Vec::new());
+            frame.control.disable_default_response = true;
+            frame.encode()
+        };
+        let letter = Letter {
+            endpoint,
+            profile: HOME_AUTOMATION,
+            cluster: POLL_CONTROL,
+            message: &message,
+        };
+        if let Some(short) = short {
+            self.tell_once(short, &letter).await;
+        }
     }
 
     fn button(&self, address: Eui64, aps: ApsFrame, frame: &ZclFrame) {
@@ -860,12 +953,14 @@ impl Inner {
         });
         let key = code.map(|(address, code)| (address, code.link_key()));
         let (tell, told) = oneshot::channel();
+        let (thank, thanked) = oneshot::channel();
         let inner = self.clone();
         // What has been begun at the stick is not left half done.
         self.spawn(async move {
             let opened = inner.open_now(&ncp, number, seconds, key).await;
             let is_open = opened.is_ok();
-            if tell.send(opened).is_ok() && is_open {
+            // It can be told, and whoever waits be gone before they hear it.
+            if tell.send(opened).is_ok() && is_open && thanked.await.is_ok() {
                 sleep(time).await;
             }
             if let Err(error) = inner.close(Some(number)).await {
@@ -874,7 +969,9 @@ impl Inner {
                 tracing::debug!(target: "cave_home_zigbee", "{error}");
             }
         });
-        told.await.unwrap_or(Err(MeshError::NotReady))
+        let opened = told.await.unwrap_or(Err(MeshError::NotReady));
+        let _ = thank.send(());
+        opened
     }
 
     async fn open_now(
@@ -1045,6 +1142,24 @@ fn random_id() -> Result<u16, MeshError> {
 /// ZCL revision 8, 2.5.12: `status` for the command in `frame`.
 fn default_response(frame: &ZclFrame, status: u8) -> ZclFrame {
     let mut answer = ZclFrame::profile_wide(frame.tsn, 0x0b, vec![frame.command_id, status]);
+    turn_round(&mut answer, frame);
+    answer
+}
+
+/// The answer to a device that wants to know whether the hub is there: how often it
+/// is to ask, ten minutes and up to five more, which are the defaults (ZCL revision
+/// 8, Table 3-142).
+fn still_there(frame: &ZclFrame) -> ZclFrame {
+    let mut records = Vec::new();
+    for id in frame.payload.chunks_exact(2) {
+        records.extend_from_slice(id);
+        match u16::from_le_bytes([id[0], id[1]]) {
+            0x0000 => records.extend([0x00, 0x20, 10]),
+            0x0001 => records.extend([0x00, 0x21, 0x2c, 0x01]),
+            _ => records.push(0x86),
+        }
+    }
+    let mut answer = ZclFrame::profile_wide(frame.tsn, 0x01, records);
     turn_round(&mut answer, frame);
     answer
 }

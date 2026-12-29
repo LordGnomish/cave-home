@@ -46,6 +46,8 @@ async fn a_door_opens_when_somebody_has_said_yes() -> TestResult {
         ("cover", class("garage"), &of_a_cover),
         ("cover", class("gate"), &of_a_cover),
         ("cover", class("door"), &of_a_cover),
+        // It has not said what it is.
+        ("cover", json!({}), &of_a_cover),
         ("lock", json!({}), &of_a_lock),
     ] {
         let name = format!("Door {says}");
@@ -200,5 +202,62 @@ async fn whoever_has_not_been_asked_is_asked() -> TestResult {
         }
     }
     assert_eq!(asked.try_recv(), Err(TryRecvError::Empty));
+    hub.stop().await
+}
+
+/// A scene says what it opens, and the page asks if people come in by that. One
+/// that locks the doors, or opens the blinds, is one press.
+#[tokio::test]
+async fn a_scene_that_opens_a_door_asks_first() -> TestResult {
+    let folder = Scratch::new()?;
+    let hub = Hub::start(folder.path()).await?;
+    let add = |domain: &str, name: &str| -> Result<String, TestError> {
+        Ok(hub.add_switched(domain, name, "closed", Does::AsAsked)?.0)
+    };
+    let (garage, relay) = (add("cover", "Garage")?, add("cover", "Relay")?);
+    let (blind, door) = (add("cover", "Blind")?, add("lock", "Front door")?);
+    for (id, class) in [(&garage, "garage"), (&blind, "blind")] {
+        hub.report(id, "closed", json!({ "device_class": class }))?;
+    }
+    let (scene, mut asked) = hub.add_switched("scene", "Evening", "unknown", Does::AsAsked)?;
+    let all = [&garage, &relay, &blind, &door];
+    let page = format!("/device/{scene}");
+    let mut browser = hub.signed_in("en").await?;
+    for (opens, names) in [
+        (json!([garage]), Some("<bdi>Garage</bdi>. Run it?")),
+        (json!([relay, blind]), Some("<bdi>Relay</bdi>. Run it?")),
+        (
+            json!([blind, door, garage]),
+            Some("<bdi>Front door</bdi>, <bdi>Garage</bdi>. Run it?"),
+        ),
+        (json!([blind]), None),
+        // It is gone, and a scene does nothing with it.
+        (json!(["cover.gone"]), None),
+        (json!([]), None),
+        (Value::Null, None),
+    ] {
+        let says = json!({ "entity_id": all, "opens": opens });
+        hub.report(&scene, "unknown", says)?;
+        let shown = browser.get("/").await?.body;
+        assert_eq!(
+            shown.contains("This also opens "),
+            names.is_some(),
+            "{opens}"
+        );
+        if let Some(names) = names {
+            assert!(shown.contains(names), "{opens}: {shown}");
+            for path in ["/action", &page] {
+                let answer = press(&mut browser, path, [&scene, "run"], None).await?;
+                assert_eq!(answer.status, 409, "{path} {opens}: {answer:?}");
+                assert_eq!(asked.try_recv(), Err(TryRecvError::Empty), "{opens}");
+            }
+        }
+        let sure = names.map(|_| "yes");
+        for path in ["/action", &page] {
+            let answer = press(&mut browser, path, [&scene, "run"], sure).await?;
+            assert_eq!(answer.status, 303, "{path} {opens}: {answer:?}");
+            assert_eq!(asked.try_recv(), Ok(Command::Activate(None)), "{opens}");
+        }
+    }
     hub.stop().await
 }

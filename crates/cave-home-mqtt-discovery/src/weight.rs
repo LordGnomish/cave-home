@@ -2,6 +2,7 @@
 //! What a device says about a thing besides its state, and how much of it is
 //! kept.
 
+use crate::announcement::Id;
 use serde_json::{Map, Value};
 
 /// How much of the memory it takes one thing can have, roughly in bytes.
@@ -79,10 +80,10 @@ const THING: usize = 8 * 1024;
 const COPIES_OF_A_WORD: usize = 8;
 const COPIES: usize = 2;
 
-/// How much of the memory a thing that is announced with `fields` takes, roughly
-/// in bytes.
-pub fn of(fields: &Map<String, Value>) -> usize {
-    THING + of_all(fields)
+/// How much of the memory the thing `id` takes that is announced at `topic` with
+/// `fields`, roughly in bytes. Its place is kept as often as a word.
+pub fn of(topic: &str, id: &Id, fields: &Map<String, Value>) -> usize {
+    THING + COPIES_OF_A_WORD * (topic.len() + id.1.len()) + of_all(fields)
 }
 
 fn of_all(fields: &Map<String, Value>) -> usize {

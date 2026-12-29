@@ -965,6 +965,20 @@ pub const YES_UNLOCK: Words = Words {
     tr: "Evet, kilidi aç",
 };
 
+/// Before a scene that opens one of these. The names of all of them are in it.
+pub const ASK_RUN: Words = Words {
+    en: "This also opens {}. Run it?",
+    de: "Das öffnet auch {}. Starten?",
+    tr: "Bu şunları da açar: {}. Başlatılsın mı?",
+};
+
+/// The answer.
+pub const YES_RUN: Words = Words {
+    en: "Yes, run",
+    de: "Ja, starten",
+    tr: "Evet, başlat",
+};
+
 /// The field for the code that a lock wants.
 pub const CODE: Words = Words {
     en: "Code",
@@ -1038,6 +1052,95 @@ pub const RENAME_ROOM: Words = Words {
     tr: "Odanın adını değiştir",
 };
 
+// ---- what is not as it should be ----------------------------------------------
+
+/// Above the names of the devices that a page has no tile for.
+pub const NOT_SHOWN: Words = Words {
+    en: "Also at home, but this page cannot show it yet",
+    de: "Auch zuhause, aber diese Seite kann es noch nicht zeigen",
+    tr: "Evde bunlar da var, ama bu sayfa henüz gösteremiyor",
+};
+
+/// A device has said nothing since the home was started.
+pub const NEVER_HEARD: Words = Words {
+    en: "Nothing heard from it since your home was started.",
+    de: "Seit dem Start deines Zuhauses hat es sich nicht gemeldet.",
+    tr: "Evin başladığından beri ondan haber yok.",
+};
+
+/// Somebody has pressed a button, and the device has said nothing for a while. Its name is in it.
+pub const NO_REACTION: Words = Words {
+    en: "{} has not reacted. Try again, or check that it has power.",
+    de: "{} hat nicht reagiert. Versuche es noch einmal, oder prüfe, ob es Strom hat.",
+    tr: "{} tepki vermedi. Yeniden dene ya da elektriği var mı, kontrol et.",
+};
+
+// ---- a danger ---------------------------------------------------------------
+
+/// A sensor has noticed smoke.
+pub const SMOKE: Words = Words {
+    en: "Smoke!",
+    de: "Rauch!",
+    tr: "Duman!",
+};
+
+/// What to do then.
+pub const SMOKE_NEXT: Words = Words {
+    en: "Everybody leave the house now, and close the doors behind you. Then call the fire \
+         service.",
+    de: "Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die \
+         Feuerwehr.",
+    tr: "Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın.",
+};
+
+/// A sensor has noticed gas that burns.
+pub const GAS: Words = Words {
+    en: "Gas in the air!",
+    de: "Gas in der Luft!",
+    tr: "Havada gaz var!",
+};
+
+/// What to do then. A switch or a plug can make a spark.
+pub const GAS_NEXT: Words = Words {
+    en: "No flame, and touch no switch and no plug. Open the windows, leave the house, and \
+         call for help only from outside.",
+    de: "Keine Flamme, und fasst keinen Schalter und keinen Stecker an. Öffnet die Fenster, \
+         geht aus dem Haus und ruft erst draußen Hilfe.",
+    tr: "Ateş yakmayın, düğmelere ve fişlere dokunmayın. Pencereleri açın, evden çıkın ve \
+         yardımı ancak dışarıdan arayın.",
+};
+
+/// A sensor has noticed carbon monoxide, which nobody smells.
+pub const MONOXIDE: Words = Words {
+    en: "Poisonous gas that nobody smells!",
+    de: "Giftiges Gas, das niemand riecht!",
+    tr: "Kokusu olmayan zehirli gaz!",
+};
+
+/// What to do then.
+pub const MONOXIDE_NEXT: Words = Words {
+    en: "Everybody go out into the fresh air now. Then call the fire service, even if you \
+         feel well.",
+    de: "Geht jetzt alle an die frische Luft. Ruft dann die Feuerwehr, auch wenn es euch \
+         gut geht.",
+    tr: "Herkes hemen temiz havaya çıksın. Kendinizi iyi hissetseniz de sonra itfaiyeyi \
+         arayın.",
+};
+
+/// A sensor has noticed water.
+pub const WATER: Words = Words {
+    en: "Water where none should be!",
+    de: "Wasser, wo keines sein soll!",
+    tr: "Olmaması gereken yerde su var!",
+};
+
+/// What to do then.
+pub const WATER_NEXT: Words = Words {
+    en: "Turn off the main water tap. Do not touch anything electric that is wet.",
+    de: "Dreht den Haupthahn für das Wasser zu. Fasst nichts Elektrisches an, das nass ist.",
+    tr: "Ana su vanasını kapatın. Islanmış elektrikli hiçbir şeye dokunmayın.",
+};
+
 // ---- signing in -------------------------------------------------------------
 
 /// The heading of the page and its button.
@@ -1060,6 +1163,30 @@ pub const SLOW_ENTRY: Words = Words {
     en: "The next try can take a few seconds.",
     de: "Der nächste Versuch kann ein paar Sekunden dauern.",
     tr: "Bir sonraki deneme birkaç saniye sürebilir.",
+};
+
+/// Below the form, for whoever does not know the password.
+pub const FORGOTTEN: Words = Words {
+    en: "Forgotten the password?",
+    de: "Passwort vergessen?",
+    tr: "Şifreyi mi unuttun?",
+};
+
+/// Behind it: who else has it.
+pub const FORGOTTEN_OTHERS: Words = Words {
+    en: "Everybody in your home has the same password, so somebody else may know it.",
+    de: "Alle in deinem Zuhause haben dasselbe Passwort, vielleicht weiß es also jemand anders.",
+    tr: "Evdeki herkesin şifresi aynıdır, belki bir başkası biliyordur.",
+};
+
+/// And where it is written down, with the name of the file.
+pub const FORGOTTEN_HUB: Words = Words {
+    en: "It is also in the file {} on the computer that runs your home. Whoever has set that up \
+         can look there.",
+    de: "Es steht auch in der Datei {} auf dem Computer, auf dem dein Zuhause läuft. Wer ihn \
+         eingerichtet hat, kann dort nachsehen.",
+    tr: "Evini çalıştıran bilgisayardaki {} dosyasında da yazıyor. O bilgisayarı kim kurduysa \
+         oraya bakabilir.",
 };
 
 /// Too many others are signing in at the same moment.
@@ -1262,9 +1389,9 @@ pub const NO_CODE_NOW: Words = Words {
 
 /// What to do then.
 pub const NO_CODE_NOW_NEXT: Words = Words {
-    en: "After five that did not work it waits for a minute. Then try again.",
-    de: "Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal.",
-    tr: "İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene.",
+    en: "After five that did not work it waits, a minute or longer. Then try again.",
+    de: "Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal.",
+    tr: "İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene.",
 };
 
 /// A page of before has sent a form that lets people in, without the question.
@@ -1337,6 +1464,523 @@ pub const HUB_PROBLEM_NEXT: Words = Words {
          Hub neu.",
     tr: "Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat.",
 };
+
+// ---- the energy of the home -------------------------------------------------
+
+/// The page about the energy of the home, and the link to it.
+pub const ENERGY: Words = Words {
+    en: "Energy",
+    de: "Energie",
+    tr: "Enerji",
+};
+
+/// The day until now.
+pub const TODAY: Words = Words {
+    en: "Today",
+    de: "Heute",
+    tr: "Bugün",
+};
+
+/// The week since Monday.
+pub const THIS_WEEK: Words = Words {
+    en: "This week",
+    de: "Diese Woche",
+    tr: "Bu hafta",
+};
+
+/// The month since the first.
+pub const THIS_MONTH: Words = Words {
+    en: "This month",
+    de: "Dieser Monat",
+    tr: "Bu ay",
+};
+
+/// What the three links are, for a screen reader.
+pub const TIMES: Words = Words {
+    en: "Choose the time",
+    de: "Zeitraum wählen",
+    tr: "Zaman seç",
+};
+
+/// What everything in the home has taken together.
+pub const HAS_USED: Words = Words {
+    en: "Used at home",
+    de: "Zuhause verbraucht",
+    tr: "Evde kullanılan",
+};
+
+/// How much of that did not come from the grid. `{}` is a share.
+pub const OF_YOUR_OWN: Words = Words {
+    en: "{} of it was your own",
+    de: "{} davon war dein eigener Strom",
+    tr: "Bunun {} kadarı kendi elektriğindi",
+};
+
+/// What the panels on the roof have made.
+pub const SUN_MADE: Words = Words {
+    en: "Made by the sun",
+    de: "Von der Sonne",
+    tr: "Güneşten üretilen",
+};
+
+/// What came from the grid.
+pub const FROM_GRID: Words = Words {
+    en: "Taken from the grid",
+    de: "Aus dem Netz geholt",
+    tr: "Şebekeden alınan",
+};
+
+/// What went to the grid.
+pub const TO_GRID: Words = Words {
+    en: "Given to the grid",
+    de: "Ins Netz gegeben",
+    tr: "Şebekeye verilen",
+};
+
+/// What the battery gave.
+pub const FROM_BATTERY: Words = Words {
+    en: "Taken from the battery",
+    de: "Aus der Batterie geholt",
+    tr: "Pilden alınan",
+};
+
+/// What went into the battery.
+pub const TO_BATTERY: Words = Words {
+    en: "Stored in the battery",
+    de: "In die Batterie geladen",
+    tr: "Pile yüklenen",
+};
+
+/// What cars have taken. It is a part of what the home has taken.
+pub const INTO_CAR: Words = Words {
+    en: "Of that, for the car",
+    de: "Davon für das Auto",
+    tr: "Bunun arabaya yükleneni",
+};
+
+/// What cars have taken, where nobody knows what the home has taken.
+pub const FOR_CAR: Words = Words {
+    en: "Into the car",
+    de: "In das Auto",
+    tr: "Arabaya yüklenen",
+};
+
+/// Above the picture with an hour or a day in each column.
+pub const WHERE_FROM: Words = Words {
+    en: "Where it came from",
+    de: "Woher er kam",
+    tr: "Nereden geldi",
+};
+
+/// A part of a column: straight from the roof.
+pub const SUN: Words = Words {
+    en: "Sun",
+    de: "Sonne",
+    tr: "Güneş",
+};
+
+/// A part of a column.
+pub const BATTERY: Words = Words {
+    en: "Battery",
+    de: "Batterie",
+    tr: "Pil",
+};
+
+/// A part of a column.
+pub const GRID: Words = Words {
+    en: "Grid",
+    de: "Netz",
+    tr: "Şebeke",
+};
+
+/// In the list of what is not known.
+pub const CAR: Words = Words {
+    en: "Car",
+    de: "Auto",
+    tr: "Araba",
+};
+
+/// Opens the numbers behind the picture.
+pub const ALL_NUMBERS: Words = Words {
+    en: "All numbers",
+    de: "Alle Zahlen",
+    tr: "Tüm sayılar",
+};
+
+/// Above the hours or the days in the table.
+pub const TIME: Words = Words {
+    en: "When",
+    de: "Wann",
+    tr: "Ne zaman",
+};
+
+/// Above the sums in the table.
+pub const TOGETHER: Words = Words {
+    en: "Together",
+    de: "Zusammen",
+    tr: "Toplam",
+};
+
+/// The home has not known its meters from the beginning of the time. `{}` is an hour
+/// or a day.
+pub const COUNTED_SINCE: Words = Words {
+    en: "Counted since: {}",
+    de: "Gezählt seit: {}",
+    tr: "Sayım başlangıcı: {}",
+};
+
+/// A part of the home that nobody knows about. `{}` is a list of parts.
+pub const NOT_KNOWN: Words = Words {
+    en: "Not known: {}",
+    de: "Nicht bekannt: {}",
+    tr: "Bilinmiyor: {}",
+};
+
+/// After the name of a part of the home. `{}` is an hour or a day.
+pub const HEARD_LAST: Words = Words {
+    en: "nothing heard since {}",
+    de: "nichts mehr gehört seit {}",
+    tr: "son haber {}",
+};
+
+/// What follows from that.
+pub const NO_USE: Words = Words {
+    en: "Without that, nobody can say how much your home has used.",
+    de: "Ohne das kann niemand sagen, wie viel dein Zuhause verbraucht hat.",
+    tr: "Bu bilinmeden evinin ne kadar kullandığı söylenemez.",
+};
+
+/// Nothing at all is known about the time.
+pub const NOTHING_YET: Words = Words {
+    en: "Nothing is known about this time yet. Look again in an hour.",
+    de: "Über diese Zeit ist noch nichts bekannt. Sieh in einer Stunde noch einmal nach.",
+    tr: "Bu zaman hakkında henüz bir şey bilinmiyor. Bir saat sonra yeniden bak.",
+};
+
+/// The days of the week, in their order.
+pub(crate) const DAYS: [Words; 7] = [
+    MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY,
+];
+
+pub const MONDAY: Words = Words {
+    en: "Mon",
+    de: "Mo",
+    tr: "Pzt",
+};
+
+pub const TUESDAY: Words = Words {
+    en: "Tue",
+    de: "Di",
+    tr: "Sal",
+};
+
+pub const WEDNESDAY: Words = Words {
+    en: "Wed",
+    de: "Mi",
+    tr: "Çar",
+};
+
+pub const THURSDAY: Words = Words {
+    en: "Thu",
+    de: "Do",
+    tr: "Per",
+};
+
+pub const FRIDAY: Words = Words {
+    en: "Fri",
+    de: "Fr",
+    tr: "Cum",
+};
+
+pub const SATURDAY: Words = Words {
+    en: "Sat",
+    de: "Sa",
+    tr: "Cmt",
+};
+
+pub const SUNDAY: Words = Words {
+    en: "Sun",
+    de: "So",
+    tr: "Paz",
+};
+
+// ---- what the hub has found ---------------------------------------------------
+
+/// The heading of what the hub has found, and the link to it.
+pub const NEW_DEVICES: Words = Words {
+    en: "New devices",
+    de: "Neue Geräte",
+    tr: "Yeni cihazlar",
+};
+
+pub const HUE_BRIDGE: Words = Words {
+    en: "Hue bridge",
+    de: "Hue Bridge",
+    tr: "Hue köprüsü",
+};
+
+pub const LIGHTS: Words = Words {
+    en: "LED strip",
+    de: "LED-Streifen",
+    tr: "LED şerit",
+};
+
+/// A device that does not say which of these it is.
+pub const SMALL_DEVICE: Words = Words {
+    en: "Lamp, socket or other device",
+    de: "Lampe, Steckdose oder anderes Gerät",
+    tr: "Lamba, priz ya da başka bir cihaz",
+};
+
+/// What is built into the walls.
+pub const BUILDING: Words = Words {
+    en: "Light switches and blinds of the house",
+    de: "Lichtschalter und Rollläden des Hauses",
+    tr: "Evin ışık anahtarları ve panjurları",
+};
+
+pub const INVERTER: Words = Words {
+    en: "Solar inverter",
+    de: "Wechselrichter der Solaranlage",
+    tr: "Güneş paneli invertörü",
+};
+
+pub const ROBOT_VACUUM: Words = Words {
+    en: "Robot vacuum",
+    de: "Saugroboter",
+    tr: "Robot süpürge",
+};
+
+pub const DOORBELL: Words = Words {
+    en: "Doorbell",
+    de: "Türklingel",
+    tr: "Kapı zili",
+};
+
+pub const CAMERA: Words = Words {
+    en: "Camera",
+    de: "Kamera",
+    tr: "Güvenlik kamerası",
+};
+
+pub const NETWORK_DEVICE: Words = Words {
+    en: "Device for your Wi-Fi",
+    de: "Gerät für dein WLAN",
+    tr: "Wi-Fi cihazı",
+};
+
+pub const RADIO_STICK: Words = Words {
+    en: "USB stick for lamps and sensors",
+    de: "USB-Stick für Lampen und Sensoren",
+    tr: "Lambalar ve sensörler için USB çubuğu",
+};
+
+/// The name that a device has given itself.
+pub const CALLS_ITSELF: Words = Words {
+    en: "It calls itself “{}”.",
+    de: "Es nennt sich „{}“.",
+    tr: "Kendi adı: “{}”.",
+};
+
+pub const NEEDS_THE_BUTTON: Words = Words {
+    en: "To add it, somebody has to press the button on it.",
+    de: "Zum Hinzufügen muss jemand den Knopf darauf drücken.",
+    tr: "Eklemek için birinin üzerindeki düğmeye basması gerekir.",
+};
+
+pub const NEEDS_THE_CODE: Words = Words {
+    en: "To add it, you need the code on its label or in its instructions.",
+    de: "Zum Hinzufügen brauchst du den Code auf seinem Etikett oder in seiner Anleitung.",
+    tr: "Eklemek için etiketindeki ya da kılavuzundaki kod gerekir.",
+};
+
+pub const NEEDS_ITS_PASSWORD: Words = Words {
+    en: "To add it, you need the name and the password for its own app.",
+    de: "Zum Hinzufügen brauchst du den Namen und das Passwort für seine eigene App.",
+    tr: "Eklemek için kendi uygulamasındaki kullanıcı adı ve şifre gerekir.",
+};
+
+pub const NEEDS_ITS_KEY: Words = Words {
+    en: "To add it, you need its key. Whoever set it up has that.",
+    de: "Zum Hinzufügen brauchst du seinen Schlüssel. Den hat, wer es eingerichtet hat.",
+    tr: "Eklemek için cihazın anahtarı gerekir. O, cihazı kuran kişidedir.",
+};
+
+pub const NEEDS_A_NEWER_HUB: Words = Words {
+    en: "Your hub cannot take this in yet.",
+    de: "Das kann dein Hub noch nicht aufnehmen.",
+    tr: "Hub'ın bunu henüz ekleyemiyor.",
+};
+
+/// The link to the settings of a device.
+pub const ITS_SETTINGS: Words = Words {
+    en: "Open its settings",
+    de: "Einstellungen öffnen",
+    tr: "Ayarlarını aç",
+};
+
+pub const WHO_ADDS_THEM: Words = Words {
+    en: "This page only shows what is there. Whoever looks after your hub can add it: the command “sudo cave-home found” on the hub says how.",
+    de: "Diese Seite zeigt nur, was da ist. Hinzufügen kann es, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie.",
+    tr: "Bu sayfa yalnızca neler olduğunu gösterir. Eklemeyi hub'ınla ilgilenen kişi yapabilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler.",
+};
+
+pub const NOTHING_NEW: Words = Words {
+    en: "There is nothing new at home.",
+    de: "Es ist nichts Neues im Zuhause.",
+    tr: "Evde yeni bir şey yok.",
+};
+
+pub const STILL_LOOKING: Words = Words {
+    en: "Your hub is still looking. Open this page again in a minute.",
+    de: "Dein Hub sucht noch. Öffne diese Seite in einer Minute noch einmal.",
+    tr: "Hub'ın hâlâ arıyor. Bir dakika sonra bu sayfayı yeniden aç.",
+};
+
+pub const DOES_NOT_LOOK: Words = Words {
+    en: "Your hub does not look for new devices. Its settings say so.",
+    de: "Dein Hub sucht nicht nach neuen Geräten. So steht es in seinen Einstellungen.",
+    tr: "Hub'ın yeni cihaz aramıyor. Ayarlarında öyle yazıyor.",
+};
+
+// ---- the next days ----------------------------------------------------------
+
+/// The page with what is in the calendars, and the link to it.
+pub const NEXT_DAYS: Words = Words {
+    en: "The next days",
+    de: "Die nächsten Tage",
+    tr: "Önümüzdeki günler",
+};
+
+/// What the link to it is about, for a screen reader, and in place of a name.
+pub const CALENDAR: Words = Words {
+    en: "Calendar",
+    de: "Kalender",
+    tr: "Takvim",
+};
+
+/// In front of the date of today.
+pub const ON_THIS_DAY: Words = Words {
+    en: "Today",
+    de: "Heute",
+    tr: "Bugün",
+};
+
+/// The same for tomorrow.
+pub const ON_THE_NEXT_DAY: Words = Words {
+    en: "Tomorrow",
+    de: "Morgen",
+    tr: "Yarın",
+};
+
+pub(crate) const WHOLE_MONDAY: Words = Words {
+    en: "Monday",
+    de: "Montag",
+    tr: "Pazartesi",
+};
+
+pub(crate) const WHOLE_TUESDAY: Words = Words {
+    en: "Tuesday",
+    de: "Dienstag",
+    tr: "Salı",
+};
+
+pub(crate) const WHOLE_WEDNESDAY: Words = Words {
+    en: "Wednesday",
+    de: "Mittwoch",
+    tr: "Çarşamba",
+};
+
+pub(crate) const WHOLE_THURSDAY: Words = Words {
+    en: "Thursday",
+    de: "Donnerstag",
+    tr: "Perşembe",
+};
+
+pub(crate) const WHOLE_FRIDAY: Words = Words {
+    en: "Friday",
+    de: "Freitag",
+    tr: "Cuma",
+};
+
+pub(crate) const WHOLE_SATURDAY: Words = Words {
+    en: "Saturday",
+    de: "Samstag",
+    tr: "Cumartesi",
+};
+
+pub(crate) const WHOLE_SUNDAY: Words = Words {
+    en: "Sunday",
+    de: "Sonntag",
+    tr: "Pazar",
+};
+
+/// An entry that has no time.
+pub const ALL_DAY: Words = Words {
+    en: "all day",
+    de: "ganztägig",
+    tr: "bütün gün",
+};
+
+/// When something begins that goes on over midnight.
+pub const FROM: Words = Words {
+    en: "from {}",
+    de: "ab {}",
+    tr: "başlangıç {}",
+};
+
+/// When it ends, on its last day.
+pub const UNTIL: Words = Words {
+    en: "until {}",
+    de: "bis {}",
+    tr: "bitiş {}",
+};
+
+/// In place of the name of an entry that has none.
+pub const NO_TITLE: Words = Words {
+    en: "No title",
+    de: "Ohne Titel",
+    tr: "Başlıksız",
+};
+
+/// Whoever has written it down is not sure yet.
+pub const NOT_CERTAIN: Words = Words {
+    en: "not certain yet",
+    de: "noch nicht sicher",
+    tr: "henüz kesin değil",
+};
+
+/// There is no entry.
+pub const NOTHING_PLANNED: Words = Words {
+    en: "Nothing is planned for the next two weeks.",
+    de: "In den nächsten zwei Wochen ist nichts geplant.",
+    tr: "Önümüzdeki iki hafta için bir plan yok.",
+};
+
+/// A calendar that cannot be read at the moment.
+pub const SILENT_CALENDAR: Words = Words {
+    en: "{} cannot be reached right now. Its entries are missing here.",
+    de: "{} ist gerade nicht erreichbar. Die Einträge daraus fehlen hier.",
+    tr: "{} şu anda açılamıyor. İçindekiler burada eksik.",
+};
+
+/// More than fits on the page.
+pub const MORE_PLANNED: Words = Words {
+    en: "There is more in your calendars than fits on this page.",
+    de: "In deinen Kalendern steht mehr, als auf diese Seite passt.",
+    tr: "Takvimlerinde bu sayfaya sığandan fazlası var.",
+};
+
+/// The names of the days, from Monday on.
+pub(crate) const WEEKDAYS: [Words; 7] = [
+    WHOLE_MONDAY,
+    WHOLE_TUESDAY,
+    WHOLE_WEDNESDAY,
+    WHOLE_THURSDAY,
+    WHOLE_FRIDAY,
+    WHOLE_SATURDAY,
+    WHOLE_SUNDAY,
+];
 
 /// Every text, in the order of the table in docs/ui-language.md.
 pub const ALL: &[Words] = &[
@@ -1473,6 +2117,8 @@ pub const ALL: &[Words] = &[
     YES_OPEN,
     ASK_UNLOCK,
     YES_UNLOCK,
+    ASK_RUN,
+    YES_RUN,
     CODE,
     SET,
     SAME_DEVICE,
@@ -1483,9 +2129,23 @@ pub const ALL: &[Words] = &[
     TAKE_ALONG,
     SAVE,
     RENAME_ROOM,
+    NOT_SHOWN,
+    NEVER_HEARD,
+    NO_REACTION,
+    SMOKE,
+    SMOKE_NEXT,
+    GAS,
+    GAS_NEXT,
+    MONOXIDE,
+    MONOXIDE_NEXT,
+    WATER,
+    WATER_NEXT,
     SIGN_IN,
     WRONG_ENTRY,
     SLOW_ENTRY,
+    FORGOTTEN,
+    FORGOTTEN_OTHERS,
+    FORGOTTEN_HUB,
     LATER_ENTRY,
     NO_COOKIE_ENTRY,
     OUT_FOR_NOW,
@@ -1493,6 +2153,28 @@ pub const ALL: &[Words] = &[
     SIGN_OUT_HERE,
     SIGN_OUT_EVERYWHERE,
     SIGN_OUT_NOTE,
+    NEW_DEVICES,
+    HUE_BRIDGE,
+    LIGHTS,
+    SMALL_DEVICE,
+    BUILDING,
+    INVERTER,
+    ROBOT_VACUUM,
+    DOORBELL,
+    CAMERA,
+    NETWORK_DEVICE,
+    RADIO_STICK,
+    CALLS_ITSELF,
+    NEEDS_THE_BUTTON,
+    NEEDS_THE_CODE,
+    NEEDS_ITS_PASSWORD,
+    NEEDS_ITS_KEY,
+    NEEDS_A_NEWER_HUB,
+    ITS_SETTINGS,
+    WHO_ADDS_THEM,
+    NOTHING_NEW,
+    STILL_LOOKING,
+    DOES_NOT_LOOK,
     BACK_HOME,
     NO_PAGE,
     NO_PAGE_NEXT,
@@ -1524,6 +2206,59 @@ pub const ALL: &[Words] = &[
     OTHER_NAME_NEXT,
     HUB_PROBLEM,
     HUB_PROBLEM_NEXT,
+    ENERGY,
+    TODAY,
+    THIS_WEEK,
+    THIS_MONTH,
+    TIMES,
+    HAS_USED,
+    OF_YOUR_OWN,
+    SUN_MADE,
+    FROM_GRID,
+    TO_GRID,
+    FROM_BATTERY,
+    TO_BATTERY,
+    INTO_CAR,
+    FOR_CAR,
+    WHERE_FROM,
+    SUN,
+    BATTERY,
+    GRID,
+    CAR,
+    ALL_NUMBERS,
+    TIME,
+    TOGETHER,
+    COUNTED_SINCE,
+    NOT_KNOWN,
+    HEARD_LAST,
+    NO_USE,
+    NOTHING_YET,
+    MONDAY,
+    TUESDAY,
+    WEDNESDAY,
+    THURSDAY,
+    FRIDAY,
+    SATURDAY,
+    SUNDAY,
+    NEXT_DAYS,
+    CALENDAR,
+    ON_THIS_DAY,
+    ON_THE_NEXT_DAY,
+    WHOLE_MONDAY,
+    WHOLE_TUESDAY,
+    WHOLE_WEDNESDAY,
+    WHOLE_THURSDAY,
+    WHOLE_FRIDAY,
+    WHOLE_SATURDAY,
+    WHOLE_SUNDAY,
+    ALL_DAY,
+    FROM,
+    UNTIL,
+    NO_TITLE,
+    NOT_CERTAIN,
+    NOTHING_PLANNED,
+    SILENT_CALENDAR,
+    MORE_PLANNED,
 ];
 
 #[cfg(test)]

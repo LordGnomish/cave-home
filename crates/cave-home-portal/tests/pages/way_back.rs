@@ -29,7 +29,9 @@ fn pages_after(refused: Option<Problem>, lang: Lang) -> Result<Vec<Element>, Str
             dashboard: &auto_dashboard(home, lang),
             states,
             mode: ViewMode::default(),
+            has_energy: false,
             device_sign_in: DEVICE_SIGN_IN,
+            has_calendars: false,
         })
     };
     let room = home.area("living").ok_or("no room")?;

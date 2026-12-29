@@ -116,7 +116,9 @@ fn the_tile_of_an_event_is_the_one_of_the_page() -> TestResult {
             dashboard: &auto_dashboard(&home, lang),
             states: &states,
             mode: ViewMode::default(),
+            has_energy: false,
             device_sign_in: DEVICE_SIGN_IN,
+            has_calendars: false,
         });
         let places = html::document(&page)?;
         let places = places.all("li");

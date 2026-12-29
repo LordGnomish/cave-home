@@ -526,7 +526,11 @@ impl Inner {
             self.states
                 .async_set_internal(entity_id, state.to_owned(), attributes, false, None);
         if let Err(error) = written {
-            tracing::error!(target: "cave_home_hub", "{error}");
+            tracing::error!(
+                target: "cave_home_hub",
+                "a state cannot be shown: {error} — start your home again, and update it if that \
+                 does not help"
+            );
         }
     }
 }

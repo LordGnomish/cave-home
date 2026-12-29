@@ -19,6 +19,7 @@ its name leads there.
 | [Heat pumps of Viessmann](heat-pump.md) | `vicare:`, and `sudo cave-home vicare sign-in` once |
 | [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |
+| The weather in your garden, with a [station of Ecowitt](weather-station.md) | `ecowitt:` |
 | Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |
 | Wallboxes and cars with evcc | [`evcc:`](solar.md#wallboxes-and-cars-with-evcc) |
 | Microinverters behind an OpenDTU | [`opendtu:`](solar.md#microinverters-behind-an-opendtu) |
@@ -32,7 +33,9 @@ its name leads there.
 | [UniFi](unifi.md): who is at home by their phones, the Wi-Fi for guests, cameras, the doorbell, doors | `unifi:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
+| [The alarm of the house](alarm.md) | `alarm_control_panel:` |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
+| Rules, and [what happens when they switch each other](rules.md) | `automations.yaml` |
 | [What has happened](history.md) | `recorder:` |
 | New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | The page with `https://`, and devices that encrypt | nothing, or [`http:` and `mqtt:`](https.md) |
@@ -55,9 +58,9 @@ has none, say what it is:
 before it closes one. On its page a garage that can stop on its way has a second
 answer, *Open a little*, for some air or for the cat.
 
-A Shelly and an actuator for blinds of free@home always say that they move
-something at a window, and that cannot be changed yet. A garage behind one of them
-opens with one press, and *All blinds down* closes it.
+An actuator for blinds of free@home always says that it moves something at a
+window, and that cannot be changed yet. A garage behind one of them opens with one
+press, and *All blinds down* closes it.
 
 ## Passwords
 

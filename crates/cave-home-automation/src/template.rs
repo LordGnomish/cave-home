@@ -6,7 +6,7 @@
 //! registers the HA-flavoured globals/filters listed in
 //! `register` in its modules.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py`
+//! # Upstream: `homeassistant/helpers/template/__init__.py`
 
 mod dates;
 mod lists;
@@ -21,6 +21,7 @@ mod strftime;
 mod text;
 mod times;
 pub(crate) mod value;
+mod work;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock, Weak};
@@ -55,9 +56,11 @@ fn both(
 ) {
     let filter = answer.clone();
     env.add_filter(name, move |value: JinjaValue, given: Rest<JinjaValue>| {
+        work::goes_through_all(&value)?;
         filter(&value, &Given::new(given, names)?)
     });
     env.add_function(name, move |value: JinjaValue, given: Rest<JinjaValue>| {
+        work::goes_through_all(&value)?;
         answer(&value, &Given::new(given, names)?)
     });
 }
@@ -126,6 +129,7 @@ pub(crate) const OF_THE_HOME: [&str; 25] = [
 
 fn environment(home: &Weak<StateMachine>, is_limited: bool) -> Environment<'static> {
     let mut env = Environment::new();
+    env.set_fuel(Some(work::STEPS));
     env.set_formatter(|out, _, value| {
         out.write_str(&value::printed(value))
             .map_err(JinjaError::from)
@@ -153,7 +157,7 @@ fn environment(home: &Weak<StateMachine>, is_limited: bool) -> Environment<'stat
 /// Wrapper around a `minijinja` template string, paired with a state
 /// machine for global lookups.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template`
+/// # Upstream: `homeassistant/helpers/template/__init__.py::Template`
 pub struct Template {
     src: String,
     /// Whether it gets along without the home.
@@ -182,7 +186,7 @@ impl std::fmt::Debug for Template {
 impl Template {
     /// Build a new template from `src` against the given state machine.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.__init__`
+    /// # Upstream: `homeassistant/helpers/template/__init__.py::Template.__init__`
     pub fn new(src: impl Into<String>, state_machine: Arc<StateMachine>) -> Self {
         Self {
             src: src.into(),
@@ -204,7 +208,7 @@ impl Template {
     ///
     /// `variables` is merged into the global scope under each key.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::Template.async_render`
+    /// # Upstream: `homeassistant/helpers/template/__init__.py::Template.async_render`
     pub fn render(&self, variables: &Value) -> HassResult<String> {
         self.print(JinjaValue::from_serialize(variables))
     }
@@ -234,9 +238,11 @@ impl Template {
         })?;
         let env = self.state_machine.templates();
         let env = env.get(&self.state_machine, self.is_limited);
+        work::begin();
         let text = env
             .template_from_str(&written.template)
             .and_then(|template| template.render(variables))
+            .and_then(|text| work::goes_through(0).map(|()| text))
             .map_err(|e| HassError::TemplateError(e.to_string()))?;
         if text.len() > LONGEST {
             let long = "the template gives more text than there is room for";
@@ -249,7 +255,7 @@ impl Template {
     /// `template` trigger. True are `true`, `yes`, `on`, `enable` and every
     /// number but 0. (The `template` condition takes `true` alone.)
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/helpers/template/__init__.py::result_as_boolean`
+    /// # Upstream: `homeassistant/helpers/template/__init__.py::result_as_boolean`
     pub fn render_bool(&self, variables: &Value) -> HassResult<bool> {
         self.render(variables).map(|rendered| is_yes(&rendered))
     }

@@ -14,7 +14,7 @@ use serde_json::Value as Json;
 use super::numbers::{kind_name, ordinal, place};
 use super::python::{Given, Number, default_for, error, is_equal, is_in, is_iterable, items, real};
 use super::value::{printed, to_json};
-use super::{Answer, both, text};
+use super::{Answer, both, text, work};
 
 /// Steps a search may take in a text before it is given up.
 const LONGEST_SEARCH: usize = 1_000_000;
@@ -127,25 +127,47 @@ fn register_filters(env: &mut Environment<'static>) {
     });
     env.add_filter("to_json", |value: Value, given: Rest<Value>| {
         let given = Given::new(given, &["ensure_ascii", "pretty_print", "sort_keys"])?;
+        work::goes_through_all(&value)?;
+        if has_nothing(&value) {
+            return Err(error("`to_json` got something that is not there"));
+        }
         let is_set = |name: &str| given.get(name).is_some_and(|value| value.is_true());
         written_json(&value, is_set("ensure_ascii"), is_set("pretty_print"))
     });
-    env.add_filter("string", |value: Value| printed(&value));
+    env.add_filter("string", |value: Value| {
+        work::goes_through_all(&value).map(|()| printed(&value))
+    });
     env.add_filter("random", |value: Value| {
         let all = items(&value)?;
         let place = chance(all.len()).ok_or_else(|| error("`random` needs something"))?;
         Ok::<Value, Error>(all[place].clone())
     });
-    let shuffle = |value: Value| {
-        let mut left = items(&value)?;
+    both(env, "shuffle", &["seed"], |value, given| {
+        let mut seed = given
+            .get("seed")
+            .filter(|seed| !seed.is_none())
+            .map(|seed| {
+                // The same seed gives the same order, though not that of Python.
+                let sum =
+                    |sum: u64, byte: u8| (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+                seed.to_string().bytes().fold(0xcbf2_9ce4_8422_2325, sum)
+            });
+        let mut left = items(value)?;
         let mut mixed = Vec::with_capacity(left.len());
-        while let Some(place) = chance(left.len()) {
-            mixed.push(left.swap_remove(place));
+        while !left.is_empty() {
+            let count = left.len();
+            let place = seed.as_mut().map_or_else(
+                || chance(count),
+                |seed| {
+                    *seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+                    let count = u64::try_from(count).unwrap_or(u64::MAX);
+                    usize::try_from((*seed >> 32) % count).ok()
+                },
+            );
+            mixed.push(left.swap_remove(place.unwrap_or(0)));
         }
-        Ok::<Value, Error>(mixed.into())
-    };
-    env.add_function("shuffle", shuffle);
-    env.add_filter("shuffle", shuffle);
+        Ok(mixed.into())
+    });
 
     env.add_test("list", |value: Value| value.kind() == ValueKind::Seq);
     env.add_test("string_like", |value: Value| value.as_str().is_some());
@@ -231,14 +253,17 @@ fn merge(all: &mut Json, block: Json, is_deep: bool) {
 
 /// The answers of several entities in one list.
 fn merge_response(value: &Value) -> Answer {
-    let Json::Object(answers) = to_json(value) else {
-        return Err(error("`merge_response` needs the answer of an action"));
-    };
-    let (mut all, mut is_list) = (Vec::new(), false);
-    for (entity_id, answer) in answers {
-        let Json::Object(mut answer) = answer else {
-            return Err(error("`merge_response` needs the answer of an action"));
+    let wrong = || error("`merge_response` needs the answer of an action");
+    if value.kind() != ValueKind::Map {
+        return Err(wrong());
+    }
+    let mut all = Vec::new();
+    // In the order in which they stand there.
+    for key in value.try_iter()? {
+        let Json::Object(mut answer) = to_json(&value.get_item(&key)?) else {
+            return Err(wrong());
         };
+        let (entity_id, mut is_list) = (key.to_string(), false);
         let mut only = answer.iter().next();
         if let Some((name, Json::Array(items))) = only.take_if(|_| answer.len() == 1) {
             is_list = true;
@@ -263,6 +288,23 @@ fn merge_response(value: &Value) -> Answer {
         }
     }
     Ok(Value::from_serialize(all))
+}
+
+/// Whether something in `value` is not defined.
+fn has_nothing(value: &Value) -> bool {
+    let is_block = value.kind() == ValueKind::Map;
+    value.is_undefined()
+        || matches!(value.kind(), ValueKind::Seq | ValueKind::Map)
+            && value.try_iter().is_ok_and(|mut all| {
+                all.any(|item| {
+                    let item = if is_block {
+                        value.get_item(&item)
+                    } else {
+                        Ok(item)
+                    };
+                    item.is_ok_and(|item| has_nothing(&item))
+                })
+            })
 }
 
 fn written_json(value: &Value, is_ascii: bool, is_pretty: bool) -> Result<String, Error> {

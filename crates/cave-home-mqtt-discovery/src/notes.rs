@@ -2,8 +2,8 @@
 //! What the log says about announcements: one line each time something begins,
 //! with the topic and the reason, and nothing else a device has said.
 
+use crate::fields::Problem;
 use std::collections::HashMap;
-use std::fmt::Display;
 
 /// How many things the log says something about at the same time. Whoever
 /// announces a thousand things nobody can use does not fill the disk with it.
@@ -28,12 +28,13 @@ pub struct Notes {
 
 impl Notes {
     /// Say once that `what` is not shown because of `why`.
-    pub fn say(&mut self, what: &str, why: &impl Display) {
+    pub fn say(&mut self, what: &str, why: &Problem) {
         self.say_for(what, what, why);
     }
 
     /// The same once for all that belongs to `whole`.
-    pub fn say_for(&mut self, whole: &str, what: &str, why: &impl Display) {
+    pub fn say_for(&mut self, whole: &str, what: &str, why: &Problem) {
+        let step = why.next_step();
         let (whole, what, why) = (on_one_line(whole), on_one_line(what), why.to_string());
         if self.said.get(&whole) == Some(&why) {
             return;
@@ -50,7 +51,8 @@ impl Notes {
         }
         tracing::warn!(
             target: "cave_home_mqtt_discovery",
-            "the device at `{what}` cannot be shown in your home as it introduces itself: {why}"
+            "the device at `{what}` cannot be shown in your home as it introduces itself: {why} — \
+             {step}"
         );
         self.said.insert(whole, why);
     }

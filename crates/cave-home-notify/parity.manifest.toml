@@ -243,6 +243,10 @@ note     = "homeassistant/components/ntfy/event.py: an entity for a topic a prog
 # ---- tests -------------------------------------------------------------------
 
 [[spec_test]]
+designed_for = "What a real ntfy of this version answers to 337 requests. Nine answers here are others on purpose, each with its reason"
+ours         = "tests/phone/recorded.rs, tests/phone/recorded/ntfy.jsonl, examples/record_ntfy.rs"
+
+[[spec_test]]
 designed_for = "ntfy docs/publish.md"
 ours         = "tests/phone/publish.rs"
 

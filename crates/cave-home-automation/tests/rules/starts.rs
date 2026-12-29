@@ -3,13 +3,14 @@
 //! (described at <https://www.home-assistant.io/docs/configuration/events/>),
 //! which other rules can follow. It is sent when the rule counts as running
 //! and before its first step (`started_action` in
-//! `components/automation/__init__.py` of release 2026.5.2).
+//! `components/automation/entity.py`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cave_home_automation::automation::conditions::ConditionStateValue;
 use cave_home_automation::automation::{Action, AutomationConfig, Condition, Trigger};
-use cave_home_automation::{Clock, Context, Event, ListenerHandle};
+use cave_home_automation::service::service_handler;
+use cave_home_automation::{Clock, Context, Event, ListenerHandle, SupportsResponse};
 use serde_json::{Value, json};
 use time::macros::datetime;
 
@@ -79,7 +80,11 @@ async fn a_rule_says_that_it_begins() -> TestResult {
         .map(|event| event.event_type.as_str())
         .collect();
     assert_eq!(kinds, ["automation_triggered", "call_service"]);
-    assert_eq!(events[0].data, json!({ "name": "The bell at the gate" }));
+    let said = json!({
+        "name": "The bell at the gate", "item_id": "bell",
+        "source": "state of binary_sensor.button",
+    });
+    assert_eq!(events[0].data, said);
     // One context for the whole run, which says what it follows.
     let [begins, called] = events.as_slice() else {
         return Err("there are two events".into());
@@ -121,7 +126,8 @@ async fn a_rule_that_does_not_begin_says_nothing() -> TestResult {
     press(&home)?;
     assert_eq!(starts(&events), NOTHING, "it is turned off");
     assert!(home.engine.run_manual("bell", None, true).await?);
-    assert_eq!(starts(&events), [json!({ "name": "The bell at the gate" })]);
+    let said = json!({ "name": "The bell at the gate", "item_id": "bell" });
+    assert_eq!(starts(&events), [said]);
     Ok(())
 }
 
@@ -506,5 +512,41 @@ async fn an_entity_says_how_its_rule_is_at_that_moment() -> TestResult {
     let desk = home.states.get("automation.desk").ok_or("it is there")?;
     assert_eq!(desk.state, "off");
     assert!(!home.engine.list()[0].enabled);
+    Ok(())
+}
+
+/// Something goes wrong in a step, at the start of a run or later. That run has
+/// failed, the rule does not count as running, and those behind it begin.
+#[tokio::test(start_paused = true)]
+async fn a_step_that_goes_wrong_ends_its_run() -> TestResult {
+    for pause in ["", "    - delay: 1\n"] {
+        let mut home = Home::with(&["test.go"])?.with_entities();
+        let torn = service_handler(|call| {
+            assert!(call.data.is_null(), "on purpose");
+            async { Ok(None) }
+        });
+        home.services
+            .register("test", "torn", torn, None, SupportsResponse::None);
+        let text = format!(
+            "- id: first\n  alias: first\n  triggers: {{ trigger: event, event_type: go }}\n  \
+             actions:\n{pause}    - action: test.torn\n    - action: test.go\n- id: second\n  alias: \
+             second\n  triggers: {{ trigger: event, event_type: automation_triggered, event_data: \
+             {{ name: first }} }}\n  actions: [{{ action: test.go }}]\n"
+        );
+        for rule in read(&text)?.rules {
+            home.add(rule.config)?;
+        }
+        for round in 1..=2 {
+            home.send("go", Value::Null);
+            home.wait(3).await;
+            assert_eq!(home.called().await, ["test.go"], "{round}");
+            let first = home.engine.list().into_iter();
+            let mut first = first.filter(|rule| rule.config.id == "first");
+            let first = first.next().ok_or("no rule")?;
+            assert_eq!((first.run_count, first.error_count), (0, round));
+            let shown = home.states.get("automation.first").ok_or("no entity")?;
+            assert_eq!(shown.attributes["current"], 0);
+        }
+    }
     Ok(())
 }

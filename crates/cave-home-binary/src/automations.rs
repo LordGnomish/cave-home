@@ -548,7 +548,7 @@ fn about(file: &RuleFile, lines: &Lines<'_>) -> (Vec<String>, bool) {
 /// Returns its text as well.
 fn follow_file(home: &Home, name: &str, path: &Path) -> Result<(String, Followed), RulesError> {
     let (text, file) = read(path)?;
-    let followed = follow_rules(home, file, &Lines::File(name))?;
+    let followed = follow_rules(home, &file, &Lines::File(name))?;
     Ok((text, followed))
 }
 
@@ -557,14 +557,15 @@ fn follow_file(home: &Home, name: &str, path: &Path) -> Result<(String, Followed
 fn follow_text(home: &Home, text: &Text) -> Result<Followed, Vec<String>> {
     let lines = Lines::Parts(text);
     let file = rules::from_text(text.as_str()).map_err(RulesError::Problems);
-    let followed = file.and_then(|file| follow_rules(home, file, &lines));
+    let followed = file.and_then(|file| follow_rules(home, &file, &lines));
     followed.map_err(|error| error.told(&lines))
 }
 
-fn follow_rules(home: &Home, file: RuleFile, lines: &Lines<'_>) -> Result<Followed, RulesError> {
+fn follow_rules(home: &Home, file: &RuleFile, lines: &Lines<'_>) -> Result<Followed, RulesError> {
     let (on, off) = on_and_off(&file.rules);
+    add(home, file.rules.clone())?;
+    // Behind that, because a rule can name another one of the file.
     let missing = missing::in_home(home, &file.rules);
-    add(home, file.rules)?;
     let mut about = Vec::new();
     for note in &file.notes {
         about.extend(lines.note(note));
@@ -829,6 +830,36 @@ mod tests {
 
         assert!(add(&place.home, three_rules()?).is_ok());
         assert_eq!(place.followed(), ["morning", "night", "noon"]);
+        Ok(())
+    }
+
+    /// The program is newer and the file is not. What was all right goes on: the copy has
+    /// the same text, so there is nothing that the home could go back to.
+    #[test]
+    fn rules_go_on_when_the_program_is_newer() -> TestResult {
+        let place = Place::new()?;
+        let text = r#"
+- id: bath
+  triggers: { trigger: state, entity_id: switch.window, to: "on" }
+  conditions:
+    - condition: state
+      entity_id: climate.bath
+      attribute: hvac_action
+      state: heating
+      for: "00:10:00"
+  actions: { action: light.turn_on, target: { entity_id: light.bed } }
+- id: water
+  triggers: { trigger: state, entity_id: binary_sensor.water, to: "on" }
+  actions: { action: valve.close_valve, target: { entity_id: valve.main } }
+"#;
+        for name in [FILE_NAME, COPY_NAME] {
+            fs::write(place.folder.join(name), text)?;
+        }
+        let mut said = Vec::new();
+        follow(&place.home, &place.folder, |line| {
+            said.push(line.to_owned());
+        });
+        assert_eq!(place.followed(), ["bath", "water"], "{said:#?}");
         Ok(())
     }
 

@@ -32,18 +32,25 @@ everything that was found, for programs.
 How to have it look in one network only, or not at all, stands in
 [a page of its own](devices/finding.md).
 
+## On the page of your home
+
+At the end of the page of your home, "New devices" shows the same without technical
+words, for everybody who can sign in there. It only shows them: a device that has your
+hub in its own settings comes by itself, and for the others somebody needs the command
+above.
+
 ## What it can find
 
 | At home | How it is noticed |
 | ------- | ----------------- |
-| Hue bridge, WLED strips, ESPHome, Shelly, new Matter devices, accessories for Apple Home | They introduce themselves in the network. |
+| Hue bridge, WLED strips, ESPHome, Shelly, new Matter devices, accessories for Apple Home, robot vacuums with Valetudo, inverters of SolarEdge | They introduce themselves in the network. |
 | Tasmota | Only if this is switched on in the device. |
 | KNX and free@home, UniFi consoles, cameras and doorbells | They answer when your hub asks who is there. A [UniFi](devices/unifi.md) console brings its cameras and its doorbell with it. |
 | Sticks for Zigbee, Thread and Z-Wave | Your hub sees them at its USB ports. [Zigbee](devices/zigbee.md) says what to do with one. |
 | Sonos, Chromecast, AirPlay, printers, the router | They are noticed, and your hub does nothing with them. |
 
-Your home can take in more than it finds, such as robot vacuums, inverters and the
-watering of the garden: [this table](devices/README.md) says what to write for them.
+Your home can take in more than it finds, such as the inverters of other makers and
+the watering of the garden: [this table](devices/README.md) says what to write for them.
 
 A device that is switched on introduces itself, and is in the list a few
 seconds later. If you unplug one, it stays in the list for up to 75 minutes,

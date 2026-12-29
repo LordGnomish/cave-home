@@ -3,7 +3,7 @@
 //!
 //! The behaviour is that of `state.py` and `numeric_state.py` in
 //! `components/homeassistant/triggers/`, `components/template/trigger.py` and
-//! `helpers/condition.py` of release 2026.5.2.
+//! `helpers/condition/conditions.py`.
 
 use std::collections::BTreeMap;
 

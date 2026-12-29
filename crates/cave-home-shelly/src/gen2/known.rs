@@ -14,6 +14,18 @@ const PARTS: usize = 512;
 /// How much is kept of a device. The largest one says a tenth of it.
 const MOST: usize = 512 * 1024;
 
+/// How many effects a light may know, and how long the name of one is.
+const EFFECTS: usize = 256;
+const EFFECT: usize = 64;
+
+/// Something a light can show by itself: a fire, a rainbow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    /// Whether it is in the colour that somebody chooses.
+    pub has_color: bool,
+}
+
 /// What a device is (`Shelly.GetDeviceInfo`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Info {
@@ -28,8 +40,10 @@ pub struct Info {
     /// What it wants a password for, which is what it calls itself. `None` if
     /// it has none.
     pub realm: Option<String>,
-    /// The name on the box, of a device that carries it with it.
+    /// The name on the box and who has made it, of a device by somebody else
+    /// with a part by Shelly in it.
     pub product: Option<String>,
+    pub maker: Option<String>,
 }
 
 impl Info {
@@ -43,6 +57,7 @@ impl Info {
             version: text(said, &["ver"]).unwrap_or_default().to_owned(),
             realm: is_yes(said, &["auth_en"]).then(|| id.to_owned()),
             product: text(said, &["jwt", "n"]).map(str::to_owned),
+            maker: text(said, &["jwt", "m"]).map(str::to_owned),
         })
     }
 
@@ -69,6 +84,9 @@ pub struct Known {
     /// The components a household has made or paired, which are not in the
     /// status of the device.
     pub extra: Vec<String>,
+    /// What its lights can show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
 }
 
 impl Known {
@@ -78,6 +96,7 @@ impl Known {
             config: Value::Object(config),
             status: Value::Object(status),
             extra: Vec::new(),
+            effects: Vec::new(),
         }
     }
 
@@ -190,8 +209,9 @@ impl Known {
     }
 
     /// Take a page of the components a household has made or paired
-    /// (`Shelly.GetComponents`).
-    pub fn learn(&mut self, components: &[Value]) {
+    /// (`Shelly.GetComponents`). Returns whether there was room for all of them.
+    pub fn learn(&mut self, components: &[Value]) -> bool {
+        let mut has_room = true;
         let mut all = self.size();
         for component in components {
             let Some(key) = text(component, &["key"]) else {
@@ -201,15 +221,16 @@ impl Known {
             let mut config = part("config").unwrap_or_default();
             config.extend(part("attrs").unwrap_or_default());
             let status = part("status").unwrap_or_default();
+            let with = all + size_of(&config) + size_of(&status) + 2 * key.len() + 8;
+            let is_new = !self.extra.iter().any(|known| known == key);
             // The status takes the place of the one before.
-            all += size_of(&config) + size_of(&status) + 2 * key.len() + 8;
-            if all - size(&self.status[key]).min(all) > MOST {
-                return;
+            let is_too_long = with - size(&self.status[key]).min(with) > MOST;
+            if is_too_long || (is_new && self.extra.len() >= PARTS) {
+                has_room = false;
+                continue;
             }
-            if !self.extra.iter().any(|known| known == key) {
-                if self.extra.len() >= PARTS {
-                    return;
-                }
+            all = with;
+            if is_new {
                 self.extra.push(key.to_owned());
             }
             if let Value::Object(all) = &mut self.config {
@@ -220,6 +241,21 @@ impl Known {
                 all.insert(key.to_owned(), Value::Object(status));
             }
         }
+        has_room
+    }
+
+    /// Take a page of the effects of its lights (`LedStrip.ListAllEffects`).
+    pub fn learn_effects(&mut self, effects: &[Value]) {
+        let effects = effects.iter().filter_map(|effect| {
+            let name = text(effect, &["key"]).filter(|name| name.len() <= EFFECT)?;
+            let controls = effect["controls"].as_array();
+            Some(Effect {
+                name: name.to_owned(),
+                has_color: controls.is_some_and(|all| all.iter().any(|one| one == "rgb")),
+            })
+        });
+        let room = EFFECTS.saturating_sub(self.effects.len());
+        self.effects.extend(effects.take(room));
     }
 
     /// Whether the valve `key` follows its gateway.
@@ -374,8 +410,8 @@ mod tests {
                 "status": {"value": value},
             })
         };
-        known.learn(&[one(200, 1), json!({"status": {}}), one(201, 1)]);
-        known.learn(&[one(200, 2)]);
+        assert!(known.learn(&[one(200, 1), json!({"status": {}}), one(201, 1)]));
+        assert!(known.learn(&[one(200, 2)]));
         assert_eq!(known.extra, ["number:200", "number:201"]);
         assert_eq!(
             known.settings("number:200"),
@@ -383,8 +419,11 @@ mod tests {
         );
         assert_eq!(known.status["number:200"], json!({"value": 2}));
         let many: Vec<Value> = (0..PARTS + 5).map(|id| one(id, 1)).collect();
-        known.learn(&many);
+        assert!(!known.learn(&many), "there is no room for all of them");
         assert_eq!(known.extra.len(), PARTS);
+        // One that is known goes on changing, also behind one that is too much.
+        assert!(!known.learn(&[one(PARTS + 9, 1), one(200, 3)]));
+        assert_eq!(known.status["number:200"], json!({"value": 3}));
         Ok(())
     }
 

@@ -3,12 +3,13 @@
 
 use super::flat::{attributes, battery, capability, robbie, status, with};
 use super::robot::{TestRobot, Wrong};
-use super::support::{Changes, House, TestResult, impatient, pace, with_robot};
+use super::support::{Changes, House, Log, TestResult, impatient, pace, with_robot};
 use crate::valetudo::{Status, Vacuums};
 use serde_json::{Value, json};
 
 #[tokio::test]
 async fn a_robot_goes_and_comes_back() -> TestResult {
+    let (log, _listening) = Log::listen();
     let robot = TestRobot::start(robbie()).await?;
     let config = with_robot(&robot)?;
     let house = House::start(config)?;
@@ -36,6 +37,12 @@ async fn a_robot_goes_and_comes_back() -> TestResult {
     let mut robot = TestRobot::start_at(address, answers).await?;
     house.until_it_is("vacuum.robbie", "cleaning").await?;
     house.until_status(Status::Connected).await?;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines[1].ends_with(": your robot vacuum answers again"),
+        "{lines:?}"
+    );
     assert_eq!(robot.orders_so_far(), []);
     robot.becomes(attributes()).await?;
     house.until_it_is("vacuum.robbie", "docked").await?;

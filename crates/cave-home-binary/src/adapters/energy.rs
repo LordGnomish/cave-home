@@ -9,6 +9,7 @@
 
 use super::{Adapter, NotNow, With, house};
 use crate::configuration::{HomeSettings, Reading, Section};
+use crate::memory::Memory;
 use cave_home_configuration::{Block, Expected, Findings, Node, Place, Value};
 use cave_home_energy::{Battery, Car, Energy, EnergyConfig, Flow, Grid, Roof};
 use std::cell::RefCell;
@@ -20,10 +21,16 @@ const FILE_NAME: &str = "energy.json";
 
 pub struct Balance;
 
+/// It runs, and the page knows its counters.
+pub struct Counts {
+    energy: Energy,
+    memory: Memory,
+}
+
 impl Adapter for Balance {
     const NAME: &'static str = "the energy of your home";
     type Settings = EnergyConfig;
-    type Running = Energy;
+    type Running = Counts;
 
     fn read(reading: &mut Reading, home: &HomeSettings) -> Option<EnergyConfig> {
         reading.section("energy", |section| settings(section, home))
@@ -32,22 +39,25 @@ impl Adapter for Balance {
     fn start(
         settings: &EnergyConfig,
         with: &With,
-    ) -> impl Future<Output = Result<Energy, NotNow>> + Send {
+    ) -> impl Future<Output = Result<Counts, NotNow>> + Send {
         let config = EnergyConfig {
             file: Some(with.folder.join(FILE_NAME)),
             ..settings.clone()
         };
-        let started = Energy::start(config, &with.home);
-        async {
+        let started = Energy::start(config.clone(), &with.home);
+        let memory = with.memory.clone();
+        async move {
             let mut energy = started.map_err(|error| NotNow::Never(error.to_string()))?;
             // The rules, which are read next, find its sensors.
             energy.first_look().await;
-            Ok(energy)
+            memory.counts_with(Some(config));
+            Ok(Counts { energy, memory })
         }
     }
 
-    async fn stop(running: Energy) {
-        running.stop().await;
+    async fn stop(Counts { energy, memory }: Counts) {
+        memory.counts_with(None);
+        energy.stop().await;
     }
 }
 

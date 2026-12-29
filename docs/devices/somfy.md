@@ -91,6 +91,8 @@ somfy:
 "Open" and "close" then both press the button. Your home does not know where the
 gate is, so a rule that is to close it can open it. After a press, one in the app as
 well, it waits half a minute before the next one, which would stop the gate half way.
+There is no "stop": the button would start a gate that stands still already, and your
+home does not know when it does.
 
 ## What is in your home then
 
@@ -113,7 +115,12 @@ way, there is a problem in your home that you can use in a rule.
 
 **A blind and its slats at once.** A motor stops for the second of two orders. In a
 rule, `overkiz.set_cover_position_and_tilt` with a `position` and a
-`tilt_position` moves both together, if the blind can do that.
+`tilt_position` moves both together, if the blind can do that. If you give the two one
+after the other, the slats turn when the blind has arrived.
+
+**Quietly.** Some shutters can move slowly. In a rule, write `speed: slow` below the
+`position`, or alone for `cover.open_cover` and `cover.close_cover`. One that cannot
+moves as it always does.
 
 **"Stop" on an older motor.** On the remote control of a motor with RTS, "stop" and
 "my" are the same button: while the motor runs it stops, and while it stands still it

@@ -1,38 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `cave-home-zwave` — a Z-Wave Command Class encode/decode + value-model engine.
+//! `cave-home-zwave` — the commands of Z-Wave.
 //!
-//! This crate is the **brain** that turns a raw Z-Wave application payload into
-//! something the rest of cave-home can reason about, and back again. It models
-//! the Z-Wave Command Class (CC) framing, decodes the core Command Classes a
-//! home actually uses into typed commands, projects those onto a protocol- and
-//! vendor-neutral [`value::Value`], and renders that value as a grandma-friendly
-//! sentence in EN / DE / TR.
+//! What a device says over the radio is a command: a class, a number and a body.
+//! [`command_class`] reads and writes twelve classes the way node-zwave-js
+//! 15.34.1 (MIT) does, [`value`] says what such a command means to a home, and
+//! [`label`] says it in English, German and Turkish. [`sensor_decode`] has the
+//! form in which numbers travel, [`address`] names a device and its parts.
 //!
-//! It is **pure logic**: std-only, no external crates, no network, no hardware,
-//! no `unsafe`. Every parser returns a [`error::ZwaveResult`] and never panics
-//! on malformed input.
+//! [`serial`] speaks to a stick at a serial port or in the network.
 //!
-//! # Scope (Phase 1 MVP)
-//!
-//! - [`command_class`] — the [`CommandClass`] id enum + the typed [`Command`]
-//!   model, with [`Command::decode`] / [`Command::encode`]. Implemented Command
-//!   Classes: Basic, Binary Switch, Multilevel Switch, Binary Sensor,
-//!   Multilevel Sensor, Meter, Color Switch, Thermostat Setpoint, Configuration,
-//!   Notification, Battery.
-//! - [`sensor_decode`] — the shared precision/scale/size fixed-point value
-//!   encoding used by Multilevel Sensor, Meter and Thermostat Setpoint.
-//! - [`value`] — the typed [`Value`] model the decoders produce.
-//! - [`address`] — node + endpoint addressing and a household device-role hint.
-//! - [`label`] — grandma-friendly localized rendering (Charter §6.3, ADR-007).
-//!
-//! Provenance: implemented first-party from the **public** Silicon Labs Z-Wave
-//! Command Class specification (clean-room). Per ADR-001, node-zwave-js was the
-//! ecosystem reference; no GPL/AGPL source was read or ported.
-//!
-//! The transport half of Z-Wave — the Serial API / Z/IP link to a 700/800-series
-//! controller, inclusion / exclusion + S2 security, network management,
-//! association groups and OTA — is hardware/serial/crypto-bound and is deferred
-//! to Phase 1b, enumerated in `parity.manifest.toml` under `[[unmapped]]`.
+//! Joining, the keys and the entities are not here yet, and no program uses the
+//! crate. `parity.manifest.toml` lists what is there and what is missing. Every
+//! reader returns a [`error::ZwaveResult`] and never panics.
 //!
 //! # Example
 //!
@@ -53,7 +32,9 @@ pub mod command_class;
 pub mod error;
 pub mod label;
 pub mod sensor_decode;
+pub mod serial;
 pub mod value;
+mod wire;
 
 pub use address::{Address, DeviceRole};
 pub use command_class::{Command, CommandClass, LevelChange, ThermostatMode};

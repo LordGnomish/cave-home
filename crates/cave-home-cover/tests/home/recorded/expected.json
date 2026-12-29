@@ -204,7 +204,11 @@
    "position": 100,
    "tilt": null,
    "features": 271,
-   "device_class": "window"
+   "device_class": "window",
+   "speeds": [
+    "fast",
+    "slow"
+   ]
   },
   "io://1234-5678-1516/3656107": {
    "state": "open",
@@ -300,6 +304,19 @@
    "tilt": 100,
    "features": 143,
    "device_class": "blind"
+  }
+ },
+ "cloud_nexity_rail_din_europe": {
+  "io://1234-5678-1698/141613": {
+   "state": "open",
+   "position": 100,
+   "tilt": null,
+   "features": 271,
+   "device_class": "shutter",
+   "speeds": [
+    "fast",
+    "slow"
+   ]
   }
  }
 }

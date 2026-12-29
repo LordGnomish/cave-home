@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context as Turn, Waker};
@@ -35,7 +36,7 @@ use crate::automation::engine::{Automation, AutomationConfig, EVENT_AUTOMATION_T
 use crate::automation::plan::{Exceeded, Mode, Plan};
 use crate::automation::watch::{Around, Attached, Firing, Follower};
 use crate::context::Context;
-use crate::error::HassResult;
+use crate::error::{HassError, HassResult};
 use crate::event_bus::{Event, EventOrigin};
 use crate::script::ScriptContext;
 use crate::script::run::{Run, asked};
@@ -120,8 +121,9 @@ impl Follower for Rule {
         let sm = &self.home.sm;
         let by = started_by(&firing.variables);
         let mut behind = Behind::of_rules(Cause::now());
-        if let Some(what) = &by {
-            behind = behind.with(&sm.switched().behind(sm, what));
+        if let Some(what) = by.as_ref().filter(|_| !firing.is_calm) {
+            let context = firing.context.as_ref();
+            behind = behind.with(&sm.switched().behind(sm, what, context));
         }
         let is_circle = behind.rules.has(&self.id);
         behind = behind.and(&self.id, by.as_ref());
@@ -192,7 +194,7 @@ impl Rule {
 
 /// A new context for what follows from that of `cause`.
 ///
-/// # Upstream: `homeassistant/components/automation/__init__.py::async_trigger`
+/// # Upstream: `homeassistant/components/automation/entity.py::async_trigger`
 fn following(cause: Option<&Context>) -> Context {
     Context::with_links(None, cause.map(|cause| cause.id.clone()))
 }
@@ -285,7 +287,8 @@ impl Rule {
                     target: "cave_home_automation::engine",
                     automation = %self.id,
                     %error,
-                    "a variable has no answer, and the automation is not started"
+                    "a variable has no answer, and the automation is not started — look at its \
+                     `variables`"
                 );
                 None
             }
@@ -315,6 +318,16 @@ impl Rule {
         }
     }
 
+    /// Whether a run that somebody waits for would wait for that one itself, or
+    /// end it: it is `behind` that, and has not ended. A rule that has only
+    /// switched what has led to this waits for nobody.
+    ///
+    /// # Upstream: `homeassistant/helpers/script.py::Script._async_run` (the
+    ///   recursion that is not allowed)
+    pub fn is_behind_itself(&self, behind: &Behind) -> bool {
+        matches!(self.plan.mode, Mode::Restart | Mode::Queued) && behind.is_waited_for_by(&self.id)
+    }
+
     /// Begins a run, for somebody who waits until it is `done` also if the rule
     /// is turned off. `behind` is what has led to it.
     pub fn begin(
@@ -324,7 +337,8 @@ impl Rule {
         done: Option<Done>,
         behind: &Behind,
     ) -> Result<(), No> {
-        let is_over = self.take_place(done.is_some())?;
+        let is_waited_for = done.is_some();
+        let is_over = self.take_place(is_waited_for)?;
         let beginner = Beginner {
             rule: self.clone(),
             context,
@@ -332,7 +346,7 @@ impl Rule {
             is_over,
             done,
             cause: Cause::now().and(&self.id),
-            behind: behind.and(&self.id, None),
+            behind: behind.run_of(&self.id, is_waited_for),
         };
         beginner.begin();
         Ok(())
@@ -375,7 +389,9 @@ impl Rule {
             Mode::Queued => Some(self.queue.lock().await),
             _ => None,
         };
-        let done = run.to_the_end(&self.plan.steps, variables).await;
+        let steps = AssertUnwindSafe(run.to_the_end(&self.plan.steps, variables));
+        let wrong = |_| Err(HassError::msg("something has gone wrong in a step"));
+        let done = steps.catch_unwind().await.unwrap_or_else(wrong);
         drop(turn);
         let is_it = |at_work: &AtWork| Arc::ptr_eq(&at_work.is_over, &run.is_over);
         self.place.lock().runs.retain(|at_work| !is_it(at_work));
@@ -387,7 +403,9 @@ impl Rule {
                     target: "cave_home_automation::engine",
                     automation = %self.id,
                     %error,
-                    "automation actions failed"
+                    "a step of the automation has failed, and what comes after it is left out — \
+                     look at \
+                     that step"
                 );
                 automation.error_count += 1;
             }
@@ -413,7 +431,7 @@ impl Rule {
 
     /// Has the entity that stands for the rule say how it is.
     ///
-    /// # Upstream: `homeassistant/components/automation/__init__.py::AutomationEntity`
+    /// # Upstream: `homeassistant/components/automation/entity.py::AutomationEntity`
     pub fn show(&self) {
         let Some(entity_id) = &self.entity_id else {
             return;
@@ -427,7 +445,13 @@ impl Rule {
             let sm = &self.home.sm;
             let shown = sm.async_set_internal(entity_id, state.to_owned(), attributes, false, None);
             if let Err(error) = shown {
-                tracing::error!(target: "cave_home_automation::engine", %error);
+                tracing::error!(
+                    target: "cave_home_automation::engine",
+                    automation = %self.id,
+                    %error,
+                    "the automation works and cannot be shown — start your home again, and update \
+                     it if that does not help"
+                );
             }
         });
     }
@@ -558,6 +582,12 @@ impl Beginner {
         if let Some(entity_id) = &rule.entity_id {
             data["entity_id"] = json!(entity_id);
         }
+        let trigger = self.variables.get("trigger");
+        let source = trigger.and_then(|trigger| trigger.get_attr("description").ok());
+        if let Some(source) = source.as_ref().and_then(Jinja::as_str) {
+            data["source"] = json!(source);
+        }
+        data["item_id"] = json!(rule.id);
         let event = Event::new(
             EVENT_AUTOMATION_TRIGGERED.to_owned(),
             data,

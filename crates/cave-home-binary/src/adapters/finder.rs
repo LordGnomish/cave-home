@@ -110,6 +110,15 @@ fn look_around(wanted: &Wanted, with: &With) -> Result<Option<Running>, NotNow> 
     Ok(Some(Running { finder, telling }))
 }
 
+/// Whether a home with these settings looks around, when its page is at `address`.
+pub fn looks(reading: &mut Reading, address: &str) -> bool {
+    match LooksAround::read(reading, &HomeSettings::default()) {
+        None | Some(Wanted::Nothing) => false,
+        Some(Wanted::Usual) => !is_for_this_computer(address),
+        Some(Wanted::Only(_)) => true,
+    }
+}
+
 /// Where the settings in `folder` say that the home does not look around, if they
 /// do.
 #[must_use]
@@ -181,6 +190,15 @@ impl Look {
     fn known(&self) -> Vec<Known> {
         let mut known = self.at_home.now(&self.folder);
         for device in self.home.devices().list() {
+            // A robot vacuum that has signed in has no address here. It is called
+            // by its own name there, unless somebody has changed that.
+            let names = device.identifiers.iter();
+            let names = names.filter(|(sort, _)| ["valetudo", "mqtt"].contains(&sort.as_str()));
+            known.extend(names.map(|(_, name)| Known {
+                kind: Some(Kind::RobotVacuum),
+                id: Some(name.clone()),
+                ..Known::default()
+            }));
             let macs = device.connections.iter();
             for (_, mac) in macs.filter(|(sort, _)| sort == "mac") {
                 known.push(Known {
@@ -363,6 +381,21 @@ mod tests {
         }
     }
 
+    /// The page of a home says so where nobody looks.
+    #[test]
+    fn somebody_can_ask_whether_a_home_looks_around() -> TestResult {
+        for (text, address, expected) in [
+            ("", "0.0.0.0", true),
+            ("", "127.0.0.1", false),
+            ("finder: false\n", "0.0.0.0", false),
+            ("finder: {interfaces: [eth0]}\n", "127.0.0.1", true),
+        ] {
+            let mut reading = home_with(text)?;
+            assert_eq!(looks(&mut reading, address), expected, "{text} {address}");
+        }
+        Ok(())
+    }
+
     /// What an adapter says that it has.
     fn knx() -> Known {
         Known {
@@ -401,6 +434,18 @@ mod tests {
             };
             home.add_entity(entity, None)?;
         }
+        // A robot that has signed in at the home has no address there.
+        let robot = NewEntity {
+            platform: "valetudo".to_owned(),
+            unique_id: "robot".to_owned(),
+            domain: "vacuum".to_owned(),
+            name: "Robbie".to_owned(),
+            device: Some(DeviceInfo {
+                identifiers: vec![("mqtt".to_owned(), "PlainBlueFox".to_owned())],
+                ..DeviceInfo::default()
+            }),
+        };
+        home.add_entity(robot, None)?;
         let known = look.known();
         home.stop().await?;
         std::fs::remove_dir_all(&folder)?;
@@ -409,12 +454,13 @@ mod tests {
             id: Some(id.to_owned()),
             ..Known::default()
         };
-        assert_eq!(known.len(), 4, "{known:?}");
+        assert_eq!(known.len(), 5, "{known:?}");
         for expected in [
             knx(),
             with(None, "02:00:5e"),
             with(None, "02:00:5e:aa:00:07"),
             with(Some(Kind::Tasmota), "aa0007"),
+            with(Some(Kind::RobotVacuum), "PlainBlueFox"),
         ] {
             assert!(known.contains(&expected), "{known:?}");
         }

@@ -19,12 +19,12 @@ use cave_home_configuration::{Block, Expected, Node};
 use cave_home_hub::Home;
 use cave_home_hvac::Lang;
 use cave_home_hvac::home::{
-    EXTRA_HEAT_FILE, ExtraHeat, HeatPumpConfig, HeatPumps, MakerSettings, NoMaker, NotStarted,
-    Servers, SignedIn,
+    ExtraHeat, HeatPumpConfig, HeatPumps, MakerSettings, NoMaker, NotStarted, Servers, SignedIn,
+    is_left_warmer,
 };
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
@@ -73,7 +73,7 @@ impl Adapter for HeatPump {
         // A no counts at the next start, whatever is wrong with the rest.
         if reading.has(SECTION) && !reading.says_yes(SECTION, AGREED) {
             let mut why = NoMaker::NobodyAgreed.to_string();
-            if reading.folder().join(EXTRA_HEAT_FILE).exists() {
+            if is_left_warmer(reading.folder(), now()) {
                 why.push_str(
                     ". Extra heat was on, and your home does not end it: set the hot water as \
                      you want it at the heat pump",
@@ -110,6 +110,14 @@ impl Adapter for HeatPump {
                 .to_owned()
         })
     }
+}
+
+/// In seconds since 1970, by the clock of this computer.
+fn now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| {
+        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+    })
 }
 
 async fn start(settings: &Settings, folder: &Path, home: &Home) -> Result<HeatPumps, NotNow> {

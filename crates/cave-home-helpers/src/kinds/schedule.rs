@@ -6,7 +6,7 @@ use super::{Data, Done, Due, Form, Helper, Kind, Saved, attributes, service};
 use crate::problem::Findings;
 use crate::reader::{Block, has_tag};
 use crate::value;
-use crate::when::{Now, clock, iso};
+use crate::when::{Now, Zone, clock, iso};
 use crate::yaml::Node;
 use cave_home_hub::Attributes;
 use serde_json::{Value, json};
@@ -158,8 +158,15 @@ impl Schedule {
     }
 
     /// When it changes next. Eight days are looked at: today's times are those
-    /// of today in a week as well.
+    /// of today in a week as well. In the night in which the clocks show an hour
+    /// twice, a time is that of the hour that runs, and does not come again.
     fn next_after(&self, shown: OffsetDateTime, now: &Now) -> Option<OffsetDateTime> {
+        let moment = if now.zone.is_again(now.moment) {
+            Zone::last_moment
+        } else {
+            Zone::moment
+        };
+        let shown = PrimitiveDateTime::new(shown.date(), shown.time());
         let mut date = shown.date();
         for _ in 0..8 {
             let tomorrow = date.next_day()?;
@@ -170,9 +177,8 @@ impl Schedule {
                 moments.push(end.unwrap_or_else(|| tomorrow.midnight()));
             }
             moments.sort();
-            let moments = moments.into_iter().map(|moment| now.zone.moment(moment));
             if let Some(next) = moments.into_iter().find(|moment| *moment > shown) {
-                return Some(next);
+                return Some(moment(&now.zone, next));
             }
             date = tomorrow;
         }

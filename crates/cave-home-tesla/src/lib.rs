@@ -38,9 +38,8 @@
 //!
 //! # Single-binary
 //!
-//! Per Charter §5 this is a library crate compiled into the one cave-home
-//! binary as part of the `Integrations` pillar — never a separate pod or Helm
-//! release.
+//! Per Charter §5 this is to be a part of the one cave-home program, never a
+//! separate pod or Helm release. The program does not start it yet.
 
 #![forbid(unsafe_code)]
 #![allow(clippy::module_name_repetitions)]

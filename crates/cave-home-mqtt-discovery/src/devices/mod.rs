@@ -281,10 +281,14 @@ impl Devices {
         devices
     }
 
-    /// The things from before were announced at these topics.
+    /// The things from before were announced at these topics. Where the household has
+    /// changed the prefix since, the next announcement counts: nobody listens at the
+    /// old place any more, so that no thing could move away from it.
     pub fn know(&mut self, origins: &HashMap<Known, Arc<str>>) {
         for (thing, origin) in &mut self.remembered {
-            *origin = origins.get(thing).cloned();
+            let topic = origins.get(thing);
+            let topic = topic.filter(|topic| Place::read(&self.prefix, topic).is_some());
+            *origin = topic.cloned();
         }
     }
 
@@ -606,7 +610,7 @@ impl Devices {
         let newer = Newer {
             entity,
             hash,
-            weight: weight::of(fields),
+            weight: weight::of(topic, &id, fields),
         };
         if let Some(number) = before {
             return self.change_in_time(number, newer, now);
@@ -664,8 +668,10 @@ impl Devices {
         } = newer;
         let description = &mut entity.description;
         let unique = Self::unique(&id, description);
-        if self.by_unique_id.contains_key(&unique) {
-            return Err(Problem::SameId);
+        if let Some(other) = self.by_unique_id.get(&unique) {
+            let other = self.held.get(other).filter(|held| held.source != topic);
+            let other = other.map(|held| Problem::KnownFrom(on_one_line(&held.source)));
+            return Err(other.unwrap_or(Problem::SameId));
         }
         let is_known = self.remembered.contains_key(&unique);
         // One the household has already is not taken away from it.
@@ -835,15 +841,7 @@ impl Devices {
 
     /// `device` as the home has it, if it does.
     fn known(&self, device: &DeviceInfo) -> Option<DeviceEntry> {
-        let devices = self.home.devices().list();
-        devices.into_iter().find(|known| {
-            let mut identifiers = device.identifiers.iter();
-            identifiers.any(|name| known.identifiers.contains(name))
-                || device
-                    .connections
-                    .iter()
-                    .any(|name| known.connections.contains(name))
-        })
+        self.home.devices().find(device)
     }
 
     /// The room `device` is in, or will be once the home knows it.
@@ -993,7 +991,7 @@ impl Devices {
         };
         if held.is_left() && entity.description.left_to.is_none() {
             held.is_said_to_be_left = false;
-            self.look_at = self.look_at.or(Some(now.0 + SOON));
+            self.look_at = self.look_at.or_else(|| Some(now.0 + SOON));
         }
         held.device = device;
         held.within = within;
@@ -1030,7 +1028,7 @@ impl Devices {
         let is_shown = self.is_ours(held) && held.entity.description.is_wanted;
         if held.is_left() {
             // The others of its device follow.
-            self.look_at = self.look_at.or(Some(now.0 + SOON));
+            self.look_at = self.look_at.or_else(|| Some(now.0 + SOON));
             self.say_that_it_is_left(number);
         } else if !self.is_ours(held) && !self.is_of_one_left(held) {
             tracing::info!(
@@ -1267,7 +1265,7 @@ impl Devices {
 
     /// Something was added to the home, or removed from it.
     pub fn has_changed(&mut self, now: Instant) {
-        self.look_at = self.look_at.or(Some(now + SOON));
+        self.look_at = self.look_at.or_else(|| Some(now + SOON));
     }
 
     /// The devices that the hub speaks to itself now.

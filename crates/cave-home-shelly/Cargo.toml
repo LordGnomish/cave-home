@@ -18,12 +18,12 @@ adr         = "ADR-035"
 
 [package.metadata.upstream.home-assistant]
 repo    = "home-assistant/core"
-release = "2026.5.2"
+release = "2026.12.3"
 subpath = "homeassistant/components/shelly"
 
 [package.metadata.upstream.aioshelly]
 repo    = "home-assistant-libs/aioshelly"
-release = "13.25.0"
+release = "14.9.0"
 subpath = "aioshelly"
 
 [dependencies]

@@ -4,7 +4,7 @@
 //! A rule is an entity, and each of its runs changes that entity twice. Rules
 //! can look at such entities, also at their own, and each other's. What a rule
 //! writes down about its runs never starts it again, not even by way of other
-//! rules. In Home Assistant, release 2026.5.2, such rules start each other
+//! rules. In Home Assistant, such rules start each other
 //! without an end.
 //!
 //! This is only about the entities of rules. A rule that switches a lamp and
@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The ids of rules that have led to something, one because of the other.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cause(Arc<BTreeSet<String>>);
 
 thread_local! {

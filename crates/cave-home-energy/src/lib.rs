@@ -68,11 +68,13 @@
 
 pub mod address;
 pub mod balance;
+pub mod counted;
 pub mod day;
 mod house;
 pub mod http;
 mod kept;
 mod pace;
+pub mod report;
 mod shown;
 mod slips;
 #[cfg(feature = "testing")]

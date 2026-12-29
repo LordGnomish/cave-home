@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What has to be asked of an entity so that it is as a scene wants it
-//! (`components/<domain>/reproduce_state.py`, release 2026.5.2).
+//! (`components/<domain>/reproduce_state.py`).
 //!
 //! A scene writes no states: a lamp is on when the lamp says so. Here is only
 //! decided which services are called; what is as it should be already is left
@@ -129,6 +129,7 @@ pub fn calls(
             unless_there(call("set_datetime", [(name, json!(state))]))
         }
         "counter" => {
+            // One below nought is no state for a scene there.
             let count: i64 = state.parse().ok().filter(|count| *count >= 0)?;
             unless_there(call("set_value", [("value", json!(count))]))
         }
@@ -144,6 +145,24 @@ pub fn calls(
             }
         }
         _ => None,
+    }
+}
+
+/// Whether `wanted` opens an entity of `domain`: a cover, by however little, or a
+/// lock. A number may be a text, as in the call, and what turns the slats of a
+/// blind moves a door.
+pub fn opens(domain: &str, wanted: &Shown) -> bool {
+    let state = wanted.state.as_str();
+    match domain {
+        "cover" => {
+            let goes_up = |part: &Movement| {
+                let position = wanted.get(part.attribute).and_then(value::number);
+                position.is_some_and(|open| open > 0.0)
+            };
+            matches!(state, "open" | "opening") || [WHOLE, SLATS].iter().any(goes_up)
+        }
+        "lock" => matches!(state, "unlocked" | "unlocking" | "open" | "opening"),
+        _ => false,
     }
 }
 
@@ -242,6 +261,11 @@ struct Movement {
     close: (u64, &'static str),
 }
 
+/// The attributes with where the slats of a cover are when they are open, and
+/// when they are closed.
+const SLATS_OPEN: &str = "open_tilt_position";
+const SLATS_CLOSED: &str = "closed_tilt_positions";
+
 const WHOLE: Movement = Movement {
     attribute: "current_position",
     position: "position",
@@ -275,17 +299,13 @@ impl Movement {
         }
     }
 
-    /// To one of its two ends.
-    fn to_end(&self, opens: bool, can: Can) -> Vec<Call> {
-        let ((feature, service), position) = if opens {
-            (self.open, 100)
-        } else {
-            (self.close, 0)
-        };
+    /// To one of its two ends, which is at `position`.
+    fn to_end(&self, opens: bool, position: Value, can: Can) -> Vec<Call> {
+        let (feature, service) = if opens { self.open } else { self.close };
         if can.has(feature) {
             call(service, [])
         } else if can.has(self.set.0) {
-            call(self.set.1, [(self.position, json!(position))])
+            call(self.set.1, [(self.position, position)])
         } else {
             Vec::new()
         }
@@ -306,8 +326,16 @@ fn cover(is: &Shown, wanted: &Shown) -> Option<Vec<Call>> {
         WHOLE.to_position(wanted, can),
         SLATS.to_position(wanted, can),
     );
-    let whole_end = whole.is_empty().then(|| WHOLE.to_end(opens, can));
-    let slats_end = slats.is_empty().then(|| SLATS.to_end(opens, can));
+    let end = json!(if opens { 100 } else { 0 });
+    // Slats can be closed at both ends, and open between them.
+    let slats_at = if opens {
+        is.get(SLATS_OPEN).cloned()
+    } else {
+        is.get(SLATS_CLOSED).and_then(|all| all.get(0)).cloned()
+    };
+    let slats_at = slats_at.unwrap_or_else(|| end.clone());
+    let whole_end = whole.is_empty().then(|| WHOLE.to_end(opens, end, can));
+    let slats_end = slats.is_empty().then(|| SLATS.to_end(opens, slats_at, can));
     let ends = whole_end.into_iter().chain(slats_end).flatten();
     Some(whole.into_iter().chain(slats).chain(ends).collect())
 }

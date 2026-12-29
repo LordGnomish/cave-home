@@ -312,9 +312,8 @@ async fn order(
         tokio::spawn(async move { watch.follow(&mesh, number).await });
     }
     answer.map_err(|error| match error {
-        MeshError::Refused => ControlError::Unsuitable(
-            "the lock has not obeyed — look whether its code is right, and whether something is \
-             in its way"
+        MeshError::Refused => ControlError::NotDone(
+            "look whether the code is right, and whether something is in the way of the lock"
                 .to_owned(),
         ),
         MeshError::NoReply => ControlError::Unreachable(
