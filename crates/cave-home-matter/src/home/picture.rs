@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a device has said about itself, all of it.
 
+use super::tell::known;
 use super::things::{LOCKS, SWITCHES};
 use crate::im::{Attribute, AttributePath, AttributeReport};
 use crate::tlv::Value;
@@ -28,6 +29,9 @@ const LONGEST_LIST: usize = 5_000;
 
 /// How much is kept of what a device could not say.
 const MOST_OPEN: usize = 1000;
+/// So many can be above a part, each of them a part of the next. A device in which
+/// more of them list the same one contradicts itself.
+const DEEPEST: usize = 16;
 /// For how much a device can be asked at once: every one understands nine (2.11).
 const IN_ONE_QUESTION: usize = 9;
 
@@ -328,11 +332,16 @@ impl Picture {
         }
         let mut above: BTreeMap<u16, u16> = BTreeMap::new();
         for (part, listing) in &listed_by {
-            let mut listing: Vec<_> = listing
+            // The closest ones have the smallest families.
+            let mut near: Vec<&u16> = listing.iter().collect();
+            near.sort_by_key(|one| families.get(one).map(BTreeSet::len));
+            near.truncate(DEEPEST);
+            let mut listing: Vec<_> = near
                 .iter()
                 .filter_map(|one| {
                     let family = families.get(one)?;
-                    Some((family.intersection(listing).count(), family.len(), *one))
+                    let others = near.iter().filter(|other| family.contains(other));
+                    Some((others.count(), family.len(), **one))
                 })
                 .collect();
             listing.sort_unstable();
@@ -407,10 +416,11 @@ fn way_up(above: &BTreeMap<u16, u16>, endpoint: u16) -> impl Iterator<Item = u16
 }
 
 /// The mode in `value`, if `at` is where a thermostat says it and it is not
-/// off.
+/// off, nor one that the home has no word for.
 fn mode_in(at: Attribute, value: &Value) -> Option<u8> {
     let is_mode = (at.cluster, at.attribute) == (0x201, 0x1C);
-    value.number().filter(|mode| is_mode && *mode != 0)
+    let is_on = |mode: &u8| *mode != 0 && known(*mode).is_some();
+    value.number().filter(|mode| is_mode && is_on(mode))
 }
 
 /// How many characters of a name are kept. A page breaks a name into lines
@@ -496,6 +506,29 @@ mod tests {
         for (cluster, attribute) in [(6, 0), (LOCKS, 0), (DESCRIPTOR, 1)] {
             assert!(!is_open(cluster, attribute, 0x9C), "{cluster}");
         }
+    }
+
+    /// If everything is a part of everything, nobody looks at all of it for minutes. It
+    /// takes a second or two here, and it was fifty.
+    #[test]
+    fn a_device_that_contradicts_itself_is_soon_done_with() {
+        let all: Vec<Value> = (1..=800_u16).map(Value::from).collect();
+        let lists_all = |endpoint| AttributeReport {
+            at: Attribute {
+                endpoint,
+                cluster: DESCRIPTOR,
+                attribute: 3,
+            },
+            value: Ok(Value::Array(all.clone())),
+            is_added: false,
+        };
+        let begun = std::time::Instant::now();
+        let mut picture = Picture::default();
+        assert_eq!(
+            picture.take((0..=800).map(lists_all).collect()),
+            Changes::All
+        );
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
     }
 
     /// The status 0x9D came with Matter 1.4: the device has it, and its maker

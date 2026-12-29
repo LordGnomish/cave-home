@@ -159,7 +159,10 @@ impl SolarForecast {
         // Nobody hears it if it has ended already.
         let _ = self.stop.send(());
         if let Err(error) = self.running.await {
-            tracing::error!(target: LOG, "the solar forecast has ended: {error}");
+            tracing::error!(
+                target: LOG,
+                "the solar forecast has ended: {error} — start your home again"
+            );
         }
     }
 }

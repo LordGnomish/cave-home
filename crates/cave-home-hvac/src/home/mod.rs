@@ -254,8 +254,8 @@ impl HeatPumpConfig {
 ///
 /// It keeps what it is told in a memory that wears out, and a rule that goes back
 /// and forth would do that in a short time. A tenth of it is kept for a circuit
-/// that is switched on again or made warmer, and extra heat has half of it at most. The way back
-/// from extra heat is always written, and counts.
+/// that is switched on again or made warmer, and for hot water; extra heat has half
+/// of it at most. The way back from extra heat is always written, and counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MostWrites {
     pub in_an_hour: u32,

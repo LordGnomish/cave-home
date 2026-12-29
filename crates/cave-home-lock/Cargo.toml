@@ -34,6 +34,8 @@ home = [
 ]
 
 [dependencies]
+# The code of a household, and what a keypad says to it.
+cave-home-tries = { path = "../cave-home-tries" }
 # The running home, and the broker for the client inside its process.
 cave-home-hub  = { path = "../cave-home-hub", optional = true }
 cave-home-mqtt = { path = "../cave-home-mqtt", features = ["runtime"], optional = true }

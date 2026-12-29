@@ -2,8 +2,10 @@
 //! What the server needs to send the pages: files, addresses, headers. And
 //! whether page, style sheet and script fit together.
 
+use crate::days::{page_of_days, some_days};
 use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
+use crate::new_devices::{bridge, page_of_new_devices};
 use crate::{
     States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device, page_of_a_room,
     page_with_a_question, pages,
@@ -12,7 +14,7 @@ use cave_home_portal::alarm::{Alarm, Danger};
 use cave_home_portal::area::{Domain, Entity, Home};
 use cave_home_portal::label::Lang;
 use cave_home_portal::live;
-use cave_home_portal::page::{self, Entry, Problem};
+use cave_home_portal::page::{self, DaysView, Entry, Problem};
 use cave_home_portal::serving::{self, File, Header};
 use cave_home_portal::theme::{Breakpoint, Mode, Theme};
 use cave_home_portal::viewmodel::{ActionKind, EntityState};
@@ -32,6 +34,12 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
     let wrong = Entry::Wrong { name: "x" };
     let later = Entry::Later { name: "x" };
     let no_cookie = Entry::NoCookie { name: "x" };
+    let (days, silent) = (some_days(), ["Ding-1".to_owned()]);
+    let the_days = DaysView {
+        days: &days,
+        silent: &silent,
+        is_all: false,
+    };
     let mut pages = vec![
         ("home", page_of(&home, &states, Lang::En)?),
         ("start", page_of(&Home::new(), &States::new(), Lang::En)?),
@@ -44,6 +52,8 @@ fn every_page() -> Result<Pages, Box<dyn std::error::Error>> {
         ("room", page_of_a_room(&home, &states, "living", Lang::En)?),
         ("room", page_of_a_room(&home, &states, "spare", Lang::En)?),
         ("room", page_with_a_question(Lang::En)?),
+        ("new devices", page_of_new_devices(&bridge(), Lang::En)?),
+        ("days", page_of_days(&the_days, Lang::En)?),
     ];
     for (domain, state) in devices_with_a_page() {
         pages.push(("device", page_of_a_device(domain, state, Lang::En)?));

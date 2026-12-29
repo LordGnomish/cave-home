@@ -8,7 +8,7 @@
 //! moves it up and down or to the side, another one turns its slats.
 
 use super::picture::{FEATURES, Picture};
-use super::states::Shown;
+use super::states::{Shown, of_a_cover};
 use super::tell::Tell;
 use crate::im::{Command, nothing};
 use crate::tlv::Value;
@@ -202,7 +202,8 @@ pub fn shown(picture: &Picture, whole: u16) -> Shown {
             attributes.insert(name.to_owned(), json!(open));
         }
     }
-    attributes.insert("supported_features".to_owned(), json!(features));
+    let is_closed = places(picture, whole).0.filter(|place| *place <= 5);
+    attributes.extend(of_a_cover(features, is_closed.map(|place| place == 0)));
     if let Some(class) = class(picture, whole) {
         attributes.insert("device_class".to_owned(), json!(class));
     }

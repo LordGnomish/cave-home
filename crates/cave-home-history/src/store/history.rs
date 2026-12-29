@@ -471,7 +471,7 @@ impl Found {
                         tracing::warn!(
                             target: "cave_home_history",
                             "a part of the history of your home cannot be read at the moment \
-                             (`{name}`: {error})"
+                             (`{name}`: {error}) — it is tried again at the next start"
                         );
                     }
                 }

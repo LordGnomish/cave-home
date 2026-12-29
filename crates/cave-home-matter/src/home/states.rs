@@ -7,7 +7,7 @@ use super::closures;
 use super::kinds::{Kind, Measure, ON_OFF_LIGHT, Shows, When};
 use super::picture::{COMMANDS, FEATURES, Picture};
 use super::tell::{
-    CAN_UNBOLT, HAS_PRESETS, has_no_power, has_one_goal, has_time, known, levels, modes, presets,
+    CAN_UNBOLT, HAS_PRESETS, has_no_power, has_one_goal, has_time, levels, mode, modes, presets,
     rounded,
 };
 use crate::tlv::Value as Said;
@@ -280,6 +280,22 @@ fn is_there(picture: &Picture, endpoint: u16, features: u32) -> Option<bool> {
     is_there
 }
 
+/// What every cover says besides where it is: what it can do, whether it is closed, and
+/// what is open and closed for its slats.
+pub fn of_a_cover(features: u32, is_closed: Option<bool>) -> Attributes {
+    let mut attributes = named([
+        ("supported_features", json!(features)),
+        ("is_closed", json!(is_closed)),
+    ]);
+    if features & SET_TILT_POSITION != 0 {
+        attributes.extend(named([
+            ("open_tilt_position", json!(100)),
+            ("closed_tilt_positions", json!([0])),
+        ]));
+    }
+    attributes
+}
+
 fn cover(picture: &Picture, endpoint: u16) -> Shown {
     // A module of WAGO for a blind that is set to a shutter without slats.
     const WAGO_KIND: u32 = 0x1534_0005;
@@ -332,7 +348,7 @@ fn cover(picture: &Picture, endpoint: u16) -> Shown {
     if is_shutter {
         all &= !(OPEN_TILT | CLOSE_TILT | STOP_TILT | SET_TILT_POSITION);
     }
-    let mut attributes = named([("supported_features", json!(all))]);
+    let mut attributes = of_a_cover(all, shown.map(|open| open == 0));
     if let Some(class) = class {
         attributes.insert("device_class".to_owned(), json!(class));
     }
@@ -357,14 +373,8 @@ fn climate(picture: &Picture, endpoint: u16) -> Shown {
     let features: u32 = picture
         .number(endpoint, THERMOSTAT, FEATURES)
         .unwrap_or_default();
-    let has_no_power = has_no_power(picture, endpoint);
-    let mode = picture
-        .number::<u8>(endpoint, THERMOSTAT, 0x1C)
-        .map(|mode| {
-            let mode = known(mode).filter(|_| !has_no_power);
-            mode.unwrap_or(HvacMode::Off).word()
-        });
-    let running = number(0x29).filter(|_| !has_no_power);
+    let mode = mode(picture, endpoint).map(HvacMode::word);
+    let running = number(0x29).filter(|_| !has_no_power(picture, endpoint));
     let action = running.map(|running| match running {
         heats if heats & 0x09 != 0 => "heating",
         cools if cools & 0x12 != 0 => "cooling",
@@ -397,6 +407,7 @@ fn climate(picture: &Picture, endpoint: u16) -> Shown {
         ("max_temp", json!(most)),
         ("current_temperature", json!(degrees(0))),
         ("temperature", json!(single)),
+        ("temperature_unit", json!("°C")),
         ("supported_features", json!(can)),
     ]);
     if has_range {
@@ -410,9 +421,15 @@ fn climate(picture: &Picture, endpoint: u16) -> Shown {
     if has_presets {
         let presets = presets(picture, endpoint);
         let active = picture.get(endpoint, THERMOSTAT, 0x4E);
-        let active = active.and_then(|now| presets.iter().find(|(_, handle)| handle == now));
+        let is_active = |preset: &&(String, Said)| Some(&preset.1) == active;
+        let active = presets.iter().rev().find(is_active);
         let active = active.map_or("none", |(name, _)| name);
-        let names: Vec<&String> = presets.iter().map(|(name, _)| name).collect();
+        let mut names: Vec<&String> = Vec::new();
+        for (name, _) in &presets {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
         attributes.extend(named([
             ("preset_modes", json!(names)),
             ("preset_mode", json!(active)),

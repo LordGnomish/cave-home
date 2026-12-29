@@ -102,6 +102,8 @@ async fn a_garage_door_opens_and_closes() -> TestResult {
     assert_eq!(house.state(ID).as_deref(), Some("closed"));
     assert_eq!(house.attribute(ID, "device_class"), json!("garage"));
     assert_eq!(house.attribute(ID, "supported_features"), json!(11));
+    assert_eq!(house.attribute(ID, "is_closed"), json!(true));
+    assert_eq!(house.attribute(ID, "open_tilt_position"), json!(null));
     assert_eq!(house.attribute(ID, "friendly_name"), json!("Example Lamp"));
     let has = house.home.entities().get(ID).ok_or("no door")?.unique_id;
     assert!(has.ends_with("-1-MatterClosure-260-3"), "{has}");
@@ -119,6 +121,7 @@ async fn a_garage_door_opens_and_closes() -> TestResult {
     door.set(at(1, CLOSURE, 3), place(2, None)).await;
     door.set(at(1, CLOSURE, 1), Value::from(0_u8)).await;
     house.is(ID, "open").await?;
+    assert_eq!(house.attribute(ID, "is_closed"), json!(false));
     call(&house, "close_cover").await?;
     assert_eq!(last(&door), Some((1, CLOSURE, 1, Some(0), None)));
     // It waits for a moment, and is on its way all the same.
@@ -128,7 +131,9 @@ async fn a_garage_door_opens_and_closes() -> TestResult {
     // Nobody knows where it is.
     door.set(at(1, CLOSURE, 1), Value::from(3_u8)).await;
     door.set(at(1, CLOSURE, 3), Value::Null).await;
-    house.is(ID, "unknown").await
+    house.is(ID, "unknown").await?;
+    assert_eq!(house.attribute(ID, "is_closed"), json!(null));
+    Ok(())
 }
 
 /// What kind of thing it is, in the words of Home Assistant.
@@ -214,6 +219,8 @@ async fn slats_are_open_in_the_middle() -> TestResult {
         let tilt = house.attribute(ID, "current_tilt_position");
         assert_eq!(tilt, json!(shown), "{position}");
         assert_eq!(house.attribute(ID, "supported_features"), json!(139));
+        assert_eq!(house.attribute(ID, "open_tilt_position"), json!(100));
+        assert_eq!(house.attribute(ID, "closed_tilt_positions"), json!([0]));
         let data = json!({"entity_id": ID, "tilt_position": 80});
         house.call("cover.set_cover_tilt_position", data).await?;
         assert_eq!(last(&blind), Some((2, PANEL, 0, Some(sent), None)));

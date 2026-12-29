@@ -15,10 +15,11 @@ use super::things::{self, Beside, PLATFORM};
 use super::{SomfyConfig, SomfyError, SomfyStatus};
 use crate::LOG;
 use crate::shown::Shown;
-use cave_home_freeathome::{Backoff, Fingerprint};
+use cave_home_freeathome::Fingerprint;
 use cave_home_hub::feature::cover::{SET_POSITION, SET_TILT_POSITION};
 use cave_home_hub::service::{EntityService, ServiceHandle, Whom};
 use cave_home_hub::{Control, Home, Refused};
+use cave_home_tries::Backoff;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -564,7 +565,10 @@ impl Connection {
             let failed = self.shared.runs.lock().goes_on(&id, progress);
             if let Some((url, why)) = failed {
                 let name = self.name(&url);
-                tracing::warn!(target: LOG, "`{name}` did not do what it was asked: {why}");
+                tracing::warn!(
+                    target: LOG,
+                    "`{name}` did not do what it was asked: {why} — look at it before you try again"
+                );
             }
         }
         if !gone.is_empty() {

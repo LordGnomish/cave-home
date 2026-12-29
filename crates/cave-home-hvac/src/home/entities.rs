@@ -4,10 +4,13 @@
 //! of them means for the device.
 
 use super::looks::{ACTIVITIES, Look, in_language, look};
-use super::point::{Form, Limits, Point, Readings, Takes, Value, What, number, plain, text, yes};
+use super::point::{
+    Form, Limits, Point, Reading, Readings, Takes, Value, What, number, plain, text, yes,
+};
 use crate::Lang;
-use cave_home_hub::command::{Climate, HvacMode, Temperature};
+use cave_home_hub::command::{Climate, HvacMode, Temperature, WaterHeater};
 use cave_home_hub::feature::climate as can;
+use cave_home_hub::feature::water_heater::TARGET_TEMPERATURE;
 use cave_home_hub::{Attributes, Command, ControlError, DeviceInfo, NewEntity};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +30,8 @@ pub enum Thing {
     One(Point),
     /// A heating circuit, by its number.
     Heating(u8),
+    /// The hot water: how warm it is and is to be.
+    HotWater,
     /// The button for hot water now.
     HotWaterNow,
     /// The one that ends it.
@@ -96,6 +101,9 @@ impl Drawer<'_> {
             if let Some(shown) = self.one(*point) {
                 all.push((Thing::One(*point), shown));
             }
+        }
+        if let Some(target) = self.readings.get(&What::HotWaterTarget.of(0)) {
+            all.push((Thing::HotWater, self.hot_water(target)));
         }
         if self.takes(What::HotWaterOnce.of(0)).is_some() {
             let now = ["Hot water now", "Jetzt Warmwasser", "Şimdi sıcak su"];
@@ -316,9 +324,36 @@ impl Drawer<'_> {
         shown
     }
 
+    /// The `water_heater` for the hot water that is to be as warm as `target` says.
+    fn hot_water(&self, target: &Reading) -> Shown {
+        let state = yes(self.readings, What::HotWaterOn.of(0));
+        let state = state.map_or_else(|| UNKNOWN.to_owned(), on_off);
+        let current = number(self.readings, What::HotWaterTemperature.of(0));
+        let wanted = target.value.as_ref().and_then(Value::number);
+        let names = ["Hot water", "Warmwasser", "Sıcak su"];
+        let name = in_language(names, self.language);
+        let attributes = [
+            ("current_temperature", json!(current)),
+            ("temperature", json!(wanted)),
+            ("temperature_unit", json!("°C")),
+        ];
+        let key = "domestic_hot_water";
+        let mut shown = self.shown("water_heater", key, name, &state, attributes);
+        let mut say = |name: &str, value: Json| shown.attributes.insert(name.to_owned(), value);
+        let mut features = 0;
+        if let Some(Takes::Number(limits)) = &target.takes {
+            features = TARGET_TEMPERATURE;
+            say("min_temp", json!(limits.min));
+            say("max_temp", json!(limits.max));
+            say("target_temp_step", json!(limits.step));
+        }
+        say("supported_features", json!(features));
+        shown
+    }
+
     /// What the heat pump does for a circuit just now (`hvac_action`).
     ///
-    /// Home Assistant says `heating` whenever the compressor runs and does not
+    /// Home Assistant says `heating` whenever the compressor runs, if that does not
     /// say that it cools. Here a heat pump that makes hot water or melts its ice
     /// says so.
     fn action(&self, circuit: u8, mode: Option<HvacMode>) -> Option<&'static str> {
@@ -608,6 +643,14 @@ pub fn wishes(
         (Thing::Heating(circuit), Command::Climate(command)) => {
             let ways = history.get(&circuit).map_or(&[][..], Vec::as_slice);
             for_a_circuit(readings, ways, circuit, command)
+        }
+        // One with a mode is refused as a whole: nobody can switch the hot water here.
+        (Thing::HotWater, Command::WaterHeater(WaterHeater::Temperature { to, mode: None })) => {
+            let point = What::HotWaterTarget.of(0);
+            let Some(Takes::Number(limits)) = takes(point) else {
+                return Err(ControlError::NotSupported);
+            };
+            Ok(vec![(point, Value::Number(limits.nearest(*to)))])
         }
         (Thing::HotWaterNow | Thing::HotWaterEnough, Command::Press) => {
             let point = What::HotWaterOnce.of(0);

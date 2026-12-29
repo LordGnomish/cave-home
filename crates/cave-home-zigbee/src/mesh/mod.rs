@@ -187,8 +187,9 @@ pub enum MeshError {
     #[error("`{}` is damaged — put a saved copy of it back", path.display())]
     Damaged { path: PathBuf },
     #[error(
-        "`{}` cannot be saved ({reason}) — make the data folder writable for cave-home",
-        path.display()
+        "`{}` cannot be saved ({reason}) — {}",
+        path.display(),
+        to_save(reason)
     )]
     NotSaved { path: PathBuf, reason: io::Error },
     /// The computer has no random numbers to give.
@@ -224,6 +225,14 @@ pub enum MeshError {
     NoReply,
     #[error("the device cannot do that")]
     Refused,
+}
+
+/// What a person does about a file that cannot be saved.
+fn to_save(reason: &io::Error) -> &'static str {
+    match reason.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "make room on the disk",
+        _ => "make the data folder writable for cave-home",
+    }
 }
 
 /// Why messages to the stick fail, as a [`MeshError`].
@@ -366,6 +375,8 @@ struct Known {
     since: Instant,
     /// Told when it says something: a sleeping device can be reached then.
     awake: Arc<Notify>,
+    /// Held by everything that waits for it to take a message or to answer.
+    wanted: Arc<()>,
     /// Whether somebody is asking it what it is.
     interviewed: bool,
     /// How often it has joined as if for the first time. What it was told
@@ -424,6 +435,7 @@ impl Known {
             heard: None,
             since: Instant::now(),
             awake: Arc::default(),
+            wanted: Arc::default(),
             interviewed: false,
             joins: 0,
             refresh: Refresh::Over,

@@ -560,6 +560,8 @@ async fn a_blind_with_slats_and_nothing_else() -> TestResult {
     assert_eq!(house.attribute(id, "supported_features"), json!(240));
     assert_eq!(house.attribute(id, "current_position"), json!(null));
     assert_eq!(house.attribute(id, "current_tilt_position"), json!(75));
+    assert_eq!(house.attribute(id, "is_closed"), json!(false));
+    assert_eq!(house.attribute(id, "open_tilt_position"), json!(100));
     for (service, command) in [("open", 0), ("close", 1), ("stop", 2)] {
         let data = json!({"entity_id": id});
         house
@@ -570,7 +572,9 @@ async fn a_blind_with_slats_and_nothing_else() -> TestResult {
         assert_eq!(told, Some((0x102, command)));
     }
     device.set(at(1, 0x102, 15), Value::from(10_000_u16)).await;
-    house.is(id, "closed").await
+    house.is(id, "closed").await?;
+    assert_eq!(house.attribute(id, "is_closed"), json!(true));
+    Ok(())
 }
 
 /// It has a switch for what hangs at it, and says something else in between.
@@ -616,6 +620,7 @@ async fn a_thermostat_rests() -> TestResult {
     let (house, device) = House::with(memory).await?;
     let action = |house: &House| house.attribute(id, "hvac_action");
     assert_eq!(action(&house), json!("idle"));
+    assert_eq!(house.attribute(id, "temperature_unit"), json!("°C"));
     device.set(at(1, 0x201, 0x1C), Value::from(0_u8)).await;
     house.is(id, "off").await?;
     assert_eq!(action(&house), json!("off"));
@@ -718,6 +723,23 @@ async fn a_thermostat_has_presets() -> TestResult {
         let sent = fields.get(0).and_then(Value::bytes).map(<[u8]>::to_vec);
         assert_eq!(sent, handle);
     }
+    // The first of the two can be the one that counts.
+    device.set(at(1, 0x201, 0x4E), Value::Bytes(vec![4])).await;
+    house
+        .until(|house| house.attribute(id, "preset_mode") == json!("Cinema"))
+        .await?;
+    // One without a name gets a number that no other one has. There are 255 at most,
+    // and if none counts it is not one that the device has not numbered.
+    let mut many = vec![Value::structure([]); 300];
+    many[0] = preset(1, 254, Some("Preset2"));
+    device.set(at(1, 0x201, 0x50), Value::Array(many)).await;
+    let has = |house: &House| {
+        let names = house.attribute(id, "preset_modes");
+        let names = names.as_array().cloned().unwrap_or_default();
+        let first = names.starts_with(&[json!("Preset2"), json!("Preset3")]);
+        first && names.len() == 256
+    };
+    house.until(has).await?;
     device.set(at(1, 0x201, 0x4E), Value::Null).await;
     house
         .until(|house| house.attribute(id, "preset_mode") == json!("none"))

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which request is answered with what (`cave_home_portal::serving`).
 
+mod days;
 mod device;
 mod energy;
+mod new_devices;
 mod room;
 mod sign_out;
 
@@ -19,10 +21,9 @@ use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::{Cookie, Sessions, SignedIn, Way};
-use crate::settings::HubAddress;
+use crate::settings::{HubAddress, NewDevices};
 use crate::sign_in::{self, SignIn};
 use crate::streams::Streams;
-use crate::tries::{Tried, Tries};
 use crate::view::{self, View};
 use cave_home_hub::Home;
 use cave_home_portal::autogen::auto_dashboard;
@@ -31,6 +32,7 @@ use cave_home_portal::page::{DeviceSignIn, Entry, HomeView, Pages, Problem, Time
 use cave_home_portal::serving::{self, Address, field};
 use cave_home_portal::theme::Theme;
 use cave_home_portal::view_mode::{Surface, ViewMode};
+use cave_home_sign_in::tries::{Tried, Tries};
 use hyper::body::Incoming;
 use hyper::header::{ACCEPT, HOST};
 use hyper::{HeaderMap, Method, Request, StatusCode};
@@ -48,6 +50,7 @@ pub struct Site {
     pub hub_address: HubAddress,
     pub device_name: String,
     pub password_file: String,
+    pub new_devices: NewDevices,
     pub home: Home,
     pub changes: Arc<Changes>,
     pub sessions: Arc<Sessions>,
@@ -98,8 +101,10 @@ impl Site {
             Method::GET | Method::HEAD => {
                 let answer = match path {
                     serving::HOME => self.home(&reader, &host),
+                    serving::DAYS => self.next_days(&reader).await,
                     serving::SIGN_IN => self.entrance(&reader),
                     serving::SIGN_OUT => self.way_out(&reader),
+                    serving::NEW_DEVICES => self.new_devices(&reader, &host).await,
                     serving::EVENTS => match Address::of_events(request.uri().query()) {
                         Some(page) => self.events(reader, page, request.method() == Method::HEAD),
                         None => reader.problem(Problem::NoPage),
@@ -182,6 +187,7 @@ impl Site {
                 name: &self.device_name,
                 password_file: &self.password_file,
             },
+            has_calendars: crate::days::are_there(&self.home),
         });
         self.kept(answer::page(StatusCode::OK, html), &signed_in)
     }

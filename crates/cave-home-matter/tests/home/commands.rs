@@ -490,10 +490,60 @@ async fn a_thermostat_goes_on_as_before() -> TestResult {
     assert_eq!(last(&device), Some((6, 1, vec![])));
     assert_eq!(modes(&device), [] as [u8; 0]);
     house.is(id, "cool").await?;
-    let (house, device) = House::with(thermostat(Some(false), 0)?).await?;
+    // Also if it says that it dries, and not that it can.
+    for mode in [0, 8] {
+        let (house, device) = House::with(thermostat(Some(false), mode)?).await?;
+        house.call("climate.turn_on", on.clone()).await?;
+        assert_eq!(last(&device), Some((6, 1, vec![])));
+        assert_eq!(modes(&device), [4], "{mode}");
+    }
+    Ok(())
+}
+
+/// An air conditioner that sleeps (9) is off for the home, which has no word for that.
+/// It can be switched on, and cools again. And a new temperature goes where the home
+/// shows it: also while it cools ahead of time (6), or is without power.
+#[tokio::test]
+async fn a_thermostat_does_what_the_home_shows() -> TestResult {
+    let (id, mode) = ("climate.example_lamp", at(1, 0x201, 0x1C));
+    let thermostat = Memory::new(0xFFF1, 0x8000)?.with(
+        1,
+        &[0x0072],
+        [
+            (6, 0, Value::Bool(true)),
+            (0x201, 0, Value::Signed(2050)),
+            (0x201, 0x11, Value::Signed(2600)),
+            (0x201, 0x12, Value::Signed(2000)),
+            (0x201, 0x1C, Value::from(9_u8)),
+            (0x201, 0xFFFC, Value::from(3_u32)),
+        ],
+    );
+    let (house, device) = House::with(thermostat).await?;
+    let written = || device.written().pop();
+    let on = json!({"entity_id": id});
+    house.is(id, "off").await?;
+    house.call("climate.turn_on", on.clone()).await?;
+    assert_eq!(written(), Some((mode, Value::from(4_u8))));
+    house.is(id, "heat").await?;
+    for (said, shown) in [(6_u8, "cool"), (9, "off")] {
+        device.set(mode, Value::from(said)).await;
+        house.is(id, shown).await?;
+    }
     house.call("climate.turn_on", on).await?;
-    assert_eq!(last(&device), Some((6, 1, vec![])));
-    assert_eq!(modes(&device), [4]);
+    assert_eq!(written(), Some((mode, Value::from(3_u8))));
+    house.is(id, "cool").await?;
+
+    let warm = json!({"entity_id": id, "temperature": 24});
+    device.set(mode, Value::from(6_u8)).await;
+    for (has_power, shown, goal) in [(true, "cool", 0x11), (false, "off", 0x12)] {
+        device.set(at(1, 6, 0), Value::Bool(has_power)).await;
+        house.is(id, shown).await?;
+        house.call("climate.set_temperature", warm.clone()).await?;
+        let expected = (at(1, 0x201, goal), Value::Signed(2400));
+        assert_eq!(written(), Some(expected), "{shown}");
+        let is_shown = |house: &House| house.attribute(id, "temperature") == json!(24.0);
+        house.until(is_shown).await?;
+    }
     Ok(())
 }
 

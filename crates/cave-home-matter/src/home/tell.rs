@@ -260,6 +260,14 @@ pub fn has_no_power(picture: &Picture, endpoint: u16) -> bool {
     picture.get(endpoint, ON_OFF, 0) == Some(&Value::Bool(false))
 }
 
+/// The mode the thermostat `endpoint` is in, as the home shows it. It is off without
+/// power, and in a mode that the home has no word for.
+pub fn mode(picture: &Picture, endpoint: u16) -> Option<HvacMode> {
+    let mode = known(picture.number(endpoint, THERMOSTAT, 0x1C)?);
+    let mode = mode.filter(|_| !has_no_power(picture, endpoint));
+    Some(mode.unwrap_or(HvacMode::Off))
+}
+
 /// The modes of a thermostat, by their numbers (4.3.7.10 of the application
 /// clusters), and the features they need. For two of them there is none.
 const MODES: [(u8, HvacMode, u32); 6] = [
@@ -316,21 +324,14 @@ pub fn modes(picture: &Picture, endpoint: u16) -> impl Iterator<Item = (u8, Hvac
     MODES.into_iter().filter_map(has)
 }
 
-/// If several have a name, it is that of the last one.
-fn put(presets: &mut Vec<(String, Value)>, name: String, handle: Value) {
-    match presets.iter_mut().find(|(other, _)| *other == name) {
-        Some(preset) => preset.1 = handle,
-        None => presets.push((name, handle)),
-    }
-}
-
 /// The presets of the thermostat `endpoint`: what they are called, and what the
-/// device calls them. The last one is none.
+/// device calls them. The last one is none. If several have a name, it is that of
+/// the last of them.
 pub fn presets(picture: &Picture, endpoint: u16) -> Vec<(String, Value)> {
     let said = picture.get(endpoint, THERMOSTAT, 0x50);
     let said = said.and_then(Value::items).unwrap_or_default();
     let mut presets: Vec<(String, Value)> = Vec::new();
-    for (number, preset) in (1..).zip(said) {
+    for (number, preset) in (1..=u8::MAX).zip(said) {
         let known = match preset.get(1).and_then(Value::number::<u8>) {
             Some(1) => Some("home"),
             Some(2) => Some("away"),
@@ -341,12 +342,16 @@ pub fn presets(picture: &Picture, endpoint: u16) -> Vec<(String, Value)> {
             _ => None,
         };
         let own = || preset.get(2)?.text().and_then(one_line);
+        let is_free = |name: &String| presets.iter().all(|(other, _)| other != name);
+        let numbered = || (u16::from(number)..).map(|number| format!("Preset{number}"));
         let name = known.map(str::to_owned).or_else(own);
-        let name = name.unwrap_or_else(|| format!("Preset{number}"));
+        let name = name
+            .or_else(|| numbered().find(is_free))
+            .unwrap_or_default();
         let handle = preset.get(0).cloned().unwrap_or(Value::Null);
-        put(&mut presets, name, handle);
+        presets.push((name, handle));
     }
-    put(&mut presets, NO_PRESET.to_owned(), Value::Null);
+    presets.push((NO_PRESET.to_owned(), Value::Null));
     presets
 }
 
@@ -386,11 +391,12 @@ fn warm(picture: &Picture, endpoint: u16, asked: &Climate) -> Result<Vec<Tell>, 
         let (number, _) = mode.ok_or(ControlError::NotSupported)?;
         Ok(set(0x1C, Value::from(number)))
     };
-    let does = picture.number::<u8>(endpoint, THERMOSTAT, 0x1C);
+    let does = mode(picture, endpoint);
+    let can = |wanted: &HvacMode| modes(picture, endpoint).any(|(_, one)| one == *wanted);
     Ok(match asked {
+        Climate::On(_) if does.is_some_and(|does| does != HvacMode::Off) => vec![],
         Climate::On(mode) => {
             let has_no_power = has_no_power(picture, endpoint);
-            let does = does.filter(|does| *does != 0);
             let mut all = Vec::new();
             if has_no_power {
                 let on = Command {
@@ -400,18 +406,19 @@ fn warm(picture: &Picture, endpoint: u16, asked: &Climate) -> Result<Vec<Tell>, 
                 };
                 all.push(Tell::Do(on, nothing()));
             }
-            if does.is_none() {
+            // With power it goes on with that.
+            let next = picture.number(endpoint, THERMOSTAT, 0x1C).and_then(known);
+            let next = next.filter(|next| *next != HvacMode::Off && can(next));
+            if !(has_no_power && next.is_some()) {
                 // What it did last, or what the home would choose.
-                let last = picture.last_mode(endpoint).and_then(known);
-                let last =
-                    last.filter(|last| modes(picture, endpoint).any(|(_, one)| one == *last));
+                let last = picture.last_mode(endpoint).and_then(known).filter(can);
                 all.push(take_up(last.or(*mode).ok_or(ControlError::NotSupported)?)?);
             }
             all
         }
         Climate::Mode(mode) => vec![take_up(*mode)?],
         Climate::Preset(name) => {
-            let mut presets = presets(picture, endpoint).into_iter();
+            let mut presets = presets(picture, endpoint).into_iter().rev();
             let preset = presets.find(|(preset, _)| preset == name);
             let (_, handle) = preset.ok_or(ControlError::NotSupported)?;
             let command = Command {
@@ -424,7 +431,7 @@ fn warm(picture: &Picture, endpoint: u16, asked: &Climate) -> Result<Vec<Tell>, 
         Climate::Off => vec![take_up(HvacMode::Off)?],
         Climate::Temperature { to, mode } => {
             let mut all: Vec<_> = mode.map(take_up).transpose()?.into_iter().collect();
-            let is_cooling = mode.map_or_else(|| does == Some(3), |mode| mode == HvacMode::Cool);
+            let is_cooling = mode.or(does) == Some(HvacMode::Cool);
             match to {
                 Temperature::To(to) if is_cooling => all.push(degrees(COOLS_TO, *to)),
                 Temperature::To(to) => all.push(degrees(HEATS_TO, *to)),
