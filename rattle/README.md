@@ -47,6 +47,12 @@ So a change begins in `tries/src`:
 
     python3 tools/rattle/plain_rust.py rattle/tries/src crates/cave-home-tries/src
 
+The Rust that calls these functions is not proved, and knows nothing of a condition. So
+the script refuses each promise that holds only under one: a function that promises
+something and is not `#[total]`, `total_if`, `panics_only_if`, `requires` on a function
+that others can call, a promise about a type that the caller brings, and a rule of a
+type that others can break.
+
 ## What is not claimed
 
 - How long a comparison takes, that the clock of the computer is right, and that
@@ -68,15 +74,19 @@ repository:
     python3 tools/rattle/check_theorems.py rattle upstream/antt \
       upstream/antt/target/release/antt
 
-The program, on x86-64 Linux with [Bazelisk](https://github.com/bazelbuild/bazelisk).
-The compiler comes from the run that `.github/workflows/rattle-proofs.yml` names. The
-first time its own library is proved as well, which takes about twenty minutes, and
-after that a change takes seconds:
+The program, on x86-64 Linux with [Bazelisk](https://github.com/bazelbuild/bazelisk)
+and the compiler from the release that the lane takes too. `scripts/rattle-lane.toml`
+has its checksum, that of Bazel, and the commit of Rattle:
 
-    gh run download 52359868748 --name rattle-x86_64-linux --dir compiler
-    mkdir -p upstream/rattle/build
-    install --mode 755 compiler/rattle upstream/rattle/build/rattle
+    curl -L https://github.com/rattle-tools/rattle-toolchain/releases/download/v0.2.0/rattle-0.2.0-linux-x86_64.tar.gz \
+      | tar xz -C upstream/rattle --strip-components=2 rattle-0.2.0-linux-x86_64/rattle/build/rattle
+    sha256sum upstream/rattle/build/rattle
     cd rattle && bazelisk build //... && bazel-bin/whole/whole
+
+The first time the library of Rattle is proved as well, which takes about twenty
+minutes. After that a change takes seconds. What Bazel loads has to be what
+`MODULE.bazel.lock` says, which is the lock of the lane. Whoever needs something else
+writes it anew with `bazelisk mod deps --lockfile_mode=update`.
 
 To see that it means something, change a number in `specs/`, or a line in `src/`,
 and run it again.
