@@ -60,6 +60,8 @@ pub struct Service {
     pub handler: ServiceHandler,
     pub schema: Option<ServiceSchema>,
     pub supports_response: SupportsResponse,
+    /// Another service had this name when this one came.
+    takes_over: bool,
 }
 
 impl fmt::Debug for Service {
@@ -167,22 +169,20 @@ impl ServiceRegistry {
     ) {
         let domain = domain.to_ascii_lowercase();
         let service = service.to_ascii_lowercase();
+        let mut services = self.services.write();
+        let offered = services.entry(domain.clone()).or_default();
         let svc = Service {
             domain: domain.clone(),
             name: service.clone(),
             handler,
             schema,
             supports_response,
+            takes_over: offered.contains_key(&service),
         };
-        let replaced = {
-            let mut services = self.services.write();
-            services
-                .entry(domain.clone())
-                .or_default()
-                .insert(service.clone(), svc)
-        };
+        let replaced = offered.insert(service.clone(), svc);
         // Not under the lock: what a handler owns goes with it, and may ask
         // for a service while it does.
+        drop(services);
         drop(replaced);
         self.bus.fire_parts(
             EVENT_SERVICE_REGISTERED,
@@ -254,10 +254,11 @@ impl ServiceRegistry {
     /// Call a service, and say whether its handler was called.
     ///
     /// A registry that only watches (see [`watch_only`](Self::watch_only))
-    /// calls only the handlers of [`ONLY_READS`], and only as long as they
-    /// say of themselves that they only answer. For every other service the
-    /// one event of the call is still sent, with `only_watched` and the data
-    /// the schema has made, and this gives [`Called::OnlyWatched`].
+    /// calls only the handlers of [`ONLY_READS`], as long as they say of
+    /// themselves that they only answer, and none that has taken the name of
+    /// another one. For every other service the one event of the call is still
+    /// sent, with `only_watched` and the data the schema has made, and this
+    /// gives [`Called::OnlyWatched`].
     pub async fn called(
         &self,
         domain: &str,
@@ -312,6 +313,7 @@ impl ServiceRegistry {
         // the same, with the data the schema has made, so that everybody can
         // see what the home would have done.
         let only_reads = handler.supports_response == SupportsResponse::Only
+            && !handler.takes_over
             && ONLY_READS.contains(&(domain_l.as_str(), service_l.as_str()));
         let only_watched = self.only_watching() && !only_reads;
         let mut event = serde_json::json!({

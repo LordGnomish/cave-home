@@ -365,6 +365,29 @@ async fn a_service_that_nobody_has_read_is_not_carried_out() -> TestResult {
     Ok(())
 }
 
+/// Whoever takes one of these names while another one has it is not carried
+/// out, until the name was free in between.
+#[tokio::test]
+async fn whoever_takes_the_name_of_another_is_not_carried_out() -> TestResult {
+    let (_scratch, home, _id, _asked) = watching("light")?;
+    let services = home.services();
+    let offer = |name: &str, answer: u8| {
+        let handler = service_handler(move |_call| ready(Ok(Some(json!(answer)))));
+        services.register("todo", name, handler, None, SupportsResponse::Only);
+    };
+    offer("get_items", 1);
+    let asked = services.call("todo", "get_items", None, None, true);
+    assert_eq!(asked.await?, Some(json!(1)));
+    offer("GET_ITEMS", 2);
+    let sentence = why(services.call("todo", "get_items", None, None, true).await);
+    assert!(sentence.contains("only watches"), "{sentence}");
+    services.remove("todo", "get_items");
+    offer("get_items", 3);
+    let asked = services.call("todo", "get_items", None, None, true);
+    assert_eq!(asked.await?, Some(json!(3)));
+    Ok(())
+}
+
 /// The event of a refused call is still sent, and says `only_watched`.
 #[tokio::test]
 async fn a_refused_call_still_sends_the_event_with_only_watched() -> TestResult {
