@@ -60,6 +60,8 @@ pub struct Service {
     pub handler: ServiceHandler,
     pub schema: Option<ServiceSchema>,
     pub supports_response: SupportsResponse,
+    /// Another service had this name when this one came.
+    takes_over: bool,
 }
 
 impl fmt::Debug for Service {
@@ -85,6 +87,28 @@ pub struct ServiceCall {
     pub return_response: bool,
 }
 
+/// The services that a home that only watches carries out.
+///
+/// Somebody has read their handlers: they answer, and change nothing. That a
+/// service says of itself that it only answers is not enough. A new one is
+/// refused until it stands here.
+pub const ONLY_READS: [(&str, &str); 4] = [
+    ("calendar", "get_events"),
+    ("schedule", "get_schedule"),
+    ("todo", "get_items"),
+    ("weather", "get_forecasts"),
+];
+
+/// What the registry has done with a call, see [`ServiceRegistry::called`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Called {
+    /// The handler was called, and this is its answer.
+    Answered(ServiceResponse),
+    /// The home only watches, so the handler was not called. Only the
+    /// registry says this. A handler cannot, whatever error it gives.
+    OnlyWatched,
+}
+
 /// Service registry — offers services over the event bus.
 ///
 /// # Upstream: `homeassistant/core.py::ServiceRegistry`
@@ -108,15 +132,15 @@ impl ServiceRegistry {
     }
 
     /// Set the switch of a home that only watches: from now on,
-    /// [`call`](Self::call) refuses every service that does more than answer,
-    /// and sends only the event of the call. There is no function that takes
-    /// the switch back.
+    /// [`call`](Self::call) refuses every service that is not in
+    /// [`ONLY_READS`] with [`HassError::OnlyWatches`], and sends only the
+    /// event of the call. There is no function that takes the switch back.
     pub fn watch_only(&self) {
         self.only_watching.store(true, Ordering::SeqCst);
     }
 
     /// Whether the switch is set: [`call`](Self::call) refuses every service
-    /// that does more than answer.
+    /// that is not in [`ONLY_READS`].
     #[must_use]
     pub fn only_watching(&self) -> bool {
         self.only_watching.load(Ordering::SeqCst)
@@ -145,22 +169,20 @@ impl ServiceRegistry {
     ) {
         let domain = domain.to_ascii_lowercase();
         let service = service.to_ascii_lowercase();
+        let mut services = self.services.write();
+        let offered = services.entry(domain.clone()).or_default();
         let svc = Service {
             domain: domain.clone(),
             name: service.clone(),
             handler,
             schema,
             supports_response,
+            takes_over: offered.contains_key(&service),
         };
-        let replaced = {
-            let mut services = self.services.write();
-            services
-                .entry(domain.clone())
-                .or_default()
-                .insert(service.clone(), svc)
-        };
+        let replaced = offered.insert(service.clone(), svc);
         // Not under the lock: what a handler owns goes with it, and may ask
         // for a service while it does.
+        drop(services);
         drop(replaced);
         self.bus.fire_parts(
             EVENT_SERVICE_REGISTERED,
@@ -206,11 +228,9 @@ impl ServiceRegistry {
 
     /// Async-call a service.
     ///
-    /// A registry that only watches (see [`watch_only`](Self::watch_only))
-    /// refuses every service that does more than answer where its handler
-    /// would be called: the one event of the call is still sent, with
-    /// `only_watched` and the data the schema has made, and the handler is
-    /// not called.
+    /// In a registry that only watches the refusal of a call is
+    /// [`HassError::OnlyWatches`], with the name of the service. Whoever has
+    /// to tell it from an error of the handler asks [`called`](Self::called).
     ///
     /// # Upstream: `homeassistant/core.py::ServiceRegistry.async_call`
     pub async fn call(
@@ -221,6 +241,32 @@ impl ServiceRegistry {
         context: Option<Context>,
         return_response: bool,
     ) -> HassResult<ServiceResponse> {
+        let called = self.called(domain, service, data, context, return_response);
+        match called.await? {
+            Called::Answered(answer) => Ok(answer),
+            Called::OnlyWatched => Err(HassError::OnlyWatches {
+                domain: domain.to_ascii_lowercase(),
+                service: service.to_ascii_lowercase(),
+            }),
+        }
+    }
+
+    /// Call a service, and say whether its handler was called.
+    ///
+    /// A registry that only watches (see [`watch_only`](Self::watch_only))
+    /// calls only the handlers of [`ONLY_READS`], as long as they say of
+    /// themselves that they only answer, and none that has taken the name of
+    /// another one. For every other service the one event of the call is still
+    /// sent, with `only_watched` and the data the schema has made, and this
+    /// gives [`Called::OnlyWatched`].
+    pub async fn called(
+        &self,
+        domain: &str,
+        service: &str,
+        data: Option<Value>,
+        context: Option<Context>,
+        return_response: bool,
+    ) -> HassResult<Called> {
         let domain_l = domain.to_ascii_lowercase();
         let service_l = service.to_ascii_lowercase();
         let handler = {
@@ -262,12 +308,14 @@ impl ServiceRegistry {
         }
 
         // The switch of a home that only watches stands where the handler is
-        // called: everything that would do more than answer is refused there,
-        // and its handler is not called. The one event of the call says
-        // `only_watched` all the same, with the data the schema has made, so
-        // that everybody can see what the home would have done.
-        let only_watched =
-            self.only_watching() && handler.supports_response != SupportsResponse::Only;
+        // called: everything that is not known to do nothing but answer is
+        // refused there. The one event of the call says `only_watched` all
+        // the same, with the data the schema has made, so that everybody can
+        // see what the home would have done.
+        let only_reads = handler.supports_response == SupportsResponse::Only
+            && !handler.takes_over
+            && ONLY_READS.contains(&(domain_l.as_str(), service_l.as_str()));
+        let only_watched = self.only_watching() && !only_reads;
         let mut event = serde_json::json!({
             "domain": domain_l.clone(),
             "service": service_l.clone(),
@@ -280,9 +328,7 @@ impl ServiceRegistry {
             .fire_parts(EVENT_CALL_SERVICE, event, EventOrigin::Local, ctx.clone());
 
         if only_watched {
-            return Err(HassError::ServiceValidationError(format!(
-                "{domain_l}.{service_l}: this home only watches, so it is not carried out"
-            )));
+            return Ok(Called::OnlyWatched);
         }
 
         let call = ServiceCall {
@@ -293,7 +339,7 @@ impl ServiceRegistry {
             return_response,
         };
 
-        (handler.handler)(call).await
+        (handler.handler)(call).await.map(Called::Answered)
     }
 }
 
@@ -384,6 +430,50 @@ mod tests {
             });
             assert_eq!(heard.try_recv(), Ok(expected));
         }
+        Ok(())
+    }
+
+    /// In a home that only watches, a service that does more than answer is
+    /// refused with `HassError::OnlyWatches` and the name of the service, and
+    /// the event of the call still says `only_watched`.
+    #[tokio::test]
+    async fn a_watched_home_refuses_with_only_watches_and_the_name_of_the_service() -> TestResult {
+        let bus = Arc::new(InMemoryEventBus::new());
+        let (sender, heard) = std::sync::mpsc::channel();
+        let _listening = bus.async_listen_dyn(
+            EVENT_CALL_SERVICE,
+            Arc::new(move |event: &crate::event_bus::Event| {
+                let _ = sender.send(event.data.clone());
+            }),
+        );
+        let registry = ServiceRegistry::new(bus);
+        registry.register(
+            "light",
+            "turn_on",
+            service_handler(|_call| async move { Ok(None) }),
+            None,
+            SupportsResponse::None,
+        );
+        registry.watch_only();
+        assert!(registry.only_watching());
+        let refused = registry
+            .call("light", "turn_on", None, None, false)
+            .await
+            .err()
+            .ok_or("a home that only watches refuses light.turn_on")?;
+        assert!(matches!(
+            refused,
+            HassError::OnlyWatches { domain, service } if domain == "light" && service == "turn_on"
+        ));
+        assert_eq!(
+            heard.try_recv(),
+            Ok(serde_json::json!({
+                "domain": "light",
+                "service": "turn_on",
+                "service_data": {},
+                "only_watched": true,
+            }))
+        );
         Ok(())
     }
 
