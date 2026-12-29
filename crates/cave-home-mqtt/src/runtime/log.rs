@@ -9,6 +9,7 @@ use crate::storage::Found;
 use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::net::IpAddr;
+use tokio_rustls::rustls::{Error, InvalidMessage};
 
 tokio::task_local! {
     /// The address the connection comes from that a task serves.
@@ -67,10 +68,24 @@ pub(super) fn has_to_be_encrypted(address: IpAddr) {
 }
 
 /// A device and the server have not agreed on an encryption. The `error` says whose
-/// fault that was: a device that does not know the certificate says so with an alert.
+/// fault that was: a device that does not know the certificate says so with an alert,
+/// and what one sends that does not encrypt at all is no message of TLS.
 pub(super) fn no_encryption_agreed_on(address: IpAddr, error: &io::Error) {
+    let trouble = error.get_ref().and_then(|error| error.downcast_ref());
+    let is_plain = matches!(
+        trouble,
+        Some(Error::InvalidMessage(InvalidMessage::InvalidContentType))
+    );
+    if is_plain {
+        tracing::warn!(
+            "a device at {address} came to the encrypted port and does not encrypt: switch that on \
+             in the device, or give it the port for the others, which is 1883 unless you have \
+             chosen another one"
+        );
+        return;
+    }
     tracing::warn!(
-        "a device at {address} wanted to come encrypted and did not get in ({error}): if it does \
+        "a device at {address} wanted to come encrypted and did not get in ({error}) — if it does \
          not know the certificate of your home, tell it, as docs/devices/https.md says"
     );
 }
@@ -105,7 +120,7 @@ pub(super) fn found(file: &str, found: &Found) {
             file,
             kept_as,
             %error,
-            "what your devices have said before the restart could not be read: your home \
+            "what your devices have said before the restart could not be read — your home \
              starts without it, and the old file has been kept"
         ),
         Found::Unreadable {
@@ -114,7 +129,7 @@ pub(super) fn found(file: &str, found: &Found) {
         } => tracing::warn!(
             file,
             %error,
-            "what your devices have said before the restart could not be read: your home \
+            "what your devices have said before the restart could not be read — your home \
              starts without it"
         ),
     }
@@ -125,8 +140,8 @@ pub(super) fn cannot_be_saved(file: &str, error: &io::Error) {
     tracing::warn!(
         file,
         %error,
-        "what your devices say cannot be saved at the moment: your home goes on and tries \
-         again, but after a restart it would not know what has happened since"
+        "what your devices say cannot be saved at the moment — make room on the disk: your home \
+         goes on and tries again, but after a restart it would not know what has happened since"
     );
 }
 

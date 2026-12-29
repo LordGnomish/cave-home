@@ -11,7 +11,15 @@ use std::time::Duration;
 /// shown after each step (`tools/compare.py`).
 fn cases() -> Result<Vec<(Value, Vec<Value>)>, TestError> {
     let there: Value = serde_json::from_str(include_str!("../compared/scripts.json"))?;
-    let cases = there.as_object().ok_or("no cases")?.values();
+    let manifest = include_str!("../../parity.manifest.toml");
+    let mut lines = manifest.lines();
+    let release = lines.find_map(|line| line.strip_prefix("upstream_release = "));
+    let release = release.ok_or("no release")?.trim_matches('"');
+    let from = format!("Home Assistant {release} (Apache-2.0)");
+    if there["from"] != from {
+        return Err(format!("the answers are from {}", there["from"]).into());
+    }
+    let cases = there["cases"].as_object().ok_or("no cases")?.values();
     let cases = cases.map(|case| {
         let shown = case["shown"].as_array().cloned().unwrap_or_default();
         (case["case"].clone(), shown)
@@ -38,6 +46,18 @@ fn alike(shown: &Value) -> Value {
         }
     }
     shown
+}
+
+/// What has happened there, without the number of a run: it leads to what a run
+/// has done, step by step, and nobody writes that down here yet.
+fn happened(there: &Value) -> Value {
+    let mut events = there["events"].clone();
+    for event in events.as_array_mut().into_iter().flatten() {
+        if let Some(data) = event[1].as_object_mut() {
+            data.remove("run_id");
+        }
+    }
+    events
 }
 
 fn shown(lived: &Lived) -> Value {
@@ -77,6 +97,8 @@ async fn play(case: &Value, there: &[Value]) -> TestResult {
             error = lived.call(service, data).await.is_err();
         }
         assert_eq!(error, there["error"] == true, "{name}, step {number}");
+        // Nor does whoever calls something wait for longer there.
+        assert_eq!(there["waits"], Value::Null, "{name}, step {number}");
         let expected = alike(there);
         let seen = Mutex::new(Value::Null);
         let is_so = || {
@@ -88,7 +110,7 @@ async fn play(case: &Value, there: &[Value]) -> TestResult {
             return Err(format!("{name}, step {number}:\n  {seen}\n  {expected}").into());
         }
         let heard: Vec<Value> = lived.heard.take().into_iter().map(|e| json!(e)).collect();
-        assert_eq!(json!(heard), there["events"], "{name}, step {number}");
+        assert_eq!(json!(heard), happened(there), "{name}, step {number}");
     }
     lived.stop().await
 }

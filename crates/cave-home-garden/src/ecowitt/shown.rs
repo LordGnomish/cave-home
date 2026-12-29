@@ -119,7 +119,11 @@ fn add(
         Ok(own) => Ok(Some(own)),
         Err(Refused::Stopped) => Err(Refused::Stopped),
         Err(error) => {
-            tracing::warn!(target: LOG, "`{name} {name_of_it}` is left out: {error}");
+            tracing::warn!(
+                target: LOG,
+                "`{name} {name_of_it}` is left out: {error} — start your home again, and update it \
+                 if that does not help"
+            );
             Ok(None)
         }
     }

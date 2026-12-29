@@ -35,6 +35,54 @@ async fn a_device_with_a_password_wants_to_hear_it() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_right_password_that_comes_too_late_is_no_wrong_one() -> TestResult {
+    for (late, hurried) in [(1, 0), (0, 1), (1, 1)] {
+        let mut model = boiler().locked("open sesame");
+        (model.late, model.hurried) = (late, hurried);
+        let boiler = Modern::plug_in(model).await?;
+        let hub = Hub::set_up(ShellyConfig {
+            pace: Pace {
+                wrong_password: Duration::from_secs(600),
+                ..impatient()
+            },
+            ..settings(vec![boiler.told()?])?
+        })?;
+        hub.until_it_is("switch.boiler", "off").await?;
+        // The same when somebody switches it.
+        boiler.with(|model| (model.late, model.hurried) = (late, hurried));
+        hub.call("switch.turn_on", "switch.boiler", json!({}))
+            .await?;
+        assert_eq!(boiler.asked_for("Switch.Set").len(), 1);
+        assert_eq!(hub.trouble(), None);
+        hub.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_device_that_lets_nobody_in_is_left_alone_for_a_while() -> TestResult {
+    let mut model = boiler().locked("open sesame");
+    // Somebody else has tried wrong passwords.
+    model.hurried = u32::MAX;
+    let boiler = Modern::plug_in(model).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            wrong_password: Duration::from_millis(600),
+            ..impatient()
+        },
+        ..settings(vec![boiler.told()?])?
+    })?;
+    hub.until_it_has_trouble(Trouble::Locked).await?;
+    assert_eq!(hub.state("switch.boiler"), None);
+    let lines = boiler.lines();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(boiler.lines(), lines, "each try may make it longer");
+    boiler.with(|model| model.hurried = 0);
+    hub.until_it_is("switch.boiler", "off").await?;
+    hub.stop().await
+}
+
+#[tokio::test]
 async fn a_wrong_password_is_not_tried_over_and_over() -> TestResult {
     let boiler = Modern::plug_in(boiler().locked("open sesame")).await?;
     let wrong = ShellyDevice {
@@ -61,6 +109,42 @@ async fn a_wrong_password_is_not_tried_over_and_over() -> TestResult {
     };
     let hub = impatient_hub(vec![nothing])?;
     hub.until_it_has_trouble(Trouble::NoPassword).await?;
+    hub.stop().await
+}
+
+#[tokio::test]
+async fn a_call_does_not_hurry_a_wrong_password() -> TestResult {
+    let mut relay = Modern::plug_in(boiler().locked("open sesame")).await?;
+    let hub = Hub::set_up(ShellyConfig {
+        pace: Pace {
+            wrong_password: Duration::from_secs(600),
+            ..impatient()
+        },
+        ..settings(vec![relay.told()?])?
+    })?;
+    hub.until_it_is("switch.boiler", "off").await?;
+    // Somebody gives it another password while it is away.
+    relay.unplug().await;
+    hub.until_it_is("switch.boiler", "unavailable").await?;
+    relay.with(|model| {
+        model.password = Some("open barley".to_owned());
+        let slow = Fault::Slow(Duration::from_millis(150));
+        model.answers.insert("Shelly.GetConfig".to_owned(), slow)
+    });
+    let before = relay.asked_for("Shelly.GetDeviceInfo").len();
+    relay.plug_in_again().await?;
+    // Something calls by its name while the password is tried.
+    relay.is_asked("Shelly.GetDeviceInfo", before + 1).await?;
+    let caller = Modern::plug_in(boiler()).await?;
+    let a_while = async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        Ok(())
+    };
+    assert!(caller.wakes_up(hub.visitors()?, a_while).await.is_err());
+    hub.until_it_has_trouble(Trouble::WrongPassword).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let tries = relay.asked_for("Shelly.GetDeviceInfo").len() - before;
+    assert_eq!(tries, 1, "it is not tried before its time");
     hub.stop().await
 }
 
