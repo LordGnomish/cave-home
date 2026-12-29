@@ -23,6 +23,8 @@ cave-home-portal  = { path = "../cave-home-portal" }
 cave-home-sign-in = { path = "../cave-home-sign-in", features = ["tries"] }
 # What a home is called, and whose addresses belong together.
 cave-home-tls     = { path = "../cave-home-tls" }
+# How many codes a lock takes.
+cave-home-tries   = { path = "../cave-home-tries" }
 
 # HTTP/1.1; since 1.12 it can limit the size of a head. The adapters of
 # hyper-util are for the sockets and the clock of tokio.
