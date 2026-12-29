@@ -534,10 +534,14 @@ fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
 /// Home Assistant has the broker keep it for the device if that says so (`qos`,
 /// `retain`), and a door could open when nobody stands in front of it any more.
 #[test]
-fn what_opens_something_counts_for_ten_seconds() -> TestResult {
+fn what_nobody_expects_later_counts_for_ten_seconds() -> TestResult {
     let folder = Folder::new("moment")?;
     let mut room = Room::new(folder.home()?)?;
     let cover = |class: &str| json!({ "device_class": class });
+    let mower = json!({
+        "start_mowing_command_topic": "c", "pause_command_topic": "c", "stop_command_topic": "c",
+        "dock_command_topic": "c",
+    });
     let opens = [
         ("lock", "unlock", json!({})),
         ("valve", "open_valve", json!({})),
@@ -553,6 +557,8 @@ fn what_opens_something_counts_for_ten_seconds() -> TestResult {
         ("cover", "open_cover", cover("window")),
         // It can be a gate.
         ("cover", "open_cover", json!({})),
+        // Its blades turn.
+        ("lawn_mower", "start_mowing", mower.clone()),
     ];
     let others = [
         ("cover", "open_cover", cover("blind")),
@@ -561,6 +567,10 @@ fn what_opens_something_counts_for_ten_seconds() -> TestResult {
         ("cover", "close_cover", cover("shutter")),
         ("switch", "turn_on", json!({})),
         ("button", "press", json!({})),
+        ("scene", "turn_on", json!({ "payload_on": "ON" })),
+        ("lawn_mower", "pause", mower.clone()),
+        ("lawn_mower", "stop", mower.clone()),
+        ("lawn_mower", "dock", mower),
         // Water that runs on does more harm than a valve that closes late.
         ("valve", "close_valve", json!({})),
         ("valve", "close_valve", json!({ "reports_position": true })),
