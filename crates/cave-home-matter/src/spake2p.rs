@@ -11,11 +11,10 @@ use crate::crypto::{derive, hash, random};
 use crate::error::MatterError;
 use crate::mac::hmac_sha256;
 use hmac::Mac;
-use p256::elliptic_curve::bigint::{ArrayEncoding, NonZero, U384};
+use p256::elliptic_curve::PrimeField;
 use p256::elliptic_curve::ops::Reduce;
 use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
-use p256::elliptic_curve::{Curve, PrimeField};
-use p256::{AffinePoint, NistP256, ProjectivePoint, Scalar, Sec1Point, U256};
+use p256::{AffinePoint, ProjectivePoint, Scalar, Sec1Point, U256};
 use sha2::Sha256;
 
 /// A point as it goes over the network.
@@ -266,31 +265,22 @@ pub fn matter_context(request: &[u8], response: &[u8]) -> [u8; 32] {
 
 fn some_scalar() -> Scalar {
     // 40 bytes, so that no number is more likely than another one.
-    reduce(U384::from_be_slice(&{
-        let mut wide = [0; 48];
-        wide[8..].copy_from_slice(&random::<40>());
-        wide
-    }))
+    reduce(&random())
 }
 
 /// The number in 40 bytes, without the multiples of the order of the curve.
 fn reduced(bytes: &[u8]) -> Result<Scalar, MatterError> {
-    let mut wide = [0; 48];
-    wide.get_mut(8..)
-        .filter(|room| room.len() == bytes.len())
-        .ok_or_else(|| failed("this is no number"))?
-        .copy_from_slice(bytes);
-    Ok(reduce(U384::from_be_slice(&wide)))
+    let bytes = bytes.try_into().map_err(|_| failed("this is no number"))?;
+    Ok(reduce(bytes))
 }
 
-fn reduce(wide: U384) -> Scalar {
-    let mut order = [0; 48];
-    order[16..].copy_from_slice(&NistP256::ORDER.to_be_byte_array());
-    // The order is not zero, so there is a rest.
-    let rest = Option::from(NonZero::new(U384::from_be_slice(&order)))
-        .map_or(U384::ZERO, |order| wide.rem(&order));
-    let bytes = rest.to_be_byte_array();
-    <Scalar as Reduce<U256>>::reduce(&U256::from_be_slice(&bytes[16..]))
+/// The same: the first 8 bytes times 2^256, and the other 32.
+fn reduce(bytes: &[u8; 40]) -> Scalar {
+    let part = |number: U256| <Scalar as Reduce<U256>>::reduce(&number);
+    let mut high = [0; 32];
+    high[24..].copy_from_slice(&bytes[..8]);
+    let two_to_256 = part(U256::MAX) + Scalar::ONE;
+    part(U256::from_be_slice(&high)) * two_to_256 + part(U256::from_be_slice(&bytes[8..]))
 }
 
 fn scalar(bytes: &[u8; 32]) -> Result<Scalar, MatterError> {
@@ -322,4 +312,40 @@ fn fixed(text: &str) -> ProjectivePoint {
         .and_then(|encoded| Option::<AffinePoint>::from(AffinePoint::from_sec1_point(&encoded)))
         .map(ProjectivePoint::from)
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PrimeField, U256, hash, reduce, reduced};
+    use p256::elliptic_curve::Curve;
+    use p256::elliptic_curve::bigint::{ArrayEncoding, U384};
+
+    /// At the edges, and for 300 numbers that a rule makes.
+    #[test]
+    fn a_reduced_number_is_the_rest_of_a_division() -> Result<(), std::array::TryFromSliceError> {
+        let order = p256::NistP256::ORDER;
+        let (one, wide, full) = (U384::ONE, order.as_ref().resize(), U256::MAX.resize());
+        let all = U384::MAX.wrapping_shr(64);
+        let edges = [
+            U384::ZERO,
+            wide - one,
+            wide,
+            wide + one,
+            full,
+            full + one,
+            all,
+        ];
+        let others = (0..300_u16).map(|number| {
+            let made = |part: &[u8]| hash(&[part, &number.to_be_bytes()]);
+            U384::from_be_slice(&[&[0; 8], &made(b"high")[..8], &made(b"low")].concat())
+        });
+        for number in edges.into_iter().chain(others) {
+            let bytes = number.to_be_byte_array();
+            let rest: U256 = number.rem(order.as_nz_ref());
+            let found = reduce(bytes[8..].try_into()?).to_repr();
+            assert_eq!(found, rest.to_be_byte_array(), "{number}");
+        }
+        assert!(reduced(&[0; 39]).is_err() && reduced(&[0; 41]).is_err());
+        Ok(())
+    }
 }
