@@ -97,7 +97,7 @@ spec = "Nuki MQTT API 1.6 §4.2: the topics of a device, its last will, kept val
 ours = "src/home/broker.rs"
 
 [[mapped]]
-spec = "Nuki MQTT API 1.6 §4.3: lockAction, commandResponse with the error codes of the Smart Lock API §6, one command at a time, ten seconds for a command to arrive"
+spec = "Nuki MQTT API 1.6 §4.3: lockAction, commandResponse with the error codes of the Smart Lock API §6, one command at a time, ten seconds for a command to arrive (at QoS 0, so that it cannot come again after them)"
 ours = "src/home/broker.rs + src/home/codes.rs::Fault + src/home/orders.rs"
 
 [[mapped]]

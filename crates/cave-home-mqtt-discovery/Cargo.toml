@@ -45,8 +45,8 @@ cave-home-devices = { path = "../cave-home-devices" }
 # Rules from the text of an `automations.yaml`.
 cave-home-automation = { path = "../cave-home-automation" }
 serde = { version = "1", features = ["derive"] }
-# `test-util` is the clock that tests can pause.
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "test-util"] }
+# `test-util` is the clock that tests can pause, `net` a device on the network.
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true
