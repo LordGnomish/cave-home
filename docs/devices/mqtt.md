@@ -50,12 +50,16 @@ has been tested with are our own.
 
 ## What your home understands
 
-Lamps, plugs, blinds, valves, fans, heatings, water heaters, humidifiers,
-vacuum cleaners, lawn mowers, sirens, alarm systems, sensors, buttons, and what else
-can be set on a device: a number, a choice, a text, a day, a time. A strip of sockets can have each
-socket as a device of its own. A scene that a device or a bridge keeps, for a group
-of lamps say, can be chosen like any other. It also shows whether there is a
+Lamps, plugs, blinds, valves, fans, heatings, water heaters, humidifiers, vacuum
+cleaners, lawn mowers, sirens, alarm systems, sensors, buttons, and what else can
+be set on a device: a number, a choice, a text, a day, a time. A strip of sockets can
+have each socket as a device of its own. A scene that a device or a bridge keeps, for
+a group of lamps say, can be chosen like any other. It also shows whether there is a
 newer program for a device, and starts the update when you ask for it.
+
+The page of your home cannot start a lawn mower yet, nor set a day or a time. Rules
+can. A mower that cannot be reached is not started later, when somebody may stand on
+the lawn, unless it says itself how long an order counts.
 
 A lock is not in your home until you ask for it, because locks that introduce
 themselves have not been tried with a real one yet. The log says so when there is
