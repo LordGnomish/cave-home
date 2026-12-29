@@ -7,9 +7,9 @@ use super::{GarageConfig, GarageError, GarageStatus};
 use crate::LOG;
 use crate::shown::Shown;
 use crate::somfy::is_a_host;
-use cave_home_freeathome::Backoff;
 use cave_home_hub::command::Cover;
 use cave_home_hub::{BoxFuture, Command, Control, ControlError, Home, Refused};
+use cave_home_tries::Backoff;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use tokio::sync::{Mutex as Turn, Notify, oneshot};
@@ -177,7 +177,10 @@ impl Keeper {
         let (goes, problem) = {
             let mut known = self.shared.known.lock();
             if let Some(why) = known.follow(said) {
-                tracing::warn!(target: LOG, "your garage door: {why}");
+                tracing::warn!(
+                    target: LOG,
+                    "your garage door: {why} — look at it before you try again"
+                );
             }
             let problem = known.problem.clone();
             (known.goes.map(|(order, _)| order), problem)

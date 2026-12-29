@@ -1,0 +1,43 @@
+# cave-home-zwave-stick — parity manifest.
+#
+# A Z-Wave stick that is not there, for the tests. First-party: nothing was
+# ported, and no code of cave-home-zwave is used.
+
+[crate]
+name             = "cave-home-zwave-stick"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+spec_sources     = [
+    "Serial API Host Application Programming Guide (Silicon Labs), 8.1.0",
+    "@zwave-js/serial 15.34.1 (MIT): what is in the orders and answers",
+]
+ported_at        = "2026-12-24"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 2 entries under [[mapped]], 2 under [[unmapped]].
+fill_ratio          = 0.50
+fill_ratio_basis    = "2 [[mapped]] of 4 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # it is itself for tests: those of cave-home-zwave
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+
+[[mapped]]
+spec = "The other end of the serial link, on a line that damages frames, collides, or ends if a test wants that"
+ours = "src/frame.rs, src/stick.rs"
+
+[[mapped]]
+spec = "A stick of the 700 series that starts, tells what it is, restarts, and sends commands to devices"
+ours = "src/stick.rs"
+
+[[unmapped]]
+name     = "Devices that join and answer"
+priority = "next"
+note     = "They come with joining and with the interview."
+
+[[unmapped]]
+name     = "Checked against a real stick"
+priority = "high"
+note     = "Nobody has had one. What it does is what the guide and node-zwave-js say."

@@ -178,7 +178,8 @@ impl Around {
             target: "cave_home_automation::triggers",
             automation = %self.follower.id(),
             %error,
-            "a trigger has no answer and starts nothing until it has one"
+            "a trigger has no answer and starts nothing until it has one — look at how it is \
+             written"
         );
     }
 }

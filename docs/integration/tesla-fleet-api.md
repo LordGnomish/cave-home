@@ -8,9 +8,11 @@ sites. It speaks two surfaces:
   `/api/1/energy_sites/*` endpoints), and
 - the **Powerwall local Gateway** on your LAN (a low-latency fallback).
 
-It is a library crate compiled into the single cave-home binary (Charter §5) —
-never a separate pod or Helm release. This guide is for an operator wiring it up;
-**no real credentials live in the repo.**
+> **It does not work in a home yet.** This is a library, and `cave-home run` does
+> not start it. It has no connection to Tesla either: it builds the requests and
+> reads the answers, and what would carry them (`HttpTransport`) exists only for
+> its tests. No real Powerwall and no real account has been tried. What follows
+> is for whoever finishes it.
 
 ## 1. Register a Fleet API application
 
@@ -23,29 +25,16 @@ never a separate pod or Helm release. This guide is for an operator wiring it up
 5. Host the public key / complete partner-token registration per Tesla's current
    onboarding (region-specific).
 
-## 2. Configure cave-home
+## 2. The settings
 
-The adapter ships **disabled with placeholders**. Fill in the energy section of
-your node config (the binary's layered config feeds this `TeslaConfig` shape):
+There is nothing to write into `configuration.yaml`: the home does nothing with
+`tesla:`, and `cave-home check-config` says so. `TeslaConfig`
+(`crates/cave-home-tesla/src/config.rs`) is what a program would give to the
+library: the region, the energy site, the client id and the address to come back
+to, and a Powerwall gateway in the home network. No program fills it in, and
+nothing reads the environment for it.
 
-```toml
-[tesla]
-enabled        = true
-region         = "eu"            # na | eu | cn
-site_id        = 0              # your energy_site_id (see step 4)
-client_id      = "REPLACE_WITH_TESLA_CLIENT_ID"
-redirect_uri   = "https://localhost:8443/callback"
-rate_limit_secs = 30            # 1 request / 30 s per endpoint (hard limit)
-
-# Optional Powerwall LAN fallback:
-# [tesla.gateway]
-# host = "https://192.168.1.10"
-```
-
-Secrets (`client_secret`, the gateway `password`, and the OAuth tokens) are
-**never** committed. They are supplied at runtime via the environment or the
-credential file below, and are wrapped in `Secret`, which redacts in every
-`Debug`/`Display` so tracing can never leak a token.
+Secrets are wrapped in `Secret`, which hides them in every `Debug` and `Display`.
 
 ## 3. Authenticate (OAuth2 PKCE)
 
@@ -56,23 +45,23 @@ The flow is the standard Authorization-Code + PKCE (S256):
 2. Approve access; Tesla redirects to your `redirect_uri` with `?code=...`.
 3. Exchange the code (`token_exchange_body` → POST to the token endpoint) using
    the PKCE `code_verifier`.
-4. Persist the resulting `Credentials` (access + refresh token, expiry, region).
+4. Keep the resulting `Credentials` (access + refresh token, expiry, region).
 
-Tokens are stored at:
+The library says where tokens are to be stored, and writes nothing itself:
 
 ```
 ~/.cave-home/tesla-credentials.json   (mode 0600, owner-only)
 ```
 
-The access token is auto-refreshed via the stored `refresh_token`
-(`refresh_body`) before it lapses (with a clock skew margin).
+It also says when an access token has to be refreshed, and has the request for it
+(`refresh_body`). Nobody sends it yet.
 
 ## 4. Find your energy site id
 
 `GET /api/1/products` returns vehicles and energy sites mixed; the energy
 products carry an `energy_site_id`. Put that value in `site_id`.
 
-## 5. What you get
+## 5. What the library has
 
 | Action                              | Trait method                |
 |-------------------------------------|-----------------------------|
@@ -85,8 +74,7 @@ products carry an `energy_site_id`. Put that value in `site_id`.
 These are calls for a program. `cave-home run` does not make them yet, and there
 is no command for them.
 
-The Portal `/energy` page renders the live flow diagram, the state-of-charge
-bar, a 24-hour graph, the mode selector and the backup toggle.
+The page of the home shows none of this.
 
 ## 6. Resilience & limits
 
@@ -99,7 +87,8 @@ bar, a 24-hour graph, the mode selector and the backup toggle.
 
 ## 7. Observability
 
-Prometheus metrics exported by the adapter:
+Numbers the library counts, in the text format of Prometheus; no program shows
+them:
 
 ```
 tesla_pv_power_watts
@@ -112,7 +101,7 @@ tesla_api_errors_total{endpoint="…",status="…"}
 
 ## Scope note (Phase 1b)
 
-The only deferred piece is the real `reqwest`/TLS transport (cloud + self-signed
-gateway). Every decision — PKCE, rate limiting, back-off, request building,
-parsing, the domain mapping and the cache — is implemented and tested today
+What is missing is the way into a home, and the real `reqwest`/TLS transport (cloud + self-signed
+gateway). The rest — PKCE, rate limiting, back-off, request building,
+parsing, the domain mapping and the cache — is tested
 against an in-crate `MockTransport`. See `crates/cave-home-tesla/parity.manifest.toml`.

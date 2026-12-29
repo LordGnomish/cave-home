@@ -123,7 +123,7 @@ impl Shown {
         };
         let mut entity = match before {
             Some(entity) if entity.added == added => entity,
-            before => match self.home.add(added.clone(), thing.control) {
+            before => match self.add(added.clone(), thing.control, thing.state.is_some()) {
                 Ok(own) => Entity {
                     own,
                     added,
@@ -131,7 +131,12 @@ impl Shown {
                 },
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
-                    tracing::warn!(target: crate::LOG, "`{}` is left out: {error}", added.name);
+                    tracing::warn!(
+                        target: crate::LOG,
+                        "`{}` is left out: {error} — start your home again, and update it if that \
+                         does not help",
+                        added.name
+                    );
                     return Ok(None);
                 }
             },
@@ -141,6 +146,20 @@ impl Shown {
             None => entity.hide()?,
         }
         Ok(Some(entity))
+    }
+
+    /// One that is away has not been there a moment before.
+    fn add(
+        &self,
+        entity: NewEntity,
+        control: Option<Arc<dyn Control>>,
+        is_there: bool,
+    ) -> Result<OwnEntity, Refused> {
+        if is_there {
+            self.home.add(entity, control)
+        } else {
+            self.home.add_unavailable(entity, control)
+        }
     }
 
     /// Nobody knows how anything is.

@@ -332,9 +332,11 @@ fn is_in(entity_id: &str, zone: &str, sm: &StateMachine) -> Result<bool, String>
     if is_silent(&state) || zone_state.state == STATE_UNAVAILABLE {
         return Ok(false);
     }
-    // Somebody who watches over the zones says in which of them they are.
+    // Somebody who watches over the zones says in which of them they are. Who is at home
+    // and in no zone is known by the network, and is on the map where the home is.
     if matches!(&*state.domain, "person" | "device_tracker") {
-        if let Some(zones) = state.attributes.get("in_zones").and_then(Value::as_array) {
+        let zones = state.attributes.get("in_zones").and_then(Value::as_array);
+        if let Some(zones) = zones.filter(|zones| !zones.is_empty() || state.state != "home") {
             return Ok(zones.iter().any(|one| one == zone));
         }
     }

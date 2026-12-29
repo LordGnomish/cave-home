@@ -371,12 +371,6 @@ impl Reader<'_> {
             "stop" => {
                 let is_error = given.get("error");
                 let is_error = is_error.map_or(Ok(false), |field| self.yes_or_no(field.into()));
-                if let Some(answer) = node.field("response_variable") {
-                    if matches!(is_error, Ok(true)) {
-                        let (first, second) = ("error", "response_variable");
-                        return Err(self.tell(answer.at, ProblemKind::Both { first, second }));
-                    }
-                }
                 let reason = match &spot.node.value {
                     Value::Nothing => String::new(),
                     _ => self.text(spot)?.to_owned(),

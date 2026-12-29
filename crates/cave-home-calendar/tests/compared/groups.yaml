@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# Calendars, and groups of them. `tools/compare.py` of cave-home-groups asks Home
+# Assistant what the groups show after each step, and which events they answer
+# with, and writes that to `groups.json`. A calendar without a list of events has
+# not been read yet.
+
+- name: the family and the bins as one
+  zone: Europe/Istanbul
+  at: "2027-01-04T10:00:00+00:00"
+  calendars:
+    family:
+      - {summary: Choir, start: "2027-01-04T16:00:00+00:00", end: "2027-01-04T17:30:00+00:00", location: School}
+      - {summary: Dentist, start: "2027-01-05T08:00:00+00:00", end: "2027-01-05T08:30:00+00:00", description: Bring the card}
+    bins:
+      - {summary: Paper, start: "2027-01-05", end: "2027-01-06"}
+      - {summary: Glass, start: "2027-01-06", end: "2027-01-07"}
+  groups:
+    - {name: Everything, entities: [calendar.family, calendar.bins]}
+    - {name: Only the bins, entities: [calendar.bins]}
+  steps:
+    - {pass: 21600}
+    - {pass: 5400}
+    - {pass: 12600}
+    - {pass: 39600}
+    - {pass: 1800}
+    - {pass: 172800}
+  asks: {start_date_time: "2027-01-04 12:00:00", end_date_time: "2027-01-05 23:00:00"}
+- name: two events at the same time
+  zone: UTC
+  at: "2027-01-04T10:00:00+00:00"
+  calendars:
+    one:
+      - {summary: Long, start: "2027-01-04T11:00:00+00:00", end: "2027-01-04T13:00:00+00:00"}
+    two:
+      - {summary: Short, start: "2027-01-04T11:00:00+00:00", end: "2027-01-04T12:00:00+00:00"}
+      - {summary: Inside, start: "2027-01-04T12:15:00+00:00", end: "2027-01-04T12:30:00+00:00"}
+      - {summary: After, start: "2027-01-04T14:00:00+00:00", end: "2027-01-04T15:00:00+00:00"}
+  groups:
+    - {name: Both, entities: [calendar.one, calendar.two]}
+  steps:
+    - {pass: 3600}
+    - {pass: 3600}
+    - {pass: 900}
+    - {pass: 2700}
+    - {pass: 7200}
+  asks: {duration: {hours: 5}}
+- name: groups in one another have each calendar once
+  zone: UTC
+  at: "2027-01-04T10:00:00+00:00"
+  calendars:
+    one:
+      - {summary: First, start: "2027-01-04T11:00:00+00:00", end: "2027-01-04T12:00:00+00:00"}
+    two:
+      - {summary: Second, start: "2027-01-04T10:30:00+00:00", end: "2027-01-04T12:00:00+00:00"}
+  groups:
+    - {name: Outer, entities: [calendar.inner, calendar.one, calendar.one]}
+    - {name: Inner, entities: [calendar.two, calendar.one]}
+    - {name: Round, entities: [calendar.trip, calendar.one]}
+    - {name: Trip, entities: [calendar.round, calendar.two]}
+  steps:
+    - {pass: 1800}
+    - {pass: 5400}
+  asks: {duration: {hours: 5}}
+- name: calendars that are not there
+  zone: UTC
+  at: "2027-01-04T10:00:00+00:00"
+  calendars:
+    empty: []
+    later:
+  groups:
+    - {name: One, entities: [calendar.later, calendar.empty]}
+    - {name: Nothing yet, entities: [calendar.later]}
+    - {name: Nobody, entities: [calendar.nobody]}
+    - {name: None at all, entities: []}
+  asks: {duration: {hours: 5}}

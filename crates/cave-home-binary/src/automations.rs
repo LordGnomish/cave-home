@@ -833,6 +833,36 @@ mod tests {
         Ok(())
     }
 
+    /// The program is newer and the file is not. What was all right goes on: the copy has
+    /// the same text, so there is nothing that the home could go back to.
+    #[test]
+    fn rules_go_on_when_the_program_is_newer() -> TestResult {
+        let place = Place::new()?;
+        let text = r#"
+- id: bath
+  triggers: { trigger: state, entity_id: switch.window, to: "on" }
+  conditions:
+    - condition: state
+      entity_id: climate.bath
+      attribute: hvac_action
+      state: heating
+      for: "00:10:00"
+  actions: { action: light.turn_on, target: { entity_id: light.bed } }
+- id: water
+  triggers: { trigger: state, entity_id: binary_sensor.water, to: "on" }
+  actions: { action: valve.close_valve, target: { entity_id: valve.main } }
+"#;
+        for name in [FILE_NAME, COPY_NAME] {
+            fs::write(place.folder.join(name), text)?;
+        }
+        let mut said = Vec::new();
+        follow(&place.home, &place.folder, |line| {
+            said.push(line.to_owned());
+        });
+        assert_eq!(place.followed(), ["bath", "water"], "{said:#?}");
+        Ok(())
+    }
+
     /// A rule that has no place for the answer ends there each time. One that keeps it
     /// goes on.
     #[test]

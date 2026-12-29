@@ -35,7 +35,7 @@ mod trouble;
 
 pub use authority::Authority;
 pub use cave_home_tls_provider::provider;
-pub use certificates::Certificates;
+pub use certificates::{Certificates, PATIENCE};
 pub use files::FOLDER;
 pub use name::{Name, NoName};
 pub use network::Network;

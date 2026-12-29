@@ -5,7 +5,8 @@
 //!   (`SERVICE_GET_EVENTS_SCHEMA`, `async_get_events_service`)
 
 use super::calendars::PLATFORM;
-use crate::feed::{Calendar, Event, home_second};
+use super::group::Read;
+use crate::feed::{Event, home_second};
 use cave_home_hub::service::{EntityService, Field, Fields, Whom};
 use cave_home_hub::{Clock, ControlError, Said, SupportsResponse};
 use jiff::Timestamp;
@@ -27,7 +28,7 @@ pub struct Asked {
 
 /// As it is written: by the clock of the home, or by that of Greenwich.
 #[derive(Debug, Clone, Copy)]
-enum Moment {
+pub enum Moment {
     Wall(DateTime),
     Second(i64),
 }
@@ -65,7 +66,7 @@ fn read(fields: Fields<'_>) -> Result<Asked, String> {
 }
 
 /// `2027-01-05 09:00:00`, perhaps with how far it is from Greenwich behind it.
-fn moment(field: Field<'_>) -> Result<Moment, String> {
+pub fn moment(field: Field<'_>) -> Result<Moment, String> {
     let text = field.value().as_str().unwrap_or_default().trim();
     let second = text.parse::<Timestamp>().ok();
     let second = second.map(|moment| Moment::Second(moment.as_second()));
@@ -76,7 +77,7 @@ fn moment(field: Field<'_>) -> Result<Moment, String> {
 }
 
 impl Moment {
-    fn at(self, clock: &Clock) -> Result<OffsetDateTime, ControlError> {
+    pub fn at(self, clock: &Clock) -> Result<OffsetDateTime, ControlError> {
         let second = match self {
             Self::Wall(wall) => home_second(clock, wall),
             Self::Second(second) => second,
@@ -86,12 +87,12 @@ impl Moment {
     }
 }
 
-fn unsuitable(why: &str) -> ControlError {
+pub fn unsuitable(why: &str) -> ControlError {
     ControlError::Unsuitable(why.to_owned())
 }
 
 /// The events of `calendar` that somebody has asked for.
-pub fn answer(calendar: &Calendar, clock: &Clock, asked: Asked) -> Result<Value, ControlError> {
+pub fn answer(calendar: &Read, clock: &Clock, asked: Asked) -> Result<Value, ControlError> {
     let start = asked.start.map(|start| start.at(clock)).transpose()?;
     let start = start.unwrap_or_else(|| clock.now());
     let end = match asked.end {

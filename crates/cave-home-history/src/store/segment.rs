@@ -12,7 +12,7 @@ use super::window::{Standing, Window};
 use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// The first and the last bytes of a segment.
 const MAGIC: [u8; 4] = *b"CHHS";
@@ -391,6 +391,10 @@ fn ends(mut times: impl DoubleEndedIterator<Item = i64>) -> (i64, i64) {
     (first, times.next_back().unwrap_or(first))
 }
 
+/// So often the disk is asked for a block, once a minute, before it counts as
+/// damaged.
+const TRIES: u32 = 10;
+
 /// A segment on the disk. Its index is in memory.
 #[derive(Debug)]
 pub struct Segment {
@@ -402,8 +406,12 @@ pub struct Segment {
     file: Box<dyn Input>,
     words: Vec<Arc<str>>,
     entities: Vec<Listed>,
-    /// Whether a block of it could not be read.
+    /// Whether a block of it is not what was written.
     damaged: AtomicBool,
+    /// Whether the disk did not read a block of it.
+    unread: AtomicBool,
+    /// How often in a row that was so when it was to be written anew.
+    tries: AtomicU32,
 }
 
 impl Segment {
@@ -444,6 +452,8 @@ impl Segment {
             words,
             entities,
             damaged: AtomicBool::new(false),
+            unread: AtomicBool::new(false),
+            tries: AtomicU32::new(0),
         })
     }
 
@@ -479,29 +489,65 @@ impl Segment {
         let mut windows = Vec::new();
         for block in overlapping(&entity.windows, from, to) {
             let (step, width) = (self.about.kind.step(self.version), self.about.kind.width());
-            let read = self.read(block);
-            let decoded = read.and_then(|bytes| decode_windows(&bytes, block.count, step, width));
-            windows.extend(self.or_damaged(decoded).unwrap_or_default());
+            let decode = |bytes: &[u8]| decode_windows(bytes, block.count, step, width);
+            windows.extend(self.read(block, decode).unwrap_or_default());
         }
         windows.retain(|window| (from..to).contains(&window.start));
         windows
     }
 
     fn block_of_states(&self, block: &Block) -> Option<Vec<Entry>> {
-        let read = self.read(block);
-        self.or_damaged(read.and_then(|bytes| decode_states(&bytes, block.count, &self.words)))
+        self.read(block, |bytes| {
+            decode_states(bytes, block.count, &self.words)
+        })
     }
 
-    fn read(&self, block: &Block) -> Option<Vec<u8>> {
-        let bytes = self.file.read_at(block.offset, block.len).ok()?;
-        (crc32fast::hash(&bytes) == block.sum).then_some(bytes)
-    }
-
-    fn or_damaged<T>(&self, decoded: Option<T>) -> Option<T> {
+    /// What is in `block`. Without it, either the file is damaged, or the disk
+    /// did not read it now: a cable that was loose for a moment is no reason to
+    /// give up what is there.
+    fn read<T>(&self, block: &Block, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+        let read = || self.file.read_at(block.offset, block.len);
+        let bytes = match read().or_else(|_| read()) {
+            Ok(bytes) => Some(bytes),
+            // The file is too short.
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => None,
+            Err(_) => {
+                self.unread.store(true, Ordering::Relaxed);
+                return None;
+            }
+        };
+        let whole = bytes.filter(|bytes| crc32fast::hash(bytes) == block.sum);
+        let decoded = whole.and_then(|bytes| decode(&bytes));
         if decoded.is_none() {
             self.damaged.store(true, Ordering::Relaxed);
         }
         decoded
+    }
+
+    /// Somebody is going to write its content to another file, and asks
+    /// [`all_read`](Self::all_read) before this one goes.
+    pub fn begin_reading(&self) {
+        self.unread.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the disk has read everything since then. What it does not read
+    /// [`TRIES`] times in a row counts as damaged: the rest cannot wait for it
+    /// for ever.
+    ///
+    /// # Errors
+    /// It has not, and it is worth another try.
+    pub fn all_read(&self) -> io::Result<()> {
+        if !self.unread.swap(false, Ordering::Relaxed) {
+            self.tries.store(0, Ordering::Relaxed);
+            return Ok(());
+        }
+        if self.tries.fetch_add(1, Ordering::Relaxed) + 1 < TRIES {
+            return Err(io::Error::other(
+                "a part of it cannot be read at the moment",
+            ));
+        }
+        self.damaged.store(true, Ordering::Relaxed);
+        Ok(())
     }
 }
 

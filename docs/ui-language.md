@@ -222,6 +222,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … the answer | Evet, aç | Yes, open | Ja, öffnen |
 | Lock: before it is unlocked, with its name and its room | {}: kilit açılsın mı? | Unlock {}? | {} entriegeln? |
 | … the answer | Evet, kilidi aç | Yes, unlock | Ja, entriegeln |
+| Scene that opens one of these: before it runs, with the names of what it opens | Bu şunları da açar: {}. Başlatılsın mı? | This also opens {}. Run it? | Das öffnet auch {}. Starten? |
+| … the answer | Evet, başlat | Yes, run | Ja, starten |
 | Lock: the field for the code that it wants | Kod | Code | Code |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
@@ -235,6 +237,20 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Sign-in: heading, button | Giriş yap | Sign in | Anmelden |
 | Sign-in: wrong password | Şifre doğru değil. Kontrol et ve yeniden dene. | The password is not right. Check it and try again. | Das Passwort stimmt nicht. Prüfe es und versuche es noch einmal. |
 | … after some others, so that the next try has to wait | Bir sonraki deneme birkaç saniye sürebilir. | The next try can take a few seconds. | Der nächste Versuch kann ein paar Sekunden dauern. |
+| Home: above the names of devices that have no tile yet | Evde bunlar da var, ama bu sayfa henüz gösteremiyor | Also at home, but this page cannot show it yet | Auch zuhause, aber diese Seite kann es noch nicht zeigen |
+| Device that has said nothing since the home was started | Evin başladığından beri ondan haber yok. | Nothing heard from it since your home was started. | Seit dem Start deines Zuhauses hat es sich nicht gemeldet. |
+| A button was pressed, and the device with this name has said nothing for ten seconds | {} tepki vermedi. Yeniden dene ya da elektriği var mı, kontrol et. | {} has not reacted. Try again, or check that it has power. | {} hat nicht reagiert. Versuche es noch einmal, oder prüfe, ob es Strom hat. |
+| Above everything, on every page: smoke | Duman! | Smoke! | Rauch! |
+| … what to do then | Herkes hemen evden çıksın ve kapıları arkasından kapatsın. Sonra itfaiyeyi arayın. | Everybody leave the house now, and close the doors behind you. Then call the fire service. | Geht jetzt alle aus dem Haus und schließt die Türen hinter euch. Ruft dann die Feuerwehr. |
+| … gas that burns | Havada gaz var! | Gas in the air! | Gas in der Luft! |
+| … what to do then | Ateş yakmayın, düğmelere ve fişlere dokunmayın. Pencereleri açın, evden çıkın ve yardımı ancak dışarıdan arayın. | No flame, and touch no switch and no plug. Open the windows, leave the house, and call for help only from outside. | Keine Flamme, und fasst keinen Schalter und keinen Stecker an. Öffnet die Fenster, geht aus dem Haus und ruft erst draußen Hilfe. |
+| … carbon monoxide | Kokusu olmayan zehirli gaz! | Poisonous gas that nobody smells! | Giftiges Gas, das niemand riecht! |
+| … what to do then | Herkes hemen temiz havaya çıksın. Kendinizi iyi hissetseniz de sonra itfaiyeyi arayın. | Everybody go out into the fresh air now. Then call the fire service, even if you feel well. | Geht jetzt alle an die frische Luft. Ruft dann die Feuerwehr, auch wenn es euch gut geht. |
+| … water | Olmaması gereken yerde su var! | Water where none should be! | Wasser, wo keines sein soll! |
+| … what to do then | Ana su vanasını kapatın. Islanmış elektrikli hiçbir şeye dokunmayın. | Turn off the main water tap. Do not touch anything electric that is wet. | Dreht den Haupthahn für das Wasser zu. Fasst nichts Elektrisches an, das nass ist. |
+| Signing in: below the form, for whoever does not know the password | Şifreyi mi unuttun? | Forgotten the password? | Passwort vergessen? |
+| … behind it | Evdeki herkesin şifresi aynıdır, belki bir başkası biliyordur. | Everybody in your home has the same password, so somebody else may know it. | Alle in deinem Zuhause haben dasselbe Passwort, vielleicht weiß es also jemand anders. |
+| … and then, with the name of the file | Evini çalıştıran bilgisayardaki {} dosyasında da yazıyor. O bilgisayarı kim kurduysa oraya bakabilir. | It is also in the file {} on the computer that runs your home. Whoever has set that up can look there. | Es steht auch in der Datei {} auf dem Computer, auf dem dein Zuhause läuft. Wer ihn eingerichtet hat, kann dort nachsehen. |
 | Sign-in: too many others at the same moment | Şu anda başkaları giriş yapıyor. Biraz bekle ve yeniden dene. | Others are signing in right now. Wait a moment and try again. | Gerade melden sich andere an. Warte einen Moment und versuche es noch einmal. |
 | Sign-in: the browser has not sent back the cookie of the page | Olmadı. Yeniden dene. Yine olursa bu sayfayı başka bir uygulamayla ya da başka bir telefonda veya bilgisayarda aç. | That did not work. Try again. If it happens again, open this page in another app, or on another phone or computer. | Das hat nicht geklappt. Versuche es noch einmal. Wenn es wieder passiert, öffne diese Seite mit einer anderen App oder auf einem anderen Handy oder Computer. |
 | Sign-in: somebody has signed out, and the hub could not write that down | Çıkış yapıldı, ama yalnızca hub'ın yeniden başlayana kadar: diski ya da hafıza kartı yeni bir şey kaydetmiyor. Ona bir bak, sonra bir kez daha çıkış yap. | You are signed out, but only until your hub starts again: its disk or memory card takes nothing new. Have a look at that, and then sign out once more. | Du bist abgemeldet, aber nur bis dein Hub neu startet: Seine Festplatte oder Speicherkarte nimmt nichts Neues an. Sieh dort nach und melde dich dann noch einmal ab. |
@@ -242,6 +258,28 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … button for this phone, tablet or computer | Buradan çıkış yap | Sign out here | Hier abmelden |
 | … button for all of them | Her yerden çıkış yap | Sign out everywhere | Überall abmelden |
 | … below the buttons | Her yer: bütün telefonlar, tabletler ve bilgisayarlar. Şifreyi bilen herkes yeniden giriş yapabilir. | Everywhere means every phone, every tablet and every computer. Whoever knows the password can sign in again. | Überall heißt: auf jedem Handy, jedem Tablet und jedem Computer. Wer das Passwort kennt, kann sich wieder anmelden. |
+| New devices: heading, link at the end of the home | Yeni cihazlar | New devices | Neue Geräte |
+| What a new device is | Hue köprüsü | Hue bridge | Hue Bridge |
+| … | LED şerit | LED strip | LED-Streifen |
+| … it does not say which of these | Lamba, priz ya da başka bir cihaz | Lamp, socket or other device | Lampe, Steckdose oder anderes Gerät |
+| … built into the walls | Evin ışık anahtarları ve panjurları | Light switches and blinds of the house | Lichtschalter und Rollläden des Hauses |
+| … | Güneş paneli invertörü | Solar inverter | Wechselrichter der Solaranlage |
+| … | Robot süpürge | Robot vacuum | Saugroboter |
+| … | Kapı zili | Doorbell | Türklingel |
+| … | Güvenlik kamerası | Camera | Kamera |
+| … | Wi-Fi cihazı | Device for your Wi-Fi | Gerät für dein WLAN |
+| … | Lambalar ve sensörler için USB çubuğu | USB stick for lamps and sensors | USB-Stick für Lampen und Sensoren |
+| What a new device calls itself | Kendi adı: “{}”. | It calls itself “{}”. | Es nennt sich „{}“. |
+| What somebody has to do to add it | Eklemek için birinin üzerindeki düğmeye basması gerekir. | To add it, somebody has to press the button on it. | Zum Hinzufügen muss jemand den Knopf darauf drücken. |
+| … | Eklemek için etiketindeki ya da kılavuzundaki kod gerekir. | To add it, you need the code on its label or in its instructions. | Zum Hinzufügen brauchst du den Code auf seinem Etikett oder in seiner Anleitung. |
+| … | Eklemek için kendi uygulamasındaki kullanıcı adı ve şifre gerekir. | To add it, you need the name and the password for its own app. | Zum Hinzufügen brauchst du den Namen und das Passwort für seine eigene App. |
+| … | Eklemek için cihazın anahtarı gerekir. O, cihazı kuran kişidedir. | To add it, you need its key. Whoever set it up has that. | Zum Hinzufügen brauchst du seinen Schlüssel. Den hat, wer es eingerichtet hat. |
+| … nothing helps | Hub'ın bunu henüz ekleyemiyor. | Your hub cannot take this in yet. | Das kann dein Hub noch nicht aufnehmen. |
+| … link; the address of the hub and the rest are below the list | Ayarlarını aç | Open its settings | Einstellungen öffnen |
+| New devices: below the list | Bu sayfa yalnızca neler olduğunu gösterir. Eklemeyi hub'ınla ilgilenen kişi yapabilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler. | This page only shows what is there. Whoever looks after your hub can add it: the command “sudo cave-home found” on the hub says how. | Diese Seite zeigt nur, was da ist. Hinzufügen kann es, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie. |
+| New devices: there are none | Evde yeni bir şey yok. | There is nothing new at home. | Es ist nichts Neues im Zuhause. |
+| … the hub has not looked yet | Hub'ın hâlâ arıyor. Bir dakika sonra bu sayfayı yeniden aç. | Your hub is still looking. Open this page again in a minute. | Dein Hub sucht noch. Öffne diese Seite in einer Minute noch einmal. |
+| … nobody looks | Hub'ın yeni cihaz aramıyor. Ayarlarında öyle yazıyor. | Your hub does not look for new devices. Its settings say so. | Dein Hub sucht nicht nach neuen Geräten. So steht es in seinen Einstellungen. |
 | Link on every page about a problem | Ana sayfaya dön | Back to your home | Zurück zu deinem Zuhause |
 | No page at this address | Böyle bir sayfa yok | This page does not exist | Diese Seite gibt es nicht |
 | … what to do | Ana sayfaya dön ve oradan devam et. | Go back to your home and start from there. | Geh zurück zu deinem Zuhause und fang dort an. |
@@ -262,7 +300,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Lock wants another code | Kod doğru değil | The code is not right | Der Code stimmt nicht |
 | … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Lock: it has had five codes that did not work | Kilit şu anda kod kabul etmiyor | The lock takes no code at the moment | Das Schloss nimmt gerade keinen Code an |
-| … what to do | İşe yaramayan beş koddan sonra bir dakika bekler. Sonra yeniden dene. | After five that did not work it waits for a minute. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es eine Minute. Versuche es dann noch einmal. |
+| … what to do | İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene. | After five that did not work it waits, a minute or longer. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal. |
 | Garage, gate, door or lock: a page of before has not asked | Henüz bir şey açılmadı | Nothing has opened yet | Es wurde noch nichts geöffnet |
 | … what to do | Düğmeye bir kez daha bas ve soruyu yanıtla. | Press the button once more and answer the question. | Drücke den Knopf noch einmal und beantworte die Frage. |
 | … for somebody who sees the question | Önce soruyu yanıtla. | Answer the question first. | Beantworte zuerst die Frage. |
@@ -305,6 +343,25 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … | Cum | Fri | Fr |
 | … | Cmt | Sat | Sa |
 | … | Paz | Sun | So |
+| Page with what is in the calendars: heading, link at the top of the home | Önümüzdeki günler | The next days | Die nächsten Tage |
+| … what the link is about, for a screen reader; a calendar without a name | Takvim | Calendar | Kalender |
+| … before the date: this day | Bugün | Today | Heute |
+| … the day after it | Yarın | Tomorrow | Morgen |
+| … with the date: the day of the week | Pazartesi | Monday | Montag |
+| … | Salı | Tuesday | Dienstag |
+| … | Çarşamba | Wednesday | Mittwoch |
+| … | Perşembe | Thursday | Donnerstag |
+| … | Cuma | Friday | Freitag |
+| … | Cumartesi | Saturday | Samstag |
+| … | Pazar | Sunday | Sonntag |
+| … an entry without a time | bütün gün | all day | ganztägig |
+| … when it begins, if it goes on over midnight | başlangıç {} | from {} | ab {} |
+| … when it ends, on its last day | bitiş {} | until {} | bis {} |
+| … an entry without a name | Başlıksız | No title | Ohne Titel |
+| … an entry that may not take place | henüz kesin değil | not certain yet | noch nicht sicher |
+| … nothing in any calendar | Önümüzdeki iki hafta için bir plan yok. | Nothing is planned for the next two weeks. | In den nächsten zwei Wochen ist nichts geplant. |
+| … a calendar that cannot be read | {} şu anda açılamıyor. İçindekiler burada eksik. | {} cannot be reached right now. Its entries are missing here. | {} ist gerade nicht erreichbar. Die Einträge daraus fehlen hier. |
+| … more than fits on it | Takvimlerinde bu sayfaya sığandan fazlası var. | There is more in your calendars than fits on this page. | In deinen Kalendern steht mehr, als auf diese Seite passt. |
 
 ## Words about the protected connection
 
@@ -384,6 +441,7 @@ because the log puts `cave-home:` in front of it.
 | Wrong password | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı | somebody at {} could not sign in to your home: the password was wrong | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch |
 | … more than once since the last line | {} adresinden birisi evinin sayfasına giriş yapamadı: şifre yanlıştı ({} kez) | somebody at {} could not sign in to your home: the password was wrong ({} times) | jemand mit der Adresse {} konnte sich nicht auf der Seite deines Zuhauses anmelden: Das Passwort war falsch ({}-mal) |
 | A button on the page did not work | evinin sayfasındaki bir düğme işe yaramadı: {} | a button on the page of your home did not work: {} | ein Knopf auf der Seite deines Zuhauses hat nicht funktioniert: {} |
+| The page about new devices has nothing to show | evinin sayfası yeni ne olduğunu gösteremiyor: {} | the page of your home cannot show what is new: {} | die Seite deines Zuhauses kann nicht zeigen, was neu ist: {} |
 | No room for anybody else at the moment | şu anda evinin sayfasını başka kimse açamıyor; evin denemeye devam ediyor, bu durum geçmezse hub'ını yeniden başlat | nobody else can open the page of your home at the moment; your home keeps trying, and if this does not pass, restart your hub | im Moment kann niemand sonst die Seite deines Zuhauses öffnen; dein Zuhause versucht es weiter, und wenn das nicht vorbeigeht, starte deinen Hub neu |
 | The page has another name than the home it asks for | {} sayfasındaki bir giriş ya da düğme işe yaramadı, çünkü evini {} adıyla istedi; ikisi de evinse önündeki proxy adı (`Host`) olduğu gibi iletmeli | a sign-in or a button on the page {} did nothing, because it asked for your home as {}; if both are your home, the proxy in front of it has to pass on the name (`Host`) as it is | eine Anmeldung oder ein Knopf auf der Seite {} hat nichts bewirkt, weil sie dein Zuhause als {} aufgerufen hat; wenn beides dein Zuhause ist, muss der Proxy davor den Namen (`Host`) unverändert weitergeben |
 | The page was opened under a name the home does not know | birisi evinin sayfasını {} adıyla açtı, evin bu adı tanımıyor; ad seninse configuration.yaml dosyasında `external_url`den sonra yaz, değilse başka biri bu adı evine yönlendiriyor | somebody has opened the page of your home as {}, a name your home does not know; if it is yours, write it after `external_url` in configuration.yaml, and if not, somebody else has it lead to your home | jemand hat die Seite deines Zuhauses als {} geöffnet, und diesen Namen kennt dein Zuhause nicht; wenn es deiner ist, trage ihn in configuration.yaml hinter `external_url` ein, und wenn nicht, lässt ihn jemand anderes zu deinem Zuhause führen |
@@ -495,6 +553,7 @@ What to do with it, behind what it is and where:
 | evine eklemek için {} adresindeki ayarlarını aç ve oraya hub'ını gir | to take it in, open its settings at {} and enter your hub there | öffne seine Einstellungen unter {} und trage dort deinen Hub ein, um es aufzunehmen |
 | evine eklemek için yapman gerekenler {} sayfasında yazıyor | to take it in, do what stands in {} | was zu tun ist, um es aufzunehmen, steht in {} |
 | hub'ın onu henüz ekleyemiyor — neler yapabildiği {} sayfasında yazıyor | your hub cannot take it in yet — {} says what it can | dein Hub kann es noch nicht aufnehmen — was er kann, steht in {} |
+| hub'ın bununla henüz konuşamıyor — hangilerinin uyduğu {} sayfasında yazıyor | your hub cannot talk to this one yet — {} says which ones fit | dein Hub kann mit diesem noch nicht sprechen — welche passen, steht in {} |
 | yapılacak bir şey yok: hub'ın onu yalnızca görüyor | there is nothing to do: your hub only sees it | es ist nichts zu tun: dein Hub sieht es nur |
 | zaten evinde | it is in your home already | es ist schon in deinem Zuhause |
 | onu istemedin | you did not want it | du wolltest es nicht |

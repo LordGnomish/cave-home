@@ -318,6 +318,8 @@
 {{ 3 | wrap(10, 0) }}
 {{ -5 | remap(0, 10, 0, 100, edges='mirror') }}
 {{ -15 | remap(0, 10, 0, 100, edges='mirror') }}
+{{ -17 | remap(0, 10, 0, 100, edges='mirror') }}
+{{ -27 | remap(0, 10, 0, 100, edges='mirror') }}
 {{ 25 | remap(0, 10, 0, 100, edges='mirror') }}
 {{ 7 | remap(0, 10, 0, 0.7, steps=3, edges='clamp') }}
 {{ 0 | log(10, 'none') }}

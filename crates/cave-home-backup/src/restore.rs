@@ -437,7 +437,12 @@ impl Workshop {
         // The names are on the disk a little later if this does not work.
         for folder in [&target.parent, &self.path] {
             if let Err(error) = sync_folder(folder) {
-                tracing::warn!(target: "cave_home_backup", "{}: {error}", folder.display());
+                tracing::warn!(
+                    target: "cave_home_backup",
+                    "`{}` is not safe on the disk yet ({error}) — leave the computer on for a \
+                     minute",
+                    folder.display()
+                );
             }
         }
         Ok(())

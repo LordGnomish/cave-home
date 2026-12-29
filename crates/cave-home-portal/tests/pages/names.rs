@@ -87,6 +87,7 @@ fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Erro
         theme: &theme,
         lang,
         form_token: name,
+        alarms: &[],
         refused: None,
     }
     .home(&HomeView {
@@ -96,6 +97,7 @@ fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Erro
         mode: ViewMode::default(),
         has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
+        has_calendars: false,
     });
     Ok(html::document(&page)?)
 }
@@ -127,6 +129,7 @@ fn device_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::erro
         theme: &theme,
         lang,
         form_token: name,
+        alarms: &[],
         refused: None,
     }
     .device(&DeviceView {
@@ -160,6 +163,7 @@ fn room_page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error:
         theme: &theme,
         lang,
         form_token: name,
+        alarms: &[],
         refused: None,
     }
     .room(&RoomView {
@@ -265,7 +269,7 @@ fn a_name_does_not_turn_the_text_around_it() -> TestResult {
     let home = page_with(name, Lang::Tr)?;
     let device = device_page_with(name, Lang::Tr)?;
     let room = room_page_with(name, Lang::Tr)?;
-    for (page, at_least) in [(home, 20), (device, 12), (room, 7)] {
+    for (page, at_least) in [(home, 19), (device, 12), (room, 7)] {
         let mut names = 0;
         for element in page.only("body")?.everything() {
             for child in &element.children {
@@ -359,6 +363,7 @@ fn what_a_person_typed_is_text_too() -> TestResult {
             theme: &theme,
             lang: Lang::En,
             form_token: &name,
+            alarms: &[],
             refused: None,
         };
         for entry in [
@@ -389,6 +394,7 @@ fn what_a_person_typed_is_text_too() -> TestResult {
                 name: &name,
                 password_file: &name,
             },
+            has_calendars: false,
         });
         let facts = html::document(&start)?;
         let facts: Vec<String> = facts.all("dd").iter().map(|dd| dd.words()).collect();

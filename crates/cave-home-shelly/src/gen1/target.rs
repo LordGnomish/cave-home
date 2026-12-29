@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home wants of a device of the first generation, as paths with
 //! parameters (`components/shelly/{light,switch,cover,climate}.py`, release
-//! 2026.5.2).
+//! 2026.12.3).
 
 use crate::orders::{Color, Glow, NotDone, Order, Setting, Wish};
 use crate::thing::{fields, percent};

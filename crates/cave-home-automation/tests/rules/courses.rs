@@ -251,9 +251,13 @@ async fn compare(text: &str, upstream: &str) -> TestResult {
             expected.clone()
         };
         let ours = calls(course).await?;
-        // A rule that is not taken is told here in other words.
-        let is_refused = ours.is_string() && *expected == "refused";
-        if !is_refused && in_order(&ours)? != in_order(expected)? {
+        // What Home Assistant does not take any more goes on here, as before: with one
+        // mistake a home would follow none of its rules.
+        if *expected == "refused" {
+            assert!(ours.is_array(), "{}: {ours}", course.name);
+            continue;
+        }
+        if in_order(&ours)? != in_order(expected)? {
             others.push(format!("{}\n  is {ours}\n not {expected}\n", course.name));
         }
     }

@@ -212,7 +212,7 @@ fn remap(value: &Value, given: &Given) -> Answer {
             let offset = value - in_least;
             let period = (offset / size).floor();
             let place = period.mul_add(-size, offset);
-            let is_turned = period < 0.0 || rest(period, 2.0) > 0.0;
+            let is_turned = rest(period, 2.0) > 0.0;
             in_least + if is_turned { size - place } else { place }
         }
         _ => value,

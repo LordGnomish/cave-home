@@ -300,7 +300,7 @@ impl AutomationEngine {
     /// runtime for one that goes by the clock. The automation that had
     /// this id stays the one it was then.
     ///
-    /// # Upstream: `homeassistant/components/automation/services.py_entry`
+    /// # Upstream: `homeassistant/components/automation/__init__.py::async_setup`
     pub fn register(&self, config: AutomationConfig) -> HassResult<AutomationHandle> {
         let shared = &self.0;
         if config.plan.is_none() {

@@ -106,16 +106,6 @@ const BRIEF: Shape = Shape {
     ..STATE
 };
 
-/// Whether `text` is the id of a helper, whose state counts then
-/// (`INPUT_ENTITY_ID`).
-fn is_helper(text: &str) -> bool {
-    let kind = text
-        .split_once('.')
-        .and_then(|(kind, _)| kind.strip_prefix("input_"));
-    let kinds = ["select", "text", "number", "boolean", "datetime"];
-    valid_entity_id(text) && kind.is_some_and(|kind| kinds.contains(&kind))
-}
-
 /// Whether `node` is a condition where a step can stand as well.
 pub(super) fn is_condition(node: &Node) -> bool {
     node.field("condition").is_some() || SHORT.iter().any(|short| node.field(short).is_some())
@@ -271,6 +261,10 @@ impl Reader<'_> {
 
     /// Entities in a state, or in one of several states. Of several entities
     /// all have to be (`match: all`), or one (`match: any`).
+    ///
+    /// `for` counts from when the entity has changed its state last, also next to
+    /// `attribute` and to a state that a helper says. Home Assistant takes neither any
+    /// more since release 2026.12.
     fn state_condition(&mut self, node: &Node) -> Read<Check> {
         let given = self.given(node, &STATE);
         let entity_ids = self.need(&given, "entity_id");
@@ -290,18 +284,6 @@ impl Reader<'_> {
             .get("match")
             .map_or(Ok(false), |field| self.is_any(field.into()));
         let (entity_ids, states, any) = (entity_ids?, states?, any?);
-        if let Some(field) = given.get("for") {
-            // Nobody knows since when an attribute is so, or since when both
-            // entities say the same.
-            let is_of_another = |state: &Json| state.as_str().is_some_and(is_helper);
-            if attribute.is_some() {
-                let (first, second) = ("attribute", "for");
-                return Err(self.tell(field.at, ProblemKind::Both { first, second }));
-            }
-            if states.iter().any(is_of_another) {
-                return Err(self.tell(field.at, ProblemKind::SinceWhen));
-            }
-        }
         self.spend(given.at, entity_ids.len().saturating_mul(states.len()))?;
         Ok(Check::State {
             entity_ids,

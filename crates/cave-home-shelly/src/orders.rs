@@ -6,9 +6,10 @@
 //! whoever wanted it hears what became of the newer one. So a finger on a
 //! slider costs a handful of messages and not fifty.
 
+use crate::gen2::things::BY_ITSELF;
 use crate::thing::Target;
 use crate::value::Fields;
-use cave_home_hub::command::{self, Climate, Cover, HvacMode, Temperature};
+use cave_home_hub::command::{self, Climate, Cover, Fan, HvacMode, Temperature};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -32,6 +33,11 @@ pub enum NotDone {
     Password,
     #[error("it cannot do that")]
     CannotDoThat,
+    #[error(
+        "it has tripped and can only be switched on at the circuit breaker itself — find out why \
+         it has tripped before you do"
+    )]
+    Tripped,
     #[error("it has too much to do at the moment — try it again")]
     Busy,
 }
@@ -62,6 +68,8 @@ pub enum Wish {
     CloseTilt,
     StopTilt,
     Tilt(u8),
+    /// Of a fan, from 1 to 100.
+    Speed(u8),
     Press,
     Set(Setting),
 }
@@ -73,7 +81,7 @@ pub enum Setting {
     Temperature(f64),
     /// One of the `hvac_modes` of a thermostat: `heat`, `cool` or `off`.
     HvacMode(String),
-    /// One of its `preset_modes`.
+    /// One of its `preset_modes`, or of those of a fan.
     PresetMode(String),
     Number(f64),
     /// One of the `options` of a choice.
@@ -304,6 +312,20 @@ impl Wish {
                 }
                 Climate::Preset(preset) => Self::Set(Setting::PresetMode(preset)),
                 _ => return Err(ControlError::NotSupported),
+            },
+            Command::Fan(fan) => match fan {
+                // By itself it knows how fast.
+                Fan::On {
+                    preset: Some(mode), ..
+                } if mode == BY_ITSELF => Self::Set(Setting::PresetMode(mode)),
+                Fan::On {
+                    speed: Some(speed), ..
+                }
+                | Fan::Speed(speed) => Self::Speed(speed.get()),
+                Fan::On { .. } => Self::On(Glow::default()),
+                Fan::Off => Self::Off { transition: None },
+                Fan::Preset(mode) => Self::Set(Setting::PresetMode(mode)),
+                Fan::Oscillate(_) | Fan::Direction(_) => return Err(ControlError::NotSupported),
             },
             Command::Press => Self::Press,
             Command::Number(number) => Self::Set(Setting::Number(number)),

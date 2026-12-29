@@ -49,6 +49,12 @@ impl Keeper {
         store.devices().iter().find(|one| one.node == node).cloned()
     }
 
+    /// The numbers of all devices that belong to the home.
+    pub fn nodes(&self) -> Vec<u64> {
+        let store = self.store.lock();
+        store.devices().iter().map(|one| one.node).collect()
+    }
+
     /// Remember a device, and return when it is written down.
     pub async fn put(self: &Arc<Self>, device: Known) -> Result<(), StoreError> {
         self.store.lock().note(device);

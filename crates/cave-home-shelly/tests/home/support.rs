@@ -180,6 +180,11 @@ impl Hub {
     /// Stop both, and start the home again with what it knows.
     pub async fn restart(mut self) -> Result<Self, TestError> {
         self.stop_adapter().await?;
+        self.restart_home().await
+    }
+
+    /// The same for one whose adapter has been stopped.
+    pub async fn restart_home(mut self) -> Result<Self, TestError> {
         within("the stop of the home", self.home.stop()).await??;
         self.home = home(&self.scratch)?;
         Ok(self)
