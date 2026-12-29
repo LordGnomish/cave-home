@@ -55,9 +55,13 @@ class CrateReach(unittest.TestCase):
         path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
         return path
 
+    def assert_reaches(self, root: pathlib.Path, reached: set[str]) -> None:
+        scan = crate_reach.scan_workspace(root, "start")
+        self.assertEqual(scan.errors, [])
+        self.assertEqual(scan.reached, reached)
+
     def test_a_dependency_under_target_counts(self):
         root = self.workspace()
-        self.add_crate(root, "start")
         self.add_crate(
             root,
             "start",
@@ -67,9 +71,7 @@ class CrateReach(unittest.TestCase):
             """,
         )
         self.add_crate(root, "targeted")
-        self.assertEqual(crate_reach.check(root), [])
-        scan = crate_reach.scan_workspace(root)
-        self.assertEqual(scan.reached, {"start", "targeted"})
+        self.assert_reaches(root, {"start", "targeted"})
 
     def test_optional_and_build_dependencies_count(self):
         root = self.workspace()
@@ -86,9 +88,7 @@ class CrateReach(unittest.TestCase):
         )
         self.add_crate(root, "optional-one")
         self.add_crate(root, "built")
-        self.assertEqual(crate_reach.check(root), [])
-        scan = crate_reach.scan_workspace(root)
-        self.assertEqual(scan.reached, {"start", "optional-one", "built"})
+        self.assert_reaches(root, {"start", "optional-one", "built"})
 
     def test_a_dependency_under_another_name_counts(self):
         root = self.workspace()
@@ -101,9 +101,7 @@ class CrateReach(unittest.TestCase):
             """,
         )
         self.add_crate(root, "holder", package="real-name")
-        self.assertEqual(crate_reach.check(root), [])
-        scan = crate_reach.scan_workspace(root)
-        self.assertEqual(scan.reached, {"start", "real-name"})
+        self.assert_reaches(root, {"start", "real-name"})
 
     def test_a_dev_dependency_does_not_count(self):
         root = self.workspace()
@@ -119,9 +117,7 @@ class CrateReach(unittest.TestCase):
             """,
         )
         self.add_crate(root, "dev-only")
-        self.assertEqual(crate_reach.check(root), [])
-        scan = crate_reach.scan_workspace(root)
-        self.assertEqual(scan.reached, {"start"})
+        self.assert_reaches(root, {"start"})
 
     def test_two_crates_that_need_each_other_do_not_hang(self):
         root = self.workspace()
@@ -140,9 +136,7 @@ class CrateReach(unittest.TestCase):
             "two",
             toml='[dependencies]\none = { path = "../one" }\n',
         )
-        scan = crate_reach.scan_workspace(root)
-        self.assertEqual(scan.reached, {"start", "one", "two"})
-        self.assertEqual(crate_reach.check(root), [])
+        self.assert_reaches(root, {"start", "one", "two"})
 
     def test_a_crate_used_only_by_an_unreached_crate_is_not_reached(self):
         root = self.workspace()
@@ -157,7 +151,8 @@ class CrateReach(unittest.TestCase):
             root,
             [f"only-used: {REASON}", f"parent: {REASON}"],
         )
-        scan = crate_reach.scan_workspace(root)
+        scan = crate_reach.scan_workspace(root, "start")
+        self.assertEqual(scan.errors, [])
         self.assertEqual(scan.reached, {"start"})
         self.assertEqual(scan.users["only-used"], {"parent"})
         self.assertEqual(crate_reach.table_errors(scan, table), [])
@@ -167,7 +162,7 @@ class CrateReach(unittest.TestCase):
         self.add_crate(root, "start")
         self.add_crate(root, "lost")
         table = self.write_table(root, ["lost:"])
-        errors = crate_reach.check(root, table)
+        errors = crate_reach.check(root, table, start="start")
         self.assertEqual(len(errors), 1)
         self.assertIn("reason", errors[0])
         self.assertIn("lost", errors[0])
@@ -176,7 +171,7 @@ class CrateReach(unittest.TestCase):
         root = self.workspace()
         self.add_crate(root, "start")
         table = self.write_table(root, [f"start: {REASON}"])
-        errors = crate_reach.check(root, table)
+        errors = crate_reach.check(root, table, start="start")
         self.assertEqual(len(errors), 1)
         self.assertIn("reached", errors[0])
         self.assertIn("start", errors[0])
@@ -186,7 +181,7 @@ class CrateReach(unittest.TestCase):
         self.add_crate(root, "start")
         self.add_crate(root, "new-crate")
         table = self.write_table(root, [])
-        errors = crate_reach.check(root, table)
+        errors = crate_reach.check(root, table, start="start")
         self.assertEqual(len(errors), 1)
         self.assertIn("missing", errors[0])
         self.assertIn("new-crate", errors[0])
@@ -195,7 +190,7 @@ class CrateReach(unittest.TestCase):
         root = self.workspace()
         self.add_crate(root, "start")
         table = self.write_table(root, [f"ghost: {REASON}"])
-        errors = crate_reach.check(root, table)
+        errors = crate_reach.check(root, table, start="start")
         self.assertEqual(len(errors), 1)
         self.assertIn("unknown", errors[0])
         self.assertIn("ghost", errors[0])
@@ -205,7 +200,7 @@ class CrateReach(unittest.TestCase):
         self.add_crate(root, "start")
         self.add_crate(root, "lost")
         table = self.write_table(root, [f"lost: {REASON}", f"lost: {REASON}"])
-        errors = crate_reach.check(root, table)
+        errors = crate_reach.check(root, table, start="start")
         self.assertEqual(len(errors), 1)
         self.assertIn("duplicate", errors[0])
         self.assertIn("lost", errors[0])
@@ -216,7 +211,7 @@ class CrateReach(unittest.TestCase):
         manifest = root / "crates" / "bad" / "Cargo.toml"
         manifest.parent.mkdir(parents=True)
         manifest.write_text('[package]\nname = [\n', encoding="utf-8")
-        errors = crate_reach.check(root)
+        errors = crate_reach.check(root, start="start")
         self.assertTrue(
             any("crates/bad/Cargo.toml" in error for error in errors),
             errors,
@@ -236,15 +231,12 @@ class CrateReach(unittest.TestCase):
         source.write_text("pub fn shown() {}\n", encoding="utf-8")
         table = self.write_table(
             root,
-            [f"parent: parent reason", f"shown: shown reason"],
+            ["parent: parent reason", "shown: shown reason"],
         )
-        scan = crate_reach.scan_workspace(root)
+        scan = crate_reach.scan_workspace(root, "start")
         output = crate_reach.format_table(scan, table)
-        self.assertIn("== shown ==", output)
-        self.assertIn("Rust under src:", output)
-        self.assertIn("pub fn shown() {}", output)
-        self.assertIn("Used by:\n- parent", output)
-        self.assertIn("Reason:\nshown reason", output)
+        self.assertIn("shown | 1 | parent | shown reason", output)
+        self.assertIn("parent | 0 | (none) | parent reason", output)
 
     def test_base_has_ninety_crates_and_the_expected_hash(self):
         scan = crate_reach.scan_workspace(REPO_ROOT)

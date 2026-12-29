@@ -4,8 +4,9 @@
 Reads every crates/*/Cargo.toml with tomllib and follows dependencies and
 build-dependencies, including optional, renamed and target-specific ones.
 dev-dependencies are ignored. Without an option it checks
-scripts/crate-reach.txt. With --table it prints the unreached crates, the
-Rust under their src folders, their workspace users and their reasons.
+scripts/crate-reach.txt. With --table it prints one line per unreached crate:
+its name, the number of lines of Rust under src, its workspace users, and its
+reason, separated by " | ".
 """
 
 import argparse
@@ -103,7 +104,9 @@ def _add_dependency_table(
         names.add(package)
 
 
-def _dependency_names(data: dict, manifest: Path, root: Path) -> tuple[set[str], list[str]]:
+def _dependency_names(
+    data: dict, manifest: Path, root: Path
+) -> tuple[set[str], list[str]]:
     names: set[str] = set()
     errors: list[str] = []
 
@@ -112,9 +115,7 @@ def _dependency_names(data: dict, manifest: Path, root: Path) -> tuple[set[str],
             names, data.get(kind), f"[{kind}]", manifest, root, errors
         )
 
-    targets = data.get("target", {})
-    if targets is None:
-        targets = {}
+    targets = data.get("target", {}) or {}
     if not isinstance(targets, dict):
         errors.append(
             f"cannot read {_shown(manifest, root)}: [target] must be a table"
@@ -160,8 +161,7 @@ def _load_crates(root: Path) -> tuple[dict[str, Crate], list[str]]:
             errors.append(error)
             continue
 
-        package = data["package"]
-        name = package["name"]
+        name = data["package"]["name"]
         if name in crates:
             errors.append(
                 f"cannot read {_shown(manifest, root)}: "
@@ -190,8 +190,8 @@ def scan_workspace(root: Path, start: str = START) -> Scan:
     if start not in crates:
         errors.append(f"cannot find the start crate {start}")
     else:
-        pending = [start]
         reached.add(start)
+        pending = [start]
         while pending:
             current = pending.pop()
             for dependency in crates[current].dependencies:
@@ -220,8 +220,7 @@ def read_table(path: Path) -> tuple[dict[str, str], list[str]]:
             continue
 
         name, reason = stripped.split(":", 1)
-        name = name.strip()
-        reason = reason.strip()
+        name, reason = name.strip(), reason.strip()
         if not reason:
             errors.append(f"{path}:{number}: line has no reason: {name}")
             continue
@@ -250,22 +249,38 @@ def table_errors(scan: Scan, path: Path) -> list[str]:
     return errors
 
 
-def check(root: Path = SCRIPT_ROOT, table_path: Path | None = None) -> list[str]:
+def check(
+    root: Path = SCRIPT_ROOT,
+    table_path: Path | None = None,
+    start: str = START,
+) -> list[str]:
     root = Path(root)
     if table_path is None:
         table_path = root / "scripts" / "crate-reach.txt"
-    scan = scan_workspace(root)
+    scan = scan_workspace(root, start)
     return [*scan.errors, *table_errors(scan, Path(table_path))]
 
 
-def _rust_files(crate: Crate) -> list[Path]:
+def _rust_line_count(crate: Crate) -> int:
+    """How many lines of Rust the crate has under its src folder."""
     src = crate.manifest.parent / "src"
     if not src.is_dir():
-        return []
+        return 0
     try:
-        return [path for path in sorted(src.rglob("*.rs")) if path.is_file()]
+        files = sorted(src.rglob("*.rs"))
     except OSError:
-        return []
+        return 0
+
+    total = 0
+    for file in files:
+        if not file.is_file():
+            continue
+        try:
+            text = file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        total += len(text.splitlines())
+    return total
 
 
 def format_table(scan: Scan, table_path: Path) -> str:
@@ -273,29 +288,12 @@ def format_table(scan: Scan, table_path: Path) -> str:
     if errors:
         raise ValueError("\n".join(errors))
 
-    blocks: list[str] = []
+    lines = []
     for name in sorted(scan.unreached):
-        crate = scan.crates[name]
-        block = [f"== {name} ==", "Rust under src:"]
-
-        files = _rust_files(crate)
-        if not files:
-            block.append("  (no Rust files under src)")
-        for file in files:
-            relative = file.relative_to(crate.manifest.parent / "src")
-            block.append(f"  {relative}:")
-            lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
-            for number, line in enumerate(lines, 1):
-                block.append(f"    {number} | {line}")
-
-        block.append("Used by:")
-        users = sorted(scan.users[name])
-        block.extend(f"- {user}" for user in users) if users else block.append("- (none)")
-        block.append("Reason:")
-        block.append(reasons[name])
-        blocks.append("\n".join(block))
-
-    return "\n\n".join(blocks) + "\n"
+        users = ", ".join(sorted(scan.users[name])) or "(none)"
+        count = _rust_line_count(scan.crates[name])
+        lines.append(f"{name} | {count} | {users} | {reasons[name]}")
+    return "\n".join(lines) + "\n"
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -305,16 +303,15 @@ def main(arguments: list[str] | None = None) -> int:
     args = parser.parse_args(arguments)
 
     root = Path(args.root)
-    table_path = root / "scripts" / "crate-reach.txt"
-    scan = scan_workspace(root)
-    errors = [*scan.errors, *table_errors(scan, table_path)]
+    errors = check(root)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
 
     if args.table:
-        print(format_table(scan, table_path), end="")
+        table_path = root / "scripts" / "crate-reach.txt"
+        print(format_table(scan_workspace(root), table_path), end="")
     return 0
 
 
