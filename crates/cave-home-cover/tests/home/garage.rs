@@ -287,6 +287,37 @@ async fn something_in_the_way_is_said() -> TestResult {
     house.stop().await
 }
 
+/// While the door closes, the way may become "not known". Nothing is said
+/// until the door has arrived.
+#[tokio::test]
+async fn a_way_that_is_not_known_while_the_door_closes_says_nothing() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.is("obstruct", 0);
+    house.wants("cover.close_cover").await?;
+    assert_eq!(house.device.orders(), [CLOSE]);
+    // The door is on its way down, and the way is not known any more. The
+    // distance is the mark that the home has seen this answer.
+    house.device.is("door", 3);
+    house.device.is("obstruct", 7);
+    house.device.is("dist", 42);
+    house
+        .until_state("sensor.garage_door_distance", "42")
+        .await?;
+    // Nothing is said while the door is still on its way.
+    assert_eq!(state(&house.home, ID), "closing");
+    assert_eq!(state(&house.home, PROBLEM), "off");
+    assert!(attribute(&house.home, PROBLEM, "reason").is_null());
+    // It arrives, and still nothing is said.
+    house.device.is("door", 0);
+    house.until_state(ID, "closed").await?;
+    assert_eq!(state(&house.home, PROBLEM), "off");
+    assert!(attribute(&house.home, PROBLEM, "reason").is_null());
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.stop().await
+}
+
 /// The device says the value does not count, and says 0: nobody knows whether
 /// the way is clear, so no order to close goes out.
 #[tokio::test]
