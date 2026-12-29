@@ -111,3 +111,35 @@ fn what_is_no_point_of_the_curve_is_no_key() -> TestResult {
     assert!(KeyPair::from_secret(&[0; 32]).is_err());
     Ok(())
 }
+
+/// The first example for P-256 of the NIST, `KAS_ECC_CDH_PrimitiveTest.txt`.
+#[test]
+fn two_keys_agree_on_the_number_of_the_example() -> TestResult {
+    let own = hex("7d7dc5f71eb29ddaf80d6214632eeae03d9058af1fb6d22ed80badb62bc1a534")?;
+    let other = hex(
+        "04 700c48f77f56584c5cc632ca65640db91b6bacce3a4df6b42ce7cc838833d287
+                        db71e509e3fd9b060ddb20ba5c51dcc5948d46fbf640dfe0441782cab85fa4ac",
+    )?;
+    let own = KeyPair::from_secret(own.as_slice().try_into()?)?;
+    assert_eq!(
+        hex::encode(own.agree(&PublicKey::from_bytes(&other)?)?),
+        "46fc62106420ff012e54a434fbdd2d25ccc5852060561e68040dd7778997bd7b"
+    );
+    Ok(())
+}
+
+/// RFC 6979, A.2.5, with SHA-256 and the text `sample`. The second number of
+/// this signature is in the upper half. Some take only the lower one, and a
+/// device may make either.
+#[test]
+fn a_signature_is_the_one_of_the_example() -> TestResult {
+    let own = hex("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")?;
+    let signature = hex(
+        "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716
+                         f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8",
+    )?;
+    let own = KeyPair::from_secret(own.as_slice().try_into()?)?;
+    assert_eq!(own.sign(b"sample")?.as_slice(), signature);
+    own.public().verify(b"sample", &signature)?;
+    Ok(())
+}
