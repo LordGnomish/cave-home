@@ -168,3 +168,45 @@ async fn the_number_of_a_test_device_is_no_name() -> TestResult {
     assert_eq!(names, [1]);
     Ok(())
 }
+
+/// A lamp whose lowest level is its highest one says nothing about its levels.
+#[tokio::test]
+async fn levels_that_make_no_sense_do_not_count() -> TestResult {
+    let mut memory = Memory::lamp()?;
+    memory.attributes.insert(at(1, 8, 2), Value::from(254_u8));
+    memory.attributes.insert(at(1, 8, 0), Value::from(128_u8));
+    memory.attributes.insert(at(1, 6, 0), Value::Bool(true));
+    let (house, lamp) = House::with(memory).await?;
+    assert_eq!(house.attribute(LAMP, "brightness"), json!(128));
+    let on = json!({"entity_id": LAMP, "brightness": 1});
+    house.call("light.turn_on", on).await?;
+    let (_, fields) = lamp.heard().pop().ok_or("nothing")?;
+    assert_eq!(fields.get(0).and_then(Value::number), Some(2_u8));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lamp_that_does_not_know_its_colour_says_so() -> TestResult {
+    let mut memory = Memory::lamp()?;
+    memory.attributes.insert(at(1, 6, 0), Value::Bool(true));
+    let (house, lamp) = House::with(memory).await?;
+    lamp.set(at(1, 0x300, 7), Value::Null).await;
+    house
+        .until(|house| house.attribute(LAMP, "color_temp_kelvin") == json!(null))
+        .await?;
+    assert_eq!(house.attribute(LAMP, "color_mode"), json!("color_temp"));
+    for value in [Value::Null, Value::from(9_u8)] {
+        lamp.set(at(1, 0x300, 8), Value::from(1_u8)).await;
+        house
+            .until(|house| house.attribute(LAMP, "color_mode") == json!("xy"))
+            .await?;
+        lamp.set(at(1, 0x300, 8), value).await;
+        house
+            .until(|house| house.attribute(LAMP, "color_mode") == json!("unknown"))
+            .await?;
+    }
+    lamp.set(at(1, 6, 0), Value::Bool(false)).await;
+    house.is(LAMP, "off").await?;
+    assert_eq!(house.attribute(LAMP, "color_mode"), json!(null));
+    Ok(())
+}

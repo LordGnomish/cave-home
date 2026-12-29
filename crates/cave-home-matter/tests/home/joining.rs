@@ -353,6 +353,22 @@ async fn a_device_that_does_not_finish_is_not_in_the_home() -> TestResult {
     Ok(())
 }
 
+/// The terms of a maker are between him and whoever buys his device, so the
+/// home does not agree to them. It says where that is done.
+#[tokio::test]
+async fn a_device_with_terms_is_not_in_the_home_before_somebody_agrees() -> TestResult {
+    let house = House::new().await?;
+    let mut memory = Memory::lamp()?;
+    memory.habits.insert(Habit::WantsConsent);
+    let lamp = Device::start(memory, &house.network).await?;
+    let added = house.matter.add(DIGITS).await;
+    let text = added.err().ok_or("it was added")?.to_string();
+    assert!(text.contains("app of its maker"), "{text}");
+    assert!(!lamp.is_member());
+    assert_eq!(house.matter.devices().await, []);
+    Ok(())
+}
+
 /// To switch it off and on helps with neither of these.
 #[tokio::test]
 async fn a_device_that_takes_no_other_home_says_why() -> TestResult {

@@ -31,7 +31,7 @@ fn a_question_for_attributes_is_written_as_specified() -> TestResult {
         read_request(&paths),
         hex(
             "15 36 00  17 24 02 01 24 03 06 24 04 00 18  17 24 02 00 24 03 28 18  18
-             29 03 24 ff 0b 18"
+             29 03 24 ff 0c 18"
         )?
     );
     Ok(())
@@ -48,11 +48,11 @@ fn a_command_is_written_as_specified() -> TestResult {
         invoke_request(on, Value::Struct(vec![]), false),
         hex(
             "15 28 00 28 01 36 02  15 37 00 24 00 01 24 01 06 24 02 01 18 35 01 18 18  18
-             24 ff 0b 18"
+             24 ff 0c 18"
         )?
     );
-    assert_eq!(timed_request(10_000), hex("15 25 00 10 27 24 ff 0b 18")?);
-    assert_eq!(status_response(0), hex("15 24 00 00 24 ff 0b 18")?);
+    assert_eq!(timed_request(10_000), hex("15 25 00 10 27 24 ff 0c 18")?);
+    assert_eq!(status_response(0), hex("15 24 00 00 24 ff 0c 18")?);
     Ok(())
 }
 
@@ -62,7 +62,7 @@ fn a_change_is_written_as_specified() -> TestResult {
         write_request(ON_OFF, Value::Bool(true), true),
         hex(
             "15 28 00 29 01 36 02  15 37 01 24 02 01 24 03 06 24 04 00 18 29 02 18  18
-             28 03 24 ff 0b 18"
+             28 03 24 ff 0c 18"
         )?
     );
     Ok(())
@@ -84,7 +84,7 @@ fn a_subscription_is_written_as_specified() -> TestResult {
         subscribe_request(&request),
         hex(
             "15 28 00 24 01 00 24 02 3c 36 03 17 18 18  36 04 17 24 02 3b 29 04 18 18
-             36 05 15 24 01 07 18 18  29 07 24 ff 0b 18"
+             36 05 15 24 01 07 18 18  29 07 24 ff 0c 18"
         )?
     );
     let (id, latest) = subscribe_response(&hex("15 26 00 78 56 34 12 25 02 2c 01 24 ff 0b 18")?)?;

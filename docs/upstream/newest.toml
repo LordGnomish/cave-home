@@ -86,6 +86,7 @@
 "Koenkk/zigbee2mqtt"                 = { ask = "github", also = ["Zigbee2MQTT"] }
 "lumapu/ahoy"                        = { ask = "github", also = ["AhoyDTU"] }
 "matter-js/matter.js"                = { ask = "github", also = ["matter.js"] }
+"matter-js/matterjs-server"          = { ask = "pypi matter-python-client", also = ["matter-python-client"] }
 "mdn/browser-compat-data"            = { ask = "github", also = ["browser-compat-data"] }
 "music-assistant/server"             = { ask = "github" }
 "NLnetLabs/unbound"                  = { ask = "github" }
