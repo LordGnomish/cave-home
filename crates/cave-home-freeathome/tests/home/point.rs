@@ -9,6 +9,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::future::{Ready, ready};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -120,13 +121,16 @@ pub struct AccessPoint {
 }
 
 impl AccessPoint {
-    pub async fn start() -> Result<Self, TestError> {
-        Self::with(house()).await
+    pub fn start() -> Ready<Result<Self, TestError>> {
+        Self::with(house())
     }
 
-    /// Start an access point that knows `house`.
-    #[expect(clippy::unused_async, reason = "all tests wait for it")]
-    pub async fn with(house: Value) -> Result<Self, TestError> {
+    /// Start an access point that knows `house`. It is there at once.
+    pub fn with(house: Value) -> Ready<Result<Self, TestError>> {
+        ready(Self::knowing(house))
+    }
+
+    fn knowing(house: Value) -> Result<Self, TestError> {
         let inner = Arc::new(Inner {
             manners: Mutex::default(),
             house: Mutex::new(house),

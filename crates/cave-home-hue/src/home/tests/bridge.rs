@@ -8,6 +8,7 @@ use crate::v2::events::{EventType, HueEvent};
 use crate::v2::state::Resources;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use std::future::{Ready, ready};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -90,9 +91,12 @@ pub struct TestBridge {
 }
 
 impl TestBridge {
-    /// Start a bridge that knows `resources`.
-    #[expect(clippy::unused_async, reason = "all tests wait for it")]
-    pub async fn start(resources: Vec<Value>) -> Result<Self, TestError> {
+    /// Start a bridge that knows `resources`. It is there at once.
+    pub fn start(resources: Vec<Value>) -> Ready<Result<Self, TestError>> {
+        ready(Self::with(resources))
+    }
+
+    fn with(resources: Vec<Value>) -> Result<Self, TestError> {
         let inner = Arc::new(Inner {
             manners: Mutex::default(),
             resources: Mutex::new(resources),
