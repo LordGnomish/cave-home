@@ -9,7 +9,7 @@ repository.workspace   = true
 description = "cave-home-pool — pool/spa integrations (Hayward, Pentair, Jandy, Intex Spa); DEFERRED to M11+, scaffold only (ADR-030)"
 
 [package.metadata.cave-home]
-upstream    = "home-assistant/core (hayward_omnilogic, pentair_intellicenter) — implementation deferred"
+upstream    = "home-assistant/core (omnilogic, screenlogic) — implementation deferred"
 port-method = "line-by-line (when implemented)"
 adr         = "ADR-030"
 status      = "deferred-scaffold-only"

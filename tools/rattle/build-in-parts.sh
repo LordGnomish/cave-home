@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Portions of Rattle (Apache-2.0): copyright 2026 Anthropic PBC
 #
 # Builds the compiler of Rattle from its sources, in parts.
 #
@@ -118,7 +119,18 @@ case $order in
       *) exit "$status" ;;
     esac
     ;;
-  steps) steps ;;
+  steps)
+    # A part ends with 75 when its time is over, and `timeout` with 124 or 137. A step
+    # that fails can end so as well: xargs, which starts upstream's jobs, makes 124 of
+    # it, and 137 is one that the system has killed.
+    status=0
+    "$0" all "$folder" || status=$?
+    case $status in
+      "$OVER" | 124 | 137) exit 1 ;;
+      *) exit "$status" ;;
+    esac
+    ;;
+  all) steps ;;
   save)
     archive=$(realpath -m "$3")
     cd "$folder/rattle"

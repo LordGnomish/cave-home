@@ -36,6 +36,7 @@ spec_sources     = [
     "home-assistant/core 2026.12.3, homeassistant/components/{light,cover,switch,climate,lock,fan,button,select,number,scene,valve,water_heater,text,siren,alarm_control_panel,media_player,humidifier,vacuum,lawn_mower,update,date,time,datetime}/{const,entity,services}.py, homeassistant/components/light/helper.py, homeassistant/components/homeassistant/services.py — the services, what they take, and what an entity says it can do",
     "home-assistant/core 2026.12.3, homeassistant/util/color.py — colours from one way of writing them to another",
     "home-assistant/core 2026.12.3, homeassistant/util/{percentage,scaling}.py — the speeds of a fan in percent",
+    "home-assistant/core 2026.12.3, homeassistant/util/unit_conversion.py, homeassistant/components/sensor/const.py — units, written into src/units/table.rs by tools/compare.py of cave-home-groups",
     "home-assistant/core 2026.12.3, homeassistant/util/dt.py — what is a date, a time and both",
     "home-assistant/core 2026.12.3, homeassistant/helpers/{entity_component,entity_platform}.py — the services that an integration registers for its entities",
     "home-assistant/core 2026.12.3, homeassistant/helpers/script.py — running scripts end when the program stops",
@@ -49,10 +50,10 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 42 entries under [[mapped]], 26 under [[unmapped]].
+# Counted, not estimated: 43 entries under [[mapped]], 26 under [[unmapped]].
 # The scope is what these two lists say, not the whole of Home Assistant.
 fill_ratio          = 0.62
-fill_ratio_basis    = "42 [[mapped]] of 68 [[mapped]] + [[unmapped]] entries in this file"
+fill_ratio_basis    = "43 [[mapped]] of 69 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
 honest_ratio        = 1.00  # 0.62 / (0.62 + (1-0.62)*(1-1.00))
@@ -118,6 +119,10 @@ ours     = "src/services/light.rs, src/command.rs, src/feature.rs"
 [[mapped]]
 upstream = "homeassistant/util/color.py::{color_name_to_rgb,color_RGB_to_xy,color_xy_to_RGB,color_RGB_to_hs,color_hs_to_RGB,color_xy_to_hs,color_hs_to_xy,color_rgb_to_rgbw,color_rgbw_to_rgb,color_rgb_to_rgbww,color_rgbww_to_rgb,color_temperature_to_hs,color_temperature_to_rgb,color_temperature_to_rgbww,color_xy_to_temperature,color_temperature_kelvin_to_mired,color_temperature_mired_to_kelvin} — with its rounding"
 ours     = "src/color.rs, src/color/names.rs"
+
+[[mapped]]
+upstream = "homeassistant/util/unit_conversion.py, homeassistant/components/sensor/const.py::{DEVICE_CLASS_UNITS,UNIT_CONVERTERS} — which units go with a kind of number, what they are worth in one another, and how a number is written as a state"
+ours     = "src/units/. Without wind in Beaufort"
 
 [[mapped]]
 upstream = "homeassistant/components/cover/services.py::async_setup_services, homeassistant/components/cover/entity.py::CoverEntity.{supported_features,_get_toggle_function,async_toggle_tilt,_resolved_closed_tilt_positions,_without_unsupported_speed} — open, close, stop, a position, a speed, toggle, and the same for the slats; a toggle stops what moves and then turns it back"

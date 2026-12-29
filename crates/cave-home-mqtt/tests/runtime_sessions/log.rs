@@ -309,6 +309,35 @@ async fn a_device_that_has_to_encrypt_is_not_let_in_without_and_told_once() -> T
     Ok(())
 }
 
+/// It has the wrong port, and no certificate would help it.
+#[tokio::test]
+async fn a_device_without_encryption_at_the_encrypted_port_is_told_what_it_lacks() -> TestResult {
+    let log = installed();
+    let made = rcgen::generate_simple_self_signed(vec!["hub.local".to_owned()])?;
+    let acceptor = acceptor_from_pem(&made.cert.pem(), &made.signing_key.serialize_pem())?;
+    let server = Arc::new(Server::new(open_broker()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let serving = server.clone();
+    let serving = tokio::spawn(async move { serving.serve_tls(listener, acceptor).await });
+    for _ in 0..2 {
+        let socket = TcpSocket::new_v4()?;
+        socket.bind((Ipv4Addr::new(127, 0, 9, 5), 0).into())?;
+        let mut device = Device(BufReader::new(socket.connect(address).await?));
+        device.send(&Version::V311.connect("lamp")).await?;
+        // What it is told is an alert, and no answer of a broker.
+        let _ = device.next().await;
+    }
+    server.stop().await;
+    serving.await??;
+    let lines = log.lines("127.0.9.5");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("does not encrypt"), "{lines:?}");
+    assert!(lines[0].contains("1883"), "{lines:?}");
+    assert!(!lines[0].contains("certificate"), "{lines:?}");
+    Ok(())
+}
+
 /// Without a line nobody learns why a lamp stays away. Each says it once, and again when
 /// it has been in meanwhile.
 #[tokio::test]

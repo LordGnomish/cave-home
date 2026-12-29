@@ -38,6 +38,7 @@ fn every_page(lang: Lang, alarms: &[Alarm]) -> Result<Vec<Element>, String> {
             mode: ViewMode::default(),
             has_energy: false,
             device_sign_in: DEVICE_SIGN_IN,
+            has_calendars: false,
         }),
         pages.room(&RoomView {
             room,

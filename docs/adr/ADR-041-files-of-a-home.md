@@ -40,6 +40,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `portal-sessions.json` | which browsers are signed in | 1 | everybody signs in once more | the same |
 | `configuration.last-good.yaml`, `automations.last-good.yaml` | the two files of the household as they were last in order (ADR-045) | text, none | — | — |
 | `helpers.json` | what the helpers are worth, scenes of `scene.create` | 1 | the helpers do not start, the file stays | put aside, and they begin anew |
+| `alarms.json` | whether the house is armed, and how many wrong codes there were | 1 | there is no alarm, the file stays, and a sentence says so | put aside, and the alarm is `unknown` |
 | `history/` | what has happened | 2, reads 1 | nothing is changed, the history does not run | that file is put aside, the others count |
 | `hue-bridge.json`, and `hue-bridge-….json` for each further one | the key and the certificate of a bridge | 1 | the bridge does not start: a sentence says to update | the bridge is paired again |
 | `free-at-home.json`; `somfy.json` | the certificate of the access point; that of the Somfy box, and which motor has which name | none | — | that part does not start: a sentence says why |
@@ -49,6 +50,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `weather-station.txt` | the path at which a weather station leaves what it measures, for a person to read | text, none | — | that part does not start: a sentence says why |
 | `energy.json`, `solar-forecast.json` | where the counters stood at midnight | none | — | the day begins anew |
 | `calendars-kept/` | the last answer of each calendar | none | — | as if there was none |
+| `calendars/` | the calendars that the home keeps itself, a file for each | that of the standard, `VERSION:2.0` of RFC 5545, which every calendar program reads | what the home does not know stays in the file | the calendar is not available and the file stays: nothing is added to it |
 | `notifications-accounts.json`, `notifications-sign-in.txt` | who signs in for messages; the passwords, told once | none | — | the messages do not start |
 | `notifications-messages.jsonl`, `notifications-outbox-…` | messages, and what still has to go out | none | — | a line that is not understood is left out |
 | `backup.json`, `backup-status.json` | written by `cave-home backup`: where copies go, and how the last one went | 1 | an error | the same |

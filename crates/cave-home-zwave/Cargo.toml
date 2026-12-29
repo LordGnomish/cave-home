@@ -6,16 +6,23 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-zwave — Z-Wave Command Class encode/decode + value model engine (spec-based, std-only; device protocol pillar per Charter §3.2)"
+description = "cave-home-zwave — the commands of Z-Wave, read and written as node-zwave-js does it"
 
 [package.metadata.cave-home]
-upstream    = "Silicon Labs Z-Wave Command Class Specification (public)"
-port-method = "spec-based (clean-room; public CC specification)"
+upstream    = "zwave-js/zwave-js 15.34.1"
+port-method = "behavioural port (MIT)"
 phase       = "smart-home-phase-1"
 
 [dependencies]
+# The line to the stick.
+cave-home-stick-port = { path = "../cave-home-stick-port" }
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+# The other end of the line.
+cave-home-zwave-stick = { path = "../cave-home-zwave-stick" }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

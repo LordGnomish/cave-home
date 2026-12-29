@@ -2,21 +2,69 @@
 
 Your home can read calendars: the days on which the bins are collected, the one
 that your family shares, the holidays of the school. It shows what comes next,
-and your rules can go by it. It reads them and never changes them.
+and your rules can go by it. It never changes a calendar that somebody else keeps.
+What you want to write down yourself goes into one of your own.
 
 Calendars stand in `configuration.yaml`, in the data folder of your home. Nobody
 on the internet is asked before you write an address there.
 
 ```yaml
 calendar:
+  - name: Ours
+    own: true
   - name: Family
     file: family.ics
   - name: Bins
     url: !secret bins_calendar
 ```
 
-`Family` is `calendar.family` in your rules, and `Bins` is `calendar.bins`. The
-state is `on` while something in the calendar goes on, and `off` otherwise.
+`Ours` is `calendar.ours` in your rules, `Family` is `calendar.family`, and `Bins`
+is `calendar.bins`. The state is `on` while something in the calendar goes on, and
+`off` otherwise.
+
+## The next days on a page
+
+As soon as your home has a calendar there is a link "The next days" at the top of
+its page. It shows today and the thirteen days after it, with everything that is
+in your calendars. What is over is not there any more. Load the page again to see
+what has been added since. When a calendar cannot be read, the page says which one.
+
+## A calendar of your own
+
+With `own: true` your home keeps the calendar itself. Your rules write something
+into it with the action `calendar.create_event`:
+
+```yaml
+automation:
+  - alias: Change the filter in three months
+    triggers:
+      - trigger: state
+        entity_id: input_button.filter_changed
+    actions:
+      - action: calendar.create_event
+        target:
+          entity_id: calendar.ours
+        data:
+          summary: Change the filter
+          in:
+            weeks: 13
+```
+
+| Field | |
+| ----- | --- |
+| `summary` | what it is about |
+| `description`, `location` | more about it, if you like |
+| `start_date_time`, `end_date_time` | from when until when, such as `2027-01-05 09:00:00` |
+| `start_date`, `end_date` | for whole days. The last one is the day after, as in Home Assistant |
+| `in` | one whole day, in so many `days` or `weeks` |
+
+The calendar is the file `calendars/ours.ics` in the data folder of your home, and
+it is in the copies of your home as well. Other calendar programs can open it. To
+take something out, delete the lines from its `BEGIN:VEVENT` to its `END:VEVENT`;
+your home reads the file again within a minute. When you take the calendar out of
+the settings, the file stays. No more than 500 events are added in a day, so that a
+rule that runs again and again does no harm. With another name in the settings it is another
+calendar: give the file the new name, too.
 
 ## A file
 
@@ -50,6 +98,24 @@ already, so that the server only sends a new one.
 If the server does not answer, your home goes by what it has read last, also
 after a restart, and tries again later. A calendar in your own network can have
 an address with `http://`. Such an address is not protected on its way.
+
+## Several calendars as one
+
+A group has the events of all calendars in it, so that one rule can go by all of
+them:
+
+```yaml
+calendar:
+  - {name: Family, file: family.ics}
+  - {name: Bins, file: bins.ics}
+  - platform: group
+    name: Everything
+    entities: [calendar.family, calendar.bins]
+```
+
+`calendar.everything` shows what goes on or comes next in any of them. A group
+can have other groups in it. It is not on the page with the next days, because its
+calendars are there themselves.
 
 ## Rules
 

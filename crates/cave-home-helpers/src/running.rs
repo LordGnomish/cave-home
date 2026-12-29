@@ -328,7 +328,12 @@ impl Running {
         self.units.lock().remove(&unit.id);
         self.end(unit);
         if let Err(error) = self.home.remove_entity(&unit.entity_id) {
-            tracing::warn!(target: "cave_home_helpers", "{error}");
+            tracing::warn!(
+                target: "cave_home_helpers",
+                "`{}` cannot be taken away: {error} — start your home again, and update it if \
+                 that does not help",
+                unit.entity_id
+            );
         }
     }
 
@@ -341,7 +346,12 @@ impl Running {
             .home
             .add_entity(entity(&thing, thing.shown_name()), self.control(&thing))
         {
-            tracing::error!(target: "cave_home_helpers", "{}: {error}", unit.id);
+            tracing::error!(
+                target: "cave_home_helpers",
+                "`{}` cannot be changed: {error} — start your home again, and update it if that \
+                 does not help",
+                unit.id
+            );
         }
         let done = unit.helper.lock().change(&thing.settings, &self.now());
         *unit.thing.lock() = thing;
@@ -353,7 +363,11 @@ impl Running {
         let entity_id = match self.entity_id(&thing) {
             Ok(entity_id) => entity_id,
             Err(error) => {
-                tracing::error!(target: "cave_home_helpers", "{id}: {error}");
+                tracing::error!(
+                    target: "cave_home_helpers",
+                    "`{id}` cannot be shown: {error} — start your home again, and update it if \
+                     that does not help"
+                );
                 return;
             }
         };
@@ -405,22 +419,27 @@ impl Running {
 
     /// Tell the home what has become of `unit`. The turn is ours.
     pub fn tell(self: &Arc<Self>, unit: &Arc<Unit>, done: Done, context: &Context) {
-        let (shown, due) = {
+        let (told, due) = {
             let helper = unit.helper.lock();
-            (done.write.then(|| helper.shown()), helper.due())
+            let told = done.write.then(|| (helper.shown(), helper.kept()));
+            (told, helper.due())
         };
         self.wait_for(unit, due);
-        if let Some(shown) = shown {
-            let mut attributes = shown.attributes.clone();
+        if let Some((shown, kept)) = told {
+            let (state, mut attributes) = (shown.state, shown.attributes);
             if let Some(icon) = &unit.thing.lock().icon {
                 attributes.insert("icon".to_owned(), json!(icon));
             }
-            let state = shown.state.clone();
-            if !unit.thing.lock().is_made && self.memory.set(&unit.id, shown) {
+            if !unit.thing.lock().is_made && self.memory.set(&unit.id, kept) {
                 self.is_due();
             }
             if let Err(error) = self.home.report(&unit.entity_id, &state, attributes) {
-                tracing::error!(target: "cave_home_helpers", "{error}");
+                tracing::error!(
+                    target: "cave_home_helpers",
+                    "`{}` cannot be shown: {error} — start your home again, and update it if that \
+                     does not help",
+                    unit.entity_id
+                );
             }
         }
         for (event, mut data) in done.events {

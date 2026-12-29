@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+// Portions of zha (Apache-2.0): copyright the authors of zha
 //! Locks that somebody has: what each of them has told about itself.
 //!
 //! The facts are from the diagnostics that people have sent to the project ZHA

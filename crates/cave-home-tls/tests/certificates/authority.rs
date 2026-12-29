@@ -87,6 +87,9 @@ fn without_its_key_nothing_is_made_anew() -> TestResult {
     let gone = Authority::load_or_create(folder.path(), &own).err();
     let gone = gone.ok_or("it was made anew")?;
     assert!(matches!(gone, Trouble::KeyIsGone { .. }), "{gone}");
+    // Nobody looks for it again before that.
+    let what_now = "put a saved copy back and start your home again";
+    assert!(gone.to_string().contains(what_now), "{gone}");
     assert!(!folder.kept("authority.key").exists());
 
     std::fs::write(folder.kept("authority.key"), "nothing")?;

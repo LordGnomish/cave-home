@@ -80,6 +80,15 @@ class InParts(unittest.TestCase):
         self.assertEqual(self.script("run", one.parent, "1")[0], 3)
         self.assertFalse((one / "build/done/antt").exists())
 
+    def test_a_step_that_fails_like_the_end_of_the_time_is_none(self):
+        for status in (75, 124, 137):
+            one = self.checkout(f"one-{status}")
+            steps = one / "bootstrap/steps.sh"
+            steps.write_text(STEPS + f"\nbuild_antt() {{ return {status}; }}\n")
+            code, said = self.script("run", one.parent, "1")
+            self.assertEqual(code, 1, said)
+            self.assertNotIn("over", said)
+
     def test_two_different_compilers_are_none(self):
         one = self.checkout("one")
         (one / "build/stage1").mkdir()

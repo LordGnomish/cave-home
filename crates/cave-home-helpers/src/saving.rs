@@ -65,7 +65,8 @@ where
                 has_failed = true;
                 tracing::error!(
                     target: "cave_home_helpers",
-                    "what your switches, numbers and timers are set to is not saved yet: {error}"
+                    "what your switches, numbers and timers are set to is not saved yet: {error} \
+                     — make room on the disk, and make the folder writable for cave-home"
                 );
             }
             _ => {}

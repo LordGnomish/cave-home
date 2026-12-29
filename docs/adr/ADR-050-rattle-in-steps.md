@@ -2,9 +2,9 @@
 
 ## Status
 
-**Accepted as a direction** — 2026-12-28, the founder: "Runtime ve home
-projeleri de rattle'a geçsin" (the runtime and home projects shall go over to
-Rattle as well), and that the code may be refactored on the way.
+**Accepted as a direction** — 2026-12-28, by the founder: the runtime and the
+home project shall go over to Rattle as well, and the code may be refactored on
+the way.
 **Proposed** — the steps below, by the autopilot, until the founder ratifies
 them.
 
@@ -28,7 +28,7 @@ What it is on 2026-12-28, read at its only commit `3237c149`:
 | Computers | "We currently only support x86-64 Linux with no glibc." | It does not run on a Raspberry Pi, and half of what we ship is for ARM64 |
 | Libraries | No package registry, procedural macros or build scripts. Its own library has files, sockets and threads, but no TLS, HTTP or JSON | `tokio`, `rustls`, `hyper` and `serde` have no counterpart |
 | Foreign code | "Calls to C take their declared contract as an axiom" | Linking the two worlds would take away what the proof is for |
-| Ordinary Rust | It has a dialect that takes `.rs` files almost as they are | What has no third-party library can go over without being written again |
+| Ordinary Rust | It has a dialect that takes `.rs` files almost as they are | What has no third-party library should go over without being written again. Nobody has tried it yet |
 
 And what cave-home is, counted on main at `cfd766f0`, source files below `src`
 without their tests:
@@ -95,7 +95,8 @@ and how many went because they existed twice.
   it everything still builds, since the Rust is in the repository.
 - CI has one more job, on x86-64 only. If the compiler has a mistake, a proof
   may say too much. The tests of the Rust code are there for that as well.
-- The compiler takes about a day on runners of GitHub and is kept for 90 days.
-  If upstream moves, the commit is changed in one place.
+- The compiler takes about four hours on a runner of GitHub (3 hours and 53
+  minutes the first time) and is kept for 90 days. If upstream moves, the commit
+  is changed in one place.
 - If the script in point 2 turns out not to be enough, the core is written
   twice, and a test gives both the same questions. This record is then amended.

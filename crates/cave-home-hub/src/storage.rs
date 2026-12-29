@@ -304,7 +304,7 @@ impl HomeFile {
                 target: "cave_home_hub",
                 "somebody has changed `{path}` while your home was running, and it goes by what \
                  it knew before: what was new in that file is lost, because `{aside}` cannot be \
-                 written ({error})"
+                 written ({error}) — change names and rooms on the page of your home"
             ),
         }
     }

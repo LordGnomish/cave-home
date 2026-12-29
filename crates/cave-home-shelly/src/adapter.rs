@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use thiserror::Error;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -49,6 +50,11 @@ pub struct Shared {
     /// The MAC addresses of those that have called and have not got in, as far
     /// as the log has named them.
     pub refused: Mutex<HashSet<String>>,
+    /// The MAC addresses of the devices in the settings, as far as they are
+    /// known. What the home has of them stays there.
+    pub in_settings: Mutex<HashSet<String>>,
+    /// How many entities of others the home has been asked to remember.
+    pub remembered: AtomicUsize,
 }
 
 /// The Shelly devices of a home, from the start to the stop.
@@ -111,6 +117,8 @@ impl Shelly {
             memory: config.memory.map(Memory::open),
             statuses: Mutex::default(),
             refused: Mutex::default(),
+            in_settings: Mutex::default(),
+            remembered: AtomicUsize::default(),
         });
         let mut running = Vec::new();
         if shared.ear.is_some() {
