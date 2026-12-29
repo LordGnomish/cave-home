@@ -194,11 +194,6 @@ ours     = "src/control.rs::Outlet. The services themselves are in cave-home-hub
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "Dates and times (date.py, datetime.py, time.py)"
-priority = "phase-1b"
-note     = "The home has services for them. The announcement is named in the log."
-
-[[unmapped]]
 area     = "Senders of infrared light (infrared.py)"
 priority = "phase-2"
 note     = "The home has no kind of thing for them. The announcement is named in the log."
