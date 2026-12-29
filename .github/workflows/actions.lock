@@ -4,9 +4,9 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
-        - 'actions/checkout@v4'
+        - 'actions/checkout@v7'
     '.github/workflows/debian-14.yml':
-        - 'actions/checkout@v4'
+        - 'actions/checkout@v7'
     '.github/workflows/rattle-toolchain-part.yml':
         - 'actions/checkout@v7'
         - 'actions/download-artifact@v8'
@@ -14,9 +14,9 @@ workflows:
     '.github/workflows/rattle-toolchain.yml': []
     '.github/workflows/release.yml':
         - 'actions/attest-build-provenance@v4'
-        - 'actions/checkout@v4'
-        - 'actions/download-artifact@v4'
-        - 'actions/upload-artifact@v4'
+        - 'actions/checkout@v7'
+        - 'actions/download-artifact@v8'
+        - 'actions/upload-artifact@v7'
     '.github/workflows/upstream-versions.yml':
         - 'actions/checkout@v7'
 dependencies:
@@ -32,31 +32,16 @@ dependencies:
         commit: 'sha1-508db95dd578ae2727ebd6217d5ba78e4fbda05d'
         owner_id: 44036562
         repo_id: 760701061
-    'actions/checkout@v4':
-        ref: 'v4'
-        commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'
-        owner_id: 44036562
-        repo_id: 197814629
     'actions/checkout@v7':
         ref: 'v7'
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/download-artifact@v4':
-        ref: 'v4'
-        commit: 'sha1-d3f86a106a0bac45b974a628896c90dbdf5c8093'
-        owner_id: 44036562
-        repo_id: 192626254
     'actions/download-artifact@v8':
         ref: 'v8'
         commit: 'sha1-9000827ccba6bdab643e8b6fd33ac0654aef8333'
         owner_id: 44036562
         repo_id: 192626254
-    'actions/upload-artifact@v4':
-        ref: 'v4'
-        commit: 'sha1-ea165f8d65b6e75b540449e92b4886f43607fa02'
-        owner_id: 44036562
-        repo_id: 192625955
     'actions/upload-artifact@v7':
         ref: 'v7'
         commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
