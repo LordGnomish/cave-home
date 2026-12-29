@@ -1,14 +1,14 @@
-# What is proved about the rules in rattle/ (ADR-050), and the script that makes
-# Rust out of them. rattle/README.md says what this checks and what it does not.
+# What is proved about the rules in rattle/ (ADR-050), and that the Rust in crates/
+# is made of them. rattle/README.md says what this checks and what it does not.
 name: rattle
 
 on:
   push:
     branches: [main]
-    paths: ["rattle/**", "tools/rattle/**", ".github/workflows/rattle-proofs.yml"]
+    paths: ["rattle/**", "tools/rattle/**", "crates/cave-home-tries/src/**", ".github/workflows/rattle-proofs.yml"]
   pull_request:
     branches: [main]
-    paths: ["rattle/**", "tools/rattle/**", ".github/workflows/rattle-proofs.yml"]
+    paths: ["rattle/**", "tools/rattle/**", "crates/cave-home-tries/src/**", ".github/workflows/rattle-proofs.yml"]
 
 permissions:
   contents: read
@@ -101,6 +101,7 @@ jobs:
         run: |
           echo "build --disk_cache=$HOME/.cache/rattle-proofs" > user.bazelrc
           bazel build //...
+          bazel-bin/whole/whole
 
       - name: what is open
         if: failure()
@@ -114,13 +115,13 @@ jobs:
           key: proofs-${{ env.COMPILER }}
 
   rust:
-    name: the script that makes Rust of it
+    name: the Rust is made of it
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: install rust stable
         run: rustup update stable && rustup default stable && rustup component add rustfmt
-      - name: its tests
+      - name: the tests of the script
         run: python3 tools/rattle/test_plain_rust.py
-      - name: the rules go through it
-        run: python3 tools/rattle/plain_rust.py rattle/tries/src "$RUNNER_TEMP/rust"
+      - name: what is in crates/ is what it makes
+        run: python3 tools/rattle/plain_rust.py --check rattle/tries/src crates/cave-home-tries/src

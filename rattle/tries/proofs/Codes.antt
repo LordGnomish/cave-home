@@ -6,14 +6,14 @@
 from Prim.Native.Nat use bit_or, bit_xor, min, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.tries.specs.Codes use
     AllWrong, Credential, NoCode, accepted, after_codes, all_digits, credential, empty, how_long,
-    is_same, locked_out, not_digits, on_places, read, too_long, too_short, verify
+    is_digit, is_same, locked_out, not_digits, on_places, read, too_long, too_short, verify
 from native.Bits use bit_or-eq-zero_iff, bit_xor-eq-zero_iff
 from native.Bool use eqb
-from native.List use drop, length, length-append, set, take
+from native.List use drop, length, length-append, length-drop, set, take
 from std.Bool use cond, false, not, true, ◌&&◌
 from std.List use List, [], foldl, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
-from std.Path use ◌≡◌
+from std.Path use sym, ◌∙◌, ◌≡◌
 
 -- ---- What is a code
 
@@ -139,3 +139,21 @@ one_more_sign (suc more) zero (x ∷ xs) later sign = grind
 one_more_sign (suc more) (suc place) [] later sign = grind
 one_more_sign (suc more) (suc place) (x ∷ xs) later sign =
     grind (one_more_sign more place xs later sign)
+
+-- The first `count` signs are digits, and each is kept at its place. The others are still to come.
+abbrev pub Written : (typed digits : List ℕ) (count : ℕ) (left : List ℕ) → Type 0
+Written typed digits count left =
+    (digits ≡ on_places 12 (take count typed))
+    × (left ≡ drop count typed)
+    × (all_digits left ≡ all_digits typed)
+
+pub one_more_is_written : (typed digits : List ℕ) (count : ℕ) (left later : List ℕ) (sign : ℕ)
+    → Written typed digits count left
+    → length typed ≤ 12
+    → left ≡ sign ∷ later
+    → is_digit sign ≡ true
+    → (count < 12) × Written typed (set digits count sign) (count + 1) later
+one_more_is_written typed digits count left later sign so_far short is_next is_fine =
+    let is_inside : count < 12 = grind (length-drop count typed) in
+    let next = one_more_sign 12 count typed later sign is_inside (sym so_far.1 ∙ is_next) in
+    (is_inside, grind_qf only (next, so_far, is_next, is_fine))

@@ -7,5 +7,6 @@ pub mod Codes
 pub mod InARow
 pub mod Keypad
 pub mod Pauses
+pub mod Program
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

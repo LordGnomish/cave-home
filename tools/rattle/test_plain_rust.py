@@ -205,6 +205,20 @@ class Program(unittest.TestCase):
             self.assertEqual(changed.returncode, 1)
             self.assertIn("two.rs is not what", changed.stderr)
 
+    def test_the_tests_of_a_file_are_named_in_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = pathlib.Path(folder, "rattle"), pathlib.Path(folder, "src")
+            source.mkdir()
+            (source / "one.rt").write_text("#[total]\nfn one() {}\n")
+            (source / "two.rt").write_text("fn two() {}\n")
+            (target / "one").mkdir(parents=True)
+            (target / "one" / "tests.rs").write_text("use super::one;\n")
+
+            self.assertEqual(self.run_it(source, target).returncode, 0)
+            self.assertEqual((target / "one.rs").read_text(), "fn one() {}\n\n#[cfg(test)]\nmod tests;\n")
+            self.assertEqual((target / "two.rs").read_text(), "fn two() {}\n")
+            self.assertEqual(self.run_it("--check", source, target).returncode, 0)
+
     def test_a_folder_without_rattle_is_a_mistake(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(self.run_it("--check", folder, folder).returncode, 2)

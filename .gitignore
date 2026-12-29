@@ -26,5 +26,6 @@ Thumbs.db
 # What Python keeps of its scripts.
 __pycache__/
 
-# A clone of github.com/anthropics/rattle, for rattle/.
+# A clone of github.com/anthropics/rattle and its compiler, for rattle/.
 /upstream/
+/compiler/

@@ -5,13 +5,16 @@ checks what it promises, for every case and not only for those that somebody has
 tried. That is done here, in [Rattle](https://github.com/anthropics/rattle), a
 language that looks like Rust. ADR-050 says why, and how far it goes.
 
-Each folder is one small crate of the home:
+`tries/` is one small crate of the home, and more will follow:
 
 | | |
 | --- | --- |
-| `specs/` | the rule, as a function |
-| `proofs/` | sentences about the rule, and why they are true |
+| `specs/` | the rules, as functions |
+| `proofs/` | sentences about the rules, and why they are true. Also why the program keeps the rules, where the compiler does not see it by itself |
 | `src/*.rt` | the program, with what each function promises |
+
+`whole/` is a program that calls each function of it once, because some of what
+Rattle checks it checks for a whole program only.
 
 ## What is said about `cave-home-tries`
 
@@ -29,25 +32,51 @@ Each folder is one small crate of the home:
 In exactly five minutes it can be ten codes: five when they begin and five when
 they end (`ten_in_five_minutes`).
 
-## What is checked, and what is not yet
+## What is checked for each change
 
-- **The sentences about the rules** are checked for each change, by the proof
-  checker of Rattle.
-- **That the program keeps the rules** is not checked by a machine yet. The
-  contracts are written, in `src/*.rt`, and the compiler that proves them is being
-  built from its sources. Until then the tests of `cave-home-tries` compare the
-  two in many cases.
-- **What nobody claims:** how long a comparison takes, and that the clock of the
-  computer is right.
+1. **The sentences above hold for the rules**, for any number of tries at any time.
+   The proof checker of Rattle does that in seconds.
+2. **The program keeps the rules.** The compiler of Rattle proves of each function
+   that decides something that its answer is the one of the rule in every case, that
+   it always ends, and that it never stops with an error.
+3. **The program is what runs in a home.** `crates/cave-home-tries/src` is made of
+   `tries/src` by `tools/rattle/plain_rust.py`, which leaves the contracts out and
+   changes nothing else. If a file there is another one, CI is red.
+
+So a change begins in `tries/src`:
+
+    python3 tools/rattle/plain_rust.py rattle/tries/src crates/cave-home-tries/src
+
+## What is not claimed
+
+- How long a comparison takes, that the clock of the computer is right, and that
+  its memory is enough.
+- That whoever asks these rules does what they say. The tests of the door, the
+  alarm and the page are there for that.
+- That the compiler of Rust makes the right program of the right text, and that
+  the proof checker of Rattle has no mistake. Upstream calls it a research preview
+  and names [what has to be trusted](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
+  So the tests of the Rust stay.
 
 ## Try it
 
-    git clone https://github.com/anthropics/rattle ../upstream    # about 1.2 GB
-    (cd ../upstream/antt && cargo build --release -p antt)
-    python3 tools/rattle/check_theorems.py rattle ../upstream/antt \
-      ../upstream/antt/target/release/antt
+The sentences about the rules, on any computer with Rust, from the root of the
+repository:
 
-To see that it means something, change a number in `specs/` and run it again.
+    git clone https://github.com/anthropics/rattle upstream    # about 1.2 GB
+    (cd upstream/antt && cargo build --release -p antt)
+    python3 tools/rattle/check_theorems.py rattle upstream/antt \
+      upstream/antt/target/release/antt
 
-`tools/rattle/plain_rust.py` makes ordinary Rust out of a `.rt` file. It leaves
-the contracts out and changes nothing else.
+The program, on x86-64 Linux with [Bazelisk](https://github.com/bazelbuild/bazelisk).
+The compiler comes from the run that `.github/workflows/rattle-proofs.yml` names. The
+first time its own library is proved as well, which takes about twenty minutes, and
+after that a change takes seconds:
+
+    gh run download 52359868748 --name rattle-x86_64-linux --dir compiler
+    mkdir -p upstream/rattle/build
+    install --mode 755 compiler/rattle upstream/rattle/build/rattle
+    cd rattle && bazelisk build //... && bazel-bin/whole/whole
+
+To see that it means something, change a number in `specs/`, or a line in `src/`,
+and run it again.

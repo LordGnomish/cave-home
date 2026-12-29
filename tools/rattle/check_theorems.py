@@ -9,7 +9,8 @@ PROGRAM the checker built from it (`cargo build --release -p antt`).
 
 It reads the rules (`specs/`) and the sentences about them (`proofs/`). That the program
 keeps the rules is for the compiler of Rattle, so the files that speak of the program are
-left out here: `Lib.antt` and `Invariants.antt` of `proofs/`, and `specs/Seen.antt`.
+left out here: `Lib.antt`, `Invariants.antt` and `Program.antt` of `proofs/`, and
+`specs/Seen.antt`.
 """
 
 import json
@@ -18,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-OF_THE_COMPILER = {"Lib", "Invariants"}
+OF_THE_COMPILER = {"Lib", "Invariants", "Program"}
 SEEN = "Seen"
 
 

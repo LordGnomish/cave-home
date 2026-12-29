@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A whole program with the rules of `cave-home-tries`.
+//!
+//! Some of what Rattle checks it checks for a whole program only, and for what that
+//! program calls. So this one calls each function. It ends with 0 if all answers are
+//! the ones that it expects, and with 1 otherwise.
+
+extern crate std as core;
+
+use core::time::Duration;
+use tries::code::{CodeCredential, CodeError, CodeVerdict, LockCode};
+use tries::in_a_row::{CodesInARow, LockRule};
+use tries::keypad::{Checked, Keypad};
+use tries::pauses::{Backoff, pause_after};
+
+#[total]
+fn seconds(many: u64) -> Duration {
+    Duration::from_millis(many.saturating_mul(1000))
+}
+
+#[total]
+fn codes() -> bool {
+    let Ok(right) = LockCode::parse("4711") else {
+        return false;
+    };
+    let Ok(wrong) = LockCode::parse("47110") else {
+        return false;
+    };
+    let is_none = matches!(LockCode::parse("471"), Err(CodeError::TooShort));
+    let mut it = CodeCredential::enroll_with_limit(&right, 2);
+    let first = matches!(it.verify(&wrong), CodeVerdict::Rejected);
+    let counted = it.failure_count() == 1;
+    let second = matches!(it.verify(&wrong), CodeVerdict::LockedOut);
+    let locked = it.is_locked_out() && matches!(it.verify(&right), CodeVerdict::LockedOut);
+    it.reset();
+    let third = matches!(it.verify(&right), CodeVerdict::Accepted);
+    is_none && first && counted && second && locked && third
+}
+
+#[total]
+fn keypad() -> bool {
+    let Ok(code) = LockCode::parse("0815") else {
+        return false;
+    };
+    let mut door = Keypad::new(CodeCredential::enroll(&code), seconds(300));
+    let missing = matches!(door.check(None, seconds(0)), Checked::Missing);
+    let right = matches!(door.check(Some("0815"), seconds(1)), Checked::Right);
+    let wrong = matches!(door.check(Some("0816"), seconds(2)), Checked::Wrong);
+    missing && right && wrong
+}
+
+#[total]
+fn in_a_row() -> bool {
+    let rule = LockRule {
+        in_a_row: 1,
+        pause: seconds(60),
+        count_for: seconds(900),
+    };
+    let mut lock = CodesInARow::new(seconds(0));
+    let first = lock.takes_one(seconds(1), false, &rule);
+    let enough = lock.has_had_enough(&rule);
+    let second = lock.takes_one(seconds(2), false, &rule);
+    let later = lock.takes_one(seconds(61), false, &rule);
+    first && enough && !second && later
+}
+
+#[total]
+fn pauses() -> bool {
+    let mut pauses = Backoff::new(seconds(1), seconds(60));
+    let first = pauses.next_delay() == seconds(1);
+    let second = pauses.next_delay() == seconds(2);
+    pauses.reset();
+    let again = pauses.next_delay() == seconds(1);
+    let longest = pause_after(100, seconds(1), seconds(60)) == seconds(60);
+    first && second && again && longest
+}
+
+#[total]
+fn main() -> u8 {
+    let is_right = codes() && keypad() && in_a_row() && pauses();
+    if is_right { 0 } else { 1 }
+}

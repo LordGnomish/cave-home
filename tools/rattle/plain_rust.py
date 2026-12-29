@@ -14,6 +14,9 @@ been proved, but for its layout. What it leaves out:
 - the marks `#[total]`, `#[never_panics]`, `#![targets(..)]`, and `Drop` in a `derive`
 
 A line that begins with `//~` is for people who read the proof, and is left out too.
+
+What it adds is the name of the tests: if there is a TO/one/tests.rs, TO/one.rs ends with
+`#[cfg(test)] mod tests;`.
 """
 
 import pathlib
@@ -41,6 +44,7 @@ TOKEN = re.compile(
     re.VERBOSE | re.DOTALL,
 )
 OPENS = {"{": "}", "(": ")", "[": "]"}
+TESTS = "\n#[cfg(test)]\nmod tests;\n"
 
 
 class Refused(Exception):
@@ -276,6 +280,8 @@ def main(arguments):
             print(f"{file}: {error}", file=sys.stderr)
             return 1
         made = (target / name).with_suffix(".rs")
+        if (made.with_suffix("") / "tests.rs").is_file():
+            rust += TESTS
         if check:
             is_same = made.is_file() and made.read_text(encoding="utf-8") == rust
             if not is_same:

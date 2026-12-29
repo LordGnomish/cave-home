@@ -13,11 +13,13 @@
 //!   ones.
 //! - [`pauses`] — pauses that get longer.
 //!
-//! The first sentence of each function is what it promises, and it is to be
-//! proved one day. Until then `tests/promises` goes through all cases, or through
-//! many where they cannot be counted. So that nothing else can have a say in it,
-//! there is no library here, and what the standard library has of clocks, files,
-//! mutexes and hash maps is out of reach as well: `no_std`.
+//! The first sentence of each function is what it promises, and that it does so
+//! in every case is proved: `rattle/README.md` says what that means. The modules
+//! here are made of the files in `rattle/tries/src`, so a change belongs there.
+//! `tests/promises` asks the program that is built the same once more, in all
+//! cases, or in many where they cannot be counted. So that nothing else can have a
+//! say in it, there is no library here, and what the standard library has of
+//! clocks, files, mutexes and hash maps is out of reach as well: `no_std`.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), no_std)]

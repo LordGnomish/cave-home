@@ -1,0 +1,57 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the usual tactic does not find by itself, when it proves that the program keeps the rules
+
+from RattleGenerated.Prelude use ThisTarget
+mod Program {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌/◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_powers
+from Rattle.core.specs.Lemmas.Traits.Listing use counts_kept, items
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.Int.Duration use nanos
+use Rattle.tries.crate.needs {𝓁} as needs
+from Rattle.tries.crate.proofs.Codes use nothing_differs, one_more_is_written
+from Rattle.tries.crate.proofs.Pauses use as_far_as_it_counts
+from native.Bool use eqb
+from native.List use length-drop, replicate, take_of_length-le
+from std.Bool use not
+
+-- ---- LockCode::parse
+
+pub code-impl-LockCode-parse-loop-place-init : needs.code-impl-LockCode-parse-loop-place-init-goal
+unfolding replicate
+code-impl-LockCode-parse-loop-place-init it = grind
+
+pub code-impl-LockCode-parse-loop-place-preserved : needs.code-impl-LockCode-parse-loop-place-preserved-goal
+code-impl-LockCode-parse-loop-place-preserved it =
+    let before = it.loop-place.place-iterator in
+    let after = it.borrow-next.new in
+    let written = one_more_is_written it.args.raw.now it.loop-place.digits before.count before.source
+      after.source it.in-Some.field-0.1 it.loop-place.invariant (grind auto) (grind auto) (grind auto) in
+    grind (auto, written)
+
+pub code-impl-LockCode-parse-returns : needs.code-impl-LockCode-parse-returns-goal
+code-impl-LockCode-parse-returns it =
+    let count = it.loop-place.place-iterator.count in
+    grind (auto, length-drop count it.args.raw.now, take_of_length-le it.args.raw.now {i = count})
+
+-- ---- LockCode::len and LockCode::ct_eq
+
+pub code-impl-LockCode-len-returns : needs.code-impl-LockCode-len-returns-goal
+code-impl-LockCode-len-returns it =
+    let counted = counts_kept (λ sign. not (eqb sign 0)) it.count.ensures.value it.filter.ensures.value
+      (items it.iter.ensures.value) (grind auto) in
+    grind
+
+pub code-impl-LockCode-ct_eq-loop-place-preserved : needs.code-impl-LockCode-ct_eq-loop-place-preserved-goal
+code-impl-LockCode-ct_eq-loop-place-preserved it =
+    grind (auto, nothing_differs it.loop-place.diff it.element-self-digits.value it.element-other-digits.value,
+      drop_next it.fields_of-self.digits it.loop-place.place it.element-self-digits.is,
+      drop_next it.fields_of-other.digits it.loop-place.place it.element-other-digits.is)
+
+-- ---- pause_after
+
+pub pauses-pause_after-returns : needs.pauses-pause_after-returns-goal
+pauses-pause_after-returns it =
+    grind (with_powers, as_far_as_it_counts it.args.before (nanos it.args.first / 10 ^ 6)
+      (nanos it.args.longest / 10 ^ 6) it.unwrap_or-factor.result)
