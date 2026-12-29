@@ -411,10 +411,12 @@ mod tests {
         let home = Home::start(HomeConfig {
             data_dir: folder.clone(),
         })?;
+        let at_home = AtHome::default();
+        at_home.is_now("KNX", Some(Box::new(|_| vec![knx()])));
         let look = Look {
             home: home.clone(),
             folder: folder.clone(),
-            at_home: AtHome(Arc::new(vec![Box::new(|_| vec![knx()])])),
+            at_home,
         };
         assert_eq!(look.known(), [knx()]);
         // The second one says less than an address has.

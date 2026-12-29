@@ -10,6 +10,10 @@ wled:
   - 192.0.2.31
 ```
 
+You need not write it yourself: "New devices" at the end of the page of your home has
+an "Add" button for each strip that your hub has found, and the strip is in your home a
+moment later ([more about that](../finding-devices.md#on-the-page-of-your-home)).
+
 `sudo cave-home found` shows the strips that are not in your home yet, each with
 the line to write. In that line a name stands behind `wled`, so that there can be
 one for each strip.
@@ -70,8 +74,8 @@ names that they have in the app.
 
 ## What is not possible yet
 
-- A strip that your home has found is not in it before somebody has written it
-  down, and your home does not follow it to another address.
+- A strip that your home has found is not in it before somebody has added it or
+  written it down, and your home does not follow it to another address.
 - Parts, presets and playlists are made in the app of the strip, and so are the
   settings of the night light.
 - Several strips that show the same, a strip that turns around, and new software

@@ -38,7 +38,7 @@ its name leads there.
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | Rules, and [what happens when they switch each other](rules.md) | `automations.yaml` |
 | [What has happened](history.md) | `recorder:` |
-| New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
+| New devices | nothing: they are [on the page of your home](../finding-devices.md#on-the-page-of-your-home), and `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | The page with `https://`, and devices that encrypt | nothing, or [`http:` and `mqtt:`](https.md) |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 

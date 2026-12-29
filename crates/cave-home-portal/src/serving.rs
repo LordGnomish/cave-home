@@ -16,6 +16,7 @@
 //! | `POST` [`Address::Room`] with [`REMOVE_ROOM`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`HOME`], or as for [`ACTION`] |
 //! | `GET` [`Time::path`] | [`Pages::energy`], with [`PAGE_HEADERS`] |
 //! | `GET` [`NEW_DEVICES`] | [`Pages::new_devices`], with [`PAGE_HEADERS`] |
+//! | `POST` [`NEW_DEVICES`] with [`ADD`] as its [`field::ACTION`], [`field::ENTITY`], [`field::TOKEN`] | `303 See Other` to the same address, which says once what has come of it |
 //! | `GET` [`DAYS`] | [`Pages::days`], with [`PAGE_HEADERS`] |
 //! | `GET` [`SIGN_OUT`] | [`Pages::sign_out`], with [`PAGE_HEADERS`] |
 //! | `POST` [`SIGN_OUT`] with a word of [`SignOut`] as its [`field::ACTION`], and [`field::TOKEN`] | `303 See Other` to [`SIGN_IN`], or as for [`ACTION`] |
@@ -99,6 +100,10 @@ pub const SIGN_OUT: &str = "/sign-out";
 
 /// The page about what the hub has found and is not in the home yet.
 pub const NEW_DEVICES: &str = "/new-devices";
+
+/// The word that adds a device from there, in [`field::ACTION`]. Its id is in
+/// [`field::ENTITY`].
+pub const ADD: &str = "add";
 
 /// The word that gives a device or a room another name, in
 /// [`field::ACTION`].
