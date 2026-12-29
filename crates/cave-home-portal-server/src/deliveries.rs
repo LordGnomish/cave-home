@@ -9,19 +9,25 @@
 //!
 //! - **Without somebody who listens there is no such address.** The answer is then the
 //!   one for every page that does not exist, and so it is for a wrong word.
-//! - What is sent has the size and the time of a form ([`crate::form`]), and an address
-//!   takes [`DELIVERIES_IN_A_MINUTE`].
+//! - What is sent has the size and the time of a form ([`crate::form`]). Of each device
+//!   that sends, an address takes [`DELIVERIES_IN_A_MINUTE`], and it knows
+//!   [`DELIVERING_DEVICES`].
+//! - Whoever asks there, and sends nothing, gets the same answer as anybody. A device
+//!   that is set up wrongly does that, so whoever listens is told.
 //! - It is plain HTTP also in a home that wants HTTPS for its pages, and under any name.
 //!   Whoever can listen in the network of the home learns the address with that, and can
 //!   then say what the station can say, and nothing else.
 
 use crate::answer::{self, Answer};
 use crate::form::Form;
-use crate::limits::DELIVERIES_IN_A_MINUTE;
+use crate::guests::counted_as;
+use crate::limits::{DELIVERIES_IN_A_MINUTE, DELIVERING_DEVICES, KNOWN_DEVICE};
 use hyper::body::Incoming;
 use hyper::{Method, Request, StatusCode};
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use subtle::ConstantTimeEq;
@@ -35,7 +41,16 @@ const SHORTEST_WORD: usize = 32;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-type Take = dyn Fn(&[(String, String)]) -> bool + Send + Sync;
+type Take = dyn Fn(Delivered<'_>) -> bool + Send + Sync;
+
+/// What has come to an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivered<'d> {
+    /// The fields of a form.
+    Form(&'d [(String, String)]),
+    /// Something else: a question, or a form that nobody can read.
+    Other,
+}
 
 /// The addresses of a home at which something can be delivered. Every clone is about the
 /// same home. At first there are none.
@@ -52,20 +67,29 @@ pub struct Delivery {
 pub struct Slot {
     word: String,
     take: Box<Take>,
-    /// When the minute has begun that is counted, and how much has come in it.
-    counted: Mutex<Option<(Instant, u32)>>,
+    /// The devices that send, by their addresses.
+    devices: Mutex<HashMap<IpAddr, Counted>>,
+}
+
+/// How much one device has sent.
+#[derive(Clone, Copy)]
+struct Counted {
+    /// When the minute has begun that is counted.
+    begun: Instant,
+    count: u32,
+    last: Instant,
 }
 
 impl Deliveries {
-    /// Give the fields of every form that comes to the address with `word` to `take`,
-    /// which says whether it can do something with them.
+    /// Give everything that comes to the address with `word` to `take`, which says
+    /// whether it can do something with that.
     ///
     /// `None` if there is somebody at this address, or if `word` can be guessed: it has
     /// fewer than 32 characters, or others than small letters and digits.
     pub fn open(
         &self,
         word: &str,
-        take: impl Fn(&[(String, String)]) -> bool + Send + Sync + 'static,
+        take: impl Fn(Delivered<'_>) -> bool + Send + Sync + 'static,
     ) -> Option<Delivery> {
         let is_fine = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
         if word.len() < SHORTEST_WORD || !word.bytes().all(is_fine) {
@@ -74,7 +98,7 @@ impl Deliveries {
         let slot = Arc::new(Slot {
             word: word.to_owned(),
             take: Box::new(take),
-            counted: Mutex::default(),
+            devices: Mutex::default(),
         });
         let mut all = self.0.lock();
         if all.iter().any(|slot| slot.word == word) {
@@ -88,15 +112,17 @@ impl Deliveries {
         })
     }
 
-    /// Who listens where `request` goes to.
+    /// Who listens where `request` goes to. A question can have more behind the word: a
+    /// station that asks writes there what it measures, also without a `?`.
     pub(crate) fn at<B>(&self, request: &Request<B>) -> Option<Arc<Slot>> {
-        let word = request.uri().path().strip_prefix(PATH)?;
-        if request.method() != Method::POST {
-            return None;
-        }
+        let word = request.uri().path().strip_prefix(PATH)?.as_bytes();
+        let asks = request.method() != Method::POST;
         let all = self.0.lock().clone();
         // How long this takes does not tell how much of the word was right.
-        let is_it = |slot: &Arc<Slot>| slot.word.as_bytes().ct_eq(word.as_bytes()).into();
+        let is_it = |slot: &Arc<Slot>| {
+            let start = word.get(..slot.word.len()).filter(|_| asks);
+            slot.word.as_bytes().ct_eq(start.unwrap_or(word)).into()
+        };
         all.into_iter().find(is_it)
     }
 }
@@ -130,34 +156,56 @@ impl Drop for Delivery {
 }
 
 impl Slot {
-    /// The answer to `request`, which is for this address.
-    pub async fn answer(&self, request: Request<Incoming>) -> Answer {
+    /// Whether `request` brings something. If not, whoever listens is told, and the
+    /// answer is that for a page that does not exist.
+    pub fn is_brought<B>(&self, request: &Request<B>) -> bool {
+        let is_brought = request.method() == Method::POST;
+        if !is_brought {
+            (self.take)(Delivered::Other);
+        }
+        is_brought
+    }
+
+    /// The answer to `request`, which brings something from the device at `address`.
+    pub async fn answer(&self, address: IpAddr, request: Request<Incoming>) -> Answer {
         // The rest of what is refused may still be on its way.
         let refused = |status| answer::last(answer::nothing(status));
-        if !self.has_room(Instant::now()) {
+        if !self.has_room(counted_as(address), Instant::now()) {
             return refused(StatusCode::TOO_MANY_REQUESTS);
         }
         let Some(form) = Form::read(request).await else {
+            (self.take)(Delivered::Other);
             return refused(StatusCode::BAD_REQUEST);
         };
-        if (self.take)(form.fields()) {
+        if (self.take)(Delivered::Form(form.fields())) {
             answer::bytes("text/plain; charset=utf-8", b"OK".to_vec())
         } else {
             answer::nothing(StatusCode::BAD_REQUEST)
         }
     }
 
-    /// Whether one more can come `now`. Then it counts.
-    fn has_room(&self, now: Instant) -> bool {
-        let mut counted = self.counted.lock();
-        let this_minute =
-            counted.filter(|(begun, _)| now.saturating_duration_since(*begun) < MINUTE);
-        let (begun, count) = this_minute.unwrap_or((now, 0));
-        let has_room = count < DELIVERIES_IN_A_MINUTE;
-        if has_room {
-            *counted = Some((begun, count + 1));
+    /// Whether one more can come `now` from the device at `address`. Then it counts.
+    fn has_room(&self, address: IpAddr, now: Instant) -> bool {
+        let since = |then: Instant| now.saturating_duration_since(then);
+        let mut devices = self.devices.lock();
+        devices.retain(|_, device| since(device.last) < KNOWN_DEVICE);
+        if !devices.contains_key(&address) && devices.len() >= DELIVERING_DEVICES {
+            return false;
         }
-        drop(counted);
+        let device = devices.entry(address).or_insert(Counted {
+            begun: now,
+            count: 0,
+            last: now,
+        });
+        if since(device.begun) >= MINUTE {
+            (device.begun, device.count) = (now, 0);
+        }
+        let has_room = device.count < DELIVERIES_IN_A_MINUTE;
+        if has_room {
+            device.count += 1;
+            device.last = now;
+        }
+        drop(devices);
         has_room
     }
 }
@@ -165,22 +213,33 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
 
     #[test]
     fn every_minute_there_is_room_again() {
         let slot = Slot {
             word: String::new(),
             take: Box::new(|_| true),
-            counted: Mutex::default(),
+            devices: Mutex::default(),
         };
         let begun = Instant::now();
         let after = |seconds| begun + Duration::from_secs(seconds);
+        let device = |number| IpAddr::V4(Ipv4Addr::new(192, 0, 2, number));
         for _ in 0..DELIVERIES_IN_A_MINUTE {
-            assert!(slot.has_room(begun));
+            assert!(slot.has_room(device(1), begun));
         }
-        assert!(!slot.has_room(begun));
-        assert!(!slot.has_room(after(59)));
-        assert!(slot.has_room(after(60)));
+        assert!(!slot.has_room(device(1), begun));
+        assert!(!slot.has_room(device(1), after(59)));
+        assert!(slot.has_room(device(1), after(60)));
+        // All places are taken until one of them has been silent for so long.
+        for number in (2..).take(DELIVERING_DEVICES - 1) {
+            assert!(slot.has_room(device(number), after(120)));
+        }
+        let known = KNOWN_DEVICE.as_secs();
+        assert!(!slot.has_room(device(100), after(60 + known - 1)));
+        assert!(slot.has_room(device(1), after(60 + known - 1)));
+        assert!(!slot.has_room(device(100), after(60 + known)));
+        assert!(slot.has_room(device(100), after(120 + known)));
     }
 
     #[test]

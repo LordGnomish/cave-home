@@ -17,6 +17,7 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod airgradient;
 mod alarm;
 mod announced;
 mod calendars;
@@ -89,6 +90,7 @@ const ALL: &[Entry] = &[
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<ecowitt::WeatherStations>(),
+    entry::<airgradient::AirMonitors>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
@@ -461,7 +463,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 30] = [
+    const FINDS: [(&str, &[Kind]); 31] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -478,6 +480,7 @@ mod tests {
         ("your light strips", &[Kind::Wled]),
         ("your OpenSprinkler", &[]),
         ("your weather station", &[]),
+        ("your monitors for the air", &[Kind::AirMonitor]),
         (
             "your inverters and meters with SunSpec",
             &[Kind::SolarInverter],

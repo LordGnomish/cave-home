@@ -106,6 +106,13 @@ pub fn short(value: f64) -> Option<String> {
     })
 }
 
+/// The same for what cannot be less than nothing, such as wind and rain. Some stations
+/// say something else when they have no sensor for it, and nobody is to take that for
+/// calm.
+pub fn amount(value: &str) -> Option<f64> {
+    number(value).filter(|number| *number >= 0.0)
+}
+
 /// °C.
 pub fn celsius(fahrenheit: f64) -> f64 {
     (fahrenheit - 32.0) * 5.0 / 9.0
@@ -115,17 +122,18 @@ pub fn celsius(fahrenheit: f64) -> f64 {
 /// those of `aioecowitt/calc.py`, and for the dryness that of Home Assistant.
 fn state(what: What, value: &str) -> Option<String> {
     let whole = || value.trim().parse::<i64>().ok();
+    let count = || whole().filter(|number| *number >= 0);
     let on_off = |is_on| if is_on { "on" } else { "off" }.to_owned();
     match what {
         What::Temperature => short(celsius(number(value)?)),
         // Without any pressure it would not be air.
         What::Pressure => short(number(value).filter(|value| *value > 0.0)? * 33.86),
         What::Dryness => short(number(value)? * 33.863_89),
-        What::RainCounted | What::Rain | What::RainRate => short(number(value)? * 25.4),
-        What::Speed => short(number(value)? * 1.609_34),
+        What::RainCounted | What::Rain | What::RainRate => short(amount(value)? * 25.4),
+        What::Speed => short(amount(value)? * 1.609_34),
         What::Radiation | What::Light | What::Dust(_) | What::Volts => {
             // With a point also if nothing stands behind it.
-            number(value).map(|value| format!("{value:?}"))
+            amount(value).map(|value| format!("{value:?}"))
         }
         What::Humidity
         | What::Moisture
@@ -135,10 +143,11 @@ fn state(what: What, value: &str) -> Option<String> {
         | What::Conductivity
         | What::Share
         | What::Kilometres
-        | What::Millimetres
         | What::Strikes
-        | What::Count => whole().map(|value| value.to_string()),
-        What::Bars => whole()?.checked_mul(20).map(|value| value.to_string()),
+        | What::Count => count().map(|value| value.to_string()),
+        // The snow can be below the place from which it is measured.
+        What::Millimetres => whole().map(|value| value.to_string()),
+        What::Bars => count()?.checked_mul(20).map(|value| value.to_string()),
         What::Moment => moment(whole()?),
         What::Low => number(value).map(|value| on_off(value != 0.0)),
         What::Wet | What::Raining => whole().map(|value| on_off(value != 0)),
