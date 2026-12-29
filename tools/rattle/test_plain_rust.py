@@ -26,25 +26,35 @@ class LeavesOut(unittest.TestCase):
             #[must_use]
             #[total]
             pub const fn larger(x: u8, y: u8) -> u8
-                requires { x < 9 × y < 9 }
                 ensures { result ≡ specs.larger x y }
                 ensures by_hand { x ≤ result × (y ≤ result → { ⊤ }) }
-                panics_only_if { ⊥ }
-                total_if { ⊤ }
             {
                 if x < y { y } else { x }
+            }
+
+            #[total]
+            fn half(x: u8) -> u8
+                requires { x % 2 ≡ 0 }
+                ensures { result + result ≡ x }
+            {
+                x / 2
             }
             """,
             "/// The larger one.\n"
             "#[must_use]\n"
             "pub const fn larger(x: u8, y: u8) -> u8 {\n"
             "    if x < y { y } else { x }\n"
+            "}\n"
+            "\n"
+            "fn half(x: u8) -> u8 {\n"
+            "    x / 2\n"
             "}\n",
         )
 
     def test_a_clause_of_several_lines_with_braces_and_remarks_in_it(self):
         self.gives(
             """
+            #[total]
             fn one() -> u8
                 ensures {
                     -- not the end: }
@@ -58,6 +68,7 @@ class LeavesOut(unittest.TestCase):
     def test_a_function_without_a_result_and_a_condition_on_types(self):
         self.gives(
             """
+            #[total]
             fn put<T>(place: &mut T, it: T)
             where
                 T: Copy,
@@ -162,16 +173,67 @@ class Refuses(unittest.TestCase):
             formatted(plain(rattle))
 
     def test_what_it_does_not_know(self):
-        self.refuses("fn a() ensures { ⊤ };", "'{' or .* was expected|was expected")
-        self.refuses("fn a() ensures { ⊤ {}", "a brace is not closed")
+        self.refuses("#[total]\nfn a() ensures { ⊤ };", "was expected")
+        self.refuses("#[total]\nfn a() ensures { ⊤ {}", "a brace is not closed")
         self.refuses("fn a() {\n    ghost x + 1;\n}", "line 2: this ghost is not known")
         self.refuses("impl Model for A { fn a() {} }", "a Model has only what is ghost")
         self.refuses("fn a() { let x = 1; /* here */ }", "a comment is written with //")
         self.refuses("fn a() -> bool { b ≡ true }", "is left, and belongs to a proof")
         self.refuses("fn a( {}", "rustfmt does not take it")
 
+    def test_a_promise_that_holds_only_under_a_condition(self):
+        """Rust that nobody has proved calls what comes out, and knows of no condition."""
+        no_end = "`a` promises something, and nothing says that it ends"
+        self.refuses("pub fn a() -> u8 ensures { ⊤ } { 1 }", "line 1: " + no_end)
+        self.refuses("#[never_panics]\nfn a() -> u8 ensures { ⊤ } { 1 }", "line 2: " + no_end)
+        self.refuses("#[total]\nfn b() {}\nfn a(x: [u8; 2]) ensures { ⊤ } {}", "line 3: " + no_end)
+        self.refuses("fn a() total_if { ⊤ } {}", "`total_if` is a condition")
+        self.refuses("#[total]\nfn a() panics_only_if { ⊥ } {}", "`panics_only_if` is a condition")
+        self.refuses("fn b() { let c = |x: u8| ensures { ⊤ } { x }; }", "a closure promises something")
+
+    def test_a_condition_for_somebody_who_does_not_know_it(self):
+        asks = "`a` asks something of whoever calls it, and others can"
+        for others in (
+            "#[total]\npub fn a(x: u8) requires { x < 9 } {}",
+            "#[total]\npub(crate) const fn a(x: u8) requires { x < 9 } {}",
+            "trait B {\n    #[total]\n    fn a(&self) requires { ⊤ };\n}",
+            "impl<'a> B for C<'a> {\n    #[total]\n    fn a(&self) requires { ⊤ } {}\n}",
+        ):
+            self.refuses(others, asks)
+        own = "impl C {\n    #[total]\n    fn a(x: u8) requires { x < 9 } {}\n}\n"
+        self.assertEqual(formatted(plain(own)), "impl C {\n    fn a(x: u8) {}\n}\n")
+
+    def test_a_promise_about_a_type_that_somebody_else_brings(self):
+        brings = "`a` promises something about a type that others bring"
+        for others in (
+            "#[total]\npub fn a<T: Ord>(x: T) ensures { ⊤ } {}",
+            "#[total]\npub fn a(x: impl Ord) ensures { ⊤ } {}",
+            "#[total]\npub fn a(x: &dyn Ord) ensures { ⊤ } {}",
+            "impl<'a, T> C<'a, T> {\n    #[total]\n    pub fn a(&self) ensures { ⊤ } {}\n}",
+        ):
+            self.refuses(others, brings)
+        own = "impl<'a> C<'a> {\n    #[total]\n    pub fn a<const N: usize>(x: [u8; N]) ensures { ⊤ } {}\n}\n"
+        self.assertEqual(
+            formatted(plain(own)), "impl<'a> C<'a> {\n    pub fn a<const N: usize>(x: [u8; N]) {}\n}\n"
+        )
+
+    def test_what_was_left_out_does_not_count_for_what_follows(self):
+        after = "impl A {\n    #[total]\n    pub fn a(&self) ensures { ⊤ } {}\n}\n"
+        for ghost in (
+            "impl<'a> Model for A<'a> {\n    ghost Value = { ℕ };\n}\n",
+            "use core::marker::Model;\n",
+            "ghost { from Rattle.a.specs use a };\n",
+        ):
+            self.assertEqual(formatted(plain(ghost + after)), "impl A {\n    pub fn a(&self) {}\n}\n")
+
+    def test_a_rule_of_a_type_that_others_can_break(self):
+        breaks = "others can make one that breaks this rule"
+        self.refuses("pub struct A { pub n: u8, ghost even: { n % 2 ≡ 0 }, }", breaks)
+        self.refuses("pub struct A { ghost even: { n % 2 ≡ 0 }, m: u8, pub n: u8 }", breaks)
+        self.refuses("pub enum A { B { n: u8, ghost even: { n % 2 ≡ 0 }, }, C }", breaks)
+
     def test_a_word_of_a_clause_is_no_name(self):
-        self.refuses("fn a() { let ensures = 1; }", "was expected")
+        self.refuses("fn a() { let ensures = 1; }", "a closure promises something|was expected")
 
 
 class Program(unittest.TestCase):
