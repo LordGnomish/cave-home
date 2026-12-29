@@ -872,6 +872,48 @@ input[type="range"]::-moz-range-thumb {
   -webkit-text-security: disc;
 }
 
+/* The keys are as large as those of a telephone. Without the script they would do
+   nothing. */
+.guard .label {
+  grid-column: 1 / -1;
+}
+
+.guard input {
+  grid-column: 1 / -1;
+  -webkit-text-security: disc;
+}
+
+.guard .keys,
+.guard .ways {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 0.625rem;
+}
+
+.guard .keys {
+  display: none;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: 20rem;
+}
+
+[data-script="runs"] .guard .keys {
+  display: grid;
+}
+
+.guard .keys button {
+  min-height: 4rem;
+  font-size: 1.5rem;
+}
+
+.panel .open {
+  margin-top: 0.75rem;
+  font-weight: 600;
+}
+
+[data-loud] {
+  outline: 3px solid var(--accent);
+}
+
 select,
 input[type="color"] {
   width: 100%;

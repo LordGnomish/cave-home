@@ -150,7 +150,12 @@
     const forms = () => [...place.querySelectorAll("form")];
     const before = new Map(forms().map((form) => [form, form.textContent]));
     const wasHere = place.contains(document.activeElement);
+    // A window that somebody closes is a sentence less above the keys for a code.
+    const keys = () =>
+      [...place.querySelectorAll(".keys")].map((one) => one.getBoundingClientRect().top).join();
+    const stood = keys();
     renew(place.firstElementChild, fresh);
+    if (stood && keys() !== stood) moved = performance.now();
     for (const form of forms()) {
       if (form.textContent === before.get(form)) continue;
       // It is another button, and a code was for the one before.
@@ -204,7 +209,7 @@
       if (!stream || body.dataset.connection !== "open") return;
       const name = place.querySelector("h1, h3");
       if (name) tell(body.dataset.unheard.replace("{}", () => name.textContent));
-    }, form.dataset.moves ? onTheWay : inTime);
+    }, form.dataset.waits || form.dataset.moves ? onTheWay : inTime);
   };
 
   // Devices the home speaks of and the page does not have, not even after it
@@ -410,6 +415,23 @@
     if (moving.size === 0 && notice.textContent === body.dataset.moving) tell("");
   };
 
+  // The button of a form with several, from its press until the form is sent.
+  let pressed;
+  document.addEventListener("click", ({ target }) => {
+    const button = target.closest("[name=action], [data-key]");
+    if (!button) return;
+    const { key } = button.dataset;
+    if (!key) {
+      pressed = button;
+      return;
+    }
+    if (performance.now() - moved < 500) return;
+    // A key writes into the field for the code. The field does not get the focus:
+    // a phone would show its own keys over these.
+    const field = button.form.querySelector("[name=code]");
+    field.value = key === "-" ? field.value.slice(0, -1) : field.value + key;
+  });
+
   // Whoever reads that it has not worked waits for nothing more.
   const come = async (form, done) => {
     const place = form.closest("[data-entity]");
@@ -420,11 +442,16 @@
   // Sends a form. The promise is for the moment at which that has worked, or
   // the page says why it has not.
   const send = (form) => {
-    const time = form.dataset.moves ? onTheWay : inTime;
+    const time = form.dataset.waits || form.dataset.moves ? onTheWay : inTime;
+    const data = new FormData(form);
+    // The buttons of an alarm say what they are for. A browser sends that by
+    // itself, and a script has to.
+    if (pressed && pressed.form === form) data.set("action", pressed.value);
+    pressed = undefined;
     // Not `form.action`: that is the field with this name.
     const [request, end] = ask(form.getAttribute("action"), time, {
       method: "POST",
-      body: new URLSearchParams(new FormData(form)),
+      body: new URLSearchParams(data),
     });
     if (notice.textContent !== body.dataset.moving) tell("");
     const done = come(form, outcome(request, end));

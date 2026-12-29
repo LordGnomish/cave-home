@@ -68,8 +68,7 @@ impl View {
 /// is not a device, such as a rule, and what is a part of one, such as a button,
 /// is nothing that anybody misses.
 fn is_a_device(id: &str) -> bool {
-    const DEVICES: [&str; 7] = [
-        "alarm_control_panel",
+    const DEVICES: [&str; 6] = [
         "humidifier",
         "lawn_mower",
         "siren",
@@ -155,7 +154,43 @@ pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
             reported = reported.with_moment(moment(home.clock(), then));
         }
     }
+    if device.domain == Domain::Alarm {
+        reported = reported.with_list("open", what_is_open(home));
+    }
     Some((device, reported))
+}
+
+/// The classes of a sensor that says whether something is open that people can
+/// come in by (`BinarySensorDeviceClass`).
+const OPENINGS: [&str; 4] = ["door", "garage_door", "opening", "window"];
+
+/// The same for a cover (`CoverDeviceClass`).
+const DOORS: [&str; 4] = ["door", "garage", "gate", "window"];
+
+/// Whether `state` is one of something that people can come in by, `None` for
+/// everything else.
+pub fn is_open(state: &State) -> Option<bool> {
+    let class = text(state, "device_class")?;
+    match kind(&state.entity_id)? {
+        Domain::BinarySensor if OPENINGS.contains(&class) => Some(state.state == "on"),
+        Domain::Cover if DOORS.contains(&class) => {
+            Some(["open", "opening", "closing"].contains(&&*state.state))
+        }
+        _ => None,
+    }
+}
+
+/// The names of the doors and windows that are open, each once: many a door has a
+/// sensor and a motor.
+fn what_is_open(home: &Home) -> Vec<String> {
+    let mut names = Vec::new();
+    for state in home.states().all(None) {
+        let name = state.name();
+        if is_open(&state) == Some(true) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// The moment `then` by `clock`.
@@ -209,6 +244,7 @@ pub fn kind(id: &str) -> Option<Domain> {
         "binary_sensor" => Some(Domain::BinarySensor),
         "scene" => Some(Domain::Scene),
         "media_player" => Some(Domain::MediaPlayer),
+        "alarm_control_panel" => Some(Domain::Alarm),
         _ => None,
     }
 }
@@ -236,6 +272,19 @@ fn reported(domain: Domain, state: &State) -> EntityState {
         Domain::Climate => return thermostat(shown, state),
         Domain::Fan => return fan(shown, state),
         Domain::MediaPlayer => return player(shown, state),
+        Domain::Alarm => {
+            let shown = with_numbers(
+                shown,
+                state,
+                &[("supported_features", "supported_features")],
+            );
+            let shown = with_texts(shown, state, &["code_format"]);
+            // As for the service: it needs one unless it says that it does not.
+            return match state.attributes.get("code_arm_required") {
+                Some(Value::Bool(false)) => shown,
+                _ => shown.with_string("code_arm_required", "yes"),
+            };
+        }
         // The state of a sensor is text. Home Assistant takes it for a number
         // if it has a unit, a state class, or a class of something that is
         // measured (frontend, src/common/entity/compute_state_display.ts): the

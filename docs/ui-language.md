@@ -225,6 +225,26 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Scene that opens one of these: before it runs, with the names of what it opens | Bu şunları da açar: {}. Başlatılsın mı? | This also opens {}. Run it? | Das öffnet auch {}. Starten? |
 | … the answer | Evet, başlat | Yes, run | Ja, starten |
 | Lock: the field for the code that it wants | Kod | Code | Code |
+| Home: heading above the alarm | Evin alarmı | The alarm of the house | Der Alarm des Hauses |
+| Alarm: nobody watches | Alarm kapalı | Alarm is off | Alarm ist aus |
+| … it is on, and nobody is there | Alarm açık: evde kimse yok | Alarm is on: nobody is at home | Alarm ist an: Niemand ist zuhause |
+| … it is on, and somebody is there | Alarm açık: evde biri var | Alarm is on: somebody is at home | Alarm ist an: Jemand ist zuhause |
+| … it is on for the night | Alarm gece için açık | Alarm is on for the night | Alarm ist an für die Nacht |
+| … it is on for longer | Alarm tatil için açık | Alarm is on for the holidays | Alarm ist an für den Urlaub |
+| … it is on without a part of it | Alarm açık, bir bölümü kapalı | Alarm is on, without a part of it | Alarm ist an, ohne einen Teil davon |
+| … somebody leaves | Alarm açılıyor: çıkma zamanı | Alarm goes on: time to leave | Alarm geht an: Zeit zu gehen |
+| … it has the code, and is not off yet | Alarm kapatılıyor | Alarm is being turned off | Alarm wird ausgeschaltet |
+| … it is about to sound | Alarm çalmak üzere: şimdi kapat | Alarm is about to sound: turn it off now | Alarm geht gleich los: Schalte ihn jetzt aus |
+| … it sounds | Alarm çalıyor. Evi kontrol et. | The alarm sounds. Check the house. | Der Alarm geht los. Sieh im Haus nach. |
+| Alarm: button that turns it off | Alarmı kapat | Turn the alarm off | Alarm ausschalten |
+| … button that turns it on, when everybody leaves | Aç: herkes çıkıyor | Turn on: everybody leaves | Einschalten: Alle gehen |
+| … when somebody stays | Aç: evde biri kalıyor | Turn on: somebody stays | Einschalten: Jemand bleibt |
+| … when everybody sleeps | Aç: iyi geceler | Turn on: good night | Einschalten: Gute Nacht |
+| … when nobody is there for longer | Aç: tatil | Turn on: holidays | Einschalten: Urlaub |
+| … without a part of it | Aç: bir bölümü kapalı | Turn on: without a part of it | Einschalten: Ohne einen Teil davon |
+| Alarm: a window or a door that is open while somebody turns it on | {} hâlâ açık. | {} is still open. | {} ist noch offen. |
+| … what that means | Önce kapat: alarm, zaten açık olanı fark etmez. | Close it first: the alarm does not notice what is open already. | Schließ das zuerst: Der Alarm bemerkt nicht, was schon offen ist. |
+| Alarm: key that takes the last digit back, for a screen reader | Son rakamı sil | Delete the last digit | Letzte Ziffer löschen |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
 | Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
@@ -301,6 +321,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Lock: it has had five codes that did not work | Kilit şu anda kod kabul etmiyor | The lock takes no code at the moment | Das Schloss nimmt gerade keinen Code an |
 | … what to do | İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene. | After five that did not work it waits, a minute or longer. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal. |
+| Alarm: it has had as many | Alarm şu anda kod kabul etmiyor | The alarm takes no code at the moment | Der Alarm nimmt gerade keinen Code an |
+| … what to do | İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene. | After five that did not work it waits, a minute or longer. Then try again. | Nach fünf, die nicht funktioniert haben, wartet er, eine Minute oder länger. Versuche es dann noch einmal. |
 | Garage, gate, door or lock: a page of before has not asked | Henüz bir şey açılmadı | Nothing has opened yet | Es wurde noch nichts geöffnet |
 | … what to do | Düğmeye bir kez daha bas ve soruyu yanıtla. | Press the button once more and answer the question. | Drücke den Knopf noch einmal und beantworte die Frage. |
 | … for somebody who sees the question | Önce soruyu yanıtla. | Answer the question first. | Beantworte zuerst die Frage. |

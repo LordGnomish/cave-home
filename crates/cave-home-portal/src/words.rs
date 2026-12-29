@@ -1394,6 +1394,20 @@ pub const NO_CODE_NOW_NEXT: Words = Words {
     tr: "İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene.",
 };
 
+/// The alarm has had as many.
+pub const ALARM_NO_CODE_NOW: Words = Words {
+    en: "The alarm takes no code at the moment",
+    de: "Der Alarm nimmt gerade keinen Code an",
+    tr: "Alarm şu anda kod kabul etmiyor",
+};
+
+/// What to do then.
+pub const ALARM_NO_CODE_NOW_NEXT: Words = Words {
+    en: "After five that did not work it waits, a minute or longer. Then try again.",
+    de: "Nach fünf, die nicht funktioniert haben, wartet er, eine Minute oder länger. Versuche es dann noch einmal.",
+    tr: "İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene.",
+};
+
 /// A page of before has sent a form that lets people in, without the question.
 pub const ASK_FIRST: Words = Words {
     en: "Nothing has opened yet",
@@ -1463,6 +1477,148 @@ pub const HUB_PROBLEM_NEXT: Words = Words {
     de: "Warte einen Moment und versuche es noch einmal. Wenn es wieder passiert, starte deinen \
          Hub neu.",
     tr: "Biraz bekle ve yeniden dene. Yine olursa hub'ını yeniden başlat.",
+};
+
+// ---- the alarm --------------------------------------------------------------
+
+/// The heading above the alarm.
+pub const ALARM: Words = Words {
+    en: "The alarm of the house",
+    de: "Der Alarm des Hauses",
+    tr: "Evin alarmı",
+};
+
+/// Nobody watches.
+pub const ALARM_OFF: Words = Words {
+    en: "Alarm is off",
+    de: "Alarm ist aus",
+    tr: "Alarm kapalı",
+};
+
+/// It is on, and nobody is there.
+pub const ALARM_AWAY: Words = Words {
+    en: "Alarm is on: nobody is at home",
+    de: "Alarm ist an: Niemand ist zuhause",
+    tr: "Alarm açık: evde kimse yok",
+};
+
+/// It is on, and somebody is there.
+pub const ALARM_HOME: Words = Words {
+    en: "Alarm is on: somebody is at home",
+    de: "Alarm ist an: Jemand ist zuhause",
+    tr: "Alarm açık: evde biri var",
+};
+
+/// It is on for the night.
+pub const ALARM_NIGHT: Words = Words {
+    en: "Alarm is on for the night",
+    de: "Alarm ist an für die Nacht",
+    tr: "Alarm gece için açık",
+};
+
+/// It is on for longer.
+pub const ALARM_VACATION: Words = Words {
+    en: "Alarm is on for the holidays",
+    de: "Alarm ist an für den Urlaub",
+    tr: "Alarm tatil için açık",
+};
+
+/// It is on without a part of it.
+pub const ALARM_CUSTOM: Words = Words {
+    en: "Alarm is on, without a part of it",
+    de: "Alarm ist an, ohne einen Teil davon",
+    tr: "Alarm açık, bir bölümü kapalı",
+};
+
+/// Somebody leaves.
+pub const ALARM_ARMING: Words = Words {
+    en: "Alarm goes on: time to leave",
+    de: "Alarm geht an: Zeit zu gehen",
+    tr: "Alarm açılıyor: çıkma zamanı",
+};
+
+/// It has the code, and takes a moment until it is off.
+pub const ALARM_DISARMING: Words = Words {
+    en: "Alarm is being turned off",
+    de: "Alarm wird ausgeschaltet",
+    tr: "Alarm kapatılıyor",
+};
+
+/// It is about to sound.
+pub const ALARM_PENDING: Words = Words {
+    en: "Alarm is about to sound: turn it off now",
+    de: "Alarm geht gleich los: Schalte ihn jetzt aus",
+    tr: "Alarm çalmak üzere: şimdi kapat",
+};
+
+/// It sounds.
+pub const ALARM_TRIGGERED: Words = Words {
+    en: "The alarm sounds. Check the house.",
+    de: "Der Alarm geht los. Sieh im Haus nach.",
+    tr: "Alarm çalıyor. Evi kontrol et.",
+};
+
+/// The button that turns it off.
+pub const ALARM_TURN_OFF: Words = Words {
+    en: "Turn the alarm off",
+    de: "Alarm ausschalten",
+    tr: "Alarmı kapat",
+};
+
+/// The buttons that turn it on, for when everybody leaves.
+pub const ARM_AWAY: Words = Words {
+    en: "Turn on: everybody leaves",
+    de: "Einschalten: Alle gehen",
+    tr: "Aç: herkes çıkıyor",
+};
+
+/// … when somebody stays.
+pub const ARM_HOME: Words = Words {
+    en: "Turn on: somebody stays",
+    de: "Einschalten: Jemand bleibt",
+    tr: "Aç: evde biri kalıyor",
+};
+
+/// … when everybody sleeps.
+pub const ARM_NIGHT: Words = Words {
+    en: "Turn on: good night",
+    de: "Einschalten: Gute Nacht",
+    tr: "Aç: iyi geceler",
+};
+
+/// … when nobody is there for longer.
+pub const ARM_VACATION: Words = Words {
+    en: "Turn on: holidays",
+    de: "Einschalten: Urlaub",
+    tr: "Aç: tatil",
+};
+
+/// … without a part of it.
+pub const ARM_CUSTOM: Words = Words {
+    en: "Turn on: without a part of it",
+    de: "Einschalten: Ohne einen Teil davon",
+    tr: "Aç: bir bölümü kapalı",
+};
+
+/// A window that is open when somebody wants to turn the alarm on.
+pub const STILL_OPEN: Words = Words {
+    en: "{} is still open.",
+    de: "{} ist noch offen.",
+    tr: "{} hâlâ açık.",
+};
+
+/// What that means.
+pub const OPEN_IS_NOT_NOTICED: Words = Words {
+    en: "Close it first: the alarm does not notice what is open already.",
+    de: "Schließ das zuerst: Der Alarm bemerkt nicht, was schon offen ist.",
+    tr: "Önce kapat: alarm, zaten açık olanı fark etmez.",
+};
+
+/// The key that takes the last digit back, for a screen reader.
+pub const TAKE_BACK: Words = Words {
+    en: "Delete the last digit",
+    de: "Letzte Ziffer löschen",
+    tr: "Son rakamı sil",
 };
 
 // ---- the energy of the home -------------------------------------------------
@@ -2196,6 +2352,8 @@ pub const ALL: &[Words] = &[
     WRONG_CODE_NEXT,
     NO_CODE_NOW,
     NO_CODE_NOW_NEXT,
+    ALARM_NO_CODE_NOW,
+    ALARM_NO_CODE_NOW_NEXT,
     ASK_FIRST,
     ASK_FIRST_NEXT,
     ANSWER_FIRST,
@@ -2206,6 +2364,26 @@ pub const ALL: &[Words] = &[
     OTHER_NAME_NEXT,
     HUB_PROBLEM,
     HUB_PROBLEM_NEXT,
+    ALARM,
+    ALARM_OFF,
+    ALARM_AWAY,
+    ALARM_HOME,
+    ALARM_NIGHT,
+    ALARM_VACATION,
+    ALARM_CUSTOM,
+    ALARM_ARMING,
+    ALARM_DISARMING,
+    ALARM_PENDING,
+    ALARM_TRIGGERED,
+    ALARM_TURN_OFF,
+    ARM_AWAY,
+    ARM_HOME,
+    ARM_NIGHT,
+    ARM_VACATION,
+    ARM_CUSTOM,
+    STILL_OPEN,
+    OPEN_IS_NOT_NOTICED,
+    TAKE_BACK,
     ENERGY,
     TODAY,
     THIS_WEEK,

@@ -103,6 +103,7 @@ impl Card {
             | Domain::Fan
             | Domain::MediaPlayer
             | Domain::BinarySensor
+            | Domain::Alarm
             | Domain::Lock => Self::Entity { entity_id: id },
         }
     }

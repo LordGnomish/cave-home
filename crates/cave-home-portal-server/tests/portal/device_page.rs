@@ -528,7 +528,7 @@ async fn only_a_device_has_a_page_and_only_for_the_home() -> TestResult {
 }
 
 /// Open the stream of the page of `id`, up to its sign of life.
-async fn listen(hub: &Hub, browser: &Browser, id: &str) -> Result<Client, TestError> {
+pub async fn listen(hub: &Hub, browser: &Browser, id: &str) -> Result<Client, TestError> {
     let mut client = hub.client().await?;
     let request = browser.head(&format!("GET /events?page=/device/{id}")) + "\r\n";
     client.send(request).await?;

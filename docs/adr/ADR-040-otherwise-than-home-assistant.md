@@ -220,6 +220,7 @@ out.
 | Somebody sets the clock | the times that run end earlier or later | they do not change | `alarm/src/home/panel.rs` |
 | An alarm without a `code` | something has to be typed to arm it | nothing has to | `alarm/src/home/running.rs` |
 | Wrong codes | as fast as somebody can type | after five, a pause of up to ten seconds before each: nobody is refused, or one person could keep the others out | `alarm/src/home/tries.rs` |
+| Codes typed on the page for an alarm of another maker | each is handed on | after five that have not turned it off, one a minute, as for a lock: many an alarm does not say that a code was wrong | `portal-server/src/codes.rs` |
 | `code: 0123` | YAML makes 83 of it | `0123`, as it stands there | `alarm/src/home/config.rs` |
 
 ## What should rather become the same as there
