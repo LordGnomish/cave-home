@@ -38,6 +38,7 @@ adds records with a checksum instead). One program at a time has the folder
 | `what-devices-can-do.json` | what each device has said that it can do | 1 | as if there was none: they say it again | the same |
 | `announced-devices.json` | at which topic each device has introduced itself | 1 | the file stays, and each one that introduces itself first is the right one | learned anew in the same way |
 | `portal-sign-in.txt`, `device-sign-in.txt` | the two passwords, for a person to read | text, none | — | the start ends; one that is there is never written over |
+| `device-sign-ins.json` | which devices have a sign-in of their own, with the SHA-256 of each password | 1 | the start ends, the file stays | the same |
 | `portal-sessions.json` | which browsers are signed in | 1 | everybody signs in once more | the same |
 | `configuration.last-good.yaml`, `automations.last-good.yaml` | the two files of the household as they were last in order (ADR-045) | text, none | — | — |
 | `helpers.json` | what the helpers are worth, scenes of `scene.create` | 1 | the helpers do not start, the file stays | put aside, and they begin anew |

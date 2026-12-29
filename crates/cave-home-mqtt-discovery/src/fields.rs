@@ -48,6 +48,9 @@ pub enum Problem {
     OtherPlace,
     /// The home knows the thing from this topic.
     KnownFrom(String),
+    /// It names topics of a device that nobody else speaks for, or is that one and
+    /// names topics of others.
+    NotItsOwn,
     /// It listens to everything devices say.
     ListensToAll,
     /// Too many things, or too many of the device, listen with a wildcard.
@@ -74,6 +77,10 @@ impl Problem {
                 "look for an update of your home"
             }
             Self::SameId => "give each of them one of its own",
+            Self::NotItsOwn => {
+                "have the device called the same in all of its topics, or give it the sign-in \
+                 that all others share"
+            }
             Self::OtherPlace => "take the older one away if it has moved",
             Self::KnownFrom(_) => {
                 "if it has moved, send an empty message to its old place, and if not, give it a \
@@ -122,6 +129,9 @@ impl fmt::Display for Problem {
                 "your home knows it from `{topic}`, and it stays with that one"
             ),
             Self::Failed => f.write_str("your hub cannot deal with it"),
+            Self::NotItsOwn => f.write_str(
+                "it names topics of another device, and one of the two has a sign-in of its own",
+            ),
             Self::ListensToAll => f.write_str("it wants to hear everything your devices say"),
             Self::ListenersFull => f.write_str("too many parts listen to many topics at once"),
             Self::DeviceFull => f.write_str("its device has too many parts"),

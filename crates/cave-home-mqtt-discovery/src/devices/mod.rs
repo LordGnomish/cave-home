@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Everything that has been announced, and what the home knows of it.
 
+use crate::adapter::Owners;
 use crate::announcement::{self, Announcement, Id, Part, Place, Says};
 use crate::control::{Asked, Order, Outlet};
 use crate::entity::{Description, Entity, MAX_NAMES, PLATFORM, View, device_key};
@@ -207,6 +208,7 @@ pub struct Devices {
     pub routes: Routes,
     /// Whether locks are shown, if somebody has said that.
     pub locks: Option<bool>,
+    pub owners: Owners,
     /// Whether the log says that one from before stays.
     is_said_lock: bool,
     due: BTreeSet<(Instant, Number)>,
@@ -241,6 +243,17 @@ fn unless_it_fails<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
+/// The topics in what a thing `says` about itself.
+fn topics_in(says: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    let is_topic = |(name, _): &(&String, &Value)| name.ends_with("topic");
+    let named = says.iter().filter(is_topic).map(|(_, topic)| topic);
+    let presences = Fields(says).list("availability").unwrap_or_default();
+    let presences = presences
+        .into_iter()
+        .filter_map(|presence| presence.get("topic"));
+    named.chain(presences).filter_map(Value::as_str)
+}
+
 impl Devices {
     pub fn new(home: Home, prefix: String, orders: mpsc::Sender<Order>) -> Self {
         let known = home.entities().list();
@@ -271,6 +284,7 @@ impl Devices {
             takes: None,
             routes: Routes::default(),
             locks: None,
+            owners: Owners::default(),
             is_said_lock: false,
             due: BTreeSet::new(),
             native: Native::default(),
@@ -361,6 +375,10 @@ impl Devices {
                 .and_then(|payload| {
                     unless_it_fails(|| announcement::read(place, payload))
                         .unwrap_or(Err(Problem::Failed))
+                })
+                .and_then(|read| {
+                    let is_its_own = self.is_its_own(topic, &read);
+                    is_its_own.then_some(read).ok_or(Problem::NotItsOwn)
                 });
             self.announce(topic, read, now)?;
         }
@@ -379,6 +397,20 @@ impl Devices {
             });
         }
         Ok(())
+    }
+
+    /// Whether what was announced on `topic` is about nothing that belongs to somebody
+    /// else.
+    fn is_its_own(&self, topic: &str, read: &Announcement) -> bool {
+        let Announcement::Parts(parts) = read else {
+            return true;
+        };
+        let says = parts.iter().filter_map(|part| match &part.says {
+            Says::Is(says) => Some(says),
+            Says::Gone => None,
+        });
+        let mut topics = says.flat_map(topics_in);
+        topics.all(|other| self.owners.is_same(topic, other))
     }
 
     /// Whether somebody has still to hear the last message.
@@ -1390,10 +1422,20 @@ impl Devices {
     pub fn ask(&self, number: Number, wish: &Wish, now: Now) -> Result<Asked, AskError> {
         let held = self.held.get(&number);
         let there = held.filter(|held| held.entity.view() != View::Away);
-        let Held { entity, shown, .. } = there.ok_or_else(not_connected)?;
+        let Held {
+            entity,
+            shown,
+            source,
+            ..
+        } = there.ok_or_else(not_connected)?;
         let shown = shown.as_ref().ok_or_else(not_connected)?;
         let asked = unless_it_fails(|| entity.ask(wish, &shown.entity_id, now));
         let (messages, then) = asked.unwrap_or(Err(AskError::Template))?;
+        // The other one may have a sign-in of its own since then.
+        let mut topics = messages.iter().map(|message| &*message.topic);
+        if !topics.all(|topic| self.owners.is_same(source, topic)) {
+            return Err(not_connected());
+        }
         Ok(Asked {
             number,
             messages,

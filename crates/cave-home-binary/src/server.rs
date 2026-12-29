@@ -306,12 +306,23 @@ where
     run_until_on_listener(cfg, listener, shutdown).await
 }
 
-/// Open `port` on `address`. An error names both, and `option`, with which the
+/// As many as the system allows, which is `net.core.somaxconn` (listen(2)): it takes
+/// that for anything larger.
+const AS_MANY_AS_THERE_ARE: i32 = i32::MAX;
+
+/// Open `port` on `address`, with as many places as the system has for those who wait to
+/// be let in. A library asks for 128, and a home with its devices and phones can be more
+/// after a power cut: who finds no place comes again only after a second or more.
+///
+/// An error names both, and `option`, with which the
 /// port is chosen.
 pub(crate) async fn bind(address: &str, port: u16, option: &str) -> std::io::Result<TcpListener> {
-    TcpListener::bind((address, port)).await.map_err(|error| {
+    let listener = TcpListener::bind((address, port)).await.map_err(|error| {
         std::io::Error::new(error.kind(), cannot_open(address, port, option, &error))
-    })
+    })?;
+    // It listens already. Asked once more, the system changes only the number.
+    let _ = socket2::SockRef::from(&listener).listen(AS_MANY_AS_THERE_ARE);
+    Ok(listener)
 }
 
 /// `port`, which is chosen with `option`, is one of those for other programs.
@@ -1512,5 +1523,31 @@ mod tests {
         let text = String::from_utf8(buf)?;
         let (_head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
         Ok(body.to_string())
+    }
+
+    /// After a power cut every device of a home comes at the same moment, and every
+    /// phone looks for the page again. The system keeps them until it is their turn.
+    #[tokio::test]
+    async fn three_hundred_can_come_before_anybody_is_let_in() -> std::io::Result<()> {
+        let listener = bind("127.0.0.1", 0, "--device-port").await?;
+        let address = listener.local_addr()?;
+        let mut coming = tokio::task::JoinSet::new();
+        for _ in 0..300 {
+            coming.spawn(TcpStream::connect(address));
+        }
+        let all = async {
+            let mut there = Vec::new();
+            while let Some(connected) = coming.join_next().await {
+                there.push(connected.map_err(std::io::Error::other)??);
+            }
+            std::io::Result::Ok(there)
+        };
+        // One that finds no place tries again after a second, and then after two more.
+        let there = tokio::time::timeout(Duration::from_millis(900), all).await??;
+        assert_eq!(there.len(), 300);
+        for _ in 0..there.len() {
+            listener.accept().await?;
+        }
+        Ok(())
     }
 }
