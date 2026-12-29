@@ -177,7 +177,10 @@ impl Keeper {
         let (goes, problem) = {
             let mut known = self.shared.known.lock();
             if let Some(why) = known.follow(said) {
-                tracing::warn!(target: LOG, "your garage door: {why}");
+                tracing::warn!(
+                    target: LOG,
+                    "your garage door: {why} — look at it before you try again"
+                );
             }
             let problem = known.problem.clone();
             (known.goes.map(|(order, _)| order), problem)

@@ -3,7 +3,7 @@
 
 use crate::TestResult;
 use crate::drawn::Drawn;
-use cave_home_tries::Backoff;
+use cave_home_tries::{Backoff, pause_after};
 use std::time::Duration;
 
 /// So many pauses one after the other: more than it takes from the shortest one
@@ -20,11 +20,12 @@ fn in_millis(time: Duration) -> Result<u64, Box<dyn std::error::Error>> {
 fn keeps_its_promise(first: Duration, longest: Duration) -> TestResult {
     let what = format!("first {first:?}, longest {longest:?}");
     let mut pauses = Backoff::new(first, longest);
+    let after = |number| pause_after(number, first, longest);
     let [first, longest] = [in_millis(first)?, in_millis(longest)?];
     let mut before = None;
     for number in 0..PAUSES {
-        assert_eq!(pauses.attempt(), number, "{what}");
         let pause = in_millis(pauses.next_delay())?;
+        assert_eq!(in_millis(after(number))?, pause, "{what}, after {number}");
         assert!(pause <= longest, "{what}: {pause} is longer");
         let wanted = before.map_or(first, |before: u64| before.saturating_mul(2));
         assert_eq!(pause, wanted.min(longest), "{what}, after {before:?}");
@@ -36,8 +37,8 @@ fn keeps_its_promise(first: Duration, longest: Duration) -> TestResult {
     }
     // The longest one is reached, unless there is no first one to begin with.
     assert_eq!(before, Some(if first == 0 { 0 } else { longest }), "{what}");
+    assert_eq!(in_millis(after(u32::MAX))?, before.unwrap_or(0), "{what}");
     pauses.reset();
-    assert_eq!(pauses.attempt(), 0, "{what}");
     assert_eq!(
         in_millis(pauses.next_delay())?,
         first.min(longest),

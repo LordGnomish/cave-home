@@ -44,9 +44,9 @@ spec = "Pauses that are twice as long each time, up to a longest one"
 ours = "src/pauses.rs"
 
 [[unmapped]]
-area     = "The pauses after wrong passwords, and the other waits of the home that get longer"
+area     = "Who waits after wrong passwords, and the other waits of the home that get longer"
 priority = "deferred"
-note     = "cave-home-portal-server (src/tries.rs) and most adapters have a few lines of their own for it. They can move here one at a time."
+note     = "How long a pause is comes from here in cave-home-sign-in and cave-home-alarm (src/tries.rs, src/home/tries.rs). When one begins and when it is forgotten stands in both, and most adapters have a few lines of their own. They can move here one at a time."
 
 [[unmapped]]
 area     = "The proof of what the functions promise"

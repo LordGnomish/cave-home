@@ -143,7 +143,10 @@ impl Tasmota {
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: "cave_home_devices", "the Tasmota devices ended: {error}");
+            tracing::error!(
+                target: "cave_home_devices",
+                "the Tasmota devices ended: {error} — start your home again"
+            );
         }
     }
 }

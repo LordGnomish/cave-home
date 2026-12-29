@@ -22,8 +22,8 @@ fn four_to_twelve_digits_are_a_code_and_nothing_else_is() -> TestResult {
                 let is_code = fits && other.is_ascii_digit();
                 assert_eq!(code.is_ok(), is_code, "{typed:?}");
                 if let Ok(code) = code {
-                    assert_eq!(code.len(), length);
-                    assert!(!code.is_empty());
+                    let shown = format!("LockCode {{ len: {length}, .. }}");
+                    assert_eq!(format!("{code:?}"), shown);
                     codes += 1;
                 }
             }
@@ -55,20 +55,23 @@ fn a_log_shows_of_a_code_how_long_it_is_and_nothing_else() -> TestResult {
     Ok(())
 }
 
-/// A keypad compares what is kept of two codes. All codes of four digits are
-/// typed for drawn ones of four, and drawn ones of any length for each other.
-/// That no two of up to six digits are taken for the same is a test next to
-/// [`LockCode::digest`].
+/// Whether whoever types `typed` has the code `right`.
+fn is_right(typed: &str, right: &str) -> Result<bool, CodeError> {
+    let mut credential = CodeCredential::enroll(&LockCode::parse(right)?);
+    Ok(credential.verify(&LockCode::parse(typed)?) == CodeVerdict::Accepted)
+}
+
+/// All codes of four digits are typed for drawn ones of four, and drawn ones of any
+/// length for each other.
 #[test]
-fn what_is_kept_of_two_codes_is_the_same_only_if_the_codes_are() -> TestResult {
+fn only_the_right_code_is_right() -> TestResult {
     let mut drawn = Drawn::new(2);
     for _ in 0..50 {
         let right = drawn.digits(4);
-        let kept = LockCode::parse(&right)?.digest();
         for number in 0..10_000 {
             let typed = format!("{number:04}");
-            let is_right = LockCode::parse(&typed)?.digest().ct_eq(&kept);
-            assert_eq!(is_right, typed == right, "{typed} for {right}");
+            let is_it = typed == right;
+            assert_eq!(is_right(&typed, &right)?, is_it, "{typed} for {right}");
         }
     }
     for _ in 0..100_000 {
@@ -80,15 +83,16 @@ fn what_is_kept_of_two_codes_is_the_same_only_if_the_codes_are() -> TestResult {
         near[place] = b'0' + (near[place] - b'0' + 1 + u8::try_from(drawn.below(9))?) % 10;
         let longer = format!("{right}{}", drawn.below(10));
         let far = drawn.digits(length);
-        let kept = LockCode::parse(&right)?.digest();
-        assert!(kept.ct_eq(&LockCode::parse(&right)?.digest()), "{right}");
+        assert!(is_right(&right, &right)?, "{right}");
         for typed in [String::from_utf8(near)?, longer, far] {
             if typed.len() <= 12 {
-                let is_right = LockCode::parse(&typed)?.digest().ct_eq(&kept);
-                assert_eq!(is_right, typed == right, "{typed} for {right}");
+                let is_it = typed == right;
+                assert_eq!(is_right(&typed, &right)?, is_it, "{typed} for {right}");
             }
         }
     }
+    // These two have the same digest (FNV-1a, 64 bits).
+    assert!(!is_right("366553499901", "732637181125")?);
     Ok(())
 }
 

@@ -64,7 +64,13 @@ impl Entities {
                     self.shown.insert(key, shown);
                 }
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
-                Err(error) => tracing::warn!(target: LOG, "`{name}` is left out: {error}"),
+                Err(error) => {
+                    tracing::warn!(
+                        target: LOG,
+                        "`{name}` is left out: {error} — start your home again, and update it if \
+                         that does not help"
+                    );
+                }
             }
         }
         for shown in before.values_mut() {

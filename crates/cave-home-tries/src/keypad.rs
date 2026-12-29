@@ -50,17 +50,18 @@ impl Keypad {
     /// After too many wrong codes in a row no code is right for the whole pause,
     /// the right one included.
     ///
-    /// With the numbers of a door: after five wrong codes in a row no order that
-    /// lets somebody in reaches the lock for five minutes. And also:
+    /// With the numbers of a door: after five wrong codes in a row nobody gets in
+    /// with a code for five minutes. And also:
     ///
     /// - In no time as long as the pause are more wrong codes compared than that,
     ///   unless a right one came in between.
     /// - What is no code of 4 to 12 digits is no try, and changes nothing.
     /// - When the pause is over the right code is right, whatever was typed
-    ///   meanwhile.
+    ///   meanwhile, unless no code ever is
+    ///   ([`CodeCredential::enroll_with_limit`] with 0).
     pub fn check(&mut self, typed: Option<&str>, now: Duration) -> Checked {
         if let Some(since) = self.closed {
-            let left = since.saturating_add(self.pause).saturating_sub(now);
+            let left = self.pause.saturating_sub(now.saturating_sub(since));
             if !left.is_zero() {
                 return Checked::Closed { left };
             }

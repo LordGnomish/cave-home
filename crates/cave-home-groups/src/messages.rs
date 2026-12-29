@@ -63,9 +63,15 @@ impl Messages {
         Some(Self { name: name?, to })
     }
 
-    /// The actions it calls, without `notify.`
-    pub fn names(&self) -> Vec<String> {
-        self.to.iter().map(|(action, _)| action.clone()).collect()
+    /// The action, `notify.family` say.
+    pub fn id(&self) -> String {
+        format!("{NOTIFY}.{}", self.name)
+    }
+
+    /// The actions it calls.
+    pub fn members(&self) -> Vec<String> {
+        let actions = self.to.iter().map(|(action, _)| action);
+        actions.map(|action| format!("{NOTIFY}.{action}")).collect()
     }
 
     /// What `data` is for the one that adds `more` to it. What the message says
@@ -102,7 +108,8 @@ impl Messages {
             if let Err(error) = sent {
                 tracing::warn!(
                     target: "cave_home_groups",
-                    "a message of `notify.{}` did not reach `notify.{action}`: {error}",
+                    "a message of `notify.{}` did not reach `notify.{action}`: {error} — check \
+                     how that is written in the group",
                     self.name
                 );
             }

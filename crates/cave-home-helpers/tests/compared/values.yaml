@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+# Single values, and what they are for a setting or a service. `tools/compare.py`
+# writes what Home Assistant makes of them to `values.json`; nothing is what it
+# does not take.
+
+- name: a length of time
+  as: duration
+  values:
+    - "1:30"
+    - "0:01:30"
+    - "0:00:01.5"
+    - "0:00:01.25"
+    - "-0:01:00"
+    - "+0:01:00"
+    - "- 0:01:00"
+    - "100:00:00"
+    - "0:90:00"
+    - " 1:30 "
+    - "1:2:3:4"
+    - "1:-30"
+    - "1.5:30"
+    - 90
+    - "90"
+    - "-90"
+    - 0.5
+    - ".5"
+    - "1e3"
+    - 1.0e+20
+    - true
+    - {minutes: 2, seconds: 5}
+    - {hours: "1", minutes: 1.5}
+    - {milliseconds: 250}
+    - {days: 1, hours: -2}
+    - {}
+    - {weeks: 1}
+    - {minutes: soon}
+    - soon
+    - ""
+    - null
+    - [1]
+- name: a time of day
+  as: time
+  values: ["7:5", "07:30:15", "07:30:15.5", "24:00", "7", "07:60", "07:30:15:1", " 07:30", "07:30 ", "+7:30", "-7:30", "", soon, 7]
+- name: a date
+  as: date
+  values: ["2026-3-5", "2026-03-05", "2026-02-30", "2024-02-29", "26-02-03", "0001-01-01", "0000-01-01", "2026-03-05 07:30", "2026-003-05", "", soon, 20260305]
+- name: a moment
+  as: moment
+  values:
+    - "2026-03-05 07:30"
+    - "2026-03-05"
+    - "2026-03-05T07:30:01.25+03:00"
+    - "2026-03-05T07:30:01,25"
+    - "2026-03-05T07:30:01.1234567"
+    - "2026-03-05T07:30:01Z"
+    - "2026-03-05T07:30:01 Z"
+    - "2026-03-05 07:30-0130"
+    - "2026-03-05 07:30-01"
+    - "2026-03-05 07:30+3"
+    - "2026-03-05 07:30+01:56:56"
+    - "2026-03-05 07:30-015656"
+    - "2026-03-05 07:30+24:00"
+    - "2026-03-05 25:00"
+    - "2026-03-05 07"
+    - "20260305T073000"
+    - "20260305"
+    - "2026-03-05 0730"
+    - "20260305 07:30"
+    - "20260305T0730"
+    - "20260305T07"
+    - "20260305T073000.5Z"
+    - "2026-03-05 07:30.5"
+    - "2026-03-05 07:30:01."
+    - "2026-03-05  07:30"
+    - " 2026-03-05"
+    - tomorrow
+    - ""
+- name: yes or no
+  as: yes or no
+  values: [true, false, "yes", "No", "ON", "off", "enable", "Disable", "true", "FALSE", "1", "0", " on ", "2", 0, 1, 2, -1, 0.5, 0.0, maybe, "", null, []]
+- name: a number
+  as: number
+  values: [2, -2.5, "2.5", " 7 ", "-.5", "1e3", "0x10", "1,5", true, "", soon, null, []]
+- name: a whole number
+  as: whole number
+  values: [2, 2.9, -2.9, "12", "+12", "-12", " 12 ", "2.9", "1e3", true, "", soon, null, [], 1.0e+15]
+- name: a text
+  as: text
+  values: [milk, "", 12, 12.0, 12.5, 1.0e+20, true, false, null, [a], {a: 1}]
+- name: a picture
+  as: picture
+  values: ["mdi:lamp", " mdi:lamp ", "mdi: lamp", "mdi :lamp", "mdi:", ":", lamp, "", "my-set:a:b"]

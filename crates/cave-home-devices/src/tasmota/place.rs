@@ -414,7 +414,11 @@ impl Place {
                 Ok(own) => own,
                 Err(Refused::Stopped) => return Err(Refused::Stopped),
                 Err(error) => {
-                    tracing::error!(target: "cave_home_devices", "{error}");
+                    tracing::error!(
+                        target: "cave_home_devices",
+                        "a device with Tasmota cannot be shown: {error} — start your home again, \
+                         and update it if that does not help"
+                    );
                     continue;
                 }
             };

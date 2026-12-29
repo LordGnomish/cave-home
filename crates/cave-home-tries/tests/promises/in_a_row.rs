@@ -164,6 +164,20 @@ fn in_an_hour_a_lock_that_does_not_move_takes_65_codes() {
     assert_eq!(taken, 65);
 }
 
+/// Also if no codes in a row are allowed, and the lock has just moved.
+#[test]
+fn a_code_that_is_not_taken_changes_nothing() {
+    let rule = LockRule {
+        in_a_row: 0,
+        ..PAGE
+    };
+    let mut codes = CodesInARow::new(Duration::ZERO);
+    assert!(codes.takes_one(rule.pause, false, &rule));
+    let before = codes.clone();
+    assert!(!codes.takes_one(rule.pause, true, &rule));
+    assert_eq!(codes, before);
+}
+
 /// Whoever has opened the door knew the code.
 #[test]
 fn a_lock_that_has_moved_takes_five_again() {

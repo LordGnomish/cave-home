@@ -22,14 +22,12 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), no_std)]
 
-extern crate alloc;
-
 pub mod code;
 pub mod in_a_row;
 pub mod keypad;
 pub mod pauses;
 
-pub use code::{CodeCredential, CodeDigest, CodeError, CodeVerdict, LockCode};
+pub use code::{CodeCredential, CodeError, CodeVerdict, LockCode};
 pub use in_a_row::{CodesInARow, LockRule};
 pub use keypad::{Checked, Keypad};
-pub use pauses::Backoff;
+pub use pauses::{Backoff, pause_after};

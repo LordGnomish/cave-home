@@ -57,12 +57,11 @@ impl CodesInARow {
     #[must_use]
     pub fn takes_one(&mut self, now: Duration, has_moved: bool, rule: &LockRule) -> bool {
         let since = now.saturating_sub(self.last);
-        if has_moved || since >= rule.count_for {
-            self.codes = 0;
-        }
-        let takes_one = self.codes < rule.in_a_row || since >= rule.pause;
+        let is_new = has_moved || since >= rule.count_for;
+        let codes = if is_new { 0 } else { self.codes };
+        let takes_one = codes < rule.in_a_row || since >= rule.pause;
         if takes_one {
-            self.codes = self.codes.saturating_add(1);
+            self.codes = codes.saturating_add(1);
             self.last = now;
         }
         takes_one

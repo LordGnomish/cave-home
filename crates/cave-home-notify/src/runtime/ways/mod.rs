@@ -374,7 +374,8 @@ impl Lane {
         } else {
             tracing::error!(
                 target: "cave_home_notify",
-                "a message for `{}` was not sent by `{}` and is given up: {why}",
+                "a message for `{}` was not sent by `{}` and is given up: {why} — check \
+                 it in `notifications.yaml`",
                 parcel.message.topic,
                 self.name
             );

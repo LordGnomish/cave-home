@@ -13,8 +13,8 @@
 //! - [`machine`] — the [`Lock`] state machine: optimistic apply, confirm/fail
 //!   settling, jam handling, capability gating, illegal-transition rejection.
 //! - [`code`], from `cave-home-tries` — the [`LockCode`] PIN value object and the
-//!   [`CodeCredential`] verification contract (no plaintext at rest,
-//!   constant-time-ish compare, brute-force lock-out).
+//!   [`CodeCredential`] verification contract (in no log, constant-time-ish
+//!   compare, brute-force lock-out).
 //! - [`label`] — EN / DE / TR status label + advice per state (Charter §6.3,
 //!   ADR-007).
 //!
@@ -53,9 +53,7 @@ pub mod label;
 pub mod machine;
 pub mod state;
 
-pub use cave_home_tries::code::{
-    self, CodeCredential, CodeDigest, CodeError, CodeVerdict, LockCode,
-};
+pub use cave_home_tries::code::{self, CodeCredential, CodeError, CodeVerdict, LockCode};
 pub use label::Lang;
 pub use machine::{Lock, LockFeatures, TransitionError};
 pub use state::{LockCommand, LockState};

@@ -110,15 +110,20 @@ async fn the_log_says_what_to_do_once() -> TestResult {
     assert!(log.lines()[0].contains("wants its password"));
     dtu.is(Manner::New);
     home.until_it_is(POWER, "600").await?;
-    dtu.device.unplug().await;
+    let back = format!("OpenDTU at {} answers now", dtu.device.address);
     lines(&log, 2).await?;
+    assert_eq!(log.lines()[1], back);
+    dtu.device.unplug().await;
+    lines(&log, 3).await?;
     home.until_it_is(POWER, "unavailable").await?;
-    assert!(log.lines()[1].contains("does not answer — check that it has power"));
+    assert!(log.lines()[2].contains("does not answer — check that it has power"));
     dtu.device.plug_in_again().await?;
     home.until_it_is(POWER, "600").await?;
+    lines(&log, 4).await?;
+    assert_eq!(log.lines()[3], back);
     dtu.says(Some(Reply::With(404, String::new())));
-    lines(&log, 3).await?;
-    assert!(log.lines()[2].contains("is no OpenDTU"));
+    lines(&log, 5).await?;
+    assert!(log.lines()[4].contains("is no OpenDTU"));
     let asked = dtu.device.asked().len();
     within("more questions", async {
         while dtu.device.asked().len() < asked + 5 {
@@ -126,7 +131,7 @@ async fn the_log_says_what_to_do_once() -> TestResult {
         }
     })
     .await?;
-    assert_eq!(log.lines().len(), 3);
+    assert_eq!(log.lines().len(), 5);
     adapter.stop().await;
     home.stop().await
 }

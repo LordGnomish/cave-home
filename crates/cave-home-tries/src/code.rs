@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The code of a household, and how often somebody may be wrong about it.
 //!
-//! A [`LockCode`] is what somebody types at a door. Of the right one only a
-//! [`CodeDigest`] is kept. [`CodeCredential`] compares the two, and counts the
-//! wrong ones.
+//! A [`LockCode`] is what somebody types at a door. [`CodeCredential`] compares it
+//! with the right one, digit by digit, and counts the wrong ones.
 //!
-//! The digest is **no** cryptographic hash. It is for comparing codes in the
-//! memory of a home that runs, and for nothing that is written into a file. A
-//! hash for that (Argon2id or scrypt, with a salt) is missing: ADR-016, and
-//! `[[unmapped]]` in the `parity.manifest.toml` of cave-home-lock.
-
-use alloc::vec::Vec;
+//! Nothing here is written into a file. That would take a hash (Argon2id or scrypt,
+//! with a salt), which is missing: ADR-016, and `[[unmapped]]` in the
+//! `parity.manifest.toml` of cave-home-lock.
 
 /// Minimum PIN length we accept. Four digits is the residential keypad floor.
 pub const MIN_CODE_LEN: usize = 4;
@@ -49,18 +45,18 @@ impl core::error::Error for CodeError {}
 ///
 /// Construction enforces the length and digit-only invariants up front, so the
 /// rest of the system never has to defend against an empty or malformed PIN.
-/// The PIN is held only long enough to digest it for storage or to verify a
-/// presented attempt; it is never exposed back out as a string.
+/// It is never exposed back out as a string.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LockCode {
-    digits: Vec<u8>,
+    /// The digits, and a 0 byte at each place after the last one.
+    digits: [u8; MAX_CODE_LEN],
 }
 
 impl core::fmt::Debug for LockCode {
     /// A log shows of a code how long it is, and nothing else.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("LockCode")
-            .field("len", &self.digits.len())
+            .field("len", &self.len())
             .finish_non_exhaustive()
     }
 }
@@ -81,68 +77,28 @@ impl LockCode {
         if raw.len() > MAX_CODE_LEN {
             return Err(CodeError::TooLong);
         }
-        let mut digits = Vec::with_capacity(raw.len());
-        for b in raw.bytes() {
+        let mut digits = [0; MAX_CODE_LEN];
+        for (place, b) in raw.bytes().enumerate() {
             if !b.is_ascii_digit() {
                 return Err(CodeError::NotDigits);
             }
-            digits.push(b);
+            digits[place] = b;
         }
         Ok(Self { digits })
     }
 
-    /// The number of digits in the PIN. Length is not secret.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.digits.len()
+    fn len(&self) -> usize {
+        self.digits.iter().filter(|digit| **digit != 0).count()
     }
 
-    /// Whether the PIN has no digits. Always `false` for a constructed
-    /// [`LockCode`] (kept for API completeness / clippy's `is_empty` lint).
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.digits.is_empty()
-    }
-
-    /// The same digits have the same digest, and no two codes of up to six digits
-    /// share one.
-    ///
-    /// For longer codes that is not claimed: there are too many to compare each
-    /// with each, and the tests draw some.
-    #[must_use]
-    pub fn digest(&self) -> CodeDigest {
-        CodeDigest::of(&self.digits)
-    }
-}
-
-/// What is kept of a code to compare another one with it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CodeDigest([u8; 8]);
-
-impl CodeDigest {
-    /// Fold bytes into eight. Their order counts, and how many there are.
-    fn of(bytes: &[u8]) -> Self {
-        // FNV-1a, 64 bits. Its products are meant to wrap around.
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for &b in bytes {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        // Mix the length in so "12" and "1212..." cannot trivially align.
-        hash ^= bytes.len() as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        Self(hash.to_le_bytes())
-    }
-
-    /// Two digests are the same only if all their bytes are, and each byte is
+    /// Two codes are the same only if all their digits are, and each place is
     /// looked at, wherever the first difference is.
     ///
     /// So how long a wrong code takes says nothing about how wrong it was.
-    #[must_use]
-    pub fn ct_eq(&self, other: &Self) -> bool {
-        let mut diff: u8 = 0;
-        for i in 0..self.0.len() {
-            diff |= self.0[i] ^ other.0[i];
+    fn ct_eq(&self, other: &Self) -> bool {
+        let mut diff = 0;
+        for place in 0..MAX_CODE_LEN {
+            diff |= self.digits[place] ^ other.digits[place];
         }
         diff == 0
     }
@@ -162,13 +118,12 @@ pub enum CodeVerdict {
 
 /// Stored keypad credential plus failed-attempt accounting.
 ///
-/// This is the safety logic around a PIN: it never holds the plaintext (only
-/// the digest), it counts consecutive failures, and it refuses further attempts
-/// once a threshold is crossed — the classic keypad lock-out that stops a
-/// brute-force walk of every 4-digit PIN.
+/// This is the safety logic around a PIN: it counts consecutive failures, and it
+/// refuses further attempts once a threshold is crossed — the classic keypad
+/// lock-out that stops a brute-force walk of every 4-digit PIN.
 #[derive(Debug, Clone)]
 pub struct CodeCredential {
-    expected: CodeDigest,
+    expected: LockCode,
     failures: u32,
     max_failures: u32,
 }
@@ -188,7 +143,7 @@ impl CodeCredential {
     #[must_use]
     pub fn enroll_with_limit(code: &LockCode, max_failures: u32) -> Self {
         Self {
-            expected: code.digest(),
+            expected: code.clone(),
             failures: 0,
             max_failures,
         }
@@ -216,7 +171,7 @@ impl CodeCredential {
         if self.is_locked_out() {
             return CodeVerdict::LockedOut;
         }
-        if presented.digest().ct_eq(&self.expected) {
+        if presented.ct_eq(&self.expected) {
             self.failures = 0;
             CodeVerdict::Accepted
         } else {
@@ -252,7 +207,6 @@ mod tests {
     fn accepts_minimum_length() -> TestResult {
         let c = LockCode::parse("1234")?;
         assert_eq!(c.len(), 4);
-        assert!(!c.is_empty());
         Ok(())
     }
 
@@ -288,64 +242,27 @@ mod tests {
     }
 
     #[test]
-    fn matching_codes_digest_equal() -> TestResult {
-        let a = LockCode::parse("9182")?.digest();
-        let b = LockCode::parse("9182")?.digest();
+    fn matching_codes_are_equal() -> TestResult {
+        let a = LockCode::parse("9182")?;
+        let b = LockCode::parse("9182")?;
         assert!(a.ct_eq(&b));
         Ok(())
     }
 
     #[test]
-    fn different_codes_digest_differ() -> TestResult {
-        let a = LockCode::parse("9182")?.digest();
-        let b = LockCode::parse("9183")?.digest();
+    fn different_codes_differ() -> TestResult {
+        let a = LockCode::parse("9182")?;
+        let b = LockCode::parse("9183")?;
         assert!(!a.ct_eq(&b));
         Ok(())
     }
 
     #[test]
-    fn order_sensitive_digest() -> TestResult {
-        let a = LockCode::parse("1234")?.digest();
-        let b = LockCode::parse("4321")?.digest();
+    fn the_order_of_the_digits_counts() -> TestResult {
+        let a = LockCode::parse("1234")?;
+        let b = LockCode::parse("4321")?;
         assert!(!a.ct_eq(&b), "digit order must matter");
         Ok(())
-    }
-
-    /// All 1,110,000 of them.
-    #[test]
-    fn no_two_codes_of_up_to_six_digits_share_a_digest() {
-        let mut digests = Vec::new();
-        for length in 4..=6 {
-            let all = (0..length).fold(1_u32, |all, _| all * 10);
-            for number in 0..all {
-                let mut code = [b'0'; 6];
-                let mut left = number;
-                for digit in &mut code[..length] {
-                    *digit += u8::try_from(left % 10).unwrap_or(0);
-                    left /= 10;
-                }
-                digests.push(CodeDigest::of(&code[..length]).0);
-            }
-        }
-        assert_eq!(digests.len(), 1_110_000);
-        digests.sort_unstable();
-        digests.dedup();
-        assert_eq!(digests.len(), 1_110_000);
-    }
-
-    /// Whichever byte it is, and however it differs.
-    #[test]
-    fn one_other_byte_makes_another_digest() {
-        for bytes in [[0; 8], [0xff; 8], [1, 2, 3, 4, 5, 6, 7, 8]] {
-            assert!(CodeDigest(bytes).ct_eq(&CodeDigest(bytes)));
-            for place in 0..8 {
-                for difference in 1..=0xff {
-                    let mut other = bytes;
-                    other[place] ^= difference;
-                    assert!(!CodeDigest(bytes).ct_eq(&CodeDigest(other)));
-                }
-            }
-        }
     }
 
     #[test]

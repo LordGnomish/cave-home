@@ -251,7 +251,7 @@ fn no_time_that_somebody_says_opens_it_too_early() -> TestResult {
     for _ in 0..5 {
         let _ = door.check(Some("0815"), now);
     }
-    for (asked, left) in [(9, 301), (0, 310), (10, 300), (309, 1)] {
+    for (asked, left) in [(9, 300), (0, 300), (10, 300), (309, 1)] {
         let said = door.check(RIGHT, Duration::from_secs(asked));
         let left = Duration::from_secs(left);
         assert_eq!(said, Checked::Closed { left }, "{asked}");
@@ -261,8 +261,8 @@ fn no_time_that_somebody_says_opens_it_too_early() -> TestResult {
     let credential = CodeCredential::enroll_with_limit(&LockCode::parse("4711")?, 1);
     let mut for_ever = Keypad::new(credential, Duration::MAX);
     let _ = for_ever.check(Some("0815"), now);
-    for at in [now, Duration::from_secs(u64::MAX)] {
-        let left = Duration::MAX.saturating_sub(at);
+    for at in [now, Duration::from_secs(u64::MAX), Duration::MAX] {
+        let left = Duration::MAX.saturating_sub(at.saturating_sub(now));
         assert_eq!(for_ever.check(RIGHT, at), Checked::Closed { left });
     }
     Ok(())
