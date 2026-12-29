@@ -169,8 +169,10 @@ is `unavailable`.
 - **Nothing arrives.** The log of your home says when the station has said something
   for the first time. Look at the address and the port, and whether the path is the
   one in the file, with one `/` in front of it and not two. Look at the protocol too:
-  with `Wunderground` nothing arrives, and the log does not say why.
+  with `Wunderground` nothing arrives, and the log says that something else has come.
 - **"Something that is no message of an Ecowitt station".** The protocol is another
   one. Choose `Ecowitt`.
 - **The station is new.** It has a key of its own, and is another station for your
-  home. There is room for eight. Remove the old one if you do not have it any more.
+  home. There is room for eight. When all places are taken, the one that has been
+  silent for longest, three days at least, gives its place to the new one. You do not
+  have to remove it yourself. Its names come back with it.

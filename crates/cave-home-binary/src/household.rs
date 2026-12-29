@@ -18,7 +18,7 @@
 //!    home core saves what it knows when nobody has anything to tell it.
 
 use crate::Component;
-use crate::adapters::{self, Adapters, AtHome, Part, With};
+use crate::adapters::{self, Adapters, AtHome, Cameras, Part, With};
 use crate::automations;
 use crate::config::ConfigLayer;
 use crate::configuration::{
@@ -304,6 +304,7 @@ impl PreparedHousehold {
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
             memory: memory.clone(),
+            cameras: Cameras::default(),
         };
         household.counter = match Counter::open(&core.folder, orders.clone()) {
             Ok(counter) => Some(counter),
@@ -1092,9 +1093,15 @@ mod tests {
             plain: Some((listener, Unencrypted::All)),
             encrypted: None,
         };
-        let devices = Devices::prepare(&config, ports, None);
+        let devices = Devices::prepare(&config, ports, Some("house"));
         fs::remove_dir_all(&folder)?;
-        let mut whereabouts = Whereabouts::of(Some(&devices?), None)?;
+        let devices = devices?;
+        // No single device is called like that, nor like what announcements begin with.
+        for name in ["workshop", "house"] {
+            let refused = devices.own.add(name).err().unwrap_or_default();
+            assert!(refused.contains("for something else"), "{refused}");
+        }
+        let mut whereabouts = Whereabouts::of(Some(&devices), None)?;
         let mut said = Vec::new();
         whereabouts.look(
             |listens_at| (at("192.0.2.20", listens_at.port()), true),

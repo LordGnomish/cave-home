@@ -91,6 +91,13 @@ impl Clients {
         self.own.owner(topic)
     }
 
+    /// Whether the Tasmota `called` in its topics can be the one with this hardware
+    /// address ([`OwnSignIns::can_have`]).
+    pub(crate) fn can_have(&self, called: &str, address: &str, is_elsewhere: bool) -> bool {
+        let address = address.replace(':', "");
+        self.own.can_have(called, &address, is_elsewhere)
+    }
+
     /// Do what `words` say about the sign-ins of single devices.
     fn follow(&self, words: &[String]) -> Result<String, String> {
         let words: Vec<&str> = words.iter().map(String::as_str).collect();

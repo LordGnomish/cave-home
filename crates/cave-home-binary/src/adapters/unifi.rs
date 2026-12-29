@@ -131,6 +131,7 @@ fn connect(settings: &UnifiConfig, with: &With) -> Result<Option<Unifi>, StartEr
         ..settings.clone()
     };
     let unifi = Unifi::start(config, &with.home)?;
+    with.cameras.are(unifi.pictures());
     let line = format!("your home connects to {CONSOLE} at {}", settings.address);
     log_line(&with.hiding.without_secrets(&line));
     Ok(Some(unifi))

@@ -14,7 +14,7 @@
 
 pub mod auth;
 mod away;
-mod expiry;
+pub(crate) mod expiry;
 pub mod hooks;
 pub mod kept;
 pub mod outgoing;
@@ -86,6 +86,9 @@ pub enum Action {
 /// How the client identifier of every client inside the process begins
 /// ([`Broker::connect_local`]): the one called `hub` is `$local/hub`.
 ///
+/// Those of a user who shares its sign-in with nobody begin with it as well here
+/// ([`auth::Rights::is_alone`]).
+///
 /// These identifiers are not for the network. A CONNECT that names one is
 /// refused with Reason Code 0x85, Client Identifier not valid (5.0 §3.1.3.1
 /// `[MQTT-3.1.3-8]`; return code 0x02 in 3.1.1, `[MQTT-3.1.3-9]`), whether
@@ -111,6 +114,16 @@ struct News {
     /// How many portions have been handed out since the last one that was
     /// complete.
     portions: u32,
+}
+
+/// Whom a message is for.
+struct Reach {
+    /// How many sessions have a matching subscription and a client that may hear
+    /// it. With none a PUBACK says No matching subscribers (§3.4.2.1).
+    subscribed: usize,
+    /// To how many of these clients it is on its way, or for how many it waits. One
+    /// that is away gets nothing at `QoS` 0 ([`Broker::deliver`]).
+    served: usize,
 }
 
 /// The clean-room MQTT broker decision core.
@@ -386,12 +399,20 @@ impl Broker {
             }
         }
 
+        if self.auth.begins(username.as_deref()) {
+            self.forget_what_was_left(username.as_deref());
+            // It may have been here with a sign-in that it shared: that session ends, as
+            // for whoever comes again. What waits in it would wait for ever, and count as
+            // delivered.
+            self.take_over(&c.client_id, true, &mut actions);
+        }
+
         // §3.1.3.1 — assign a client id when the payload one is empty.
-        let (client_id, assigned) = if c.client_id.is_empty() {
-            (self.assign_client_id(), true)
-        } else {
-            (c.client_id.clone(), false)
-        };
+        let assigned = c.client_id.is_empty().then(|| self.assign_client_id());
+        if let Some(assigned) = &assigned {
+            c.client_id.clone_from(assigned);
+        }
+        let client_id = self.identifier(&c);
 
         // §3.1.4 — a second connection with the same id takes over.
         let old_will = self.take_over(&client_id, c.clean_start, &mut actions);
@@ -436,9 +457,7 @@ impl Broker {
         self.tell(|hook| hook.on_connect(&client_id));
 
         let mut props = Vec::new();
-        if assigned {
-            props.push(Property::AssignedClientIdentifier(client_id.clone()));
-        }
+        props.extend(assigned.map(Property::AssignedClientIdentifier));
         actions.push(Action::Send {
             client_id: client_id.clone(),
             packet: PacketV5::ConnAck(ConnAckV5 {
@@ -481,6 +500,45 @@ impl Broker {
             return Err(ReasonCode::NotAuthorized);
         }
         Ok(())
+    }
+
+    /// What the client of `connect` is called here. A client identifier is no secret,
+    /// and gives a session to whoever names it (§3.1.4 `[MQTT-3.1.4-3]`). So those of a
+    /// user who shares its sign-in with nobody ([`auth::Rights::is_alone`]) are other ones
+    /// than those of everybody else.
+    pub(crate) fn identifier(&self, connect: &ConnectV5) -> String {
+        let client_id = &connect.client_id;
+        match &connect.username {
+            Some(name) if self.auth.is_alone(name) => {
+                format!("{LOCAL_CLIENT_PREFIX}{name:?}/{client_id}")
+            }
+            _ => client_id.clone(),
+        }
+    }
+
+    /// Forget what others have left where they may not say anything any more
+    /// ([`auth::Rights::begins`]): their Wills, and the retained messages on the topics
+    /// of `username`.
+    fn forget_what_was_left(&mut self, username: Option<&str>) {
+        let auth = &self.auth;
+        let is_refused = |(client_id, will): (&String, &Will)| {
+            let session = self.sessions.get(client_id)?;
+            let admitted = self.admit_will(session.username.as_deref(), will);
+            admitted.is_err().then(|| client_id.clone())
+        };
+        let wills: Vec<String> = self.wills.iter().filter_map(is_refused).collect();
+        let is_refused = |(topic, message): &(&str, &RetainedMessage)| {
+            auth.authorize(username, AclAction::Subscribe, topic)
+                && !auth.may_say(None, topic, &message.payload)
+        };
+        let retained = self.retained.matching("#").into_iter().filter(is_refused);
+        let retained: Vec<String> = retained.map(|(topic, _)| topic.to_owned()).collect();
+        for client_id in wills {
+            self.remove_will(&client_id);
+        }
+        for topic in retained {
+            self.retained.clear(&topic);
+        }
     }
 
     /// A client identifier for a client that has none (§3.1.3.1
@@ -591,10 +649,9 @@ impl Broker {
     /// every `QoS`: `message` needs no packet identifier, and there is no
     /// acknowledgement among the actions.
     ///
-    /// Returns how many sessions it is for, and what is to be done: those
-    /// with a matching subscription whose clients may hear it. With none the
-    /// message has been taken all the same; a PUBACK says No matching
-    /// subscribers then (§3.4.2.1).
+    /// Returns how many clients it is on its way to or waits for, and what is to
+    /// be done. A client that is away does not count when nothing is kept for it,
+    /// at `QoS` 0. With none the message has been taken all the same.
     ///
     /// # Errors
     /// The Reason Code of a message that is not taken: Topic Name invalid,
@@ -605,9 +662,15 @@ impl Broker {
         message: &PublishV5,
     ) -> Result<(usize, Vec<Action>), ReasonCode> {
         self.admit_publish(client_id, message)?;
-        let (subscribers, mut actions) = self.take_publish(client_id, message);
+        let (reach, mut actions) = self.take_publish(client_id, message);
         self.end_surplus_sessions(&mut actions);
-        Ok((subscribers, actions))
+        Ok((reach.served, actions))
+    }
+
+    /// Keep nothing on `topic` any more. Unlike with an empty retained message
+    /// (§3.3.1.3) nobody hears of it.
+    pub fn forget_retained(&mut self, topic: &str) {
+        self.retained.clear(topic);
     }
 
     /// Whether the topic rules let the client `client_id` do `action` on
@@ -699,32 +762,36 @@ impl Broker {
     /// acknowledged is not kept: a message at `QoS` 0 is sent at once or, for
     /// a client that is not connected, not at all (§4.1), and so is every
     /// message to a client inside the process ([`Self::connect_local`]).
+    ///
+    /// Returns whether it is on its way or waits. One that is too large for the
+    /// client counts as sent (§3.1.2.11.4 `[MQTT-3.1.2-25]`).
     fn deliver(
         &mut self,
         client_id: &str,
         message: PublishV5,
         expires: Option<Instant>,
         actions: &mut Vec<Action>,
-    ) {
+    ) -> bool {
         let Some(sess) = self.sessions.get_mut(client_id) else {
-            return;
+            return false;
         };
         if message.qos == QoS::AtMostOnce || sess.local {
             if !sess.connected {
-                return;
+                return false;
             }
             if sess.outgoing.takes(&message) {
                 actions.push(publish_to(client_id, message));
             } else {
                 self.metrics.on_deliveries_dropped(1);
             }
-            return;
+            return true;
         }
         // What has waited too long is not in its way. The message itself has
         // not waited: with an interval of 0 it is sent now or not at all.
         sess.outgoing.drop_expired(self.now);
         sess.outgoing.push(message, expires);
         self.fill_places(client_id, actions);
+        true
     }
 
     /// Send `client_id` what may be sent now of the messages that wait for it.
@@ -991,9 +1058,8 @@ impl Broker {
     }
 
     /// Store the message `p` of the client `client_id` if it is to be
-    /// retained, and route it. Returns how many sessions it is for, and the
-    /// Send actions.
-    fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (usize, Vec<Action>) {
+    /// retained, and route it. Returns whom it is for, and the Send actions.
+    fn take_publish(&mut self, client_id: &str, p: &PublishV5) -> (Reach, Vec<Action>) {
         if p.retain && self.config.retain_available {
             self.retain(client_id, p);
         }
@@ -1043,8 +1109,8 @@ impl Broker {
             return ack_publish_error(client_id, p, reason);
         }
 
-        let (delivered, mut actions) = self.take_publish(client_id, p);
-        let reason = if delivered > 0 {
+        let (reach, mut actions) = self.take_publish(client_id, p);
+        let reason = if reach.subscribed > 0 {
             ReasonCode::Success
         } else {
             ReasonCode::NoMatchingSubscribers
@@ -1078,8 +1144,7 @@ impl Broker {
     }
 
     /// Fan a message out to every session with a matching subscription whose
-    /// client may hear it. Returns the delivery count (sent or queued) and the
-    /// Send actions.
+    /// client may hear it. Returns whom it is for, and the Send actions.
     fn route_publish(
         &mut self,
         publisher: Option<&str>,
@@ -1088,7 +1153,7 @@ impl Broker {
         payload: &Bytes,
         properties: &[Property],
         retain_src: bool,
-    ) -> (usize, Vec<Action>) {
+    ) -> (Reach, Vec<Action>) {
         // Resolve targets first to avoid aliasing the session map.
         let targets: Vec<(String, QoS, bool)> = self
             .sessions
@@ -1114,7 +1179,10 @@ impl Broker {
 
         let expires = self.expiry_of(properties);
         let mut actions = Vec::new();
-        let delivered = targets.len();
+        let mut reach = Reach {
+            subscribed: targets.len(),
+            served: 0,
+        };
         for (id, qos, rap) in targets {
             let pkt = PublishV5 {
                 topic: topic.to_owned(),
@@ -1125,12 +1193,12 @@ impl Broker {
                 properties: properties.to_vec(),
                 payload: payload.clone(),
             };
-            self.deliver(&id, pkt, expires, &mut actions);
+            reach.served += usize::from(self.deliver(&id, pkt, expires, &mut actions));
         }
-        for _ in 0..delivered {
+        for _ in 0..reach.subscribed {
             self.metrics.on_message_sent(payload.len());
         }
-        (delivered, actions)
+        (reach, actions)
     }
 
     // ---- DISCONNECT / network teardown -----------------------------------

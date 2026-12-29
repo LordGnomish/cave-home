@@ -43,6 +43,8 @@ pub enum Kind {
     KnxGateway,
     /// An inverter that speaks `SunSpec`.
     SolarInverter,
+    /// It measures the air of a room, from `AirGradient`.
+    AirMonitor,
     /// With `Valetudo`.
     RobotVacuum,
     /// What the other `UniFi` devices are managed with, a Dream Machine or a
@@ -75,7 +77,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::HueBridge,
         Self::Wled,
         Self::EspHome,
@@ -84,6 +86,7 @@ impl Kind {
         Self::FreeAtHome,
         Self::KnxGateway,
         Self::SolarInverter,
+        Self::AirMonitor,
         Self::RobotVacuum,
         Self::UnifiConsole,
         Self::UnifiDoorbell,
@@ -146,6 +149,7 @@ impl Kind {
             Self::FreeAtHome => ["free@home system", "free@home-Anlage", "free@home sistemi"],
             Self::KnxGateway => ["KNX system", "KNX-Anlage", "KNX sistemi"],
             Self::SolarInverter => ["solar inverter", "Wechselrichter", "güneş invertörü"],
+            Self::AirMonitor => ["air monitor", "Luftmessgerät", "hava ölçer"],
             Self::RobotVacuum => ["robot vacuum", "Saugroboter", "robot süpürge"],
             Self::UnifiConsole => ["UniFi console", "UniFi-Konsole", "UniFi konsolu"],
             Self::UnifiDoorbell => ["UniFi doorbell", "UniFi-Türklingel", "UniFi kapı zili"],

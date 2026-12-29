@@ -142,6 +142,7 @@ fn step(found: &Found, options: &str) -> Step {
         (Kind::Wled, Some(ip)) => Step::Line(wled(found, ip)),
         (Kind::Tasmota, Some(ip)) => Step::AtDevice(format!("http://{ip}")),
         (Kind::FreeAtHome, _) => Step::Page(FREE_AT_HOME.to_owned()),
+        (Kind::AirMonitor, Some(ip)) => Step::Line(airgradient(found, ip)),
         (Kind::SolarInverter, Some(ip)) => Step::Line(sunspec(found, ip)),
         (Kind::RobotVacuum, _) => Step::Page(ROBOT_VACUUMS.to_owned()),
         (Kind::ZigbeeStick | Kind::ZigbeeOrThreadStick, _)
@@ -191,6 +192,13 @@ fn wled(found: &Found, ip: IpAddr) -> String {
     let port = other_port(found, 80).map_or_else(String::new, |port| format!(":{port}"));
     let name = section_name(found);
     format!("wled {name}: {ip}{port}")
+}
+
+/// The same for a monitor for the air.
+fn airgradient(found: &Found, ip: IpAddr) -> String {
+    let port = other_port(found, 80).map_or_else(String::new, |port| format!(", port: {port}"));
+    let name = section_name(found);
+    format!("airgradient {name}: {{host: {ip}{port}}}")
 }
 
 /// The port of a device, if it is not the `usual` one, which need not be there.
@@ -385,6 +393,20 @@ mod tests {
         strip.unique_id = "Shelf: 1".to_owned();
         let expected = "wled Shelf__1: 192.0.2.32:8080";
         assert_eq!(step(&strip), Step::Line(expected.to_owned()));
+    }
+
+    #[test]
+    fn a_monitor_for_the_air_has_a_section_with_its_address() {
+        let mut monitor = Found {
+            unique_id: "02005eaa0009".to_owned(),
+            ..found(Kind::AirMonitor, &["[2001:db8::1]:80", "192.0.2.50:80"])
+        };
+        let step = |monitor: &Found| Notice::of(monitor, Language::English, "").step;
+        let expected = "airgradient 02005eaa0009: {host: 192.0.2.50}";
+        assert_eq!(step(&monitor), Step::Line(expected.to_owned()));
+        monitor.place = found(Kind::AirMonitor, &["192.0.2.50:8080"]).place;
+        let expected = "airgradient 02005eaa0009: {host: 192.0.2.50, port: 8080}";
+        assert_eq!(step(&monitor), Step::Line(expected.to_owned()));
     }
 
     #[test]

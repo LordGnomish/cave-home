@@ -76,6 +76,19 @@ pub trait Rights: Send + Sync {
     /// Whether `username` may hear what is said on `topic`, which is a Topic Filter
     /// when it subscribes.
     fn may_hear(&self, username: Option<&str>, topic: &str) -> Option<bool>;
+
+    /// Whether `username` shares its password with nobody. Then nobody else takes over
+    /// its connections, nor it those of others.
+    fn is_alone(&self, _username: &str) -> bool {
+        false
+    }
+
+    /// Whether nobody but `username` says anything on its topics from now on. What
+    /// others have left there is forgotten then. This is asked when it connects, and
+    /// true once.
+    fn begins(&self, _username: &str) -> bool {
+        false
+    }
 }
 
 /// The one that is asked, if there is one.
@@ -183,6 +196,19 @@ impl Authenticator {
         let asked = self.asked.0.as_ref();
         let answer = asked.and_then(|rights| rights.may_say(username, topic, payload));
         answer.unwrap_or_else(|| self.go_by_the_rules(username, AclAction::Publish, topic))
+    }
+
+    /// Whether `username` shares its password with nobody ([`Rights::is_alone`]).
+    pub(super) fn is_alone(&self, username: &str) -> bool {
+        let asked = self.asked.0.as_ref();
+        asked.is_some_and(|rights| rights.is_alone(username))
+    }
+
+    /// Whether what others have left for `username` is to be forgotten
+    /// ([`Rights::begins`]).
+    pub(super) fn begins(&self, username: Option<&str>) -> bool {
+        let asked = self.asked.0.as_ref().zip(username);
+        asked.is_some_and(|(rights, username)| rights.begins(username))
     }
 
     fn go_by_the_rules(&self, username: Option<&str>, action: AclAction, topic: &str) -> bool {

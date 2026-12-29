@@ -4,6 +4,8 @@
 use crate::announcement::filters;
 use crate::control::{Asked, Order};
 use crate::devices::{Devices, Now, not_connected};
+use crate::entity::Way;
+use crate::origins::Origins;
 use crate::wish::AskError;
 use cave_home_hub::{Event, Home, ListenerHandle, Refused};
 use cave_home_mqtt::packet::QoS;
@@ -11,6 +13,7 @@ use cave_home_mqtt::runtime::{Accepted, LocalClient, LocalClientError, Message, 
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -151,12 +154,16 @@ impl MqttDiscovery {
         let mut devices = Devices::new(home.clone(), settings.prefix.clone(), orders);
         devices.locks = settings.locks;
         devices.owners = settings.owners;
+        let folder = home.file_path().parent().unwrap_or_else(|| Path::new("."));
+        let (origins, known) = Origins::open(folder);
+        devices.know(&known);
         let news = Arc::new(Notify::new());
         let listening = listen(&home, news.clone());
         let mut running = Running {
             publisher: client.publisher(),
             client,
             devices,
+            origins,
             to_ask_for: filters(&settings.prefix).collect(),
             places: filters(&settings.prefix).collect(),
             status_topic: settings.status_topic,
@@ -232,6 +239,8 @@ struct Running {
     client: LocalClient,
     publisher: Publisher,
     devices: Devices,
+    /// Where they were announced.
+    origins: Origins,
     /// The filters for all announcements, and those the broker has still to be
     /// asked for.
     places: Vec<String>,
@@ -258,6 +267,8 @@ enum Next {
     Order(Order),
     Look,
     Moment,
+    Write,
+    Written,
     Listener,
     Message(Message),
     Ask,
@@ -331,6 +342,10 @@ impl Running {
             let moment = self.next_moment();
             let is_waiting = self.is_waiting();
             let is_hearing = self.devices.is_hearing();
+            if std::mem::take(&mut self.devices.has_moved) {
+                self.origins.has_changed();
+            }
+            let write = self.origins.due();
             // In this order: what somebody wants does not wait behind
             // everything the devices have to say, and the broker is asked for
             // more when there is nothing left of what it has sent. A message
@@ -342,6 +357,8 @@ impl Running {
                 Some(order) = orders.recv() => Next::Order(order),
                 () = news.notified() => Next::Look,
                 () = until(moment) => Next::Moment,
+                () = until(write) => Next::Write,
+                () = self.origins.written() => Next::Written,
                 () = yield_now(), if is_hearing => Next::Listener,
                 message = self.client.next(), if !is_hearing => message.map_or(Next::Stop, Next::Message),
                 () = std::future::ready(()), if is_waiting && !is_hearing => Next::Ask,
@@ -358,6 +375,11 @@ impl Running {
                     self.listen().await;
                     passed
                 }
+                Next::Write => {
+                    self.origins.write(self.devices.announced());
+                    Ok(())
+                }
+                Next::Written => Ok(()),
                 Next::Listener => self.devices.hear_next(now()),
                 Next::Message(message) => self.hear(&message).await,
                 Next::Ask => {
@@ -376,6 +398,10 @@ impl Running {
             // The broker may have ended before.
             let _ = self.say(GONE).await;
         }
+        if self.devices.has_moved {
+            self.origins.has_changed();
+        }
+        self.origins.finish(|| self.devices.announced()).await;
     }
 
     fn next_moment(&self) -> Option<Instant> {
@@ -477,16 +503,30 @@ impl Running {
         let mut is_heard = false;
         for message in &asked.messages {
             let (topic, payload) = (&message.topic, message.payload.clone());
-            let told = if message.retain {
-                self.publisher
-                    .publish_retained(topic, payload, message.qos)
-                    .await
+            let Way {
+                qos,
+                retain,
+                clears,
+                ..
+            } = message.way;
+            let publisher = message.way.counts_for.map_or_else(
+                || self.publisher.clone(),
+                |time| self.publisher.expiring_after(time),
+            );
+            let told = if retain {
+                publisher.publish_retained(topic, payload, qos).await
             } else {
-                self.publisher.publish(topic, payload, message.qos).await
+                publisher.publish(topic, payload, qos).await
             };
             match told {
-                Ok(Accepted::NoSubscribers) if !message.retain => {}
-                Ok(_) => is_heard = true,
+                Ok(Accepted::NoSubscribers) if !retain => {}
+                Ok(_) => {
+                    is_heard = true;
+                    if clears {
+                        // It fails if the broker has ended, and keeps nothing then.
+                        let _ = self.publisher.forget_retained(topic).await;
+                    }
+                }
                 Err(error) => return Err(AskError::Unreachable(error.to_string())),
             }
         }

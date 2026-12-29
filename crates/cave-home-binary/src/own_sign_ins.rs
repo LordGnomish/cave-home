@@ -76,6 +76,9 @@ const TASMOTA: &str = "tasmota/discovery/";
 /// The most hardware addresses that are remembered with what is called so.
 const MOST_SEEN: usize = 1024;
 
+/// The longest message in which a Tasmota says what it is.
+const LONGEST_ABOUT: usize = 16 * 1024;
+
 /// Where a lock of Nuki listens to what it is to do. Only the home itself tells it.
 const FOR_THE_HOME: [&str; 3] = ["lockAction", "lock", "unlock"];
 
@@ -88,6 +91,16 @@ struct Own {
     is_used: bool,
     /// Its hardware address, if it is one with Tasmota and has said that.
     tasmota: Option<String>,
+    /// Whether it still has to connect for the first time with it.
+    begins: bool,
+}
+
+impl Own {
+    /// Whether this hardware address is its own.
+    fn has(&self, address: &str) -> bool {
+        let known = self.tasmota.as_deref();
+        known.is_some_and(|known| known.eq_ignore_ascii_case(address))
+    }
 }
 
 type Devices = BTreeMap<String, Own>;
@@ -140,6 +153,13 @@ impl OwnSignIns {
             ))
         };
         let devices = match read(&path) {
+            Ok(content) if is_newer(&content) => {
+                return Err(io::Error::other(format!(
+                    "the sign-ins of single devices in `{}` were saved by a newer version of \
+                     cave-home — start that version, or put a copy from before it back",
+                    path.display()
+                )));
+            }
             Ok(content) => understood(&content).ok_or_else(|| unusable("it is damaged"))?,
             Err(error) if error.kind() == ErrorKind::NotFound => Devices::new(),
             Err(error) => return Err(unusable(&error.to_string())),
@@ -179,6 +199,7 @@ impl OwnSignIns {
             hash: Sha256::digest(password.as_bytes()).into(),
             is_used: false,
             tasmota: None,
+            begins: false,
         };
         self.state().devices.insert(name.to_owned(), own);
         self.save().map_err(|error| {
@@ -318,15 +339,40 @@ impl OwnSignIns {
         })
     }
 
+    /// Whether the Tasmota that is called `called` in its topics can be the one with the
+    /// hardware address `address`, by which the home knows it. One with a sign-in of its
+    /// own keeps its address, nobody else has that, and it does not take the one of a
+    /// device that `is_elsewhere` at this moment.
+    pub fn can_have(&self, called: &str, address: &str, is_elsewhere: bool) -> bool {
+        let mut state = self.state();
+        let mut devices = state.devices.iter();
+        if let Some((owner, _)) = devices.find(|(_, own)| own.has(address)) {
+            return owner == called;
+        }
+        let own = state.devices.get_mut(called).filter(|own| own.is_used);
+        let Some(own) = own else {
+            state.has_seen(address, called);
+            return true;
+        };
+        if own.tasmota.is_some() || is_elsewhere {
+            return false;
+        }
+        own.tasmota = Some(address.to_owned());
+        drop(state);
+        self.has_changed();
+        true
+    }
+
     /// Whether a device can say `payload` on the topic of a Tasmota with the hardware
     /// address `address`. `name` is that of a device with a sign-in of its own.
     fn is_that_tasmota(&self, name: Option<&str>, address: &str, payload: &[u8]) -> bool {
         // What it is called stands under `t`.
         let says: Option<Value> = serde_json::from_slice(payload).ok();
         let called = says.as_ref().and_then(|says| says.get("t")?.as_str());
+        let address = &*address.to_ascii_uppercase();
         let mut state = self.state();
         let owner = state.devices.iter();
-        let mut owner = owner.filter(|(_, own)| own.tasmota.as_deref() == Some(address));
+        let mut owner = owner.filter(|(_, own)| own.has(address));
         let owner = owner.next().map(|(name, own)| (name.clone(), own.is_used));
         let Some(name) = name else {
             let is_used = |called| {
@@ -339,9 +385,7 @@ impl OwnSignIns {
                 return false;
             }
             if let Some(called) = called {
-                if state.seen.len() < MOST_SEEN || state.seen.contains_key(address) {
-                    state.seen.insert(address.to_owned(), called.to_owned());
-                }
+                state.has_seen(address, called);
             }
             return true;
         };
@@ -353,9 +397,11 @@ impl OwnSignIns {
         if called != Some(name) || is_somebody {
             return false;
         }
-        if let Some(own) = state.devices.get_mut(name) {
-            own.tasmota = Some(address.to_owned());
-        }
+        let own = state.devices.get_mut(name);
+        let Some(own) = own.filter(|own| own.tasmota.is_none()) else {
+            return false;
+        };
+        own.tasmota = Some(address.to_owned());
         drop(state);
         self.has_changed();
         true
@@ -363,6 +409,13 @@ impl OwnSignIns {
 }
 
 impl State {
+    /// Remember what a Tasmota with the shared sign-in is called.
+    fn has_seen(&mut self, address: &str, called: &str) {
+        if self.seen.len() < MOST_SEEN || self.seen.contains_key(address) {
+            self.seen.insert(address.to_owned(), called.to_owned());
+        }
+    }
+
     /// Whose topic `topic` is, which can be a filter: only what stands there in full
     /// counts.
     fn owner(&self, topic: &str, prefix: &str) -> Option<(&str, &Own)> {
@@ -374,12 +427,22 @@ impl State {
             return Some(own);
         }
         if IN_FRONT.contains(&first) {
-            return known(levels.next()?);
+            let name = levels.next()?;
+            let own = known(name);
+            if own.is_some() || first != "nuki" {
+                return own;
+            }
+            // The home reads a number there: `3a4b5c6d` is the lock `3A4B5C6D`.
+            let number = |name: &str| u32::from_str_radix(name, 16).ok();
+            let lock = number(name)?;
+            let mut devices = self.devices.iter();
+            let own = devices.find(|(name, _)| number(name) == Some(lock));
+            return own.map(|(name, own)| (&**name, own));
         }
         if let Some(address) = topic.strip_prefix(TASMOTA) {
-            let address = address.split('/').next();
+            let address = address.split('/').next()?;
             let mut devices = self.devices.iter();
-            let own = devices.find(|(_, own)| own.tasmota.as_deref() == address);
+            let own = devices.find(|(_, own)| own.has(address));
             return own.map(|(name, own)| (&**name, own));
         }
         let announced = topic.strip_prefix(prefix)?.strip_prefix('/')?;
@@ -413,6 +476,7 @@ impl Rights for OwnSignIns {
         let is_right = hash.ct_eq(&own.hash).into();
         let is_first = is_right && !own.is_used;
         own.is_used |= is_right;
+        own.begins |= is_first;
         drop(state);
         if is_first {
             self.has_changed();
@@ -430,7 +494,8 @@ impl Rights for OwnSignIns {
             return Some(false);
         }
         if let Some(address) = tasmota_in(topic) {
-            return Some(self.is_that_tasmota(own, address, payload));
+            let is_short = payload.len() <= LONGEST_ABOUT;
+            return Some(is_short && self.is_that_tasmota(own, address, payload));
         }
         self.with(|state| {
             let owner = state.owner(topic, &self.prefix);
@@ -453,6 +518,15 @@ impl Rights for OwnSignIns {
         let status = topic.strip_suffix("/status");
         Some(is_own || status == Some(&self.prefix) || status == Some("homeassistant"))
     }
+
+    fn is_alone(&self, username: &str) -> bool {
+        username != self.shared && self.state().devices.contains_key(username)
+    }
+
+    fn begins(&self, username: &str) -> bool {
+        let begins = |own: &mut Own| std::mem::take(&mut own.begins);
+        self.state().devices.get_mut(username).is_some_and(begins)
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -474,6 +548,13 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
         .take(LARGEST_FILE)
         .read_to_end(&mut content)?;
     Ok(content)
+}
+
+/// Whether a program that knows more has written this list.
+fn is_newer(content: &[u8]) -> bool {
+    let list: Option<Value> = serde_json::from_slice(content).ok();
+    let version = list.and_then(|list| list.get("version")?.as_u64());
+    version.is_some_and(|version| version > VERSION)
 }
 
 /// The devices in the content of a list, `None` if it is not one of this program.
@@ -499,6 +580,7 @@ fn understood(content: &[u8]) -> Option<Devices> {
                 .get("tasmota")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            begins: false,
         };
         Some((name.clone(), own))
     });
@@ -597,8 +679,12 @@ mod tests {
             &good.replace("sha256\": \"", "sha256\": \"é"),
         ] {
             fs::write(&path, bad)?;
-            let error = folder.load().err().ok_or("it was taken")?;
-            assert!(error.to_string().contains(FILE_NAME), "{error}");
+            let error = folder.load().err().ok_or("it was taken")?.to_string();
+            assert!(error.contains(FILE_NAME), "{error}");
+            // Nobody deletes one that is good for a newer home.
+            let is_newer = bad.contains(": 2");
+            assert_eq!(error.contains("by a newer version"), is_newer, "{error}");
+            assert_eq!(error.contains("delete the file"), !is_newer, "{error}");
             assert_eq!(fs::read_to_string(&path)?, *bad);
         }
         Ok(())
@@ -630,6 +716,22 @@ mod tests {
             assert!(own.add(name).is_err(), "{name}");
         }
         assert_eq!(own.list().len(), 1);
+        let shared = OwnSignIns::load(&folder.0, "everybody", "x")?;
+        assert!(shared.add("Everybody").is_err());
+        Ok(())
+    }
+
+    /// What a command says has happened is in the list, and nothing else.
+    #[test]
+    fn what_cannot_be_written_has_not_happened() -> TestResult {
+        let folder = Folder::new()?;
+        let own = two(&folder)?;
+        let path = folder.0.join(FILE_NAME);
+        fs::remove_file(&path)?;
+        fs::create_dir(&path)?;
+        assert!(own.add("attic").is_err() && own.remove("porch").is_err());
+        let names: Vec<_> = own.list().into_iter().map(|one| one.name).collect();
+        assert_eq!(names, ["garage", "porch"]);
         Ok(())
     }
 
@@ -724,21 +826,30 @@ mod tests {
         let topic = |address: &str, what| format!("tasmota/discovery/{address}/{what}");
         let (one, two, lamp) = ("00005E005301", "00005E005302", "00005E005303");
         let called = |name: &str| format!(r#"{{"t":"{name}"}}"#).into_bytes();
-        let say = |who, address, what, payload: &[u8]| {
+        let say = |who, address: &str, what, payload: &[u8]| {
             own.may_say(who, &topic(address, what), payload) == Some(true)
         };
         // A lamp with the shared sign-in has been there.
         assert!(say(SHARED, lamp, "config", &called("lamp")));
-        assert!(!say(GARAGE, lamp, "config", &called("garage")));
+        for lamp in [lamp, &lamp.to_lowercase()] {
+            assert!(!say(GARAGE, lamp, "config", &called("garage")), "{lamp}");
+        }
         // Before it has said what it is, it says nothing else.
         assert!(!say(GARAGE, one, "sensors", b"{}"));
         assert!(!say(GARAGE, one, "config", &called("porch")));
         assert!(say(GARAGE, one, "config", &called("garage")));
         assert!(say(GARAGE, one, "sensors", b"{}"));
         assert!(say(GARAGE, one, "config", b""));
+        assert!(!say(GARAGE, two, "config", &called("garage")), "it has one");
+        assert!(
+            !say(GARAGE, one, "config", &called("porch")),
+            "not its name"
+        );
         for who in [SHARED, PORCH] {
             for name in ["garage", "porch", "lamp"] {
                 assert!(!say(who, one, "config", &called(name)), "{who:?} {name}");
+                let small = one.to_lowercase();
+                assert!(!say(who, &small, "config", &called(name)), "{who:?} {name}");
             }
             assert!(!say(who, one, "config", b""), "{who:?}");
         }
@@ -748,6 +859,99 @@ mod tests {
         own.keep_what_is_new();
         let again = folder.load()?;
         assert_eq!(again.owner(&topic(one, "config")).as_deref(), GARAGE);
+        // Each name is kept, so a message is not of any length.
+        for (length, is_taken) in [(8 * 1024, true), (17 * 1024, false)] {
+            let long = called(&"x".repeat(length));
+            assert_eq!(say(SHARED, two, "config", &long), is_taken, "{length}");
+        }
+        for number in 0..=MOST_SEEN {
+            assert!(say(
+                SHARED,
+                &format!("{number:012X}"),
+                "config",
+                &called("x")
+            ));
+        }
+        assert_eq!(own.with(|state| state.seen.len()), MOST_SEEN);
+        // Nothing else has such a topic.
+        for topic in ["00005E0053/config", "00005E005304/other"] {
+            let topic = format!("tasmota/discovery/{topic}");
+            assert_eq!(
+                own.may_say(SHARED, &topic, &called("garage")),
+                None,
+                "{topic}"
+            );
+        }
+        Ok(())
+    }
+
+    /// It is the address by which the home knows it, and it says that itself.
+    #[test]
+    fn nobody_else_has_the_hardware_address_of_a_tasmota() -> TestResult {
+        let folder = Folder::new()?;
+        let own = two(&folder)?;
+        own.add("attic")?;
+        let (one, other) = ("00005E005301", "00005E005302");
+        // Whoever shares a sign-in can be any other one that does.
+        assert!(own.can_have("lamp", other, false) && own.can_have("lamp", other, true));
+        assert!(!own.can_have("porch", other, true), "it is at the lamp");
+        let about = format!("tasmota/discovery/{other}/config");
+        assert_eq!(own.may_say(PORCH, &about, br#"{"t":"porch"}"#), Some(false));
+        assert!(own.can_have("garage", one, false));
+        own.keep_what_is_new();
+        for own in [own, folder.load()?] {
+            for name in ["lamp", "porch", "attic"] {
+                assert!(!own.can_have(name, one, false), "{name}");
+            }
+            assert!(own.can_have("garage", &one.to_lowercase(), true));
+            assert!(!own.can_have("garage", other, false), "it has one");
+            // One that has not used its own yet is one of those who share.
+            assert!(own.can_have("attic", other, false) && own.can_have("lamp", other, false));
+            own.remove("garage")?;
+            assert!(own.can_have("lamp", one, false));
+        }
+        Ok(())
+    }
+
+    /// As many as there can be, with the longest names, are a list that is read again.
+    #[test]
+    fn there_is_room_for_so_many_and_no_more() -> TestResult {
+        let folder = Folder::new()?;
+        let entry = json!({
+            "password_sha256": "0".repeat(64), "is_used": false, "tasmota": "00005E005301",
+        });
+        let name = |number| format!("{number:0>LONGEST_NAME$}");
+        let entries = (0..MOST).map(|number| (name(number), entry.clone()));
+        let devices: Map<String, Value> = entries.collect();
+        let list = json!({ "version": VERSION, "devices": devices }).to_string();
+        fs::write(folder.0.join(FILE_NAME), list)?;
+        // The home was stopped in the middle of writing.
+        let unfinished = format!(".{FILE_NAME}.unfinished");
+        fs::write(folder.0.join(unfinished), "{")?;
+        let own = folder.load()?;
+        let refused = own.add("garage").err().ok_or("there was room")?;
+        assert!(refused.contains("512"), "{refused}");
+        own.remove(&name(7))?;
+        own.add("garage")?;
+        assert_eq!(folder.load()?.list().len(), MOST);
+        Ok(())
+    }
+
+    #[test]
+    fn who_has_a_sign_in_of_its_own_is_alone() -> TestResult {
+        let folder = Folder::new()?;
+        let own = two(&folder)?;
+        own.remove("porch")?;
+        let is_alone = ["garage", "porch", "home", "attic"].map(|name| own.is_alone(name));
+        assert_eq!(is_alone, [true, false, false, false]);
+        // What others have left for it goes when it comes for the first time.
+        let begins = ["garage", "garage", "porch", "home"].map(|name| own.begins(name));
+        assert_eq!(begins, [true, false, false, false]);
+        let password = own.add("porch")?;
+        for (password, begins) in [("wrong", false), (&*password, true), (&*password, false)] {
+            own.signs_in("porch", password.as_bytes());
+            assert_eq!(own.begins("porch"), begins);
+        }
         Ok(())
     }
 
@@ -763,9 +967,18 @@ mod tests {
                 assert_eq!(own.may_say(who, &topic, b"1"), Some(false), "{who:?}");
             }
         }
-        let state = "nuki/3A4B5C6D/state";
-        assert_eq!(own.may_say(Some("3A4B5C6D"), state, b"1"), Some(true));
-        assert_eq!(own.may_say(SHARED, "nuki/1/state", b"1"), None);
+        // For the home all of these are one number.
+        for number in ["3A4B5C6D", "3a4b5c6d", "003A4b5c6D"] {
+            let state = format!("nuki/{number}/state");
+            assert_eq!(own.may_say(Some("3A4B5C6D"), &state, b"1"), Some(true));
+            for who in [SHARED, None] {
+                assert_eq!(own.may_say(who, &state, b"1"), Some(false), "{state}");
+            }
+        }
+        for other in ["nuki/1", "nuki/3A4B5C6E", "nuki/attic", "stat/3a4b5c6d"] {
+            let state = format!("{other}/state");
+            assert_eq!(own.may_say(SHARED, &state, b"1"), None, "{state}");
+        }
         Ok(())
     }
 }

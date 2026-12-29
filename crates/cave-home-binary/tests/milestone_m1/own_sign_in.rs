@@ -6,6 +6,7 @@ use crate::browser::{Phone, tiles};
 use crate::program::{Access, Program, SignIn, says};
 use crate::scratch::Scratch;
 use crate::support::{TestError, TestResult, within};
+use crate::tasmota::wall_switch;
 use crate::wire::Wire;
 use serde_json::json;
 use std::path::Path;
@@ -68,6 +69,7 @@ async fn a_device_with_its_own_sign_in_speaks_for_itself_alone() -> TestResult {
     let announced = "homeassistant/switch/garage/motor/config";
     shared.publish(announced, &about, true).await?;
     shared.publish("garage/state", "OFF", true).await?;
+    shared.publish("garage/set", "ON", true).await?;
     phone.sees(&mut page, "Garage motor", "Off").await?;
 
     let mut garage = connect(&access, &door, "garage").await?;
@@ -110,6 +112,11 @@ async fn a_device_with_its_own_sign_in_speaks_for_itself_alone() -> TestResult {
         "nothing that others have said comes before"
     );
     phone.sees(&mut page, "Garage motor", "On").await?;
+    // What somebody has left for it before it had its own is not told to it.
+    phone.press("Garage motor").await?;
+    let told = within("a command", garage.packet()).await??;
+    let told = garage.take_in(told.ok_or("the home has gone")?).await?;
+    assert_eq!((&*told.topic, &*told.payload), ("garage/set", "OFF"));
 
     let all = sign_ins(folder.path(), &[])?;
     for (name, is_in) in [("garage", true), ("porch", true), ("bridge", true)] {
@@ -133,6 +140,51 @@ async fn a_device_with_its_own_sign_in_speaks_for_itself_alone() -> TestResult {
     assert!(end.is_none(), "{end:?}");
     assert!(connect(&access, &door, "garage").await.is_err());
     connect(&access, &porch, "porch").await?;
+    home.stop().await?;
+    Ok(())
+}
+
+/// Who a device with Tasmota is, it says itself: the home goes by its hardware address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_else_is_the_tasmota_with_a_sign_in_of_its_own() -> TestResult {
+    let folder = Scratch::new()?;
+    let mut home = Program::run(folder.path(), &[]).await?;
+    let access = home.for_devices()?;
+    let mut phone = Phone::new(home.page()?);
+    phone.sign_in(&home.for_people()?).await?;
+    let mut page = phone.leave_open().await?;
+    // It has been there with the sign-in for all.
+    let wall = wall_switch().plug_in(&access).await?;
+    phone.sees(&mut page, "Wall switch", "Off").await?;
+    let own = Access {
+        sign_in: made(folder.path(), "wall")?,
+        ..access.clone()
+    };
+    let mut wall = wall.unplug().await?;
+    wall.is_on = true;
+    // This is where it says its address without the colons.
+    let mut first = connect(&own, &own.sign_in, "first").await?;
+    let about = "tasmota/discovery/00005E005302/config";
+    first.publish(about, r#"{"t":"wall"}"#, true).await?;
+    let mut wall = wall.plug_in(&own).await?;
+    phone.sees(&mut page, "Wall switch", "On").await?;
+
+    // Somebody who names its client identifier does not take its connection either.
+    let mut lamp = connect(&access, &access.sign_in, "DVES_00005E005302").await?;
+    let address = json!({ "StatusNET": { "Mac": "00:00:5E:00:53:02" } }).to_string();
+    for (topic, says) in [
+        ("tele/porch/LWT", "Online"),
+        ("stat/porch/STATUS5", &address),
+        ("stat/porch/POWER", "OFF"),
+    ] {
+        lamp.publish(topic, says, false).await?;
+    }
+    home.wait_for("topic `porch` has the MAC address of another one")
+        .await?;
+    phone.press("Wall switch").await?;
+    let told = ("POWER1".to_owned(), "0".to_owned());
+    assert_eq!(wall.command().await?, told);
+    phone.sees(&mut page, "Wall switch", "Off").await?;
     home.stop().await?;
     Ok(())
 }

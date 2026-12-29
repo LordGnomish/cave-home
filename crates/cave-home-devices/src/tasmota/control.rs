@@ -8,7 +8,7 @@
 
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
 use cave_home_mqtt::packet::QoS;
-use cave_home_mqtt::runtime::{Accepted, Publisher};
+use cave_home_mqtt::runtime::{Accepted, ORDER_LIFETIME, Publisher};
 use cave_home_tasmota::{MacAddress, Outgoing, Output};
 use tokio::sync::{mpsc, oneshot};
 
@@ -65,12 +65,15 @@ pub fn not_connected() -> ControlError {
 
 /// Tell a device what is in `messages`, one after the other.
 ///
-/// They are published at `QoS` 1 and never retained. The broker says whether
-/// anybody listens to the topic of a command. If nobody does, the device is
-/// not there, whatever it said last.
+/// They count for ten seconds, and are published at `QoS` 0 and never retained: now
+/// or not at all. An output does not say what it moves, and nobody expects of a gate
+/// any more that it opens when the device is back. The broker says whether anybody
+/// listens to the topic of a command. If nobody does, the device is not there,
+/// whatever it said last.
 pub async fn tell(publisher: &Publisher, messages: Vec<Outgoing>) -> Result<(), ControlError> {
+    let publisher = publisher.expiring_after(ORDER_LIFETIME);
     for Outgoing { topic, payload } in messages {
-        match publisher.publish(&topic, payload, QoS::AtLeastOnce).await {
+        match publisher.publish(&topic, payload, QoS::AtMostOnce).await {
             Ok(Accepted::ForSubscribers) => {}
             Ok(Accepted::NoSubscribers) => return Err(not_connected()),
             Err(error) => return Err(ControlError::Unreachable(error.to_string())),

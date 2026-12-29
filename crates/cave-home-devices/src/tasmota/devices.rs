@@ -39,8 +39,12 @@ const SETTLING: Duration = Duration::from_secs(1);
 /// What the last will of a device says when it is not there.
 const OFFLINE: &[u8] = b"Offline";
 
+/// See [`Tasmota::start_with`](super::Tasmota::start_with).
+type CanHave = dyn Fn(&str, &str, bool) -> bool + Send;
+
 /// The devices that are there, and those that have been and may come back.
 pub struct Devices {
+    pub can_have: Box<CanHave>,
     full_topic: FullTopic,
     last_wills: LastWills,
     home: Home,
@@ -55,6 +59,8 @@ pub struct Devices {
     /// The topics that no device can have, as far as the log names them. There
     /// are five of them ([`TopicError`]).
     said_unusable: BTreeSet<String>,
+    /// The topics of which the log says that somebody else is there than it says.
+    said_not_itself: BTreeSet<DeviceTopic>,
 }
 
 /// What a message is about.
@@ -115,6 +121,7 @@ impl LastWills {
 impl Devices {
     pub fn new(full_topic: FullTopic, home: Home, orders: mpsc::Sender<Order>) -> Self {
         Self {
+            can_have: Box::new(|_: &str, _: &str, _: bool| true),
             last_wills: LastWills::new(&full_topic),
             full_topic,
             home,
@@ -123,6 +130,7 @@ impl Devices {
             makes_up_at: None,
             is_said_full: false,
             said_unusable: BTreeSet::new(),
+            said_not_itself: BTreeSet::new(),
         }
     }
 
@@ -179,10 +187,23 @@ impl Devices {
             }
             About::Other => {}
         }
+        let said = place.says_it_is();
         let changes = place.hears(&incoming, now);
 
         let address = place.says_it_is();
-        if let Some(address) = address.filter(|_| address != place.address) {
+        let is_new = address != place.address;
+        // Asked each time it has connected: it can have got a sign-in of its own.
+        if let Some(address) = address.filter(|_| is_new || address != said) {
+            let mut others = self.places.iter().filter(|(other, _)| **other != topic);
+            let is_elsewhere =
+                others.any(|(_, one)| one.address == Some(address) && one.is_there());
+            if !(self.can_have)(topic.as_str(), &address.to_string(), is_elsewhere) {
+                self.note_not_itself(&topic);
+                self.forget(&topic)?;
+                return Ok(None);
+            }
+        }
+        if let Some(address) = address.filter(|_| is_new) {
             if !self.is_remembered(address) {
                 self.note_full(&topic);
                 self.forget(&topic)?;
@@ -263,6 +284,23 @@ impl Devices {
                 one_line(topic.as_str()).unwrap_or_default()
             );
         }
+    }
+
+    /// The device at `topic` has the MAC address of another one. The log says so once.
+    fn note_not_itself(&mut self, topic: &DeviceTopic) {
+        let is_known = self.said_not_itself.contains(topic);
+        if is_known || self.said_not_itself.len() >= MAX_DEVICES {
+            return;
+        }
+        self.said_not_itself.insert(topic.clone());
+        tracing::warn!(
+            target: "cave_home_devices",
+            "the device with the topic `{topic}` has the MAC address of another one, or another \
+             one than before, and one of the two has a sign-in of its own: your home does not \
+             show it — if it has taken the place of the other one, take that sign-in away and \
+             make a new one with `cave-home device-sign-in`",
+            topic = one_line(topic.as_str()).unwrap_or_default()
+        );
     }
 
     /// A device has announced itself on `topic`, and cannot be taken in.

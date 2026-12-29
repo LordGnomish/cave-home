@@ -324,6 +324,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what the battery gave | Pilden alınan | Taken from the battery | Aus der Batterie geholt |
 | … what went into it | Pile yüklenen | Stored in the battery | In die Batterie geladen |
 | … what the car has taken, which is a part of what the home has | Bunun arabaya yükleneni | Of that, for the car | Davon für das Auto |
+| … the same where nobody knows what the home has taken | Arabaya yüklenen | Into the car | In das Auto |
 | … above the picture | Nereden geldi | Where it came from | Woher er kam |
 | … a part of each column | Güneş | Sun | Sonne |
 | … | Pil | Battery | Batterie |
@@ -334,6 +335,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … above the sums there | Toplam | Together | Zusammen |
 | … the home has known its meters only since then; `{}` is an hour or a day | Sayım başlangıcı: {} | Counted since: {} | Gezählt seit: {} |
 | … a part has no meter, or the home has not heard of it; `{}` is a list | Bilinmiyor: {} | Not known: {} | Nicht bekannt: {} |
+| … after the name of a part that says nothing any more; `{}` is an hour or a day | son haber {} | nothing heard since {} | nichts mehr gehört seit {} |
 | … what follows from it | Bu bilinmeden evinin ne kadar kullandığı söylenemez. | Without that, nobody can say how much your home has used. | Ohne das kann niemand sagen, wie viel dein Zuhause verbraucht hat. |
 | … nothing is known about that time | Bu zaman hakkında henüz bir şey bilinmiyor. Bir saat sonra yeniden bak. | Nothing is known about this time yet. Look again in an hour. | Über diese Zeit ist noch nichts bekannt. Sieh in einer Stunde noch einmal nach. |
 | … a day of the week, short | Pzt | Mon | Mo |
@@ -524,6 +526,7 @@ What a device is called:
 | free@home sistemi | free@home system | free@home-Anlage |
 | KNX sistemi | KNX system | KNX-Anlage |
 | güneş invertörü | solar inverter | Wechselrichter |
+| hava ölçer | air monitor | Luftmessgerät |
 | robot süpürge | robot vacuum | Saugroboter |
 | UniFi konsolu | UniFi console | UniFi-Konsole |
 | UniFi kapı zili | UniFi doorbell | UniFi-Türklingel |
@@ -581,6 +584,18 @@ screen, before and after signing in, says so in all three languages at once.
 | Turkish | English | German |
 | ------- | ------- | ------ |
 | Bu bir taslak. Burada gördüğün ev uydurma, kendi evinle bağlantısı yok. | This is a mock-up. The home shown here is made up and not connected to yours. | Das ist ein Entwurf. Das Zuhause hier ist erfunden und nicht mit deinem verbunden. |
+
+## What the home writes to the phones by itself
+
+Proposed 2026-12-24, together with the messages (`crates/cave-home-notify`). The
+same texts are in `src/label.rs` there; a test compares them. `{}` is the name of
+the file. What a rule, a program or a person writes is shown as they wrote it.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Message without a text | Yeni bir şey var | triggered | Es gibt etwas Neues |
+| Message with a file and without a text | Bir dosya geldi: {} | You received a file: {} | Eine Datei ist da: {} |
+| Phone, until it has fetched the message | Yeni mesaj | New message | Neue Nachricht |
 
 ## Error-message style
 

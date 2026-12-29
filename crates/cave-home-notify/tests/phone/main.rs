@@ -4,6 +4,7 @@
 mod home;
 mod limits;
 mod others;
+mod picture;
 mod publish;
 mod recorded;
 mod sign_in;

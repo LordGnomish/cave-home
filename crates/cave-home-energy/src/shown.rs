@@ -69,6 +69,12 @@ pub enum Kind {
     Moment,
     /// One of a few words, which the attribute `options` lists.
     Word(&'static [&'static str]),
+    /// Something else that is measured: its class and its unit as Home Assistant
+    /// has them, empty for what has none.
+    Measured {
+        class: &'static str,
+        unit: &'static str,
+    },
     /// Whether something is wrong (`binary_sensor`).
     Problem,
     /// Whether a device can be reached (`binary_sensor`).
@@ -107,6 +113,7 @@ impl Kind {
             Self::Share => ("", "%", "measurement"),
             Self::Moment => ("timestamp", "", ""),
             Self::Word(_) => ("enum", "", ""),
+            Self::Measured { class, unit } => (class, unit, "measurement"),
             Self::Problem => ("problem", "", ""),
             Self::Reachable => ("connectivity", "", ""),
             Self::Choice | Self::Setting => ("", "", ""),
@@ -376,6 +383,20 @@ mod tests {
         assert_eq!(
             json!(Kind::Word(&["off", "sleeping"]).attributes()),
             json!({ "device_class": "enum", "options": ["off", "sleeping"] })
+        );
+        let (class, unit) = ("carbon_dioxide", "ppm");
+        assert_eq!(
+            json!(Kind::Measured { class, unit }.attributes()),
+            json!({
+                "device_class": "carbon_dioxide",
+                "state_class": "measurement",
+                "unit_of_measurement": "ppm",
+            })
+        );
+        let (class, unit) = ("", "");
+        assert_eq!(
+            json!(Kind::Measured { class, unit }.attributes()),
+            json!({ "state_class": "measurement" })
         );
         assert_eq!(Kind::Problem.domain(), "binary_sensor");
         assert_eq!(Kind::Choice.domain(), "select");

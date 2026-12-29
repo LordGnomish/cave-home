@@ -329,7 +329,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The answers are those of `Template._parse_result` in release 2026.5.2.
+    /// The answers are those of `Template._parse_result`.
     #[test]
     fn a_text_with_a_value_in_it_is_the_value() {
         for (text, value) in [

@@ -46,6 +46,8 @@ pub enum Problem {
     SameId,
     /// The same thing was announced in another place.
     OtherPlace,
+    /// The home knows the thing from this topic.
+    KnownFrom(String),
     /// It names topics of a device that nobody else speaks for, or is that one and
     /// names topics of others.
     NotItsOwn,
@@ -57,6 +59,8 @@ pub enum Problem {
     Failed,
     /// The device has as many things as one can have.
     DeviceFull,
+    /// There is no room for as much as this device says, by what it is known by.
+    NoRoom(Option<String>),
     /// The home has as many things, or devices, as there is room for.
     HomeFull,
 }
@@ -73,7 +77,16 @@ impl Problem {
                 "look for an update of your home"
             }
             Self::SameId => "give each of them one of its own",
+            Self::NotItsOwn => {
+                "have the device called the same in all of its topics, or give it the sign-in \
+                 that all others share"
+            }
             Self::OtherPlace => "take the older one away if it has moved",
+            Self::KnownFrom(_) => {
+                "if it has moved, send an empty message to its old place, and if not, give it a \
+                 `unique_id` of its own"
+            }
+            Self::NoRoom(_) => "have it say less about itself",
             Self::DeviceFull => "have it introduce fewer of them",
             Self::HomeFull => "take away what you do not need any more",
             _ => "look for an update of the device",
@@ -111,6 +124,10 @@ impl fmt::Display for Problem {
             }
             Self::SameId => f.write_str("another one has the same `unique_id`"),
             Self::OtherPlace => f.write_str("it has introduced itself in another place already"),
+            Self::KnownFrom(topic) => write!(
+                f,
+                "your home knows it from `{topic}`, and it stays with that one"
+            ),
             Self::Failed => f.write_str("your hub cannot deal with it"),
             Self::NotItsOwn => f.write_str(
                 "it names topics of another device, and one of the two has a sign-in of its own",
@@ -118,6 +135,9 @@ impl fmt::Display for Problem {
             Self::ListensToAll => f.write_str("it wants to hear everything your devices say"),
             Self::ListenersFull => f.write_str("too many parts listen to many topics at once"),
             Self::DeviceFull => f.write_str("its device has too many parts"),
+            Self::NoRoom(_) => {
+                f.write_str("your hub has no room left for all that it says about itself")
+            }
             Self::HomeFull => f.write_str("there are more devices than your hub has room for"),
         }
     }

@@ -13,8 +13,10 @@ use crate::house::EnergyConfig;
 use std::collections::BTreeMap;
 
 /// What the counters have counted, in kWh, by the sensor and by when the hour or
-/// the day began, in milliseconds since 1970. A counter of which nothing is known
-/// has no line.
+/// the day began, in milliseconds since 1970.
+///
+/// A counter of which nothing is known is not in it. One that is known and has nothing here has counted nothing: an
+/// inverter at night.
 pub type Measured = BTreeMap<String, BTreeMap<i64, f64>>;
 
 /// What went through the meters, in kWh.
@@ -142,9 +144,7 @@ impl Report {
         let mut report = Self::default();
         for (part, is_there, counters) in parts(config) {
             let is_known = |counter: Option<&String>| {
-                counter.is_some_and(|counter| {
-                    measured.get(counter).is_some_and(|rows| !rows.is_empty())
-                })
+                counter.is_some_and(|counter| measured.contains_key(counter))
             };
             if is_there && counters.iter().copied().all(is_known) {
                 report.known.push(part);
@@ -265,6 +265,17 @@ fn parts(config: &EnergyConfig) -> [(Part, bool, Vec<Option<&String>>); 4] {
 }
 
 impl EnergyConfig {
+    /// The part of the house that the counter `meter` belongs to.
+    #[must_use]
+    pub fn part_of(&self, meter: &str) -> Option<Part> {
+        let mut parts = parts(self).into_iter();
+        let part = parts.find(|(.., counters)| {
+            let mut counters = counters.iter().flatten();
+            counters.any(|counter| *counter == meter)
+        });
+        part.map(|(part, ..)| part)
+    }
+
     /// The counters of the house, which a [`Report`] is made from.
     #[must_use]
     pub fn meters(&self) -> Vec<String> {

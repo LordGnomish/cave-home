@@ -285,6 +285,8 @@ mod tests {
         let begun = Instant::now();
         wrong(&hub, "2001:db8::ffff".parse()?, 1).await?;
         assert_eq!(begun.elapsed().as_secs(), 10);
+        let (_, waited) = sign_in(&hub, "2001:db8::fffe".parse()?, "", WRONG).await?;
+        assert_eq!(waited, 10, "also one without a name");
         let begun = Instant::now();
         wrong(&hub, "2001:db8:0:1::1".parse()?, 1).await?;
         assert_eq!(begun.elapsed().as_secs(), 0, "that is another network");

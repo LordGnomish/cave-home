@@ -84,7 +84,10 @@ well.
 10. **A device can have a sign-in of its own, and then speaks for itself alone.** Its
     name is also what it is called in its topics (`garage/…`, `cmnd/garage/…`,
     `homeassistant/<kind>/garage/…`), so there are no rights that somebody has to write
-    down. Nobody else says anything there from the moment on that it has used its own.
+    down. Nobody else says anything there from the moment on that it has used its own,
+    takes over its connection, or is taken for it: a device with Tasmota keeps the
+    hardware address by which the home knows it. What others have left there before, a
+    last will or a message that is kept, is forgotten then.
     An announcement counts for topics that belong to whoever made it. The list in the
     data folder has the SHA-256 of each password: they are made here, 24 characters
     long, and nobody chooses them. The one that all share stays (5): what is set up
@@ -103,11 +106,13 @@ into it. No port is opened for it. It uses that of the page:
   word is 128 random bits that the home makes at the first start with the section
   (`weather-station.txt`, for its owner only). With another word, and in a home
   without the section, the answer is the one for any page that does not exist.
-- A message has at most 16 KiB and ten seconds, and an address takes 60 in a minute.
-  A home has at most eight stations.
+- A message has at most 16 KiB and ten seconds, and each device that sends can do so
+  60 times in a minute. A home has at most eight stations. One that is silent for three
+  days gives its place to a new one that needs it.
 - It stays plain HTTP also with `https_only: true`, and under any name. Whoever reads
   along in the network of the home learns the word, and can then tell the home a wrong
   weather, and nothing else.
+- Whoever leads the page out of the home through a proxy leads this path out as well.
 
 ## What was considered
 

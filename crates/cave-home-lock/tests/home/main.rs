@@ -12,6 +12,7 @@ mod bridges;
 mod calls;
 mod codes;
 mod commands;
+mod ear;
 mod lock;
 mod log;
 mod openers;
