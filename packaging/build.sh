@@ -79,7 +79,7 @@ if [ -z "$program" ]; then
     [ -z "$(git status --porcelain --untracked-files=no)" ] || sha=$sha-changed
     PATH=$PWD/$tools/bin:$PATH CAVE_HOME_GIT_SHA=$sha CARGO_PROFILE_RELEASE_STRIP=symbols \
         CARGO_TARGET_DIR=$PWD/target/packaging \
-        cargo zigbuild --release --package cave-home-binary --bin cave-home \
+        cargo zigbuild --locked --release --package cave-home-binary --bin cave-home \
         --target "$target.$glibc"
     program=target/packaging/$target/release/cave-home
 fi

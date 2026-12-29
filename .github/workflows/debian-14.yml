@@ -58,7 +58,7 @@ jobs:
           echo "$SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum --check
           tar --extract --gzip --file "$RUNNER_TEMP/nextest.tar.gz" --directory "$HOME/.cargo/bin"
       - name: build the tests
-        run: cargo nextest archive --workspace --all-targets --archive-file "$RUNNER_TEMP/tests.tar.zst"
+        run: cargo nextest archive --workspace --all-targets --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
       - name: a virtual machine
         run: |
           sudo apt-get update -q >/dev/null

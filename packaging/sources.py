@@ -189,7 +189,7 @@ def libraries(allowed):
     # Without `--filter-platform`, those for all systems are in it.
     about = json.loads(
         subprocess.run(
-            ["cargo", "metadata", "--format-version", "1"],
+            ["cargo", "metadata", "--locked", "--format-version", "1"],
             cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True,
         ).stdout
     )  # fmt: skip
