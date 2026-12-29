@@ -118,3 +118,8 @@ expect_used        = "warn"
 panic              = "warn"
 todo               = "warn"
 unimplemented      = "warn"
+
+# Overflow is a mistake, also in the program that a home runs. No package
+# switches this off.
+[profile.release]
+overflow-checks = true

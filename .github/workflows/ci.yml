@@ -37,8 +37,15 @@ jobs:
       - name: the tests of the scripts
         run: |
           python3 -m unittest discover --start-directory packaging/tests
-          python3 -I scripts/tests/test_recordings.py
-          python3 -I scripts/tests/test_crate_reach.py
+          shopt -s nullglob
+          tests=(scripts/tests/test_*.py)
+          if [ ${#tests[@]} -eq 0 ]; then
+            echo "there is no test file in scripts/tests" >&2
+            exit 1
+          fi
+          for test in "${tests[@]}"; do
+            python3 -I "$test"
+          done
           python3 tools/rattle/test_build_in_parts.py
       # scripts/crate-reach.txt names every crate that the program does not reach, with the reason.
       - name: the crates that the program does not reach

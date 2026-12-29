@@ -6,6 +6,10 @@ name: release
 # for every change of the program on main; and by hand. The packages are kept with the run for 30 days, and each is an
 # update of the one before it. For a tag `v*` they also go on a draft release,
 # which a person looks at and publishes.
+#
+# A release needs the lane and the job cargo test of ci.yml, both green on the
+# same commit. A pull request is checked on its merge with main. The build uses
+# the Rust of the digest that the lane published, or it is red.
 
 on:
   push:
@@ -34,6 +38,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # What is newer counts. Only a tag is built to its end.
 concurrency:
@@ -41,8 +46,124 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  ready:
+    name: the lane and cargo test of this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    outputs:
+      commit: ${{ steps.wait.outputs.commit }}
+      rust: ${{ steps.wait.outputs.rust }}
+    steps:
+      # For a pull request this is its merge with main.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: wait for the lane and cargo test
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          event = os.environ["GITHUB_EVENT_NAME"]
+          commit = subprocess.check_output(
+              ["git", "rev-parse", "HEAD"], text=True
+          ).strip()
+          lookup = os.environ["PR_HEAD"] if event == "pull_request" else os.environ["GITHUB_SHA"]
+          if not lookup:
+              raise SystemExit("there is no commit to look up")
+
+          def api(path):
+              request = urllib.request.Request(
+                  "https://api.github.com" + path,
+                  headers={
+                      "Authorization": "Bearer " + token,
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urllib.request.urlopen(request) as response:
+                  return json.load(response)
+
+          def latest_run(workflow):
+              query = urllib.parse.urlencode({"head_sha": lookup, "per_page": "20"})
+              data = api(f"/repos/{repo}/actions/workflows/{workflow}/runs?{query}")
+              runs = [
+                  run
+                  for run in data.get("workflow_runs", [])
+                  if run.get("head_sha") == lookup and run.get("conclusion") != "cancelled"
+              ]
+              if not runs:
+                  return None
+              runs.sort(key=lambda run: run["id"], reverse=True)
+              return runs[0]
+
+          def job_result(run_id, name):
+              data = api(f"/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+              jobs = [job for job in data.get("jobs", []) if job.get("name") == name]
+              if not jobs:
+                  return None
+              job = jobs[0]
+              if job.get("status") != "completed":
+                  return None
+              return job.get("conclusion")
+
+          deadline = time.time() + 90 * 60
+          lane_run = None
+          while time.time() < deadline:
+              try:
+                  lane_run = latest_run("rattle-lane.yml")
+                  ci_run = latest_run("ci.yml")
+              except urllib.error.URLError as error:
+                  raise SystemExit(f"the results of this commit cannot be read: {error}") from None
+              cargo = None
+              if ci_run is not None:
+                  cargo = job_result(ci_run["id"], "cargo test")
+                  if cargo not in (None, "success"):
+                      raise SystemExit("the job cargo test of ci.yml is not green on this commit")
+              if lane_run is not None and lane_run.get("status") == "completed":
+                  if lane_run.get("conclusion") != "success":
+                      raise SystemExit("the lane is not green on this commit")
+                  if cargo == "success":
+                      break
+              time.sleep(20)
+          else:
+              raise SystemExit("the lane or the job cargo test of ci.yml is missing on this commit")
+
+          folder = os.path.join(os.environ["RUNNER_TEMP"], "lane-record")
+          os.makedirs(folder, exist_ok=True)
+          subprocess.check_call(
+              ["gh", "run", "download", str(lane_run["id"]), "--name", "rattle-lane", "--dir", folder]
+          )
+          record = {}
+          with open(os.path.join(folder, "rattle-lane.txt"), encoding="utf-8") as file:
+              for line in file:
+                  key, _, value = line.strip().partition("=")
+                  record[key] = value
+          if record.get("commit") != commit:
+              raise SystemExit("the lane belongs to another commit")
+          if not record.get("rust"):
+              raise SystemExit("the lane did not publish the digest of stable Rust")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"commit={commit}\n")
+              out.write(f"rust={record['rust']}\n")
+          print(f"{commit}: stable Rust {record['rust']}")
+          PY
+
   build:
     name: build the package (${{ matrix.arch }})
+    needs: ready
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -64,8 +185,53 @@ jobs:
             version=$(packaging/version.sh --of-commit)
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: install rust stable
-        run: rustup update stable && rustup default stable
+      - name: stable Rust from the official channel
+        run: |
+          rustup_home="$RUNNER_TEMP/rustup-home"
+          cargo_home="$RUNNER_TEMP/cargo-home"
+          if [ -e "$rustup_home" ] || [ -e "$cargo_home" ]; then
+            echo "the homes for Rust are not empty" >&2
+            exit 1
+          fi
+          mkdir "$rustup_home" "$cargo_home"
+          curl --fail --silent --show-error --location --retry 5 \
+            --output "$RUNNER_TEMP/rustup-init" \
+            "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          RUSTUP_HOME="$rustup_home" CARGO_HOME="$cargo_home" RUSTUP_INIT_SKIP_PATH_CHECK=yes \
+            "$RUNNER_TEMP/rustup-init" -y --default-toolchain stable --profile minimal --no-modify-path
+          rustc="$rustup_home/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc"
+          if [ ! -x "$rustc" ]; then
+            echo "stable Rust is not in the new home" >&2
+            exit 1
+          fi
+          echo "RUSTC=$rustc" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$rustup_home" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$cargo_home" >> "$GITHUB_ENV"
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+      - name: this is the Rust of the lane
+        env:
+          LANE_RUST: ${{ needs.ready.outputs.rust }}
+          LANE_COMMIT: ${{ needs.ready.outputs.commit }}
+        run: |
+          python3 -I - "$RUSTC" <<'PY'
+          import importlib.util
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location("rattle_lane", "scripts/rattle-lane.py")
+          lane = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(lane)
+          digest = lane.sha256_of_rust(Path(sys.argv[1]))
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          if commit != os.environ["LANE_COMMIT"]:
+              raise SystemExit("this build is not of the commit of the lane")
+          if digest != os.environ["LANE_RUST"]:
+              raise SystemExit("this build is not of the Rust of the lane")
+          print(f"{commit}: stable Rust {digest}")
+          PY
       - name: build the package
         run: packaging/build.sh --arch ${{ matrix.arch }} --version "$VERSION"
         env:

@@ -7,6 +7,9 @@ workflows:
         - 'actions/checkout@v7'
     '.github/workflows/debian-14.yml':
         - 'actions/checkout@v7'
+    '.github/workflows/rattle-lane.yml':
+        - 'actions/checkout@v7'
+        - 'actions/upload-artifact@v7'
     '.github/workflows/rattle-toolchain-part.yml':
         - 'actions/checkout@v7'
         - 'actions/download-artifact@v8'
