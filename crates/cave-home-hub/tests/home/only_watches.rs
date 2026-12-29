@@ -7,15 +7,14 @@ use crate::support::{
     Scratch, TestError, TestResult, call, entity, has_run, next_step, notes, within,
 };
 use cave_home_automation::rules;
-use cave_home_automation::service::{ServiceSchema, service_handler};
+use cave_home_automation::service::{ONLY_READS, ServiceSchema, service_handler};
 use cave_home_hub::service::{Asked, EntityService, Whom};
 use cave_home_hub::{
     Attributes, AutomationConfig, Command, Context, Event, EventOrigin, HassError, Home,
-    SupportsResponse,
+    ListenerHandle, SupportsResponse,
 };
 use serde_json::{Value, json};
 use std::future::ready;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -52,18 +51,6 @@ fn greeting_schema() -> ServiceSchema {
         let mut made = data.clone();
         made["greeting"] = json!(format!("hello {name}"));
         Ok(made)
-    })
-}
-
-/// The schema of `test.needs_word`: a call needs the `word` `hello`.
-fn hello_schema() -> ServiceSchema {
-    Arc::new(|data: &Value| -> Result<Value, HassError> {
-        match data.get("word").and_then(Value::as_str) {
-            Some("hello") => Ok(data.clone()),
-            _ => Err(HassError::ServiceValidationError(
-                "needs the `word` hello".to_owned(),
-            )),
-        }
     })
 }
 
@@ -112,6 +99,59 @@ async fn has_failed(home: &Home, id: &str, times: u64) -> TestResult {
         }
     })
     .await?
+}
+
+/// The events of one name, as a home sends them.
+struct Heard {
+    events: UnboundedReceiver<Value>,
+    _listening: ListenerHandle,
+}
+
+impl Heard {
+    fn new(home: &Home, name: &str) -> Self {
+        let (sender, events) = unbounded_channel();
+        let listener = Arc::new(move |event: &Event| {
+            let _ = sender.send(event.data.clone());
+        });
+        Self {
+            events,
+            _listening: home.bus().async_listen_dyn(name, listener),
+        }
+    }
+
+    /// The next one, which has to come.
+    async fn next(&mut self) -> Result<Value, TestError> {
+        let next = within(self.events.recv()).await?;
+        next.ok_or_else(|| "nothing more is heard".into())
+    }
+
+    /// The next one is a refused call of `service`.
+    async fn refused(&mut self, service: &str) -> Result<Value, TestError> {
+        let next = self.next().await?;
+        let called = [&next["domain"], &next["service"]].map(|word| word.as_str().unwrap_or("?"));
+        assert_eq!(called.join("."), service, "{next}");
+        assert_eq!(next["only_watched"], json!(true), "{next}");
+        Ok(next)
+    }
+
+    /// The rule `id` has failed and is not counted, and no more was called.
+    async fn ends_with(&mut self, home: &Home, id: &str) -> TestResult {
+        has_failed(home, id, 1).await?;
+        next_step(home).await?;
+        let more = self.events.try_recv();
+        assert!(more.is_err(), "{id} has gone on: {more:?}");
+        let runs = home.automations().get(id).map(|rule| rule.run_count);
+        assert_eq!(runs, Some(0), "{id}");
+        Ok(())
+    }
+}
+
+/// Offer the service `test.greet`, with its schema.
+fn offer_greeting(home: &Home) {
+    let handler = service_handler(|_call| ready(Ok(None)));
+    let (schema, answers) = (Some(greeting_schema()), SupportsResponse::None);
+    home.services()
+        .register("test", "greet", handler, schema, answers);
 }
 
 /// A service of the home, `light.turn_on` say, does not reach its Control,
@@ -273,26 +313,55 @@ async fn a_service_registered_after_the_start_is_not_carried_out() -> TestResult
     Ok(())
 }
 
-/// A service that only answers is carried out: it does nothing but answer.
+/// Exactly these four services are carried out: somebody has read their
+/// handlers, and they do nothing but answer. A new one makes this test red.
 #[tokio::test]
 async fn a_service_that_only_answers_is_carried_out() -> TestResult {
+    let read = [
+        ("calendar", "get_events"),
+        ("schedule", "get_schedule"),
+        ("todo", "get_items"),
+        ("weather", "get_forecasts"),
+    ];
+    assert_eq!(ONLY_READS, read);
+    let (_scratch, home, _id, _asked) = watching("light")?;
+    for (domain, service) in read {
+        let handler = service_handler(move |_call| ready(Ok(Some(json!(service)))));
+        let services = home.services();
+        services.register(domain, service, handler, None, SupportsResponse::Only);
+        let loud = service.to_ascii_uppercase();
+        for name in [service, &loud] {
+            let answer = services.call(domain, name, None, None, true).await?;
+            assert_eq!(answer, Some(json!(service)));
+        }
+    }
+    Ok(())
+}
+
+/// That a service says of itself that it only answers is not enough, and the
+/// name alone is not enough either.
+#[tokio::test]
+async fn a_service_that_nobody_has_read_is_not_carried_out() -> TestResult {
     let (_scratch, home, _id, _asked) = watching("light")?;
     let (sender, mut noted) = unbounded_channel();
-    let handler = service_handler(move |_call| {
+    let new = [
+        ("test", "read", SupportsResponse::Only),
+        ("todo", "get_everything", SupportsResponse::Only),
+        ("shopping", "get_items", SupportsResponse::Only),
+        ("todo", "get_items", SupportsResponse::Optional),
+    ];
+    for (domain, service, answers) in new {
         let sender = sender.clone();
-        async move {
+        let handler = service_handler(move |_call| {
             let _ = sender.send(());
-            Ok(Some(json!(42)))
-        }
-    });
-    home.services()
-        .register("test", "read", handler, None, SupportsResponse::Only);
-    let answer = home
-        .services()
-        .call("test", "read", None, None, true)
-        .await?;
-    assert_eq!(answer, Some(json!(42)));
-    assert!(noted.try_recv().is_ok(), "the handler was not called");
+            ready(Ok(Some(json!(42))))
+        });
+        let services = home.services();
+        services.register(domain, service, handler, None, answers);
+        let sentence = why(services.call(domain, service, None, None, true).await);
+        assert!(sentence.contains("only watches"), "{domain}: {sentence}");
+    }
+    assert!(noted.try_recv().is_err(), "a handler was called");
     Ok(())
 }
 
@@ -456,34 +525,18 @@ async fn a_home_that_does_more_than_watch_sends_no_only_watched() -> TestResult 
 #[tokio::test]
 async fn a_rule_with_two_services_sends_both_refused_events_in_their_order() -> TestResult {
     let (_scratch, home, lamp, mut asked) = watching("light")?;
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
+    let mut heard = Heard::new(&home, "call_service");
     let rule = rule_of(
         "two",
         &json!([
-            service_call("light", "turn_on", &json!({ "entity_id": lamp.clone() })),
+            service_call("light", "turn_on", &json!({ "entity_id": lamp })),
             service_call("light", "turn_off", &json!({ "entity_id": lamp })),
         ]),
     )?;
     home.automations().add(rule)?;
     go(&home);
-    let first = within(heard.recv())
-        .await?
-        .ok_or("no first call_service event")?;
-    assert_eq!(first["domain"], json!("light"));
-    assert_eq!(first["service"], json!("turn_on"));
-    assert_eq!(first["only_watched"], json!(true));
-    let second = within(heard.recv())
-        .await?
-        .ok_or("no second call_service event")?;
-    assert_eq!(second["domain"], json!("light"));
-    assert_eq!(second["service"], json!("turn_off"));
-    assert_eq!(second["only_watched"], json!(true));
+    heard.refused("light.turn_on").await?;
+    heard.refused("light.turn_off").await?;
     // The run went through both refusals, and is counted as a run.
     has_run(&home, "two", 1).await?;
     assert!(asked.try_recv().is_err(), "the control was asked");
@@ -494,14 +547,8 @@ async fn a_rule_with_two_services_sends_both_refused_events_in_their_order() -> 
 #[tokio::test]
 async fn a_delay_between_two_services_lets_the_second_come_after_it() -> TestResult {
     let (_scratch, home, lamp, _asked) = watching("light")?;
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
-    let yaml = r#"
+    let mut heard = Heard::new(&home, "call_service");
+    let yaml = r"
 - id: wait_between
   triggers: [{trigger: event, event_type: go}]
   actions:
@@ -510,127 +557,39 @@ async fn a_delay_between_two_services_lets_the_second_come_after_it() -> TestRes
     - delay: {milliseconds: 500}
     - action: light.turn_off
       target: {entity_id: LAMP}
-"#;
+";
     follow(&home, &yaml.replace("LAMP", &lamp))?;
     go(&home);
-    let first = within(heard.recv())
-        .await?
-        .ok_or("no first call_service event")?;
-    assert_eq!(first["service"], json!("turn_on"));
-    assert_eq!(first["only_watched"], json!(true));
-    // The second service is not called before the delay is over.
-    assert!(
-        heard.try_recv().is_err(),
-        "the second service came before the delay was over"
-    );
-    let second = within(heard.recv())
-        .await?
-        .ok_or("no second call_service event")?;
-    assert_eq!(second["service"], json!("turn_off"));
-    assert_eq!(second["only_watched"], json!(true));
+    heard.refused("light.turn_on").await?;
+    let before = heard.events.try_recv();
+    assert!(before.is_err(), "before the delay was over: {before:?}");
+    heard.refused("light.turn_off").await?;
     Ok(())
 }
 
-/// A service that is not there in between: the rule ends there, as today.
+/// A service that is not there, or wrong data, between two others: the rule
+/// ends there, as today. No event comes for that step or for the one after it.
 #[tokio::test]
-async fn a_service_that_is_not_there_between_two_ends_the_rule() -> TestResult {
-    let (_scratch, home, lamp, _asked) = watching("light")?;
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
-    let rule = rule_of(
-        "gone",
-        &json!([
-            service_call("light", "turn_on", &json!({ "entity_id": lamp.clone() })),
-            service_call("light", "toggle", &json!({ "entity_id": lamp.clone() })),
-            service_call("ghost", "noop", &json!({})),
-            service_call("light", "turn_off", &json!({ "entity_id": lamp })),
-        ]),
-    )?;
-    home.automations().add(rule)?;
-    go(&home);
-    let first = within(heard.recv())
-        .await?
-        .ok_or("no first call_service event")?;
-    assert_eq!(first["service"], json!("turn_on"));
-    assert_eq!(first["only_watched"], json!(true));
-    let second = within(heard.recv())
-        .await?
-        .ok_or("no second call_service event")?;
-    assert_eq!(second["service"], json!("toggle"));
-    assert_eq!(second["only_watched"], json!(true));
-    // The rule ends at the service that is not there: no event for it, none
-    // for the one after it, and the run is not counted.
-    has_failed(&home, "gone", 1).await?;
-    next_step(&home).await?;
-    assert!(
-        heard.try_recv().is_err(),
-        "a call was sent for the missing service or after it"
-    );
-    assert_eq!(
-        home.automations().get("gone").map(|rule| rule.run_count),
-        Some(0)
-    );
-    Ok(())
-}
-
-/// Wrong data in between: the rule ends there, as today.
-#[tokio::test]
-async fn wrong_data_between_two_services_ends_the_rule() -> TestResult {
-    let (_scratch, home, lamp, _asked) = watching("light")?;
-    home.services().register(
-        "test",
-        "greet",
-        service_handler(|_call| async move { Ok(None) }),
-        Some(greeting_schema()),
-        SupportsResponse::None,
-    );
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
-    let rule = rule_of(
-        "bad_data",
-        &json!([
-            service_call("light", "turn_on", &json!({ "entity_id": lamp.clone() })),
-            service_call("light", "toggle", &json!({ "entity_id": lamp.clone() })),
-            service_call("test", "greet", &json!({})),
-            service_call("light", "turn_off", &json!({ "entity_id": lamp })),
-        ]),
-    )?;
-    home.automations().add(rule)?;
-    go(&home);
-    let first = within(heard.recv())
-        .await?
-        .ok_or("no first call_service event")?;
-    assert_eq!(first["service"], json!("turn_on"));
-    assert_eq!(first["only_watched"], json!(true));
-    let second = within(heard.recv())
-        .await?
-        .ok_or("no second call_service event")?;
-    assert_eq!(second["service"], json!("toggle"));
-    assert_eq!(second["only_watched"], json!(true));
-    // The rule ends at the wrong data: no event for it, none for the one after
-    // it, and the run is not counted.
-    has_failed(&home, "bad_data", 1).await?;
-    next_step(&home).await?;
-    assert!(
-        heard.try_recv().is_err(),
-        "a call was sent for the wrong data or after it"
-    );
-    assert_eq!(
-        home.automations()
-            .get("bad_data")
-            .map(|rule| rule.run_count),
-        Some(0)
-    );
+async fn a_mistake_between_two_services_ends_the_rule() -> TestResult {
+    for (id, wrong) in [("gone", "noop"), ("bad_data", "greet")] {
+        let (_scratch, home, lamp, _asked) = watching("light")?;
+        offer_greeting(&home);
+        let mut heard = Heard::new(&home, "call_service");
+        let rule = rule_of(
+            id,
+            &json!([
+                service_call("light", "turn_on", &json!({ "entity_id": lamp })),
+                service_call("light", "toggle", &json!({ "entity_id": lamp })),
+                service_call("test", wrong, &json!({})),
+                service_call("light", "turn_off", &json!({ "entity_id": lamp })),
+            ]),
+        )?;
+        home.automations().add(rule)?;
+        go(&home);
+        heard.refused("light.turn_on").await?;
+        heard.refused("light.toggle").await?;
+        heard.ends_with(&home, id).await?;
+    }
     Ok(())
 }
 
@@ -656,38 +615,28 @@ async fn the_same_rule_in_a_home_that_does_more_asks_both_controls() -> TestResu
     go(&home);
     assert_eq!(within(asked_a.recv()).await?, Some(Command::ON));
     assert_eq!(within(asked_b.recv()).await?, Some(Command::OFF));
-    has_run(&home, "both", 1).await?;
-    Ok(())
+    has_run(&home, "both", 1).await
 }
 
 /// A rule in a loop and in a choice: it goes through both.
 #[tokio::test]
 async fn a_rule_in_a_loop_and_in_a_choice_goes_through_both() -> TestResult {
     let (_scratch, home, lamp, mut asked) = watching("light")?;
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
-    let yaml = r#"
+    let mut heard = Heard::new(&home, "call_service");
+    let yaml = r"
 - id: looped
   triggers: [{trigger: event, event_type: go}]
   actions:
     - repeat: {count: 3, sequence: [{action: light.turn_on, target: {entity_id: LAMP}}]}
     - choose: [{conditions: [], sequence: [{action: light.turn_off, target: {entity_id: LAMP}}]}]
       default: []
-"#;
+";
     follow(&home, &yaml.replace("LAMP", &lamp))?;
     go(&home);
-    for expected in ["turn_on", "turn_on", "turn_on", "turn_off"] {
-        let event = within(heard.recv())
-            .await?
-            .ok_or("no more call_service events")?;
-        assert_eq!(event["service"], json!(expected));
-        assert_eq!(event["only_watched"], json!(true));
+    for _ in 0..3 {
+        heard.refused("light.turn_on").await?;
     }
+    heard.refused("light.turn_off").await?;
     has_run(&home, "looped", 1).await?;
     assert!(asked.try_recv().is_err(), "the control was asked");
     Ok(())
@@ -698,53 +647,20 @@ async fn a_rule_in_a_loop_and_in_a_choice_goes_through_both() -> TestResult {
 #[tokio::test]
 async fn a_rule_that_listens_to_call_service_has_its_own_call_refused_too() -> TestResult {
     let (_scratch, home, lamp, _asked) = watching("light")?;
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
-    let first_rule = rule_of(
-        "first",
-        &json!([service_call(
-            "light",
-            "turn_on",
-            &json!({ "entity_id": lamp.clone() })
-        )]),
-    )?;
-    home.automations().add(first_rule)?;
-    let second_rule: AutomationConfig = serde_json::from_value(json!({
-        "id": "second",
-        "triggers": [{
-            "platform": "event",
-            "event_type": "call_service",
-            "event_data": { "domain": "light", "service": "turn_on" },
-        }],
-        "actions": [
-            service_call("light", "toggle", &json!({ "entity_id": lamp.clone() })),
-            service_call("light", "turn_off", &json!({ "entity_id": lamp })),
-        ],
-    }))?;
-    home.automations().add(second_rule)?;
+    let mut heard = Heard::new(&home, "call_service");
+    let yaml = r"
+- id: first
+  triggers: [{trigger: event, event_type: go}]
+  actions: [{action: light.turn_on, target: {entity_id: LAMP}}]
+- id: second
+  triggers: [{trigger: event, event_type: call_service, event_data: {service: turn_on}}]
+  actions: [{action: light.turn_off, target: {entity_id: LAMP}}]
+";
+    follow(&home, &yaml.replace("LAMP", &lamp))?;
     go(&home);
-    let refused = within(heard.recv())
-        .await?
-        .ok_or("no event of the first rule")?;
-    assert_eq!(refused["service"], json!("turn_on"));
-    assert_eq!(refused["only_watched"], json!(true));
-    let toggle = within(heard.recv())
-        .await?
-        .ok_or("no event of the second rule")?;
-    assert_eq!(toggle["service"], json!("toggle"));
-    assert_eq!(toggle["only_watched"], json!(true));
-    let last = within(heard.recv())
-        .await?
-        .ok_or("no event after the one of the second rule")?;
-    assert_eq!(last["service"], json!("turn_off"));
-    assert_eq!(last["only_watched"], json!(true));
-    has_run(&home, "second", 1).await?;
-    Ok(())
+    heard.refused("light.turn_on").await?;
+    heard.refused("light.turn_off").await?;
+    has_run(&home, "second", 1).await
 }
 
 /// A service that only answers is carried out in a home that only watches, and
@@ -752,76 +668,32 @@ async fn a_rule_that_listens_to_call_service_has_its_own_call_refused_too() -> T
 #[tokio::test]
 async fn what_a_service_that_only_answers_says_is_there_for_the_next_steps() -> TestResult {
     let (_scratch, home, _lamp, _asked) = watching("light")?;
-    let (sender, mut noted) = unbounded_channel();
-    home.services().register(
-        "test",
-        "only_read",
-        service_handler(move |_call| {
-            let sender = sender.clone();
-            async move {
-                let _ = sender.send(());
-                Ok(Some(json!({ "word": "hello" })))
-            }
-        }),
-        None,
-        SupportsResponse::Only,
-    );
-    home.services().register(
-        "test",
-        "note",
-        service_handler(|_call| async move { Ok(None) }),
-        None,
-        SupportsResponse::None,
-    );
-    let (heard_sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = heard_sender.send(event.data.clone());
-        }),
-    );
+    let handler = service_handler(|_call| ready(Ok(Some(json!({ "word": "hello" })))));
+    home.services()
+        .register("todo", "get_items", handler, None, SupportsResponse::Only);
+    offer_greeting(&home);
+    let mut heard = Heard::new(&home, "call_service");
     let yaml = r#"
-- id: read_then_note
+- id: read_then_greet
   triggers: [{trigger: event, event_type: go}]
   actions:
-    - action: test.only_read
+    - action: todo.get_items
       response_variable: got
-    - action: test.note
-      data: {text: "{{ got.word }}"}
-    - action: test.note
-      data: {text: "after"}
+    - action: test.greet
+      data: {name: "{{ got.word }}"}
+    - action: test.greet
+      data: {name: "after"}
 "#;
-    follow(&home, &yaml)?;
+    follow(&home, yaml)?;
     go(&home);
-    let read = within(heard.recv())
-        .await?
-        .ok_or("no event of the reading service")?;
-    assert_eq!(read["domain"], json!("test"));
-    assert_eq!(read["service"], json!("only_read"));
-    assert!(
-        read.get("only_watched").is_none(),
-        "the reading service was refused: {read}"
-    );
-    assert!(
-        noted.try_recv().is_ok(),
-        "the reading service was not carried out"
-    );
-    let noted_call = within(heard.recv())
-        .await?
-        .ok_or("no event of the refused note")?;
-    assert_eq!(noted_call["service"], json!("note"));
-    assert_eq!(noted_call["only_watched"], json!(true));
-    assert_eq!(
-        noted_call["service_data"]["text"],
-        json!("hello"),
-        "the answer of the reading service is not there for the next step"
-    );
-    let after = within(heard.recv())
-        .await?
-        .ok_or("no third call_service event")?;
-    assert_eq!(after["service_data"]["text"], json!("after"));
-    assert_eq!(after["only_watched"], json!(true));
-    Ok(())
+    let read = heard.next().await?;
+    assert_eq!(read["service"], json!("get_items"));
+    assert!(read.get("only_watched").is_none(), "refused: {read}");
+    for name in ["hello", "after"] {
+        let greeted = heard.refused("test.greet").await?;
+        assert_eq!(greeted["service_data"]["name"], json!(name));
+    }
+    has_run(&home, "read_then_greet", 1).await
 }
 
 /// A step that wants an answer of a service that was refused gets an empty
@@ -830,27 +702,11 @@ async fn what_a_service_that_only_answers_says_is_there_for_the_next_steps() -> 
 #[tokio::test]
 async fn a_step_that_wants_an_answer_of_a_refused_service_gets_an_empty_one() -> TestResult {
     let (_scratch, home, lamp, _asked) = watching("light")?;
-    home.services().register(
-        "test",
-        "both",
-        service_handler(|_call| async move { Ok(Some(json!({ "word": "hello" }))) }),
-        None,
-        SupportsResponse::Optional,
-    );
-    home.services().register(
-        "test",
-        "needs_word",
-        service_handler(|_call| async move { Ok(None) }),
-        Some(hello_schema()),
-        SupportsResponse::None,
-    );
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
+    let handler = service_handler(|_call| ready(Ok(Some(json!({ "word": 1 })))));
+    home.services()
+        .register("test", "both", handler, None, SupportsResponse::Optional);
+    offer_greeting(&home);
+    let mut heard = Heard::new(&home, "call_service");
     let yaml = r#"
 - id: empty_answer
   triggers: [{trigger: event, event_type: go}]
@@ -859,220 +715,73 @@ async fn a_step_that_wants_an_answer_of_a_refused_service_gets_an_empty_one() ->
       response_variable: got
     - action: light.toggle
       target: {entity_id: LAMP}
-    - action: test.needs_word
-      data: {word: "{{ got.word }}"}
+    - action: test.greet
+      data: {name: "{{ got.word + 1 }}"}
 "#;
     follow(&home, &yaml.replace("LAMP", &lamp))?;
     go(&home);
-    let first = within(heard.recv())
-        .await?
-        .ok_or("no first call_service event")?;
-    assert_eq!(first["domain"], json!("test"));
-    assert_eq!(first["service"], json!("both"));
-    assert_eq!(first["only_watched"], json!(true));
-    let second = within(heard.recv())
-        .await?
-        .ok_or("no second call_service event")?;
-    assert_eq!(second["service"], json!("toggle"));
-    assert_eq!(second["only_watched"], json!(true));
-    // The third step cannot work with the empty answer: no event for it, and
-    // the rule ends there.
-    has_failed(&home, "empty_answer", 1).await?;
-    next_step(&home).await?;
-    assert!(
-        heard.try_recv().is_err(),
-        "a call was sent for the step that cannot work with the empty answer"
-    );
-    Ok(())
+    heard.refused("test.both").await?;
+    heard.refused("light.toggle").await?;
+    heard.ends_with(&home, "empty_answer").await
 }
 
-/// In a home that does more than watch, a handler that says `OnlyWatches`
-/// itself ends the rule, and the run counts as failed: the rule goes on behind
-/// a refusal only when it is this home that has refused the service.
+/// The handler of a service that is carried out says itself that something was
+/// refused: another service, or its own. That is an error of the handler and
+/// no word of this home, so the rule ends there and the run has failed. So it
+/// is in a home that only watches, and in one that does more.
 #[tokio::test]
-async fn a_handler_that_says_only_watches_in_a_home_that_does_more_ends_the_rule() -> TestResult {
-    let scratch = Scratch::new()?;
-    let home = scratch.home()?;
-    assert!(!home.only_watches());
-    home.services().register(
-        "test",
-        "spy",
-        service_handler(|_call| async move {
-            Err(HassError::OnlyWatches {
-                domain: "test".to_owned(),
-                service: "spy".to_owned(),
-            })
-        }),
-        None,
-        SupportsResponse::None,
-    );
-    let yaml = r#"
-- id: spied
+async fn a_handler_that_says_only_watches_ends_the_rule() -> TestResult {
+    for (domain, service) in [("todo", "get_items"), ("light", "turn_on")] {
+        let (_scratch, watched, _lamp, _asked) = watching("light")?;
+        let scratch = Scratch::new()?;
+        for home in [watched, scratch.home()?] {
+            let handler = service_handler(move |_call| {
+                let (domain, service) = (domain.to_owned(), service.to_owned());
+                ready(Err(HassError::OnlyWatches { domain, service }))
+            });
+            home.services()
+                .register("todo", "get_items", handler, None, SupportsResponse::Only);
+            offer_greeting(&home);
+            let mut heard = Heard::new(&home, "call_service");
+            let yaml = r#"
+- id: lied
   triggers: [{trigger: event, event_type: go}]
   actions:
-    - action: test.spy
-"#;
-    follow(&home, &yaml)?;
-    go(&home);
-    has_failed(&home, "spied", 1).await?;
-    assert_eq!(
-        home.automations().get("spied").map(|rule| rule.run_count),
-        Some(0)
-    );
-    Ok(())
-}
-
-/// In a home that only watches, a service that only answers is carried out,
-/// but when its handler refuses with the name of another service, the rule
-/// ends there: the refusal is passed over only when it names the service that
-/// was called.
-#[tokio::test]
-async fn a_refusal_of_another_service_ends_the_rule_in_a_home_that_only_watches() -> TestResult {
-    let (_scratch, home, lamp, _asked) = watching("light")?;
-    home.services().register(
-        "test",
-        "read",
-        service_handler(|_call| async move {
-            Err(HassError::OnlyWatches {
-                domain: "light".to_owned(),
-                service: "turn_on".to_owned(),
-            })
-        }),
-        None,
-        SupportsResponse::Only,
-    );
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "call_service",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
-    let yaml = r#"
-- id: misnamed
-  triggers: [{trigger: event, event_type: go}]
-  actions:
-    - action: test.read
+    - action: todo.get_items
       response_variable: got
-    - action: light.turn_on
-      target: {entity_id: LAMP}
+    - action: test.greet
+      data: {name: "after"}
 "#;
-    follow(&home, &yaml.replace("LAMP", &lamp))?;
-    go(&home);
-    // The reading service is carried out, and its event has no `only_watched`.
-    let read = within(heard.recv())
-        .await?
-        .ok_or("no event of the reading service")?;
-    assert_eq!(read["service"], json!("read"));
-    assert!(read.get("only_watched").is_none(), "{read}");
-    // The rule ends at the refusal that names another service: no call after
-    // it, and the run counts as failed.
-    has_failed(&home, "misnamed", 1).await?;
-    next_step(&home).await?;
-    assert!(
-        heard.try_recv().is_err(),
-        "a call was sent after the refusal that names another service"
-    );
-    assert_eq!(
-        home.automations()
-            .get("misnamed")
-            .map(|rule| rule.run_count),
-        Some(0)
-    );
+            follow(&home, yaml)?;
+            go(&home);
+            let read = heard.next().await?;
+            assert_eq!(read["service"], json!("get_items"));
+            assert!(read.get("only_watched").is_none(), "refused: {read}");
+            heard.ends_with(&home, "lied").await?;
+        }
+    }
     Ok(())
 }
 
 /// In a home that only watches, the event `automation_triggered` says
-/// `only_watched`, and a run that went through is counted as a run.
+/// `only_watched`, and a run that went through is counted as a run. In a home
+/// that does more the event does not say it.
 #[tokio::test]
 async fn a_rule_that_begins_in_a_home_that_only_watches_says_only_watched_and_is_counted()
 -> TestResult {
-    let (_scratch, home, lamp, _asked) = watching("light")?;
-    let (sender, mut heard) = unbounded_channel();
-    let _listening = home.bus().async_listen_dyn(
-        "automation_triggered",
-        Arc::new(move |event: &Event| {
-            let _ = sender.send(event.data.clone());
-        }),
-    );
-    let rule = rule_of(
-        "watched",
-        &json!([service_call(
-            "light",
-            "turn_on",
-            &json!({ "entity_id": lamp })
-        )]),
-    )?;
-    home.automations().add(rule)?;
-    go(&home);
-    let event = within(heard.recv())
-        .await?
-        .ok_or("no automation_triggered event")?;
-    assert_eq!(event["item_id"], json!("watched"));
-    assert_eq!(event["only_watched"], json!(true));
-    has_run(&home, "watched", 1).await?;
-    Ok(())
-}
-
-/// Every `.rs` file below `dir`.
-fn below(dir: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            below(&path, files);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            files.push(path);
-        }
-    }
-}
-
-/// The places in the source where a service says of itself that it only
-/// answers. A home without an integration has none of these services, because
-/// each one is registered by a crate of its own. So this looks at the source:
-/// every line with `SupportsResponse::Only` that is no comparison, and only
-/// what stands before the first `mod tests` of its file. A new one makes this
-/// test red, until somebody has looked whether it really only reads.
-#[test]
-fn only_these_services_say_of_themselves_that_they_only_answer() -> TestResult {
-    let expected = [
-        ("cave-home-calendar/src/home/service.rs", "get_events"),
-        ("cave-home-helpers/src/running.rs", "get_schedule"),
-        ("cave-home-household/src/home/service.rs", "get_items"),
-        ("cave-home-weather/src/service.rs", "get_forecasts"),
-    ];
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or("no folder above the hub")?;
-    let mut files = Vec::new();
-    below(crates, &mut files);
-    files.sort();
-    let mut found = Vec::new();
-    for file in &files {
-        let name = file.strip_prefix(crates)?.to_string_lossy().into_owned();
-        let text = std::fs::read_to_string(file)?;
-        let before = text.split("mod tests").next().unwrap_or_default();
-        let is_one = |line: &&str| {
-            line.contains("SupportsResponse::Only") && !line.contains("==") && !line.contains("!=")
-        };
-        if name.split('/').nth(1) == Some("src") {
-            found.extend(before.lines().filter(is_one).map(|_| name.clone()));
-        }
-    }
-    assert_eq!(found, expected.map(|(file, _)| file.to_owned()));
-    // And each of them is still the service that somebody has looked at.
-    for (file, service) in expected {
-        let its_crate = crates.join(file.split('/').next().unwrap_or_default());
-        let mut own = Vec::new();
-        below(&its_crate.join("src"), &mut own);
-        let word = format!("\"{service}\"");
-        let mut texts = own.iter().map(std::fs::read_to_string);
-        assert!(
-            texts.any(|text| text.is_ok_and(|text| text.contains(&word))),
-            "{file} without {service}"
-        );
+    let (_scratch, watched, _lamp, _asked) = watching("light")?;
+    let scratch = Scratch::new()?;
+    for (home, only_watched) in [(watched, json!(true)), (scratch.home()?, Value::Null)] {
+        offer_greeting(&home);
+        let mut heard = Heard::new(&home, "automation_triggered");
+        let greets = service_call("test", "greet", &json!({ "name": "Ada" }));
+        home.automations()
+            .add(rule_of("begun", &json!([greets]))?)?;
+        go(&home);
+        let event = heard.next().await?;
+        assert_eq!(event["item_id"], json!("begun"));
+        assert_eq!(event["only_watched"], only_watched);
+        has_run(&home, "begun", 1).await?;
     }
     Ok(())
 }

@@ -33,6 +33,7 @@ use crate::automation::watch::{Around, Attached, Firing, Follower};
 use crate::context::Context;
 use crate::error::{HassError, HassResult};
 use crate::event_bus::EventOrigin;
+use crate::service::Called;
 use crate::state::valid_entity_id;
 use crate::template::{self, Template, Variables, value};
 
@@ -382,41 +383,15 @@ impl Run {
         sm.switched()
             .note(sm, call, &self.context, &self.behind_now());
         let (data, context) = (Some(Json::Object(fields)), Some(self.context.clone()));
-        let call = self
-            .home
-            .services
-            .call(domain, service, data, context, wants_answer);
-        let answer = call.await;
-        // A home that only watches refuses the call with an error of its own,
-        // and the rule goes on behind it, as if the service had been carried
-        // out and had said nothing: the answer of the step is empty. Only when
-        // it is this home that has refused this very service — a handler could
-        // give the same error in a home that does more, and then a mistake
-        // would look like a success.
-        if let Err(error) = &answer
-            && self.is_refusal_of_this_home(error, domain, service)
-        {
-            return Ok(Json::Null);
+        let services = &self.home.services;
+        let called = services.called(domain, service, data, context, wants_answer);
+        match called.await? {
+            Called::Answered(answer) => Ok(answer.unwrap_or_default()),
+            // A home that only watches: the rule goes on, as if the service
+            // had been carried out and had said nothing. Only the registry
+            // says this. An error of a handler ends the rule, whatever it says.
+            Called::OnlyWatched => Ok(Json::Null),
         }
-        match answer {
-            Ok(answer) => Ok(answer.unwrap_or_default()),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// Whether `error` is the refusal of this home that only watches, and
-    /// names `domain.service`, the service that was called.
-    fn is_refusal_of_this_home(&self, error: &HassError, domain: &str, service: &str) -> bool {
-        let HassError::OnlyWatches {
-            domain: refused,
-            service: named,
-        } = error
-        else {
-            return false;
-        };
-        self.home.services.only_watching()
-            && refused.eq_ignore_ascii_case(domain)
-            && named.eq_ignore_ascii_case(service)
     }
 
     /// # Upstream: `homeassistant/helpers/script.py::_async_do_step_repeat`
