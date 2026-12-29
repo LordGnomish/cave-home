@@ -33,6 +33,19 @@ pub struct Answer {
     /// What only those know who have the message.
     pub secret: String,
     pub says: Value,
+    /// What stands on the button, if it is to ask again before it says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
+    /// Until when it counts, in seconds since 1970, if not for as long as its
+    /// message. It counts once then, unless it only asks again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+}
+
+impl Answer {
+    pub const fn counts_once(&self) -> bool {
+        self.until.is_some() && self.asks.is_none()
+    }
 }
 
 /// One thing that has happened, and one line in the file.
@@ -51,6 +64,8 @@ pub enum Record {
     Due { topic: String, id: String },
     /// A message that waited will not be delivered.
     Cancelled { topic: String, id: String },
+    /// The button with this secret, which counts once, has been pressed.
+    Pressed { secret: String },
 }
 
 /// A message on the board.
@@ -86,8 +101,8 @@ pub struct Full;
 #[derive(Debug)]
 pub struct Board {
     shelves: BTreeMap<String, Shelf>,
-    /// The topic and the message a secret belongs to.
-    secrets: HashMap<String, Value>,
+    /// The answers of the messages that were delivered, by their secrets.
+    secrets: HashMap<String, Answer>,
     room: Room,
     last: u64,
 }
@@ -149,6 +164,14 @@ impl Board {
                 self.take_waiting(&topic, &id)?;
                 None
             }
+            Record::Pressed { secret } => {
+                self.secrets.remove(&secret);
+                let kept = self.shelves.values_mut().flat_map(|it| &mut it.delivered);
+                for kept in kept {
+                    kept.answers.retain(|answer| answer.secret != secret);
+                }
+                None
+            }
         }
     }
 
@@ -162,8 +185,7 @@ impl Board {
         let number = self.count();
         kept.number = number;
         for answer in &kept.answers {
-            self.secrets
-                .insert(answer.secret.clone(), answer.says.clone());
+            self.secrets.insert(answer.secret.clone(), answer.clone());
         }
         let place = self.shelves.get_mut(&kept.message.topic)?;
         place.bytes += kept.message.size();
@@ -295,9 +317,11 @@ impl Board {
         found
     }
 
-    /// What the button with `secret` says, while its message is there.
-    pub fn answer(&self, secret: &str) -> Option<Value> {
-        self.secrets.get(secret).cloned()
+    /// The answer of the button with `secret`, while its message is there.
+    pub fn answer(&self, secret: &str, now: u64) -> Option<Answer> {
+        let answer = self.secrets.get(secret)?;
+        let has_ended = answer.until.is_some_and(|until| until <= now);
+        (!has_ended).then(|| answer.clone())
     }
 
     /// Everything on the board, as what has to happen for it to be there.
@@ -323,7 +347,7 @@ impl Board {
 }
 
 /// The buttons of `kept` say nothing any more.
-fn forget(secrets: &mut HashMap<String, Value>, kept: &Kept) {
+fn forget(secrets: &mut HashMap<String, Answer>, kept: &Kept) {
     for answer in &kept.answers {
         secrets.remove(&answer.secret);
     }
@@ -481,13 +505,18 @@ mod tests {
             answers: vec![Answer {
                 secret: "s".to_owned(),
                 says: json!({ "action": "YES" }),
+                asks: None,
+                until: None,
             }],
             waiting: false,
         });
-        assert_eq!(board.answer("s"), Some(json!({ "action": "YES" })));
-        assert_eq!(board.answer("t"), None);
+        assert_eq!(
+            board.answer("s", 0).map(|answer| answer.says),
+            Some(json!({ "action": "YES" }))
+        );
+        assert_eq!(board.answer("t", 0), None);
         board.expire(110);
-        assert_eq!(board.answer("s"), None);
+        assert_eq!(board.answer("s", 0), None);
     }
 
     #[test]

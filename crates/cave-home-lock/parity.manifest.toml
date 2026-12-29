@@ -3,7 +3,7 @@
 # Phase 1 ships the residential lock *safety brain*: the door-lock state
 # machine (HA `lock` entity-domain semantics — optimistic apply, confirm/fail
 # settling, jam handling, capability gating, illegal-transition rejection), the
-# keypad-PIN credential model (validated value object, opaque digest, constant-
+# keypad-PIN credential model (validated value object, in no log, constant-
 # time-ish compare, brute-force lock-out), and the EN/DE/TR grandma-friendly
 # status labels + advice. This is the pure logic every vendor adapter, Portal
 # tile and voice reply will consume.
@@ -78,15 +78,15 @@ ours = "src/machine.rs::TransitionError"
 
 [[mapped]]
 spec = "Keypad PIN value object: validated, non-empty, length-bounded, digits-only"
-ours = "src/code.rs::LockCode"
+ours = "cave-home-tries, src/code.rs::LockCode"
 
 [[mapped]]
-spec = "No-plaintext credential contract: opaque digest + constant-time-ish compare"
-ours = "src/code.rs::{CodeDigest,CodeCredential::verify}"
+spec = "Credential contract: only the same digits are right, constant-time-ish compare"
+ours = "cave-home-tries, src/code.rs::CodeCredential::verify"
 
 [[mapped]]
 spec = "Keypad brute-force lock-out after N consecutive failures"
-ours = "src/code.rs::CodeCredential"
+ours = "cave-home-tries, src/code.rs::CodeCredential"
 
 [[mapped]]
 spec = "Grandma-friendly EN/DE/TR status label & advice per state (Charter §6.3, ADR-007)"
@@ -97,7 +97,7 @@ spec = "Nuki MQTT API 1.6 §4.2: the topics of a device, its last will, kept val
 ours = "src/home/broker.rs"
 
 [[mapped]]
-spec = "Nuki MQTT API 1.6 §4.3: lockAction, commandResponse with the error codes of the Smart Lock API §6, one command at a time, ten seconds for a command to arrive"
+spec = "Nuki MQTT API 1.6 §4.3: lockAction, commandResponse with the error codes of the Smart Lock API §6, one command at a time, ten seconds for a command to arrive (at QoS 0, so that it cannot come again after them)"
 ours = "src/home/broker.rs + src/home/codes.rs::Fault + src/home/orders.rs"
 
 [[mapped]]
@@ -126,7 +126,7 @@ ours = "src/home/services.rs"
 
 [[mapped]]
 spec = "HA lock: code_format, and a code of the household for everything that lets somebody in"
-ours = "src/home/orders.rs::Guard + src/home/things.rs"
+ours = "src/home/orders.rs::Guard + src/home/things.rs; cave-home-tries, src/keypad.rs"
 
 [[mapped]]
 spec = "HA lock: every state, `jammed`, `opening` and `open` included, and `unavailable` and `unknown` for what is not known"
@@ -193,7 +193,7 @@ note     = "ADR-016: protocol-pillar locks (e.g. Zigbee DoorLock cluster, Z-Wave
 [[unmapped]]
 area     = "Real cryptographic PIN hashing (salted Argon2id/scrypt, constant-time crate)"
 priority = "phase-1b"
-note     = "ADR-016: the Phase-1 digest in code::CodeDigest is a deliberately dependency-free fold and is NOT password-grade. The Phase-1b adapter swaps in a salted password KDF + a vetted constant-time primitive behind the same validate/digest/compare contract this crate already owns."
+note     = "ADR-016: a home that runs has the code of the household in its memory as it was typed, and writes it into no file beside the settings and their copy. The Phase-1b adapter swaps in a salted password KDF + a vetted constant-time primitive behind the same validate/compare contract that cave-home-tries already owns."
 
 [[unmapped]]
 area     = "Legacy lock-state compatibility / pre-current HA state names"
@@ -224,15 +224,15 @@ ours         = "src/machine.rs::tests::redundant_in_flight_command_rejected"
 
 [[spec_test]]
 designed_for = "Keypad PIN validation boundaries (length / digits-only)"
-ours         = "src/code.rs::tests"
+ours         = "cave-home-tries, src/code.rs::tests"
 
 [[spec_test]]
 designed_for = "Brute-force lock-out: refuses even the correct PIN once locked out"
-ours         = "src/code.rs::tests::locked_out_refuses_even_correct_pin"
+ours         = "cave-home-tries, src/code.rs::tests::locked_out_refuses_even_correct_pin"
 
 [[spec_test]]
 designed_for = "No-plaintext: a PIN never leaks through Debug"
-ours         = "src/code.rs::tests::debug_never_reveals_digits"
+ours         = "cave-home-tries, src/code.rs::tests::debug_never_reveals_digits"
 
 [[spec_test]]
 designed_for = "Grandma-friendly UX carries no implementation jargon (Charter §6.3)"

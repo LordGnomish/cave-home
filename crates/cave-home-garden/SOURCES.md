@@ -19,4 +19,6 @@ has in `tests/test_calc.py`, with other keys. The others are made up by
   the whole message.
 - What Home Assistant converts itself (`vpd`) has one place behind the point here, like
   everything else.
-- There are at most eight stations.
+- Wind, rain, light and other things that cannot be below 0 are unknown then.
+- There are at most eight stations. One that is silent for three days gives its place
+  to a new one that needs it.

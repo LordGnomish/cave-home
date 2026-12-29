@@ -6,12 +6,29 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 repository.workspace   = true
-description = "cave-home-air-quality — CO2/PM2.5/VOC/radon sensors (AirGradient, Awair, IKEA Vindriktning, Airthings); port method: the vendor adapters are not written yet + spec-based (AQI engine) (ADR-019)"
+description = "cave-home-air-quality — CO2/PM2.5/VOC/radon sensors (AirGradient; Awair, IKEA Vindriktning and Airthings are not written yet); port method: behaviour (AirGradient) + spec-based (AQI engine) (ADR-019)"
 
 [package.metadata.cave-home]
 upstream    = "home-assistant/core (airgradient, awair, airthings)"
-port-method = "the vendor adapters are not written yet + spec-based (AQI engine)"
+port-method = "behaviour (AirGradient) + spec-based (AQI engine)"
 adr         = "ADR-019"
+
+[dependencies]
+# Sensors as Home Assistant has them, and HTTP.
+cave-home-energy = { path = "../cave-home-energy" }
+cave-home-hub    = { path = "../cave-home-hub" }
+serde_json  = "1"
+thiserror   = "2"
+tokio       = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing     = "0.1"
+
+[dev-dependencies]
+# Rules from the text of a page.
+cave-home-automation = { path = "../cave-home-automation" }
+cave-home-energy = { path = "../cave-home-energy", features = ["testing"] }
+parking_lot = "0.12"
+time  = { version = "0.3", features = ["macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 
 [lints]
 workspace = true

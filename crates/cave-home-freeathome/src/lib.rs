@@ -20,7 +20,7 @@
 //! - [`client`] — requests, answers and the WebSocket.
 //! - [`tls`] — the certificate the access point has to have.
 //! - [`auth`], [`config`], [`rest`], [`event`], [`model`], [`error`],
-//!   [`reconnect`], [`metrics`] — what the client is made of.
+//!   [`metrics`] — what the client is made of.
 
 #![allow(clippy::module_name_repetitions)]
 #![allow(clippy::missing_errors_doc)]
@@ -39,7 +39,6 @@ pub mod event;
 pub mod home;
 pub mod metrics;
 pub mod model;
-pub mod reconnect;
 pub mod rest;
 pub mod tls;
 
@@ -52,6 +51,5 @@ pub use event::{DatapointUpdate, FreeAtHomeEvent, parse_datapoint_address, parse
 pub use home::{FreeAtHome, FreeAtHomeConfig, FreeAtHomeStatus, Pace};
 pub use metrics::Metrics;
 pub use model::DeviceListResponse;
-pub use reconnect::Backoff;
 pub use rest::{HttpMethod, RestRequest};
 pub use tls::{AccessPointCertificate, Fingerprint};

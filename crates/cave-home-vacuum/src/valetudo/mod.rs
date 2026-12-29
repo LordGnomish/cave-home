@@ -44,7 +44,8 @@
 //! name it is on the broker. Its address counts as long as it answers there,
 //! because it knows more (the quiet time, the mop in the dock) and because
 //! whoever asks for something hears whether it has worked. A message to a broker
-//! has no answer: there, only that the robot is not there is an error.
+//! has no answer: there, only that the robot is not there is an error. It counts for
+//! ten seconds, and a robot that is away does not hear it later.
 //!
 //! A robot is itself and not its address: it keeps its place in the home when it
 //! gets another one, and another robot that gets the old address is another one.

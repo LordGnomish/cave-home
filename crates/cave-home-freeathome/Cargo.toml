@@ -18,6 +18,8 @@ cave-home-free-home  = { path = "../cave-home-free-home" }
 # The running home, and its way of telling the names of rooms apart.
 cave-home-hub        = { path = "../cave-home-hub" }
 cave-home-core       = { path = "../cave-home-core" }
+# Pauses that get longer, before an access point is tried again.
+cave-home-tries      = { path = "../cave-home-tries" }
 base64       = "0.23"
 futures-util = "0.3"
 parking_lot  = "0.12"

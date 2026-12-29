@@ -11,6 +11,7 @@
 //! An alarm does not know who types. So it has one queue for everybody.
 
 use cave_home_hub::Clock;
+use cave_home_tries::pause_after;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -89,7 +90,7 @@ impl Tries {
             past.wrong = 0;
         }
         if let Some(pauses) = past.wrong.checked_sub(FREE) {
-            let pause = (FIRST_PAUSE * 2_u32.pow(pauses.min(10))).min(LONGEST_PAUSE);
+            let pause = pause_after(pauses, FIRST_PAUSE, LONGEST_PAUSE);
             let next = past.last.saturating_add(pause);
             clock.sleep(next.saturating_sub(clock.running())).await;
         }

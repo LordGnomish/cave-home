@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What ends a rule before its last step: somebody turns it off, puts another
-//! one in its place or takes it away. In Home Assistant, release 2026.5.2, a
+//! one in its place or takes it away. In Home Assistant, a
 //! rule stops there as well (`_async_disable` and `async_will_remove_from_hass`
-//! in `components/automation/__init__.py`).
+//! in `components/automation/entity.py`).
 
 use cave_home_automation::automation::{Action, AutomationConfig, Trigger};
 use serde_json::json;

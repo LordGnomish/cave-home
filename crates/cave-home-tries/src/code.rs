@@ -1,24 +1,12 @@
-//! Code/PIN unlock model.
+// SPDX-License-Identifier: Apache-2.0
+//! The code of a household, and how often somebody may be wrong about it.
 //!
-//! Many residential locks accept a numeric PIN at a keypad. This module models
-//! the *value object* (a validated, bounded PIN) and the *verification
-//! contract* — comparing a presented PIN against a stored credential — without
-//! ever holding a plaintext PIN to compare against.
+//! A [`LockCode`] is what somebody types at a door. [`CodeCredential`] compares it
+//! with the right one, digit by digit, and counts the wrong ones.
 //!
-//! # Security stance (Phase 1 vs Phase 1b)
-//!
-//! cave-home does **not** store plaintext PINs. The settled credential here is
-//! an opaque digest ([`CodeDigest`]) plus a comparison that runs in time
-//! independent of how many leading bytes happen to match, so a keypad attacker
-//! cannot learn a PIN one byte at a time from timing.
-//!
-//! The digest in *this* crate is a deliberately simple, dependency-free folding
-//! function — it is **not** a cryptographic hash and must not be relied on for
-//! at-rest secrecy. Real password-grade hashing (Argon2id / scrypt, per-lock
-//! salt, a constant-time crate) is a Phase-1b adapter concern, enumerated in
-//! `parity.manifest.toml` against ADR-016. This crate owns the *contract*
-//! (validate, digest, constant-time compare, lock-out semantics); the adapter
-//! swaps in the real primitive behind the same shape.
+//! Nothing here is written into a file. That would take a hash (Argon2id or scrypt,
+//! with a salt), which is missing: ADR-016, and `[[unmapped]]` in the
+//! `parity.manifest.toml` of cave-home-lock.
 
 /// Minimum PIN length we accept. Four digits is the residential keypad floor.
 pub const MIN_CODE_LEN: usize = 4;
@@ -51,30 +39,30 @@ impl core::fmt::Display for CodeError {
     }
 }
 
-impl std::error::Error for CodeError {}
+impl core::error::Error for CodeError {}
 
 /// A validated keypad PIN.
 ///
 /// Construction enforces the length and digit-only invariants up front, so the
 /// rest of the system never has to defend against an empty or malformed PIN.
-/// The PIN is held only long enough to digest it for storage or to verify a
-/// presented attempt; it is never exposed back out as a string.
+/// It is never exposed back out as a string.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LockCode {
-    digits: Vec<u8>,
+    /// The digits, and a 0 byte at each place after the last one.
+    digits: [u8; MAX_CODE_LEN],
 }
 
-// Hand-written so a PIN never lands in a log line via `{:?}`.
 impl core::fmt::Debug for LockCode {
+    /// A log shows of a code how long it is, and nothing else.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("LockCode")
-            .field("len", &self.digits.len())
+            .field("len", &self.len())
             .finish_non_exhaustive()
     }
 }
 
 impl LockCode {
-    /// Validate and construct a PIN from a string of keypad digits.
+    /// Four to twelve digits are a code, and nothing else is one.
     ///
     /// # Errors
     /// Returns [`CodeError`] if the PIN is empty, outside
@@ -89,72 +77,28 @@ impl LockCode {
         if raw.len() > MAX_CODE_LEN {
             return Err(CodeError::TooLong);
         }
-        let mut digits = Vec::with_capacity(raw.len());
-        for b in raw.bytes() {
+        let mut digits = [0; MAX_CODE_LEN];
+        for (place, b) in raw.bytes().enumerate() {
             if !b.is_ascii_digit() {
                 return Err(CodeError::NotDigits);
             }
-            digits.push(b);
+            digits[place] = b;
         }
         Ok(Self { digits })
     }
 
-    /// The number of digits in the PIN. Length is not secret.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.digits.len()
+    fn len(&self) -> usize {
+        self.digits.iter().filter(|digit| **digit != 0).count()
     }
 
-    /// Whether the PIN has no digits. Always `false` for a constructed
-    /// [`LockCode`] (kept for API completeness / clippy's `is_empty` lint).
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.digits.is_empty()
-    }
-
-    /// Reduce this PIN to an opaque, storable digest.
+    /// Two codes are the same only if all their digits are, and each place is
+    /// looked at, wherever the first difference is.
     ///
-    /// See the module docs: this is a dependency-free fold, **not** a
-    /// cryptographic hash. The adapter swaps in real hashing in Phase 1b.
-    #[must_use]
-    pub fn digest(&self) -> CodeDigest {
-        CodeDigest::of(&self.digits)
-    }
-}
-
-/// An opaque, storable representation of a PIN. Comparable in constant time but
-/// not reversible to the original digits by this crate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CodeDigest([u8; 8]);
-
-impl CodeDigest {
-    /// Fold a byte slice into a fixed-width digest. Order-sensitive and
-    /// length-sensitive so distinct PINs collide only by accident, not by
-    /// construction — but, again, this is not a security-grade hash.
-    fn of(bytes: &[u8]) -> Self {
-        // FNV-1a-style 64-bit fold, split into 8 bytes. Deterministic and
-        // std-only; the Phase-1b adapter replaces this with a salted KDF.
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for &b in bytes {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        // Mix the length in so "12" and "1212..." cannot trivially align.
-        hash ^= bytes.len() as u64;
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        Self(hash.to_le_bytes())
-    }
-
-    /// Compare two digests in time independent of where they first differ.
-    ///
-    /// Both digests are the same fixed width, so this loops a constant number
-    /// of times and accumulates differences without an early return — a keypad
-    /// attacker learns nothing from how long a rejection took.
-    #[must_use]
-    pub fn ct_eq(&self, other: &Self) -> bool {
-        let mut diff: u8 = 0;
-        for i in 0..self.0.len() {
-            diff |= self.0[i] ^ other.0[i];
+    /// So how long a wrong code takes says nothing about how wrong it was.
+    fn ct_eq(&self, other: &Self) -> bool {
+        let mut diff = 0;
+        for place in 0..MAX_CODE_LEN {
+            diff |= self.digits[place] ^ other.digits[place];
         }
         diff == 0
     }
@@ -174,13 +118,12 @@ pub enum CodeVerdict {
 
 /// Stored keypad credential plus failed-attempt accounting.
 ///
-/// This is the safety logic around a PIN: it never holds the plaintext (only
-/// the digest), it counts consecutive failures, and it refuses further attempts
-/// once a threshold is crossed — the classic keypad lock-out that stops a
-/// brute-force walk of every 4-digit PIN.
+/// This is the safety logic around a PIN: it counts consecutive failures, and it
+/// refuses further attempts once a threshold is crossed — the classic keypad
+/// lock-out that stops a brute-force walk of every 4-digit PIN.
 #[derive(Debug, Clone)]
 pub struct CodeCredential {
-    expected: CodeDigest,
+    expected: LockCode,
     failures: u32,
     max_failures: u32,
 }
@@ -189,46 +132,46 @@ impl CodeCredential {
     /// Number of consecutive wrong PINs allowed before lock-out, by default.
     pub const DEFAULT_MAX_FAILURES: u32 = 5;
 
-    /// Enroll a credential from a validated PIN, using the default lock-out
-    /// threshold.
+    /// Nobody has been wrong yet, and the fifth wrong code in a row is one too
+    /// many.
     #[must_use]
     pub fn enroll(code: &LockCode) -> Self {
         Self::enroll_with_limit(code, Self::DEFAULT_MAX_FAILURES)
     }
 
-    /// Enroll a credential with an explicit consecutive-failure threshold.
+    /// The same with another number than five. With 0 no code is ever right.
     #[must_use]
     pub fn enroll_with_limit(code: &LockCode, max_failures: u32) -> Self {
         Self {
-            expected: code.digest(),
+            expected: code.clone(),
             failures: 0,
             max_failures,
         }
     }
 
-    /// Whether the credential is currently locked out.
+    /// Whether no code is right until [`Self::reset`].
     #[must_use]
     pub const fn is_locked_out(&self) -> bool {
         self.failures >= self.max_failures
     }
 
-    /// Consecutive failed attempts since the last acceptance / reset.
+    /// How many wrong codes there have been since the last right one or the last
+    /// reset. Those that come when there were too many already do not count.
     #[must_use]
     pub const fn failure_count(&self) -> u32 {
         self.failures
     }
 
-    /// Verify a presented PIN.
+    /// After too many wrong codes in a row none is right until [`Self::reset`],
+    /// the right one included.
     ///
-    /// On a correct PIN the failure counter resets. On a wrong PIN it
-    /// increments and, once the threshold is reached, every further attempt —
-    /// correct or not — is refused with [`CodeVerdict::LockedOut`] until
-    /// [`CodeCredential::reset`] is called.
+    /// The one that is too many says [`CodeVerdict::LockedOut`] already. A right
+    /// one before it makes the count begin anew.
     pub fn verify(&mut self, presented: &LockCode) -> CodeVerdict {
         if self.is_locked_out() {
             return CodeVerdict::LockedOut;
         }
-        if presented.digest().ct_eq(&self.expected) {
+        if presented.ct_eq(&self.expected) {
             self.failures = 0;
             CodeVerdict::Accepted
         } else {
@@ -241,8 +184,7 @@ impl CodeCredential {
         }
     }
 
-    /// Clear a lock-out and reset the failure counter (e.g. after an
-    /// administrator override or a cool-down timer elapses).
+    /// From here on nobody has been wrong.
     pub const fn reset(&mut self) {
         self.failures = 0;
     }
@@ -265,7 +207,6 @@ mod tests {
     fn accepts_minimum_length() -> TestResult {
         let c = LockCode::parse("1234")?;
         assert_eq!(c.len(), 4);
-        assert!(!c.is_empty());
         Ok(())
     }
 
@@ -301,26 +242,39 @@ mod tests {
     }
 
     #[test]
-    fn matching_codes_digest_equal() -> TestResult {
-        let a = LockCode::parse("9182")?.digest();
-        let b = LockCode::parse("9182")?.digest();
+    fn matching_codes_are_equal() -> TestResult {
+        let a = LockCode::parse("9182")?;
+        let b = LockCode::parse("9182")?;
         assert!(a.ct_eq(&b));
         Ok(())
     }
 
     #[test]
-    fn different_codes_digest_differ() -> TestResult {
-        let a = LockCode::parse("9182")?.digest();
-        let b = LockCode::parse("9183")?.digest();
+    fn different_codes_differ() -> TestResult {
+        let a = LockCode::parse("9182")?;
+        let b = LockCode::parse("9183")?;
         assert!(!a.ct_eq(&b));
         Ok(())
     }
 
     #[test]
-    fn order_sensitive_digest() -> TestResult {
-        let a = LockCode::parse("1234")?.digest();
-        let b = LockCode::parse("4321")?.digest();
+    fn the_order_of_the_digits_counts() -> TestResult {
+        let a = LockCode::parse("1234")?;
+        let b = LockCode::parse("4321")?;
         assert!(!a.ct_eq(&b), "digit order must matter");
+        Ok(())
+    }
+
+    #[test]
+    fn wrong_codes_are_counted_up_to_the_largest_number_and_no_further() -> TestResult {
+        let most = u32::MAX;
+        let mut credential = CodeCredential::enroll_with_limit(&LockCode::parse("4711")?, most);
+        credential.failures = most - 1;
+        let wrong = LockCode::parse("0815")?;
+        for _ in 0..3 {
+            assert_eq!(credential.verify(&wrong), CodeVerdict::LockedOut);
+            assert_eq!(credential.failure_count(), most);
+        }
         Ok(())
     }
 

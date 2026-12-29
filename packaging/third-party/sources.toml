@@ -116,6 +116,7 @@ data      = [
     "crates/cave-home-shelly/tests/recordings/home-assistant/*.json",
 ]
 read_for  = [
+    "cave-home-air-quality",
     "cave-home-alarm",
     "cave-home-automation",
     "cave-home-binary",
@@ -237,6 +238,18 @@ note      = "Taken under Apache-2.0."
 read_for  = ["cave-home-notify"]
 
 # ---- devices -----------------------------------------------------------------
+
+[[source]]
+name      = "airgradient"
+upstream  = "https://github.com/airgradienthq/python-airgradient"
+release   = "0.11.0"
+licence   = "MIT"
+copyright = "2024 AirGradient"
+text      = "airgradient.txt"
+note      = "The fields of both forms of an answer, and the names of the models. The firmware of the monitors is not read."
+files     = ["crates/cave-home-air-quality/src/airgradient/message.rs"]
+data      = ["crates/cave-home-air-quality/tests/airgradient/answers.json"]
+read_for  = ["cave-home-air-quality"]
 
 [[source]]
 name      = "aioesphomeapi"
@@ -408,7 +421,7 @@ read_for  = ["cave-home-solar-sunspec"]
 [[source]]
 name      = "connectedhomeip"
 upstream  = "https://github.com/project-chip/connectedhomeip"
-release   = "v1.3.0.0"
+release   = "v1.3.0.0 and v1.6.1.0"
 licence   = "Apache-2.0"
 copyright = "2020-2024 Project CHIP Authors, 2013-2018 Nest Labs, Inc., 2019 Google LLC"
 notice    = "connectedhomeip-NOTICE.txt"

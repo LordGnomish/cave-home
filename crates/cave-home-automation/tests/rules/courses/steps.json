@@ -28,5 +28,11 @@
  "a name in both kinds of variables": [[1.0, "test.say", {"kind": "second", "more": "second!", "only": 2}]],
  "a template that says something else than true": [[3.0, "test.say", {"n": 3}], [5.0, "test.say", {"completed": false}], [5.0, "test.say", {"other": true, "left": 4.0}]],
  "conditions without an answer in a repeat": [[1.0, "test.say", {"until": 1}], [1.0, "test.say", {"end": true}]],
- "a variable with the name wait": [[1.0, "test.say", {"a": true}], [1.0, "test.say", {"b": "mine"}], [2.0, "test.say", {"c": "mine"}], [2.0, "test.say", {"d": "mine"}]]
+ "a variable with the name wait": [[1.0, "test.say", {"a": true}], [1.0, "test.say", {"b": "mine"}], [2.0, "test.say", {"c": "mine"}], [2.0, "test.say", {"d": "mine"}]],
+ "a step that is only there for some": [[1.0, "test.say", {"text": "by a variable"}], [1.0, "test.say", {"text": "end"}], [2.0, "test.say", {"text": "by a later one"}], [2.0, "test.say", {"text": "end"}], [4.0, "test.say", {"text": "by a later one"}], [4.0, "test.say", {"text": "by a state"}]],
+ "what a trigger of a wait says": [[2.0, "test.say", {"who": "the lamp", "when": "before", "how": "on", "by": "state", "first": "event"}], [3.0, "test.say", {"who": "from inside"}], [3.0, "test.say", {"who": "from inside"}], [5.0, "test.say", {"who": "the event", "when": "before", "how": "nothing", "by": "event", "first": "event"}], [6.0, "test.say", {"who": "from inside"}], [6.0, "test.say", {"who": "from inside"}], [67.0, "test.say", {"who": "the rule", "when": "before", "how": "nothing", "by": "nobody", "first": "event"}], [68.0, "test.say", {"who": "from inside"}], [68.0, "test.say", {"who": "from inside"}]],
+ "an end that is no mistake and has an answer": [[1.0, "test.say", {}]],
+ "an end that is a mistake has no answer": "refused",
+ "an attribute does not say since when": "refused",
+ "a state that another entity says has no time": "refused"
 }

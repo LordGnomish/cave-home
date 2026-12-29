@@ -10,10 +10,12 @@
 //! the log says so: a message is never held back because of its colour.
 
 use super::board::Answer;
+use super::limits::Limits;
 use super::message::{Action, Attachment, Event, Message};
-use super::post::Post;
+use super::pictures::Pictures;
+use super::post::{Audience, Post};
 use super::settings::{self, FAMILY, Person};
-use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, now, secrets, server};
+use super::{KEPT_FOR, LONGEST_MESSAGE, LONGEST_TITLE, accounts, actions, answers, now, secrets};
 use crate::{DedupCache, Notification, Priority, RateLimiter, Topic};
 use cave_home_automation::service::service_handler;
 use cave_home_automation::state::valid_entity_id;
@@ -23,13 +25,14 @@ use futures_util::future::join_all;
 use parking_lot::Mutex;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 use time::OffsetDateTime;
 use time::format_description::well_known::Iso8601;
 use time::format_description::well_known::iso8601::{self, FormattedComponents};
+use tokio::sync::{self, OnceCell, OwnedMutexGuard};
 
 /// The domain of the services and of their entities.
 const NOTIFY: &str = "notify";
@@ -69,6 +72,9 @@ const NO_MATTER: [&str; 6] = [
 pub struct Speaker {
     home: Home,
     post: Arc<Post>,
+    pictures: Arc<Pictures>,
+    /// How long after its message a button that asks again works.
+    asks_again_for: u64,
     /// Where the phones find the hub.
     address: String,
     people: Vec<Listed>,
@@ -81,6 +87,8 @@ pub struct Speaker {
     said: Option<Mutex<DedupCache>>,
     /// The number for the next message to several people.
     shared: AtomicU64,
+    /// Whose turn it is, by person and tag, while somebody has it.
+    turns: Mutex<BTreeMap<String, Arc<sync::Mutex<()>>>>,
     /// What the log has said about things a phone cannot show.
     left_out: Mutex<BTreeSet<String>>,
 }
@@ -104,9 +112,10 @@ impl Speaker {
     pub fn begin(
         home: &Home,
         post: Arc<Post>,
-        address: String,
+        pictures: Arc<Pictures>,
         people: Vec<Person>,
         no_repeats_within: u64,
+        limits: &Limits,
     ) -> Result<Arc<Self>, Refused> {
         let mut listed = Vec::new();
         for person in people {
@@ -116,14 +125,17 @@ impl Speaker {
         let family = add(home, FAMILY, "Family")?;
         let speaker = Arc::new(Self {
             home: home.clone(),
+            asks_again_for: limits.asks_again_for.as_secs(),
             post,
-            address,
+            address: pictures.address.clone(),
+            pictures,
             people: listed,
             family,
             began: Instant::now(),
             pace: Mutex::new(RateLimiter::new(AT_ONCE, EVERY)),
             said: (no_repeats_within > 0).then(|| Mutex::new(DedupCache::new(no_repeats_within))),
             shared: AtomicU64::new(0),
+            turns: Mutex::default(),
             left_out: Mutex::default(),
         });
         for listed in &speaker.people {
@@ -389,8 +401,15 @@ impl Speaker {
     /// Give everybody in `to` the message, each their own. If one of them
     /// cannot have it, the others have it all the same.
     async fn tell(&self, to: &[String], wish: &Wish) -> Result<(), String> {
-        let shared = (to.len() > 1).then(|| self.shared.fetch_add(1, Ordering::Relaxed));
-        let told = to.iter().map(|person| self.tell_one(person, wish, shared));
+        let audience = if to.len() > 1 {
+            Audience::Several(self.shared.fetch_add(1, Ordering::Relaxed))
+        } else {
+            Audience::One
+        };
+        let picture = OnceCell::new();
+        let told = to
+            .iter()
+            .map(|person| self.tell_one(person, wish, audience, &picture));
         let told = join_all(told).await;
         if to.len() > 1 {
             for (person, told) in to.iter().zip(&told) {
@@ -410,7 +429,14 @@ impl Speaker {
         Ok(())
     }
 
-    async fn tell_one(&self, person: &str, wish: &Wish, shared: Option<u64>) -> Result<(), String> {
+    /// `picture` is that of the message, once the first of them needs it.
+    async fn tell_one(
+        &self,
+        person: &str,
+        wish: &Wish,
+        audience: Audience,
+        picture: &OnceCell<Option<Attachment>>,
+    ) -> Result<(), String> {
         if !self.may_say(person, wish)? {
             tracing::info!(
                 target: "cave_home_notify",
@@ -418,13 +444,49 @@ impl Speaker {
             );
             return Ok(());
         }
-        let (message, answers) = self.written(person, wish, now())?;
-        let published = self.post.publish_to_several(message, answers, shared).await;
+        let picture = picture.get_or_init(|| self.picture(person, wish));
+        // Together, so that nobody waits for longer than one picture takes.
+        let (_turn, picture) = tokio::join!(self.turn(person, wish), picture);
+        let (message, answers) = self.written(person, wish, picture.clone(), now())?;
+        let published = self.post.publish_to(audience, message, answers).await;
         published.map_err(|_| "has no room for one more message".to_owned())?;
         if let Some(listed) = self.people.iter().find(|it| it.person.id == person) {
             self.note(&listed.entity);
         }
         Ok(())
+    }
+
+    /// What `person` is told with one tag goes out in the order in which it was said: the
+    /// phone shows only the last, and one before it may still wait for its picture.
+    async fn turn(&self, person: &str, wish: &Wish) -> Option<OwnedMutexGuard<()>> {
+        let tag = self.data(person, wish).text("tag")?;
+        let turn = {
+            let mut turns = self.turns.lock();
+            turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+            turns.entry(format!("{person} {tag}")).or_default().clone()
+        };
+        Some(turn.lock_owned().await)
+    }
+
+    /// The picture for `wish`, whose first reader is `person`.
+    async fn picture(&self, person: &str, wish: &Wish) -> Option<Attachment> {
+        let data = self.data(person, wish);
+        if wish.text == CLEAR && data.text("tag").is_some() {
+            return None;
+        }
+        let (field, camera) = match data.picture()? {
+            Source::Elsewhere(url) => {
+                return Some(Attachment::elsewhere("image".to_owned(), url));
+            }
+            Source::Camera(field, camera) => (field, camera),
+        };
+        match self.pictures.take(&camera).await {
+            Ok(picture) => Some(picture),
+            Err(why) => {
+                data.leave_out(field, &cut(&why, 200));
+                None
+            }
+        }
     }
 
     const fn data<'a>(&'a self, person: &'a str, wish: &'a Wish) -> Data<'a> {
@@ -444,7 +506,8 @@ impl Speaker {
     fn may_say(&self, person: &str, wish: &Wish) -> Result<bool, String> {
         let tick = self.began.elapsed().as_secs();
         let topic = Topic::new(person).map_err(|error| error.to_string())?;
-        let tag = self.data(person, wish).text("tag");
+        let data = self.data(person, wish);
+        let tag = data.text("tag");
         // What takes a message away has the same words for each of them.
         let is_clear = wish.text == CLEAR && tag.is_some();
         // The same words, louder, are another message.
@@ -460,7 +523,11 @@ impl Speaker {
         {
             return Ok(false);
         }
-        if !self.pace.lock().take(person, tick) {
+        // What nobody may miss is counted by itself: a rule that runs in circles does not
+        // hold it up. No person has a name with a space.
+        let is_urgent = data.priority() == Some(Priority::Max);
+        let pace = person.to_owned() + if is_urgent { " urgent" } else { "" };
+        if !self.pace.lock().take(&pace, tick) {
             return Err(format!(
                 "has too many messages for `{person}` at once; a rule may be running in circles"
             ));
@@ -494,6 +561,7 @@ impl Speaker {
         &self,
         person: &str,
         wish: &Wish,
+        picture: Option<Attachment>,
         now: u64,
     ) -> Result<(Message, Vec<Answer>), String> {
         let id = || secrets::id().map_err(|error| format!("could not make up an id ({error})"));
@@ -512,42 +580,44 @@ impl Speaker {
         message.tags = data.tags();
         message.click = data.link(&["url", "clickAction", "click"]);
         message.icon = data.link(&["icon_url"]);
-        message.attachment = data.link(&["image"]).map(|url| Attachment {
-            name: "image".to_owned(),
-            url,
-        });
-        let mut answers = Vec::new();
-        for (name, label, uri) in data.buttons() {
-            let mut button = Action {
-                id: id()?,
-                label: cut(&label, 100),
-                ..Action::default()
-            };
-            if let Some(uri) = uri {
-                "view".clone_into(&mut button.kind);
-                button.url = uri;
+        message.attachment = picture;
+        let mut said = Vec::new();
+        for wanted in data.buttons() {
+            let label = cut(&wanted.label, 100);
+            let button = if let Some(url) = wanted.uri {
+                Action {
+                    id: id()?,
+                    kind: "view".to_owned(),
+                    label,
+                    url,
+                    ..Action::default()
+                }
             } else {
-                let secret = secrets::answer().map_err(|error| error.to_string())?;
-                "http".clone_into(&mut button.kind);
-                button.url = format!("{}{}", self.address, server::ANSWER_PATH);
-                "POST".clone_into(&mut button.method);
-                button.body.clone_from(&secret);
-                button.clear = true;
+                let made = answers::button(&self.address, label.clone());
+                let (mut button, secret) = made.map_err(|error| error.to_string())?;
+                // Who is asked again may want to look at the message once more.
+                button.clear = !wanted.asks_again;
                 let mut says = Map::new();
-                says.insert("action".to_owned(), json!(name));
+                says.insert("action".to_owned(), json!(wanted.name));
                 says.insert("person".to_owned(), json!(person));
                 for field in ["tag", "action_data"] {
                     if let Some(value) = wish.data.get(field) {
                         says.insert(field.to_owned(), value.clone());
                     }
                 }
-                let says = Value::Object(says);
-                answers.push(Answer { secret, says });
-            }
+                said.push(Answer {
+                    secret,
+                    says: Value::Object(says),
+                    asks: wanted.asks_again.then_some(label),
+                    // Whoever was at the door then may be gone.
+                    until: wanted.asks_again.then(|| now + self.asks_again_for),
+                });
+                button
+            };
             message.actions.push(button);
         }
         data.tell_what_is_left_out();
-        Ok((message, answers))
+        Ok((message, said))
     }
 }
 
@@ -667,6 +737,45 @@ fn sequence(tag: &str) -> String {
     }
 }
 
+/// Whether `given` asks for the second question. Only a clear no does not: a question too
+/// many is better than a door that one tap opens.
+fn is_wanted(given: Option<&Value>) -> bool {
+    const NO: [&str; 5] = ["false", "no", "off", "0", ""];
+    let given = given.filter(|given| !given.is_null());
+    given.is_some_and(|given| {
+        text(given).is_none_or(|it| !NO.contains(&it.trim().to_lowercase().as_str()))
+    })
+}
+
+/// A button somebody wants with a message.
+struct Button {
+    /// What it is called in a rule.
+    name: String,
+    /// What stands on it.
+    label: String,
+    /// The address it opens if it does not answer.
+    uri: Option<String>,
+    asks_again: bool,
+}
+
+/// Where the picture of a message is.
+enum Source {
+    /// At this address.
+    Elsewhere(String),
+    /// What this camera sees now, and the field that names it.
+    Camera(&'static str, String),
+}
+
+/// The camera whose picture Home Assistant has at the path `path`.
+fn camera_at(path: &str) -> Option<String> {
+    let camera = path.strip_prefix("/api/camera_proxy/")?;
+    is_camera(camera).then(|| camera.to_owned())
+}
+
+fn is_camera(id: &str) -> bool {
+    id.starts_with("camera.") && id.len() <= 255 && valid_entity_id(id)
+}
+
 /// What a call has in `data`.
 struct Data<'w> {
     fields: &'w Map<String, Value>,
@@ -697,9 +806,31 @@ impl Data<'_> {
         (!text.is_empty()).then_some(text)
     }
 
+    /// Whether it is to come through the quiet hours of the phone: the channel of
+    /// an Android phone for that, or a critical sound or level of an iPhone.
+    fn is_alarm(&self) -> bool {
+        let channel = self.text("channel");
+        let push = self.fields.get("push").unwrap_or(&Value::Null);
+        let is_critical = match &push["sound"]["critical"] {
+            Value::Bool(is) => *is,
+            Value::Number(number) => number.as_f64().is_some_and(|number| number > 0.0),
+            _ => false,
+        };
+        is_critical
+            || push["interruption-level"] == "critical"
+            || matches!(
+                channel.as_deref(),
+                Some("alarm_stream" | "alarm_stream_max")
+            )
+    }
+
     /// The first word there is for how urgent it is: that of ntfy or of an
-    /// Android phone, and that of an iPhone.
+    /// Android phone, and that of an iPhone. An alarm is one whatever else is said:
+    /// `priority: high` stands beside it for the way to the phone.
     fn priority(&self) -> Option<Priority> {
+        if self.is_alarm() {
+            return Some(Priority::Max);
+        }
         let level = self
             .fields
             .get("push")
@@ -716,7 +847,6 @@ impl Data<'_> {
             "normal" | "active" => Some(Priority::Default),
             "passive" => Some(Priority::Low),
             "time-sensitive" => Some(Priority::High),
-            "critical" => Some(Priority::Max),
             word => settings::priority(word),
         };
         if priority.is_none() {
@@ -750,9 +880,26 @@ impl Data<'_> {
         None
     }
 
-    /// The buttons: what each is called in a rule, what stands on it, and the
-    /// address it opens if it does not answer.
-    fn buttons(&self) -> Vec<(String, String, Option<String>)> {
+    /// The picture: `image`, or the camera an iPhone would show live.
+    fn picture(&self) -> Option<Source> {
+        if let Some(image) = self.text("image") {
+            if let Some(camera) = camera_at(&image) {
+                return Some(Source::Camera("image", camera));
+            }
+            if image.starts_with('/') {
+                let why = "of the paths of your home it takes only `/api/camera_proxy/` with a \
+                           camera behind it, such as `camera.front_door`";
+                self.leave_out("image", why);
+                return None;
+            }
+            return self.link(&["image"]).map(Source::Elsewhere);
+        }
+        let camera = self.text("entity_id")?;
+        is_camera(&camera).then_some(Source::Camera("entity_id", camera))
+    }
+
+    /// The buttons.
+    fn buttons(&self) -> Vec<Button> {
         let Some(given) = self.fields.get("actions") else {
             return Vec::new();
         };
@@ -780,7 +927,13 @@ impl Data<'_> {
                 );
                 continue;
             }
-            buttons.push((name, label, uri));
+            let asks_again = is_wanted(button.get("authenticationRequired"));
+            buttons.push(Button {
+                name,
+                label,
+                uri,
+                asks_again,
+            });
         }
         if buttons.len() > actions::MOST {
             self.leave_out("actions", "a message has at most three buttons");
@@ -803,6 +956,9 @@ impl Data<'_> {
             "actions",
         ];
         for name in self.fields.keys() {
+            if name == "entity_id" && self.text(name).is_some_and(|id| is_camera(&id)) {
+                continue;
+            }
             if !KNOWN.contains(&name.as_str()) && !NO_MATTER.contains(&name.as_str()) {
                 self.leave_out(&cut(name, 40), "the app on the phone cannot show it");
             }
