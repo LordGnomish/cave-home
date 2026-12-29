@@ -52,13 +52,13 @@ jobs:
       - name: install rust stable
         run: rustup update stable && rustup default stable && rustup component add clippy
       - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The MQTT listeners (TCP / TLS / WebSocket) are behind the non-default
       # feature `runtime`. cave-home-binary enables it, so the workspace build
       # above has it too (feature unification); this step names it, and does
       # not depend on who else enables it.
       - name: cargo clippy (cave-home-mqtt, feature runtime)
-        run: cargo clippy -p cave-home-mqtt --all-targets --features runtime -- -D warnings
+        run: cargo clippy -p cave-home-mqtt --all-targets --features runtime --locked -- -D warnings
 
   check:
     name: cargo check
@@ -68,9 +68,9 @@ jobs:
       - name: install rust stable
         run: rustup update stable && rustup default stable
       - name: cargo check
-        run: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-targets --locked
       - name: cargo check (cave-home-mqtt, feature runtime)
-        run: cargo check -p cave-home-mqtt --all-targets --features runtime
+        run: cargo check -p cave-home-mqtt --all-targets --features runtime --locked
 
   test:
     name: cargo test
@@ -96,9 +96,9 @@ jobs:
           echo "$SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum --check
           tar --extract --gzip --file "$RUNNER_TEMP/nextest.tar.gz" --directory "$HOME/.cargo/bin"
       - name: cargo test
-        run: cargo nextest run --workspace --all-targets
+        run: cargo nextest run --workspace --all-targets --locked
       # The socket tests of the MQTT listeners bind to 127.0.0.1 port 0. The
       # workspace step above runs them as well, since cave-home-binary enables
       # the feature.
       - name: cargo test (cave-home-mqtt, feature runtime)
-        run: cargo nextest run -p cave-home-mqtt --all-targets --features runtime
+        run: cargo nextest run -p cave-home-mqtt --all-targets --features runtime --locked

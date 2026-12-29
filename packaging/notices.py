@@ -54,12 +54,12 @@ def from_others(ours):
 def main():
     target = sys.argv[1]
     tree = output(
-        "cargo", "tree", "--package", "cave-home-binary", "--edges", "normal",
+        "cargo", "tree", "--locked", "--package", "cave-home-binary", "--edges", "normal",
         "--target", target, "--prefix", "none", "--format", "{p}",
     )  # fmt: skip
     used = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
     about = json.loads(
-        output("cargo", "metadata", "--format-version", "1", "--filter-platform", target)
+        output("cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target)
     )
     crates = [
         crate
