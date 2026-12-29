@@ -16,6 +16,7 @@ mod entrances;
 mod events;
 mod guard;
 mod home_page;
+mod lists;
 mod locks;
 mod names;
 mod names_of_the_home;

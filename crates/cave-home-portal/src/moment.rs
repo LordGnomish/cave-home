@@ -27,8 +27,16 @@ impl Moment {
     /// `14:20`, `yesterday, 14:20`, `20 December, 14:20`.
     pub(crate) fn text(self, lang: Lang) -> String {
         let time = format!("{}:{:02}", self.hour, self.minute);
-        let day = match self.days_ago {
-            0 => return time,
+        if self.days_ago == 0 {
+            return time;
+        }
+        format!("{}, {time}", self.day_text(lang))
+    }
+
+    /// The day alone: `today`, `yesterday`, `20 December`.
+    pub(crate) fn day_text(self, lang: Lang) -> String {
+        match self.days_ago {
+            0 => words::THIS_DAY.text(lang).to_owned(),
             1 => words::YESTERDAY.text(lang).to_owned(),
             -1 => words::TOMORROW.text(lang).to_owned(),
             days => {
@@ -43,8 +51,7 @@ impl Moment {
                     format!("{date} {}", self.year)
                 }
             }
-        };
-        format!("{day}, {time}")
+        }
     }
 
     /// The same where it stands alone: `Yesterday, 14:20`.

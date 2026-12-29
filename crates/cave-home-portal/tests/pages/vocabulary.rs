@@ -4,6 +4,7 @@
 use crate::days::{page_of_days, some_days};
 use crate::energy::pages_about_energy;
 use crate::html::{self, Element};
+use crate::list::{page_of_a_list, some_entries};
 use crate::new_devices::{everything, page_of_new_devices};
 use crate::{
     DEVICE_SIGN_IN, States, TestResult, devices_with_a_page, furnished, page_of, page_of_a_device,
@@ -88,6 +89,9 @@ fn every_page(lang: Lang) -> Result<Vec<Element>, Box<dyn std::error::Error>> {
         page_of_new_devices(&Search::Off, lang)?,
         page_of_days(&few, lang)?,
         page_of_days(&none, lang)?,
+        page_of_a_list(Some(&some_entries()), lang)?,
+        page_of_a_list(Some(&[]), lang)?,
+        page_of_a_list(None, lang)?,
     ];
     all.extend(pages_about_energy(lang)?);
     for problem in Problem::ALL {
