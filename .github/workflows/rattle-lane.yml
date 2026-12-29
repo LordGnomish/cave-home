@@ -49,40 +49,7 @@ jobs:
           PY
 
       - name: the release keeps overflow-checks
-        run: |
-          python3 - <<'PY'
-          import os, re, tomllib
-          from pathlib import Path
-
-          OFF = re.compile(r"overflow-checks\s*=\s*(?:off|false|no|0)\b", re.I)
-
-          def walk(node, where):
-              if isinstance(node, dict):
-                  if node.get("overflow-checks") is False:
-                      raise SystemExit(f"{where} switches overflow-checks off")
-                  for key, value in node.items():
-                      if "rustflags" in str(key):
-                          text = " ".join(value) if isinstance(value, list) else str(value)
-                          if OFF.search(text.replace("\x1f", " ")):
-                              raise SystemExit(f"{where} switches overflow-checks off")
-                      walk(value, where)
-              elif isinstance(node, list):
-                  for value in node:
-                      walk(value, where)
-
-          root = tomllib.loads(Path("Cargo.toml").read_text())
-          if root.get("profile", {}).get("release", {}).get("overflow-checks") is not True:
-              raise SystemExit("Cargo.toml does not set overflow-checks = true for the release")
-          for path in [Path("Cargo.toml"), Path(".cargo/config.toml"), Path(".cargo/config"), *Path("crates").glob("*/Cargo.toml")]:
-              if path.is_file():
-                  walk(tomllib.loads(path.read_text()), str(path))
-          env = os.environ.get("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "")
-          if env.lower() in ("false", "0", "off", "no"):
-              raise SystemExit("the environment switches overflow-checks off")
-          for name in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
-              if OFF.search(os.environ.get(name, "").replace("\x1f", " ")):
-                  raise SystemExit(f"{name} switches overflow-checks off")
-          PY
+        run: python3 -I scripts/overflow-checks.py .
 
       - name: the pinned compiler, Bazel and sources of Rattle
         env:
