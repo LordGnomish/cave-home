@@ -4,6 +4,7 @@
 use crate::others::{Web, log};
 use crate::support::{Hub, Scratch, TestError, TestResult, at_most, refused, send, wide, within};
 use cave_home_notify::{Limits, MESSAGES_FILE};
+use futures_util::future::{join, join_all};
 use parking_lot::Mutex;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -154,6 +155,23 @@ async fn who_looks_for_an_old_picture_can_still_sign_in() -> TestResult {
     Ok(())
 }
 
+/// Nobody has to sign in for a picture, and so nobody can ask without an end.
+#[tokio::test]
+async fn whoever_asks_for_pictures_has_a_pace() -> TestResult {
+    let limits = Limits {
+        requests: 3,
+        ..Limits::default()
+    };
+    let hub = Hub::with(crate::support::HOUSEHOLD, limits).await?;
+    let old = hub.url("/file/abcdefghijklmnopqrstuvwxyz012345.jpg");
+    let mut statuses = Vec::new();
+    for _ in 0..4 {
+        statuses.push(send(hub.http.get(&old)).await?.status().as_u16());
+    }
+    assert_eq!(statuses, [404, 404, 404, 429]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn old_pictures_make_room_for_new_ones() -> TestResult {
     let limits = Limits {
@@ -227,6 +245,38 @@ async fn a_message_does_not_wait_long_for_its_picture() -> TestResult {
     at_most(Duration::from_secs(5), told).await??;
     assert!(last(&hub, "ben").await?["attachment"].is_null());
     log().line("`ben`", "takes too long").await?;
+    Ok(())
+}
+
+/// The door was open for a moment. The phone shows only the last message with a tag, so
+/// that has to be the one that was said last, and not the one with the slow picture.
+#[tokio::test]
+async fn what_is_said_later_with_a_tag_comes_later() -> TestResult {
+    let limits = Limits {
+        picture_patience: Duration::from_millis(300),
+        ..wide()
+    };
+    let hub = Hub::with(crate::support::HOUSEHOLD, limits).await?;
+    let never = |_| Box::pin(std::future::pending()) as _;
+    hub.notifications.pictures_from(Box::new(never));
+    let services = hub.home.services();
+    let say = |text: String, data: Value| {
+        let data = Some(json!({ "message": text, "data": data }));
+        services.call("notify", "family", data, None, false)
+    };
+    let open = (0..10).map(|number| {
+        let data = json!({ "tag": "door", "image": DOOR });
+        say(format!("The door is open {number}"), data)
+    });
+    let closed = say("The door is closed".to_owned(), json!({ "tag": "door" }));
+    let told = join(join_all(open), closed);
+    // All cameras are asked at once, so ten pictures take no longer than one.
+    let (open, closed) = at_most(Duration::from_secs(2), told).await?;
+    closed?;
+    open.into_iter().collect::<Result<Vec<_>, _>>()?;
+    for name in ["anna", "ben"] {
+        assert_eq!(last(&hub, name).await?["message"], "The door is closed");
+    }
     Ok(())
 }
 

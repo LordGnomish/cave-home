@@ -46,6 +46,8 @@ pub enum Problem {
     SameId,
     /// The same thing was announced in another place.
     OtherPlace,
+    /// The home knows the thing from this topic.
+    KnownFrom(String),
     /// It listens to everything devices say.
     ListensToAll,
     /// Too many things, or too many of the device, listen with a wildcard.
@@ -54,8 +56,35 @@ pub enum Problem {
     Failed,
     /// The device has as many things as one can have.
     DeviceFull,
+    /// There is no room for as much as this device says, by what it is known by.
+    NoRoom(Option<String>),
     /// The home has as many things, or devices, as there is room for.
     HomeFull,
+}
+
+impl Problem {
+    /// What a person can do about it.
+    pub const fn next_step(&self) -> &'static str {
+        match self {
+            Self::Lock => {
+                "if you want it all the same, write `locks: true` below `mqtt:` in \
+                 configuration.yaml"
+            }
+            Self::Kind | Self::Failed | Self::UnknownInTemplate(_) => {
+                "look for an update of your home"
+            }
+            Self::SameId => "give each of them one of its own",
+            Self::OtherPlace => "take the older one away if it has moved",
+            Self::KnownFrom(_) => {
+                "if it has moved, send an empty message to its old place, and if not, give it a \
+                 `unique_id` of its own"
+            }
+            Self::NoRoom(_) => "have it say less about itself",
+            Self::DeviceFull => "have it introduce fewer of them",
+            Self::HomeFull => "take away what you do not need any more",
+            _ => "look for an update of the device",
+        }
+    }
 }
 
 impl fmt::Display for Problem {
@@ -65,8 +94,7 @@ impl fmt::Display for Problem {
             Self::TooLong => f.write_str("it says more about itself than the hub reads"),
             Self::Kind => f.write_str("your home has nothing of this kind yet"),
             Self::Lock => f.write_str(
-                "locks that introduce themselves have not been tried with a real one yet; if you \
-                 want it all the same, write `locks: true` below `mqtt:` in configuration.yaml",
+                "locks that introduce themselves have not been tried with a real one yet",
             ),
             Self::Missing(field) => write!(f, "it does not say its `{field}`"),
             Self::Value(field) => write!(f, "nobody can use what it says for `{field}`"),
@@ -89,10 +117,17 @@ impl fmt::Display for Problem {
             }
             Self::SameId => f.write_str("another one has the same `unique_id`"),
             Self::OtherPlace => f.write_str("it has introduced itself in another place already"),
+            Self::KnownFrom(topic) => write!(
+                f,
+                "your home knows it from `{topic}`, and it stays with that one"
+            ),
             Self::Failed => f.write_str("your hub cannot deal with it"),
             Self::ListensToAll => f.write_str("it wants to hear everything your devices say"),
             Self::ListenersFull => f.write_str("too many parts listen to many topics at once"),
             Self::DeviceFull => f.write_str("its device has too many parts"),
+            Self::NoRoom(_) => {
+                f.write_str("your hub has no room left for all that it says about itself")
+            }
             Self::HomeFull => f.write_str("there are more devices than your hub has room for"),
         }
     }

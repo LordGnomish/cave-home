@@ -32,6 +32,8 @@ pub enum What {
     // Of the hot water.
     HotWaterTemperature,
     HotWaterTarget,
+    /// Whether hot water is made at all, at its times.
+    HotWaterOn,
     HotWaterCharging,
     /// Hot water once, now and outside its times.
     HotWaterOnce,
@@ -98,6 +100,7 @@ impl What {
             | Self::QuietLevel
             | Self::SmartGrid => Form::Text,
             Self::CircuitPump
+            | Self::HotWaterOn
             | Self::HotWaterCharging
             | Self::HotWaterOnce
             | Self::Defrosting

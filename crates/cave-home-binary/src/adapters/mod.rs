@@ -17,9 +17,11 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod alarm;
 mod announced;
 mod calendars;
 mod cameras;
+mod ecowitt;
 mod energy;
 mod esphome;
 mod evcc;
@@ -49,7 +51,7 @@ mod wled;
 mod zigbee;
 
 pub use cameras::Cameras;
-pub use finder::where_it_is_off;
+pub use finder::{looks, where_it_is_off};
 pub use unifi::to_ask as unifi_console;
 pub use vicare::{account, for_its_user, forget_the_account};
 
@@ -62,6 +64,7 @@ use crate::orders::Orders;
 use cave_home_configuration::Configuration;
 use cave_home_finder::Known;
 use cave_home_hub::{BoxFuture, Home};
+use cave_home_portal_server::Deliveries;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -85,6 +88,7 @@ const ALL: &[Entry] = &[
     entry::<zigbee::ZigbeeStick>(),
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
+    entry::<ecowitt::WeatherStations>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
@@ -100,6 +104,7 @@ const ALL: &[Entry] = &[
     entry::<energy::Balance>(),
     entry::<messages::Messages>(),
     // What they do is for all the others.
+    entry::<alarm::AlarmOfTheHouse>(),
     entry::<helpers::Helpers>(),
     entry::<groups::Groups>(),
     // The last one: what the others have is not new.
@@ -193,6 +198,8 @@ pub struct With {
     pub orders: Orders,
     /// It takes the secrets out of what is told.
     pub hiding: Arc<Configuration>,
+    /// Where a device that only sends finds the home.
+    pub deliveries: Deliveries,
     /// Where the page asks what the home remembers.
     pub memory: Memory,
     /// The one with the cameras says so here, and whoever shows them asks.
@@ -454,7 +461,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 28] = [
+    const FINDS: [(&str, &[Kind]); 30] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -470,6 +477,7 @@ mod tests {
         ),
         ("your light strips", &[Kind::Wled]),
         ("your OpenSprinkler", &[]),
+        ("your weather station", &[]),
         (
             "your inverters and meters with SunSpec",
             &[Kind::SolarInverter],
@@ -489,6 +497,7 @@ mod tests {
         ("the forecast for your roofs", &[]),
         ("the energy of your home", &[]),
         ("the messages to your phones", &[]),
+        ("the alarm of your house", &[]),
         ("the part with your timers, scenes and scripts", &[]),
         ("the part with your groups", &[]),
         ("the search for new devices", &[]),
@@ -618,6 +627,7 @@ mod tests {
                 devices: None,
                 address: String::new(),
                 orders: Orders::default(),
+                deliveries: Deliveries::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
@@ -632,6 +642,7 @@ mod tests {
                 devices: None,
                 address: String::new(),
                 orders: Orders::default(),
+                deliveries: Deliveries::default(),
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),

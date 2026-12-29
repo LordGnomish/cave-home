@@ -3,7 +3,7 @@
 //! what a home that does not know where it is says about them.
 //!
 //! The moments are those of `astral` 2.2, the answers of the conditions those
-//! of `homeassistant.components.sun.condition.sun` of release 2026.5.2.
+//! of `homeassistant.components.sun.condition.sun`.
 
 use crate::support::{Home, NOTHING, TestResult};
 use cave_home_automation::automation::Condition;
@@ -323,8 +323,9 @@ fn answer(clock: &Clock, condition: &str) -> Result<bool, Box<dyn std::error::Er
 
 /// `sun_conditions.txt` has moments of 2021 in six places, two of them
 /// with clocks that go by UTC as well, each with the
-/// answers of Home Assistant to all [`BOUNDS`]. Those on which it ends in an
-/// error, because the sun does not rise or not set on that day, are left out.
+/// answers of Home Assistant to all [`BOUNDS`]. The last place, `Polar`, has days
+/// on which the sun does not rise or not set. What is night there is another
+/// answer here ([`days_without_a_sunrise`]), and is left out.
 #[test]
 fn conditions_have_the_answers_of_home_assistant() -> TestResult {
     let mut conditions = Vec::new();
@@ -337,9 +338,11 @@ fn conditions_have_the_answers_of_home_assistant() -> TestResult {
     let hands = TestClock::at(datetime!(2021-01-01 0:00 UTC));
     let mut home = Home::by(hands.clock(), &[])?;
     let mut asked = 0;
+    let mut is_polar = false;
     for line in include_str!("sun_conditions.txt").lines() {
         let parts: Vec<&str> = line.split(' ').collect();
-        if let ["#", _, latitude, longitude, height, zone] = parts.as_slice() {
+        if let ["#", name, latitude, longitude, height, zone] = parts.as_slice() {
+            is_polar = *name == "Polar";
             let clock = hands.clock().in_zone(zone)?;
             let place = Place::new(latitude.parse()?, longitude.parse()?, height.parse()?)?;
             clock.set_place(Some(place));
@@ -349,6 +352,9 @@ fn conditions_have_the_answers_of_home_assistant() -> TestResult {
         hands.set(OffsetDateTime::from_unix_timestamp(parts[0].parse()?)?);
         assert_eq!(parts[1].len(), conditions.len());
         for ((condition, text), expected) in conditions.iter().zip(parts[1].chars()) {
+            if is_polar && text.contains("after: sunset") && text.contains("before: sunrise") {
+                continue;
+            }
             assert_eq!(
                 condition.evaluate(&home.states)?,
                 expected == '1',

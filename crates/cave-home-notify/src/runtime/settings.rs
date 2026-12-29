@@ -163,9 +163,10 @@ impl Way {
     }
 }
 
-/// How names end that only a home network has: those the devices give themselves,
+/// How names end that are those of a home network: those the devices give themselves,
 /// those that are kept for it (RFC 8375, and `internal` by ICANN), and those that
-/// routers give.
+/// routers give. `fritz.box` is a name on the internet as well; in a home with that
+/// router it is the router that answers for it.
 const HOME_NAMES: [&str; 5] = ["local", "home.arpa", "internal", "lan", "fritz.box"];
 
 /// Whether the host `host` of an address is one of a home network: a number that is

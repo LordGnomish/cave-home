@@ -71,6 +71,22 @@ pub enum JoinError {
          you bought it"
     )]
     NotGenuine(NotGenuine),
+    #[error(
+        "the maker of the device wants you to agree to his terms first — add it with the app of \
+         its maker, agree there, and have the app share it with your home"
+    )]
+    WantsConsent,
+    /// It belongs to the home already, added twice or removed while it was away.
+    #[error(
+        "the device belongs to your home already. If your home does not show it, reset the device, \
+         as its manual says, and add it once more"
+    )]
+    IsHere,
+    #[error(
+        "the device belongs to as many homes as it has room for — remove it from one of them in the \
+         app it is in, or reset it, as its manual says, and add it once more"
+    )]
+    NoRoom,
     #[error("the device could not be added ({0}) — switch it off and on, and try again")]
     Refused(String),
     #[error(
@@ -182,7 +198,13 @@ async fn ask(
             let text = text.and_then(Value::text).unwrap_or_default();
             let text: String = text.chars().filter(|c| !c.is_control()).take(100).collect();
             tracing::debug!(target: "cave_home_matter", code, text, "a device refuses");
-            Err(JoinError::Refused(format!("reason {code}")))
+            Err(match (cluster, code) {
+                (GENERAL_COMMISSIONING, code) => for_reason(code),
+                // `TableFull` and `FabricConflict` (11.18.4.9).
+                (OPERATIONAL_CREDENTIALS, 5) => JoinError::NoRoom,
+                (OPERATIONAL_CREDENTIALS, 9) => JoinError::IsHere,
+                _ => JoinError::Refused(format!("reason {code}")),
+            })
         }
     }
 }
@@ -231,6 +253,17 @@ enum Completed {
 /// The reason of a device that nobody is adding (`NoFailSafe`, 11.10.5.1).
 const NOTHING_BEGUN: u8 = 3;
 
+/// Why a device does not go on with being added (`CommissioningErrorEnum`,
+/// 11.10.5.1). The last ones came with Matter 1.4.
+fn for_reason(code: u8) -> JoinError {
+    match code {
+        // Nobody has agreed to its terms, or nobody has told it, or they have
+        // changed.
+        5..=7 => JoinError::WantsConsent,
+        code => JoinError::Refused(format!("reason {code}")),
+    }
+}
+
 async fn complete(session: &Session) -> Completed {
     let done = session.invoke(command(GENERAL_COMMISSIONING, 4), nothing());
     match timeout(LAST_ANSWER, done).await {
@@ -238,7 +271,7 @@ async fn complete(session: &Session) -> Completed {
             let answer = answer.unwrap_or_else(nothing);
             match answer.get(0).and_then(Value::number::<u8>).unwrap_or(0) {
                 0 => Completed::Yes,
-                code => Completed::No(code, JoinError::Refused(format!("reason {code}"))),
+                code => Completed::No(code, for_reason(code)),
             }
         }
         Ok(Err(error @ MatterError::Status { .. })) => Completed::No(0, refused(&error)),

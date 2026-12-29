@@ -1373,3 +1373,36 @@ fn what_is_asked_before_anything_happens() {
         "1 rules"
     );
 }
+
+/// What Home Assistant does not take any more since release 2026.12, and a home here
+/// does: with one mistake in the file it would follow none of its rules, from the day on
+/// which the program is newer.
+#[test]
+fn since_release_2026_12() {
+    for condition in [
+        "condition: state\nentity_id: climate.a\nattribute: hvac_action\nstate: idle\nfor: 5",
+        "condition: state\nentity_id: light.a\nstate: input_text.a\nfor: 5",
+    ] {
+        assert_eq!(told_of_condition(condition), "1 rules", "{condition}");
+    }
+    let step = "stop: a\nerror: true\nresponse_variable: b";
+    assert_eq!(told_of_step(step), "1 rules");
+    // This is new there, and not here yet.
+    let but =
+        "trigger: light.turned_on\ntarget: { area_id: hall, exclude: { entity_id: light.a } }";
+    let not_yet = "line 5, rule \"A\": choosing with `exclude` is not possible yet; name the entities \
+                   with `entity_id`";
+    assert_eq!(told_of_trigger(but), not_yet);
+    let older = [
+        "battery.low",
+        "battery.not_low",
+        "lawn_mower.docked",
+        "schedule.turned_off",
+        "update.update_became_available",
+        "vacuum.docked",
+    ];
+    for name in older {
+        let text = format!("trigger: {name}\ntarget: {{ entity_id: light.a }}");
+        assert_eq!(told_of_trigger(&text), "1 rules", "{name}");
+    }
+}

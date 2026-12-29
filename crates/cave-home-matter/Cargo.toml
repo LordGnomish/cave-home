@@ -12,13 +12,10 @@ description = "Matter for the hub: adds devices to a home and uses them; upstrea
 upstream    = "project-chip/connectedhomeip"
 port-method = "behaviour, own structure"
 
-# Commit SHA is the verified resolution of the v1.3.0.0 release tag
-# (confirmed against the upstream GitHub release page). A prior pinned SHA
-# (5af45c5c…) was fabricated — it did not match the tag — and is corrected.
+# Which release that is stands in one place: `upstream_release` in
+# parity.manifest.toml.
 [package.metadata.upstream]
 repo    = "project-chip/connectedhomeip"
-release = "v1.3.0.0"
-commit  = "5bb5c9e23d532cea40476fc0bd1d3008522792ba"
 subpath = "src/"
 
 [features]
@@ -29,6 +26,8 @@ hub = ["dep:cave-home-hub", "dep:time"]
 testing = []
 
 [dependencies]
+# The file with the key belongs to whoever the data folder belongs to.
+cave-home-files = { path = "../cave-home-files" }
 # The running home: its entities, their states and the way to ask a device.
 cave-home-hub = { path = "../cave-home-hub", optional = true }
 # The cryptography of Matter is not written here: P-256, AES-CCM, SHA-256 and

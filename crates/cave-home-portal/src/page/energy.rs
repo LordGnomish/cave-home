@@ -112,6 +112,9 @@ pub struct Energies {
     /// The hour or the day from which on the meters are known, if that is not the
     /// first one of the time.
     pub since: Option<When>,
+    /// The parts that should say something and do not, with the hour or the day in
+    /// which they were heard last. Every number is from before that.
+    pub silent: Vec<(Part, When)>,
     /// The parts the home has, and of which nothing is known.
     pub missing: Vec<Part>,
     /// Every hour or day of the time in its order, those to come as well.
@@ -119,7 +122,7 @@ pub struct Energies {
 }
 
 impl Energies {
-    /// Whether there is anything to show.
+    /// Whether there is nothing to say.
     fn is_empty(&self) -> bool {
         let Self {
             used,
@@ -127,10 +130,11 @@ impl Energies {
             sun,
             from_grid,
             from_battery,
+            missing,
             ..
         } = self;
         let all = [used, cars, sun, from_grid, from_battery];
-        all.into_iter().all(Option::is_none)
+        missing.is_empty() && all.into_iter().all(Option::is_none)
     }
 }
 
@@ -185,6 +189,11 @@ impl Pages<'_> {
                     let since = says(words::COUNTED_SINCE).replace("{}", &self.when(since));
                     main.text_in("p", &[("class", "nothing")], &since);
                 }
+                for (part, when) in &energies.silent {
+                    let heard = says(words::HEARD_LAST).replace("{}", &self.when(*when));
+                    let silent = format!("{}: {heard}", says(part.words()));
+                    main.text_in("p", &[("class", "nothing")], &silent);
+                }
                 self.what_is_missing(main, &energies.missing);
                 self.amounts(main, energies);
                 if energies.used.is_some() {
@@ -231,14 +240,31 @@ impl Pages<'_> {
     }
 
     fn amounts(&self, main: &mut Markup, energies: &Energies) {
+        let (of_that, alone) = match energies.used {
+            Some(_) => (energies.cars, None),
+            None => (None, energies.cars),
+        };
+        let amounts = [
+            of_that,
+            energies.sun,
+            energies.from_grid,
+            energies.to_grid,
+            energies.from_battery,
+            energies.to_battery,
+            alone,
+        ];
+        if amounts.iter().all(Option::is_none) {
+            return;
+        }
         main.element("dl", &[("class", "amounts")], |list| {
             for (name, amount) in [
-                (words::INTO_CAR, energies.cars),
+                (words::INTO_CAR, of_that),
                 (words::SUN_MADE, energies.sun),
                 (words::FROM_GRID, energies.from_grid),
                 (words::TO_GRID, energies.to_grid),
                 (words::FROM_BATTERY, energies.from_battery),
                 (words::TO_BATTERY, energies.to_battery),
+                (words::FOR_CAR, alone),
             ] {
                 let Some(amount) = amount else {
                     continue;
@@ -347,6 +373,7 @@ impl Pages<'_> {
     fn table(&self, details: &mut Markup, columns: &[Column]) {
         let says = |words: Words| words.text(self.lang);
         details.element("table", &[], |table| {
+            table.text_in("caption", &[], "kWh");
             table.element("thead", &[], |head| {
                 head.element("tr", &[], |row| {
                     let [sun, battery, grid] = SOURCES.map(|(_, name, _)| name);
@@ -365,7 +392,7 @@ impl Pages<'_> {
                     body.element("tr", &[], |row| {
                         row.text_in("th", &[("scope", "row")], &self.when(column.when));
                         for amount in amounts.into_iter().chain([all]) {
-                            row.text_in("td", &[], &self.amount(amount));
+                            row.text_in("td", &[], &self.number(amount));
                         }
                     });
                 }

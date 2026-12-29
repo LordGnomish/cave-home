@@ -42,6 +42,12 @@ pub struct Answer {
     pub until: Option<u64>,
 }
 
+impl Answer {
+    pub const fn counts_once(&self) -> bool {
+        self.until.is_some() && self.asks.is_none()
+    }
+}
+
 /// One thing that has happened, and one line in the file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +64,8 @@ pub enum Record {
     Due { topic: String, id: String },
     /// A message that waited will not be delivered.
     Cancelled { topic: String, id: String },
+    /// The button with this secret, which counts once, has been pressed.
+    Pressed { secret: String },
 }
 
 /// A message on the board.
@@ -154,6 +162,14 @@ impl Board {
             }
             Record::Cancelled { topic, id } => {
                 self.take_waiting(&topic, &id)?;
+                None
+            }
+            Record::Pressed { secret } => {
+                self.secrets.remove(&secret);
+                let kept = self.shelves.values_mut().flat_map(|it| &mut it.delivered);
+                for kept in kept {
+                    kept.answers.retain(|answer| answer.secret != secret);
+                }
                 None
             }
         }
@@ -302,13 +318,10 @@ impl Board {
     }
 
     /// The answer of the button with `secret`, while its message is there.
-    pub fn answer(&mut self, secret: &str, now: u64) -> Option<Answer> {
-        let answer = self.secrets.get(secret)?.clone();
+    pub fn answer(&self, secret: &str, now: u64) -> Option<Answer> {
+        let answer = self.secrets.get(secret)?;
         let has_ended = answer.until.is_some_and(|until| until <= now);
-        if has_ended || (answer.until.is_some() && answer.asks.is_none()) {
-            self.secrets.remove(secret);
-        }
-        (!has_ended).then_some(answer)
+        (!has_ended).then(|| answer.clone())
     }
 
     /// Everything on the board, as what has to happen for it to be there.

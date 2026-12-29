@@ -156,6 +156,29 @@ async fn a_rule_finds_everything_as_it_is_now() -> TestResult {
     rig.stop().await
 }
 
+/// Whom the home knows from its Wi-Fi is in the zone of the home, and no rule for an
+/// empty house begins.
+#[tokio::test]
+async fn who_is_in_the_network_is_in_the_zone_of_the_home() -> TestResult {
+    let text = r"
+- id: here
+  triggers: { trigger: state, entity_id: person.deniz, to: home }
+  conditions: { condition: zone, entity_id: person.deniz, zone: zone.home }
+  actions: { action: light.turn_on, target: { entity_id: light.lamp } }
+- id: empty
+  triggers: { trigger: state, entity_id: person.deniz, to: home }
+  conditions: { not: { condition: zone, entity_id: person.deniz, zone: zone.home } }
+  actions: { action: light.turn_off, target: { entity_id: light.lamp } }
+";
+    let mut rig = Rig::new(ISTANBUL, at_the_square()?, text)?;
+    rig.presence.report(OTHER_PHONE, Seen::OnNetwork)?;
+    let (command, _) = within(rig.asked.recv())
+        .await?
+        .ok_or("the home has ended")?;
+    assert!(matches!(command, Command::TurnOn { .. }), "{command:?}");
+    rig.stop().await
+}
+
 /// A rule for an empty house, one that asks whether it is empty, and one that
 /// also asks whether there is nobody whom the home does not know of.
 const EMPTY: &str = r"

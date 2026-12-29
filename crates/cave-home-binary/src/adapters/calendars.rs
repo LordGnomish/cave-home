@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `calendar:`: the calendars of the home, each a file in its folder or an
-//! address on the internet ([`cave_home_calendar::home`]).
+//! `calendar:`: the calendars of the home, each one that it keeps itself, a file in
+//! its folder, an address on the internet, or several of these as one
+//! ([`cave_home_calendar::home`]).
 //!
-//! Home Assistant asks for both in a dialogue
+//! Home Assistant asks for all but the last in a dialogue
 //! (<https://www.home-assistant.io/integrations/local_calendar/>,
 //! <https://www.home-assistant.io/integrations/remote_calendar/>), so the fields
-//! are ours; `url`, `username` and `password` have their names from there. Its
-//! own section `calendar` lists platforms, which this home does not have.
+//! are ours, `own` as well; `url`, `username` and `password` have their names from
+//! there. Its own section `calendar` lists platforms, of which this home has `group`.
 //!
 //! The address of a private calendar is a secret. No message here says one,
 //! whether it stands in `secrets.yaml` or not.
@@ -16,8 +17,9 @@ use crate::configuration::{HomeSettings, Reading, Section};
 use cave_home_calendar::home::{
     Address, CalendarConfig, Calendars as Running, CalendarsConfig, OFTEN, Source,
 };
-use cave_home_configuration::{Block, Expected, Node};
+use cave_home_configuration::{Block, Expected, Node, Place};
 use cave_home_core::util::slugify;
+use cave_home_groups::{PLATFORM, platform};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -58,29 +60,49 @@ impl Adapter for Calendars {
     }
 }
 
+/// What a group of calendars is called when nobody gives it a name.
+const GROUP: &str = "Calendar group";
+
 fn calendars(section: &Section<'_>) -> Vec<CalendarConfig> {
     let mut ids = BTreeSet::new();
     let mut calendars = Vec::new();
+    let mut in_groups: Vec<(Place, String)> = Vec::new();
     for node in section.items() {
-        let Some(block) = node.block("a calendar", section.found) else {
+        let is_group = platform(node) == Some(PLATFORM);
+        let what = if is_group {
+            "a group of calendars"
+        } else {
+            "a calendar"
+        };
+        let Some(block) = node.block(what, section.found) else {
             continue;
         };
-        if let Some(field) = block.field("platform") {
+        if let Some(field) = block.field("platform").filter(|_| !is_group) {
             let what = "calendars of a platform are not possible yet; many of them have an \
                         address for other programs, which works here behind `url`";
             section.found.problem(&field.place, what);
             continue;
         }
         // The id in the home comes from the name, as in Home Assistant.
-        let name = block.needed("name", |node| {
+        let read = |node: &Node| {
             let name = node.to_text()?.trim();
             let id = slugify(name);
             let expected = Expected::Said("a name with a letter or a digit in it");
             (!id.is_empty())
                 .then(|| (id, name.to_owned()))
                 .ok_or(expected)
-        });
-        let source = source(&block, section);
+        };
+        let (name, source) = if is_group {
+            let name = if block.field("name").is_some() {
+                block.take("name", read)
+            } else {
+                Some((slugify(GROUP), GROUP.to_owned()))
+            };
+            block.unused(&["unique_id", "entity_namespace", "scan_interval"]);
+            (name, members(&block, section, &mut in_groups))
+        } else {
+            (block.needed("name", read), source(&block, section))
+        };
         let place = block.place().clone();
         block.finish();
         let (Some((id, name)), Some(source)) = (name, source) else {
@@ -93,10 +115,47 @@ fn calendars(section: &Section<'_>) -> Vec<CalendarConfig> {
         }
         calendars.push(CalendarConfig { id, name, source });
     }
+    // There are no others in the home. Those that are not there have no events.
+    for (place, id) in in_groups {
+        if !id.split_once('.').is_some_and(|(_, id)| ids.contains(id)) {
+            let what = format!("there is no `{id}` among your calendars");
+            section.found.note(&place, what);
+        }
+    }
     calendars
 }
 
-/// Where the calendar comes from: `file` or `url`.
+/// The calendars in a group, their ids in the home. Each goes to `all` as well,
+/// with the place where it stands.
+fn members(
+    block: &Block<'_>,
+    section: &Section<'_>,
+    all: &mut Vec<(Place, String)>,
+) -> Option<Source> {
+    const SUCH_AS: &str = "names such as `calendar.family`";
+    let entities = block.needed("entities", |node| Ok(node.clone()))?;
+    let mut members = Vec::new();
+    for item in entities.items() {
+        let ids = section.found.value("entities", item, |item| {
+            let text = item.to_text().map_err(|_| Expected::Said(SUCH_AS))?;
+            let ids = text.split(',').map(|id| id.trim().to_lowercase());
+            let ids: Vec<String> = ids.collect();
+            let is_id = |id: &String| {
+                let id = id.strip_prefix("calendar.").unwrap_or_default();
+                !id.is_empty() && slugify(id) == id
+            };
+            let is_right = ids.iter().all(is_id);
+            is_right.then_some(ids).ok_or(Expected::Said(SUCH_AS))
+        });
+        for id in ids.into_iter().flatten() {
+            all.push((item.place.clone(), id.clone()));
+            members.push(id);
+        }
+    }
+    Some(Source::Group(members))
+}
+
+/// Where the calendar comes from: `own`, `file` or `url`.
 fn source(block: &Block<'_>, section: &Section<'_>) -> Option<Source> {
     let every = block.take("minutes", minutes);
     let sign_in = ["username", "password"]
@@ -108,7 +167,17 @@ fn source(block: &Block<'_>, section: &Section<'_>) -> Option<Source> {
         section.found.problem(&field.place, what);
         return None;
     }
+    let own = match block.field("own") {
+        Some(_) => block.take("own", Node::to_bool)?,
+        None => false,
+    };
+    if own && (file.is_some() || url.is_some()) {
+        let what = "a calendar of your own has neither `file` nor `url`";
+        section.found.problem(block.place(), what);
+        return None;
+    }
     match (file, url) {
+        (None, None) if own => Some(Source::Own),
         (Some(_), None) => {
             let path = block.take("file", |node| {
                 let path = node.to_text()?.trim();
@@ -139,7 +208,7 @@ fn source(block: &Block<'_>, section: &Section<'_>) -> Option<Source> {
                 "a calendar has either `file` or `url`"
             } else {
                 "a calendar needs a `file` in the folder of your home, or the `url` of one on \
-                 the internet"
+                 the internet, or `own: true` for one that you write yourself"
             };
             section.found.problem(block.place(), what);
             None
@@ -173,6 +242,8 @@ mod tests {
 calendar:
   - name: Ay\u{15f}e ve Ben
     file: family.ics
+  - name: Ours
+    own: true
   - name: Bins
     url: webcal://example.org/bins.ics
     minutes: 360
@@ -198,6 +269,7 @@ calendar of the choir:
                     "Ay\u{15f}e ve Ben",
                     Source::File("family.ics".into())
                 ),
+                calendar("ours", "Ours", Source::Own),
                 calendar(
                     "bins",
                     "Bins",
@@ -216,6 +288,48 @@ calendar of the choir:
                 ),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn several_calendars_can_be_one() -> TestResult {
+        let text = "\
+calendar:
+  - {name: Family, file: family.ics}
+  - platform: group
+    name: Everything
+    entities: [calendar.family, calendar.famly]
+  - {platform: group, entities: \"calendar.everything, calendar.Family\"}
+  - {platform: group, name: Wrong}
+  - {platform: group, name: Lamps, entities: light.a, color: red}
+";
+        let (settings, told) = read(text)?;
+        assert_eq!(settings, None);
+        assert_eq!(
+            told,
+            [
+                "line 5: there is no `calendar.famly` among your calendars",
+                "line 7: a group of calendars needs `entities`",
+                "line 8: `entities` needs names such as `calendar.family`, not `light.a`",
+                "line 8: `color` is not a field of a group of calendars",
+            ]
+        );
+        let right: String = text.split_inclusive('\n').take(6).collect();
+        let (settings, told) = read(&right)?;
+        assert_eq!(told.len(), 1);
+        let calendars = settings.ok_or("none")?.calendars;
+        let groups = calendars.iter().filter_map(|one| match &one.source {
+            Source::Group(ids) => Some((one.id.as_str(), ids.join(" "))),
+            _ => None,
+        });
+        let expected = [
+            ("everything", "calendar.family calendar.famly".to_owned()),
+            (
+                "calendar_group",
+                "calendar.everything calendar.family".to_owned(),
+            ),
+        ];
+        assert_eq!(groups.collect::<Vec<_>>(), expected);
         Ok(())
     }
 
@@ -256,6 +370,8 @@ calendar:
   - {name: Choir, file: a.ics}
   - {name: choir, file: b.ics, color: red}
   - {name: Wrong, file: \"https://example.org/private-12345\"}
+  - {name: Ours, own: true, file: a.ics}
+  - {name: Mine, own: perhaps}
 ";
         let (settings, told) = read(text)?;
         assert_eq!(settings, None);
@@ -264,7 +380,7 @@ calendar:
             [
                 "line 2: `url` needs an address that begins with `https://`",
                 "line 3: a calendar needs a `file` in the folder of your home, or the `url` of \
-                 one on the internet",
+                 one on the internet, or `own: true` for one that you write yourself",
                 "line 4: a calendar has either `file` or `url`",
                 "line 5: `minutes` needs a whole number from 15 to 10080, not `1`",
                 "line 6: a calendar needs `name`",
@@ -273,6 +389,8 @@ calendar:
                 "line 9: there is a calendar with the name `choir` above already",
                 "line 9: `color` is not a field of a calendar",
                 "line 10: an address belongs behind `url`, and not behind `file`",
+                "line 11: a calendar of your own has neither `file` nor `url`",
+                "line 12: `own` needs `true` or `false`, not `perhaps`",
             ]
         );
         Ok(())

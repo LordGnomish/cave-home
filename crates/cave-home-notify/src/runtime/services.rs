@@ -25,14 +25,14 @@ use futures_util::future::join_all;
 use parking_lot::Mutex;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 use time::OffsetDateTime;
 use time::format_description::well_known::Iso8601;
 use time::format_description::well_known::iso8601::{self, FormattedComponents};
-use tokio::sync::OnceCell;
+use tokio::sync::{self, OnceCell, OwnedMutexGuard};
 
 /// The domain of the services and of their entities.
 const NOTIFY: &str = "notify";
@@ -87,6 +87,8 @@ pub struct Speaker {
     said: Option<Mutex<DedupCache>>,
     /// The number for the next message to several people.
     shared: AtomicU64,
+    /// Whose turn it is, by person and tag, while somebody has it.
+    turns: Mutex<BTreeMap<String, Arc<sync::Mutex<()>>>>,
     /// What the log has said about things a phone cannot show.
     left_out: Mutex<BTreeSet<String>>,
 }
@@ -133,6 +135,7 @@ impl Speaker {
             pace: Mutex::new(RateLimiter::new(AT_ONCE, EVERY)),
             said: (no_repeats_within > 0).then(|| Mutex::new(DedupCache::new(no_repeats_within))),
             shared: AtomicU64::new(0),
+            turns: Mutex::default(),
             left_out: Mutex::default(),
         });
         for listed in &speaker.people {
@@ -413,7 +416,8 @@ impl Speaker {
                 if let Err(why) = told {
                     tracing::error!(
                         target: "cave_home_notify",
-                        "`{person}` did not get a message for several people: it {why}"
+                        "`{person}` did not get a message for several people: it {why} — look at \
+                         the rule that sends it"
                     );
                 }
             }
@@ -440,7 +444,9 @@ impl Speaker {
             );
             return Ok(());
         }
-        let picture = picture.get_or_init(|| self.picture(person, wish)).await;
+        let picture = picture.get_or_init(|| self.picture(person, wish));
+        // Together, so that nobody waits for longer than one picture takes.
+        let (_turn, picture) = tokio::join!(self.turn(person, wish), picture);
         let (message, answers) = self.written(person, wish, picture.clone(), now())?;
         let published = self.post.publish_to(audience, message, answers).await;
         published.map_err(|_| "has no room for one more message".to_owned())?;
@@ -448,6 +454,18 @@ impl Speaker {
             self.note(&listed.entity);
         }
         Ok(())
+    }
+
+    /// What `person` is told with one tag goes out in the order in which it was said: the
+    /// phone shows only the last, and one before it may still wait for its picture.
+    async fn turn(&self, person: &str, wish: &Wish) -> Option<OwnedMutexGuard<()>> {
+        let tag = self.data(person, wish).text("tag")?;
+        let turn = {
+            let mut turns = self.turns.lock();
+            turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+            turns.entry(format!("{person} {tag}")).or_default().clone()
+        };
+        Some(turn.lock_owned().await)
     }
 
     /// The picture for `wish`, whose first reader is `person`.
@@ -488,7 +506,8 @@ impl Speaker {
     fn may_say(&self, person: &str, wish: &Wish) -> Result<bool, String> {
         let tick = self.began.elapsed().as_secs();
         let topic = Topic::new(person).map_err(|error| error.to_string())?;
-        let tag = self.data(person, wish).text("tag");
+        let data = self.data(person, wish);
+        let tag = data.text("tag");
         // What takes a message away has the same words for each of them.
         let is_clear = wish.text == CLEAR && tag.is_some();
         // The same words, louder, are another message.
@@ -504,7 +523,11 @@ impl Speaker {
         {
             return Ok(false);
         }
-        if !self.pace.lock().take(person, tick) {
+        // What nobody may miss is counted by itself: a rule that runs in circles does not
+        // hold it up. No person has a name with a space.
+        let is_urgent = data.priority() == Some(Priority::Max);
+        let pace = person.to_owned() + if is_urgent { " urgent" } else { "" };
+        if !self.pace.lock().take(&pace, tick) {
             return Err(format!(
                 "has too many messages for `{person}` at once; a rule may be running in circles"
             ));
@@ -714,6 +737,16 @@ fn sequence(tag: &str) -> String {
     }
 }
 
+/// Whether `given` asks for the second question. Only a clear no does not: a question too
+/// many is better than a door that one tap opens.
+fn is_wanted(given: Option<&Value>) -> bool {
+    const NO: [&str; 5] = ["false", "no", "off", "0", ""];
+    let given = given.filter(|given| !given.is_null());
+    given.is_some_and(|given| {
+        text(given).is_none_or(|it| !NO.contains(&it.trim().to_lowercase().as_str()))
+    })
+}
+
 /// A button somebody wants with a message.
 struct Button {
     /// What it is called in a rule.
@@ -762,7 +795,8 @@ impl Data<'_> {
         drop(left_out);
         tracing::warn!(
             target: "cave_home_notify",
-            "a message for `{}` went out without its `{name}`: {why} (this is said once)",
+            "a message for `{}` went out without its `{name}`: {why} — look at the rule that \
+             sends it (this is said once)",
             self.person
         );
     }
@@ -893,7 +927,7 @@ impl Data<'_> {
                 );
                 continue;
             }
-            let asks_again = button.get("authenticationRequired") == Some(&Value::Bool(true));
+            let asks_again = is_wanted(button.get("authenticationRequired"));
             buttons.push(Button {
                 name,
                 label,

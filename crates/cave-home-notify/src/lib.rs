@@ -84,10 +84,10 @@
 //! `image` can also be a camera of the home, `/api/camera_proxy/camera.front_door`,
 //! and so can `entity_id: camera.front_door`. The camera takes one picture for the
 //! message, and [`Notifications::pictures_from`] says with what. The message waits
-//! five seconds for it and comes without it then. The picture is in the memory of
-//! the hub only: never on its disk, and on none of the other ways. Its address
-//! ends after three hours, or when the hub starts anew. Until then whoever has the
-//! message can fetch it.
+//! five seconds for it and comes without it then. What is said later with the same
+//! `tag` comes after it. The picture is in the memory of the hub only: never on its
+//! disk, and on none of the other ways. Its address ends after three hours, or when
+//! the hub starts anew. Until then whoever has the message can fetch it.
 //!
 //! What nobody may miss, such as smoke, water or the alarm of the house, has the
 //! priority 5, which is also what `channel: alarm_stream`,
@@ -108,7 +108,8 @@
 //! gets a question, `Open the door?`, with a button of its own: only that one fires
 //! the event, once, and for two minutes. The first button asks for ten minutes after
 //! its message: whoever rang an hour ago is not at the door any more. Without the
-//! word one tap is enough, and the hub cannot know what a rule makes of it.
+//! word, or with `false` behind it, one tap is enough, and the hub cannot know what a
+//! rule makes of it.
 //!
 //! ```yaml
 //! - action: notify.family
@@ -176,7 +177,8 @@
 //! [`Limits`] has them all with their default values. A topic keeps its
 //! messages for twelve hours, at most 500 of them and 1 MiB, and loses only its
 //! own. A message has 4096 bytes. The home sends somebody 60 messages at once
-//! and then one every five seconds.
+//! and then one every five seconds. Those with the priority 5 are counted by
+//! themselves, so that a rule that runs in circles holds up no alarm.
 //!
 //! What goes out by other ways is kept on the disk for twelve hours, 200
 //! messages for each way, and tried again after 5 seconds, then 10, up to ten

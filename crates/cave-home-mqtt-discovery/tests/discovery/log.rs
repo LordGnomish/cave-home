@@ -2,7 +2,10 @@
 //! What a person has to know and only the log can say: one line each time it
 //! begins, with the topic and the reason, and nothing else a device has said.
 
-use crate::support::{Hub, Scratch, TestError, TestResult, broker, lamp, place, plug_in, within};
+use crate::origin::known;
+use crate::support::{
+    Device, Hub, Scratch, TestError, TestResult, broker, lamp, place, plug_in, within,
+};
 use cave_home_mqtt_discovery::Settings;
 use serde_json::{Value, json};
 use std::fmt;
@@ -15,7 +18,7 @@ use tracing::{Event, Level, Metadata, Subscriber};
 
 /// What the adapter writes into the log.
 #[derive(Clone, Default)]
-struct Log {
+pub struct Log {
     lines: Arc<Mutex<Vec<String>>>,
     /// How important the last line was.
     level: Arc<Mutex<Option<Level>>>,
@@ -25,14 +28,14 @@ struct Log {
 impl Log {
     /// The log of this thread, for as long as the guard lives. A test has one
     /// thread, and the adapter runs on it.
-    fn new() -> (Self, DefaultGuard) {
+    pub fn new() -> (Self, DefaultGuard) {
         let log = Self::default();
         let guard = set_default(log.clone());
         (log, guard)
     }
 
     /// Wait until there are `count` lines, and take them.
-    async fn take(&self, count: usize) -> Result<Vec<String>, TestError> {
+    pub async fn take(&self, count: usize) -> Result<Vec<String>, TestError> {
         let lines = || self.lines.lock().unwrap_or_else(PoisonError::into_inner);
         within("lines in the log", async {
             while lines().len() < count {
@@ -84,10 +87,16 @@ impl Subscriber for Log {
     fn exit(&self, _span: &Id) {}
 }
 
-/// The line for the device at `topic`.
-fn line(topic: &str, reason: &str) -> String {
+/// The line for the device at `topic`. Most need an update of the device, and what
+/// else there is to do stands in `reason`.
+pub fn line(topic: &str, reason: &str) -> String {
+    let step = if reason.contains(" — ") {
+        ""
+    } else {
+        " — look for an update of the device"
+    };
     format!(
-        "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason}"
+        "the device at `{topic}` cannot be shown in your home as it introduces itself: {reason}{step}"
     )
 }
 
@@ -106,11 +115,11 @@ async fn every_reason_is_said_once_with_its_topic() -> TestResult {
     let wrong = [
         ("switch", "{".to_owned(), "what it says about itself cannot be read"),
         ("switch", format!("{{\"a\": \"{}\"}}", "x".repeat(40_000)), "it says more about itself than the hub reads"),
-        ("camera", with("name", json!("x")), "your home has nothing of this kind yet"),
+        ("camera", with("name", json!("x")), "your home has nothing of this kind yet — look for an update of your home"),
         ("switch", json!({ "name": secret }).to_string(), "it does not say its `command_topic`"),
         ("switch", with("qos", json!(secret)), "nobody can use what it says for `qos`"),
         ("switch", with("command_template", json!("{{ value")), "there is a mistake in its template `command_template`"),
-        ("switch", with("command_template", json!("{{ states('x') }}")), "its template `command_template` asks for something your hub does not have"),
+        ("switch", with("command_template", json!("{{ states('x') }}")), "its template `command_template` asks for something your hub does not have — look for an update of your home"),
         ("switch", with("command_template", json!(format!("{{{{ value }}}}{}", "x".repeat(5000)))), "its template `command_template` is too large"),
         ("number", json!({ "command_topic": "a", "min": 5, "max": 1 }).to_string(), "its `min` does not go together with its `max`"),
         ("switch", with("device", json!({ "name": secret })), "its device has neither an identifier nor a connection"),
@@ -143,7 +152,7 @@ async fn a_lock_is_left_out_unless_somebody_asks_for_it() -> TestResult {
     device.say(topic, says).await?;
     let expected = line(
         topic,
-        "locks that introduce themselves have not been tried with a real one yet; if you want it \
+        "locks that introduce themselves have not been tried with a real one yet — if you want it \
          all the same, write `locks: true` below `mqtt:` in configuration.yaml",
     );
     assert_eq!(log.take(1).await?, [expected]);
@@ -212,8 +221,8 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
     let device = plug_in(&hub, "reading").await?;
     let other = place("other");
     device.say(&other, lamp("reading")).await?;
-    let reason = "another one has the same `unique_id`";
-    assert_eq!(log.take(1).await?, [line(&other, reason)]);
+    let reason = known(&place("reading"));
+    assert_eq!(log.take(1).await?, [line(&other, &reason)]);
     let mut part = lamp("reading");
     part["platform"] = json!("light");
     let whole = json!({
@@ -225,10 +234,10 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
     let mut lines = log.take(2).await?;
     lines.sort();
     let expected = [
-        line(&format!("{whole_topic} reading"), reason),
+        line(&format!("{whole_topic} reading"), &reason),
         line(
             &format!("{whole_topic} second"),
-            "your home has nothing of this kind yet",
+            "your home has nothing of this kind yet — look for an update of your home",
         ),
     ];
     assert_eq!(lines, expected);
@@ -245,9 +254,30 @@ async fn a_thing_that_is_there_already_is_named() -> TestResult {
         "components": { "reading": part },
     });
     device.say(whole_topic, &whole).await?;
-    let reason = "it has introduced itself in another place already";
+    let reason = "it has introduced itself in another place already — take the older one away if it has moved";
     let expected = [line(&format!("{whole_topic} reading"), reason)];
     assert_eq!(log.take(1).await?, expected);
+    hub.stop().await
+}
+
+/// Two parts of one device have one place, and are told apart by their ids only.
+#[tokio::test]
+async fn two_parts_with_one_id_are_named() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("hall").await?;
+    let part = json!({ "platform": "switch", "command_topic": "a", "unique_id": "same" });
+    let whole = json!({
+        "device": { "identifiers": "x" }, "origin": { "name": "tool" },
+        "components": { "first": part.clone(), "second": part },
+    });
+    device
+        .say("homeassistant/device/hall/config", &whole)
+        .await?;
+    let reason = "another one has the same `unique_id` — give each of them one of its own";
+    let expected = line("homeassistant/device/hall/config second", reason);
+    assert_eq!(log.take(1).await?, [expected]);
     hub.stop().await
 }
 
@@ -267,7 +297,7 @@ async fn the_log_has_an_end() -> TestResult {
         let topic = format!("homeassistant/sensor/loud/{number}/config");
         device.say(&topic, says).await?;
     }
-    let reason = "its device has too many parts";
+    let reason = "its device has too many parts — have it introduce fewer of them";
     let expected = [line("homeassistant/sensor/loud", reason)];
     assert_eq!(log.take(1).await?, expected);
     for number in 0..1000 {
@@ -483,5 +513,98 @@ async fn a_lock_that_has_a_part_of_its_own_is_left_to_it() -> TestResult {
     hub.until("all of it is there", |hub| hub.ids().len() == 9)
         .await?;
     log.take(0).await?;
+    hub.stop().await
+}
+
+/// It is said once for a device, not for each of its things, and not again with
+/// the next message.
+#[tokio::test]
+async fn a_device_that_takes_too_long_is_named_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("slow").await?;
+    for number in 0..256 {
+        let template = format!(
+            "{{% for a in value_json %}}{{% if 'x' in value_json %}}{{% endif %}}{{% endfor %}}{number}"
+        );
+        let says = json!({
+            "state_topic": "s", "value_template": template, "unique_id": format!("u{number}"),
+            "name": format!("n{number}"), "device": { "identifiers": "slow", "name": "slow" },
+        });
+        let topic = format!("homeassistant/sensor/n{number}/config");
+        device.say(&topic, says).await?;
+    }
+    let message = Value::from(vec![1; 1000]).to_string();
+    device.say("s", &message).await?;
+    let lines = log.take(1).await?;
+    let (before, rest) = lines[0].split_once("sensor/n").ok_or("no place")?;
+    assert_eq!(
+        before,
+        "your hub takes too long to read what the device at `homeassistant/"
+    );
+    assert!(
+        rest.ends_with("/config` says, so a part of it can be out of date in your home"),
+        "{rest}"
+    );
+    device.say("s", &message).await?;
+    // Something of it is there, and what comes after it is heard.
+    device.say(&place("reading"), lamp("reading")).await?;
+    hub.until_it_is("light.hall_reading", "unavailable").await?;
+    log.take(0).await?;
+    hub.stop().await
+}
+
+/// Where the device `name` says what its choice `number` is.
+fn choice(name: &str, number: usize) -> String {
+    format!("homeassistant/select/{name}{number}/config")
+}
+
+/// Thirty choices of the device `name`, for which there is no room, and the line
+/// about that.
+async fn say_too_much(device: &Device, name: &str, log: &Log) -> TestResult {
+    let words: Vec<String> = (0..3000).map(|number| format!("{number:x}")).collect();
+    for number in 0..30 {
+        let says = json!({
+            "command_topic": "c", "options": words, "unique_id": format!("{name}{number}"),
+            "name": null, "device": { "identifiers": name, "name": name },
+        });
+        device.say(&choice(name, number), says).await?;
+    }
+    let lines = log.take(1).await?;
+    assert!(
+        lines[0].starts_with(&format!("the device at `homeassistant/select/{name}")),
+        "{lines:?}"
+    );
+    assert!(
+        lines[0].ends_with(
+            ": your hub has no room left for all that it says about itself — have it say less \
+             about itself"
+        ),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+/// One line for a device there is no room for, however many things it has, and
+/// each at a topic of its own. Another one when there has been room in between.
+#[tokio::test]
+async fn a_device_there_is_no_room_for_is_named_once() -> TestResult {
+    let (log, _guard) = Log::new();
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let device = hub.device("large").await?;
+    for name in ["one", "two"] {
+        say_too_much(&device, name, &log).await?;
+    }
+    device.say(&place("reading"), lamp("reading")).await?;
+    hub.until_it_is("light.hall_reading", "unavailable").await?;
+    log.take(0).await?;
+    for name in ["one", "two"] {
+        for number in 0..30 {
+            device.say(&choice(name, number), "").await?;
+        }
+    }
+    say_too_much(&device, "one", &log).await?;
     hub.stop().await
 }

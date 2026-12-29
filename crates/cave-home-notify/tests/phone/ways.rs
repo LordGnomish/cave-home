@@ -108,7 +108,7 @@ async fn a_web_address_hears_of_a_message() -> TestResult {
 
 /// Ways with their kind and address, whether they have a password, and whether there
 /// is something to say about them.
-const WAYS_OUT: [(&str, &str, &str, bool, bool); 22] = [
+const WAYS_OUT: [(&str, &str, &str, bool, bool); 25] = [
     (
         "clear_a",
         "webhook",
@@ -158,6 +158,15 @@ const WAYS_OUT: [(&str, &str, &str, bool, bool); 22] = [
         true,
     ),
     ("clear_u", "webhook", "http://notfritz.box/", true, true),
+    ("clear_w", "webhook", "http://board.box/", true, true),
+    (
+        "clear_x",
+        "webhook",
+        "http://example.com/board.lan",
+        true,
+        true,
+    ),
+    ("clear_y", "webhook", "http://board.lan./", true, false),
     (
         "clear_v",
         "webhook",

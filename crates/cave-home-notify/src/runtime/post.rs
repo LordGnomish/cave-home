@@ -211,7 +211,14 @@ impl Post {
 
     /// The answer of the button with `secret`, while its message is there.
     pub fn answer(&self, secret: &str) -> Option<Answer> {
-        self.board.lock().answer(secret, now())
+        let mut board = self.board.lock();
+        let answer = board.answer(secret, now());
+        if answer.as_ref().is_some_and(Answer::counts_once) {
+            let secret = secret.to_owned();
+            self.happen(&mut board, Record::Pressed { secret });
+        }
+        drop(board);
+        answer
     }
 
     /// Wait until everything is on the disk. What comes later is not kept.

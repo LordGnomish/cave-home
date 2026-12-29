@@ -920,6 +920,14 @@ async fn the_home_has_a_pace_for_each_person() -> TestResult {
     // One of the two is reached, and that is said of the other.
     assert!(hub.call("family", json!({ "message": "c" })).await.is_err());
     assert_eq!(texts(&hub.all("ben").await?), ["b", "c"]);
+    // What nobody may miss comes all the same, and has a pace as well.
+    let smoke = json!({ "message": "Smoke", "data": { "channel": "alarm_stream" } });
+    let mut alarms = 0;
+    while hub.call("anna", smoke.clone()).await.is_ok() {
+        alarms += 1;
+        assert!(alarms <= 100);
+    }
+    assert!(alarms >= 60, "{alarms}");
     Ok(())
 }
 
@@ -1053,6 +1061,55 @@ async fn the_second_button_works_for_a_short_time() -> TestResult {
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     assert_eq!(hub.press(&again["actions"][0]).await?.status(), 404);
     assert!(heard.try_recv().is_err());
+    Ok(())
+}
+
+/// Whatever stands there, but for a clear no: one tap opens no door.
+#[tokio::test]
+async fn only_a_clear_no_does_not_ask_again() -> TestResult {
+    let hub = Hub::new().await?;
+    for (given, asks) in [
+        (json!(true), true),
+        (json!("true"), true),
+        (json!("Yes"), true),
+        (json!(1), true),
+        (json!("unknown"), true),
+        (json!([true]), true),
+        (json!(false), false),
+        (json!("False"), false),
+        (json!("off"), false),
+        (json!(0), false),
+        (Value::Null, false),
+    ] {
+        let mut door = door();
+        door["data"]["actions"][0]["authenticationRequired"] = given.clone();
+        hub.call("anna", door).await?;
+        let last = hub.all("anna").await?.pop().ok_or("no message")?;
+        // One that asks leaves the message where it is.
+        assert_eq!(last["actions"][0]["clear"], !asks, "{given}");
+    }
+    Ok(())
+}
+
+/// Once is once, also if the hub has started anew in between.
+#[tokio::test]
+async fn a_second_button_counts_once_over_a_restart() -> TestResult {
+    let hub = Hub::new().await?;
+    hub.call("anna", door()).await?;
+    let first = hub.all("anna").await?.remove(0);
+    hub.press(&first["actions"][0]).await?;
+    let mut button = hub.all("anna").await?.remove(1)["actions"][0].take();
+    assert_eq!(hub.press(&button).await?.status(), 200);
+    let mut scratch = hub.stop().await?;
+    // The first start writes the file anew.
+    for _ in 0..2 {
+        let hub = Hub::start(scratch, HOUSEHOLD, wide()).await?;
+        let (_listener, mut heard) = hub.answers();
+        button["url"] = json!(hub.url("/v1/answer"));
+        assert_eq!(hub.press(&button).await?.status(), 404);
+        assert!(heard.try_recv().is_err());
+        scratch = hub.stop().await?;
+    }
     Ok(())
 }
 

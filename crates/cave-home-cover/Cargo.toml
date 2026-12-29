@@ -31,9 +31,11 @@ cave-home-hub  = { path = "../cave-home-hub" }
 cave-home-core = { path = "../cave-home-core" }
 # Whose the files in the data folder are.
 cave-home-files = { path = "../cave-home-files" }
-# A certificate that is remembered at the first connection, and pauses that
-# grow: the box of Somfy needs both as the access point of free@home does.
+# A certificate that is remembered at the first connection: the box of Somfy
+# needs that as the access point of free@home does.
 cave-home-freeathome = { path = "../cave-home-freeathome" }
+# Pauses that get longer, before a device is tried again.
+cave-home-tries = { path = "../cave-home-tries" }
 parking_lot = "0.12"
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
