@@ -24,7 +24,6 @@
 use crate::answer::{self, Answer};
 use crate::entrance::{Entrance, Known, Plain, Trust};
 use crate::forwarded;
-use crate::guests::counted_as;
 use crate::language;
 use crate::sessions::{Cookie, NAME, PlainCookies, Way};
 use crate::settings::Log;
@@ -33,6 +32,7 @@ use crate::words;
 use cave_home_portal::page::Pages;
 use cave_home_portal::serving::{self, SIGN_IN};
 use cave_home_portal::trust::{System, TrustView};
+use cave_home_sign_in::counted_as;
 use cave_home_tls::Name;
 use hyper::body::Incoming;
 use hyper::header::{

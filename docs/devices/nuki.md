@@ -12,7 +12,8 @@ and Go of the 5th. There is nothing to write. In the Nuki app, in the settings o
 the lock, choose *Features & Configuration* and then *MQTT*:
 
 1. Switch it on. Enter the address of your hub, and the name and the password
-   that `sudo cat /var/lib/cave-home/device-sign-in.txt` shows.
+   that `sudo cat /var/lib/cave-home/device-sign-in.txt` shows. Better, make [one of
+   its own](mqtt.md#a-garage-door-has-its-own) for the lock.
 2. Leave *Allow locking* on. Without it the lock only says how it is.
 3. Switch *Home Assistant discovery* off. Your home does not need it.
 

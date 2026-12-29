@@ -2,9 +2,10 @@
 //! Who is connected: how many there are, and how many of each address.
 
 use crate::limits::{CONNECTIONS, CONNECTIONS_OF_ONE_ADDRESS};
+use cave_home_sign_in::counted_as;
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -80,20 +81,6 @@ impl Drop for Guest {
             if *count == 0 {
                 guests.remove(&self.counted_as);
             }
-        }
-    }
-}
-
-/// What `address` counts as. An IPv4 address counts as itself, also when an
-/// IPv6 socket shows it. With IPv6 a computer gives itself as many addresses
-/// as it likes in the network it is in (RFC 4291, section 2.5.1: the last 64
-/// bits), so the network counts.
-pub const fn counted_as(address: IpAddr) -> IpAddr {
-    match address.to_canonical() {
-        IpAddr::V4(address) => IpAddr::V4(address),
-        IpAddr::V6(address) => {
-            let [a, b, c, d, ..] = address.segments();
-            IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
         }
     }
 }

@@ -207,7 +207,7 @@ mod version;
 mod weight;
 mod wish;
 
-pub use adapter::{MqttDiscovery, Settings};
+pub use adapter::{MqttDiscovery, Owners, Settings};
 pub use devices::{
     MAX_DEVICES, MAX_ENTITIES, MAX_ENTITIES_OF_A_DEVICE, MAX_ENTITIES_WITHOUT_DEVICE,
 };
