@@ -128,7 +128,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: install rust stable
         run: rustup update stable && rustup default stable && rustup component add rustfmt
-      - name: the tests of the script
-        run: python3 tools/rattle/test_plain_rust.py
-      - name: what is in crates/ is what it makes
+      - name: the tests of the scripts
+        run: python3 tools/rattle/test_plain_rust.py && python3 tools/rattle/test_promises.py
+      - name: what is in crates/ is what it makes, and nothing else
         run: python3 tools/rattle/plain_rust.py --check rattle/tries/src crates/cave-home-tries/src
+      - name: nothing that is promised has gone
+        run: python3 tools/rattle/promises.py --check rattle/tries

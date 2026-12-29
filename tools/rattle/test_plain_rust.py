@@ -281,6 +281,36 @@ class Program(unittest.TestCase):
             self.assertEqual((target / "two.rs").read_text(), "fn two() {}\n")
             self.assertEqual(self.run_it("--check", source, target).returncode, 0)
 
+    def test_what_is_made_of_nothing_is_no_part_of_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = pathlib.Path(folder, "rattle"), pathlib.Path(folder, "src")
+            source.mkdir()
+            (source / "one.rt").write_text("#[total]\nfn one() {}\n")
+            (source / "lib.rt").write_text("extern crate std as core;\n\npub mod one;\n")
+            root = "//! Words.\n#![no_std]\n\npub mod one;\n\npub use one::one;\n"
+            (target / "one").mkdir(parents=True)
+            (target / "one" / "tests.rs").write_text("use super::one;\n")
+            (target / "lib.rs").write_text(root)
+            self.assertEqual(self.run_it(source, target).returncode, 0)
+            self.assertEqual(self.run_it("--check", source, target).returncode, 0)
+
+            for name, text, said in (
+                ("two.rs", "pub fn two() {}\n", "two.rs is made of nothing that is proved"),
+                ("one/deep.rs", "fn deep() {}\n", "deep.rs is made of nothing that is proved"),
+                ("lib.rs", root + "pub fn by_hand() {}\n", "lib.rs has more than names"),
+                ("lib.rs", root + 'include!("more.txt");\n', "lib.rs has more than names"),
+                ("lib.rs", root.replace("pub mod", '#[path = "two.rs"]\npub mod'), "lib.rs has more than names"),
+                ("lib.rs", root.replace("pub mod one;\n", ""), "lib.rs names other modules"),
+            ):
+                with self.subTest(name, text=text):
+                    (target / name).write_text(text)
+                    more = self.run_it("--check", source, target)
+                    self.assertEqual(more.returncode, 1)
+                    self.assertIn(said, more.stderr)
+                (target / "lib.rs").write_text(root)
+                for one in ("two.rs", "one/deep.rs"):
+                    (target / one).unlink(missing_ok=True)
+
     def test_a_folder_without_rattle_is_a_mistake(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(self.run_it("--check", folder, folder).returncode, 2)

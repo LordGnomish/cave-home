@@ -41,11 +41,17 @@ they end (`ten_in_five_minutes`).
    it always ends, and that it never stops with an error.
 3. **The program is what runs in a home.** `crates/cave-home-tries/src` is made of
    `tries/src` by `tools/rattle/plain_rust.py`, which leaves the contracts out and
-   changes nothing else. If a file there is another one, CI is red.
+   changes nothing else. If a file there is another one, or made of nothing that
+   is proved, CI is red. `lib.rs` is written by hand, so it may only name what is
+   there.
+4. **Nothing that is promised goes without a word.** For a prover it is no mistake
+   when a sentence is gone. So `tries/promises.txt` lists all of them by name, and
+   what each function promises. If one goes, CI is red until the list says so too.
 
 So a change begins in `tries/src`:
 
     python3 tools/rattle/plain_rust.py rattle/tries/src crates/cave-home-tries/src
+    python3 tools/rattle/promises.py rattle/tries
 
 The Rust that calls these functions is not proved, and knows nothing of a condition. So
 the script refuses each promise that holds only under one: a function that promises

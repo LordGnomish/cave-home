@@ -3,7 +3,7 @@
 """Makes the Rust that cave-home is built from out of the Rattle that is proved.
 
     plain_rust.py FROM TO            writes TO/**/*.rs from FROM/**/*.rt, but not lib.rs
-    plain_rust.py --check FROM TO    writes nothing, and fails if TO is another
+    plain_rust.py --check FROM TO    writes nothing, and fails if TO is another, or has more
 
 It leaves things out and changes nothing else, so what runs in a home is what has
 been proved, but for its layout. What it leaves out:
@@ -55,6 +55,9 @@ TOKEN = re.compile(
 )
 OPENS = {"{": "}", "(": ")", "[": "]"}
 TESTS = "\n#[cfg(test)]\nmod tests;\n"
+MODULE = re.compile(r"pub mod (\w+);")
+#: The root of the Rust crate is written by hand, so it may only name what is there.
+NAMES = re.compile(r"#!\[[^\]]*\]|pub mod \w+;|pub use [^;]+;")
 
 
 class Refused(Exception):
@@ -378,6 +381,21 @@ def formatted(rust):
     return done.stdout
 
 
+def by_hand(source, target, made):
+    """What is in `target` and is made of nothing in `source`. Its tests may be there."""
+    for file in sorted(target.rglob("*.rs")):
+        if file not in made and file.name != "tests.rs" and file != target / "lib.rs":
+            yield f"{file} is made of nothing that is proved"
+    here, there = (
+        "".join(piece for kind, piece, _ in tokens_of(file.read_text(encoding="utf-8")) if kind != "note")
+        if file.is_file() else "" for file in (target / "lib.rs", source / "lib.rt")
+    )
+    if NAMES.sub("", here).strip():
+        yield f"{target / 'lib.rs'} has more than names"
+    if here and sorted(MODULE.findall(here)) != sorted(MODULE.findall(there)):
+        yield f"{target / 'lib.rs'} names other modules than {source / 'lib.rt'}"
+
+
 def main(arguments):
     check = arguments[:1] == ["--check"]
     folders = arguments[1:] if check else arguments
@@ -390,7 +408,7 @@ def main(arguments):
     if not sources:
         print(f"{source} has no .rt file", file=sys.stderr)
         return 2
-    others = 0
+    others, all_made = 0, set()
     for file in sources:
         name = file.relative_to(source)
         try:
@@ -399,6 +417,7 @@ def main(arguments):
             print(f"{file}: {error}", file=sys.stderr)
             return 1
         made = (target / name).with_suffix(".rs")
+        all_made.add(made)
         if (made.with_suffix("") / "tests.rs").is_file():
             rust += TESTS
         if check:
@@ -409,7 +428,10 @@ def main(arguments):
         else:
             made.parent.mkdir(parents=True, exist_ok=True)
             made.write_text(rust, encoding="utf-8")
-    return 1 if others else 0
+    more = list(by_hand(source, target, all_made)) if check else []
+    for line in more:
+        print(line, file=sys.stderr)
+    return 1 if others or more else 0
 
 
 if __name__ == "__main__":
