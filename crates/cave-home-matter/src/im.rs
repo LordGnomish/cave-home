@@ -32,9 +32,9 @@ pub const SUCCESS: u8 = 0;
 /// The subscription is not known here.
 pub const INVALID_SUBSCRIPTION: u8 = 0x7D;
 
-/// The version of these messages, that of Matter 1.3. Devices that know a newer
-/// one understand it.
-const REVISION: (u8, Option<Value>) = (0xFF, Some(Value::Unsigned(11)));
+/// The version of these messages. Devices that know an older or a newer one
+/// understand them: what is new in this one is nothing we say.
+const REVISION: (u8, Option<Value>) = (0xFF, Some(Value::Unsigned(12)));
 
 /// One attribute of a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

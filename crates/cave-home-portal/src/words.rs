@@ -1558,6 +1558,13 @@ pub const INTO_CAR: Words = Words {
     tr: "Bunun arabaya yükleneni",
 };
 
+/// What cars have taken, where nobody knows what the home has taken.
+pub const FOR_CAR: Words = Words {
+    en: "Into the car",
+    de: "In das Auto",
+    tr: "Arabaya yüklenen",
+};
+
 /// Above the picture with an hour or a day in each column.
 pub const WHERE_FROM: Words = Words {
     en: "Where it came from",
@@ -1627,6 +1634,13 @@ pub const NOT_KNOWN: Words = Words {
     en: "Not known: {}",
     de: "Nicht bekannt: {}",
     tr: "Bilinmiyor: {}",
+};
+
+/// After the name of a part of the home. `{}` is an hour or a day.
+pub const HEARD_LAST: Words = Words {
+    en: "nothing heard since {}",
+    de: "nichts mehr gehört seit {}",
+    tr: "son haber {}",
 };
 
 /// What follows from that.
@@ -2205,6 +2219,7 @@ pub const ALL: &[Words] = &[
     FROM_BATTERY,
     TO_BATTERY,
     INTO_CAR,
+    FOR_CAR,
     WHERE_FROM,
     SUN,
     BATTERY,
@@ -2215,6 +2230,7 @@ pub const ALL: &[Words] = &[
     TOGETHER,
     COUNTED_SINCE,
     NOT_KNOWN,
+    HEARD_LAST,
     NO_USE,
     NOTHING_YET,
     MONDAY,

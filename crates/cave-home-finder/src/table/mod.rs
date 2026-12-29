@@ -5,7 +5,7 @@
 //!
 //! By what each one is known is taken from Home Assistant (Apache-2.0), in the
 //! version that `parity.manifest.toml` names:
-//! `homeassistant/generated/{zeroconf,ssdp,usb}.py` and the `config_flow.py` of `hue`, `wled`, `esphome`, `shelly`, `sonos`, `cast`,
+//! `homeassistant/generated/{zeroconf,ssdp,usb}.py` and the `config_flow.py` of `airgradient`, `hue`, `wled`, `esphome`, `shelly`, `sonos`, `cast`,
 //! `apple_tv`, `homekit_controller`, `unifi` and `zha`. For free@home it is
 //! the integration of Adam Kingsley (MIT). The keys of Matter are in its core
 //! specification, 4.3. What a robot vacuum says is in `NetworkAdvertisementManager`
@@ -38,12 +38,13 @@ enum Reader {
 struct Row(&'static str, &'static [&'static str], Reader);
 
 /// The services. The order has no meaning.
-const SERVICES: [Row; 17] = [
+const SERVICES: [Row; 18] = [
     Row("_hue._tcp", &[], Reader::Some(hue)),
     Row("_wled._tcp", &[], Reader::All(wled)),
     Row("_esphomelib._tcp", &[], Reader::All(esphome)),
     Row("_shelly._tcp", &[], Reader::All(shelly)),
     Row("_solaredge-modbus._tcp", &[], Reader::All(solaredge)),
+    Row("_airgradient._tcp", &[], Reader::All(airgradient)),
     Row("_valetudo._tcp", &[], Reader::Some(valetudo)),
     // Pages of all kinds are announced here, only some are of interest.
     Row(
@@ -130,6 +131,16 @@ fn wled(announced: &Announced) -> Sighting {
     let mac = announced.txt.text("mac").as_deref().and_then(mac_of);
     let id = mac_or_name(announced, mac.clone());
     sighting(announced, Kind::Wled, id).mac(mac.as_deref())
+}
+
+/// Its serial number is its hardware address.
+fn airgradient(announced: &Announced) -> Sighting {
+    let mac = announced.txt.text("serialno").as_deref().and_then(mac_of);
+    let id = mac_or_name(announced, mac.clone());
+    sighting(announced, Kind::AirMonitor, id)
+        .model(announced.txt.text("model"))
+        .mac(mac.as_deref())
+        .detail("version", announced.txt.text("fw_ver"))
 }
 
 fn esphome(announced: &Announced) -> Sighting {

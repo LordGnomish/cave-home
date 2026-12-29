@@ -89,11 +89,13 @@ into it. No port is opened for it. It uses that of the page:
   word is 128 random bits that the home makes at the first start with the section
   (`weather-station.txt`, for its owner only). With another word, and in a home
   without the section, the answer is the one for any page that does not exist.
-- A message has at most 16 KiB and ten seconds, and an address takes 60 in a minute.
-  A home has at most eight stations.
+- A message has at most 16 KiB and ten seconds, and each device that sends can do so
+  60 times in a minute. A home has at most eight stations. One that is silent for three
+  days gives its place to a new one that needs it.
 - It stays plain HTTP also with `https_only: true`, and under any name. Whoever reads
   along in the network of the home learns the word, and can then tell the home a wrong
   weather, and nothing else.
+- Whoever leads the page out of the home through a proxy leads this path out as well.
 
 ## What was considered
 

@@ -14,8 +14,7 @@ use super::reader::{Given, Reader, Spot, only_once};
 use super::values::number;
 use super::yaml::{Node, Value};
 
-/// The days as Home Assistant calls them (`WEEKDAYS` in `const.py`, release
-/// 2026.5.2).
+/// The days as Home Assistant calls them (`WEEKDAYS` in `const.py`).
 const WEEKDAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /// And as a person may do.

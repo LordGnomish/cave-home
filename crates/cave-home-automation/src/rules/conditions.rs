@@ -41,7 +41,7 @@ pub(super) const SHORT: [&str; 3] = ["and", "or", "not"];
 /// The domains of entities that say a time for a condition.
 const WITH_TIMES: [&str; 3] = ["input_datetime", "time", "sensor"];
 
-const NO_EFFECT: &[&str] = &["alias"];
+const NO_EFFECT: &[&str] = &["alias", "note"];
 
 const STATE: Shape = Shape {
     part: Part::Condition(Some("state")),
@@ -149,12 +149,12 @@ impl Reader<'_> {
                 return self.template_condition(spot).ok();
             }
         }
-        if !self.is_part(node, Part::Condition(None)) || self.is_off(node) {
+        if !self.counts(node) {
             return None;
         }
         let enabled = node
             .field("enabled")
-            .map(|field| self.enabled_in(field.into()));
+            .map(|field| self.enabled_in(field.into(), Asked::Before));
         let check = self.block(node).ok()?;
         Some(match enabled.transpose().ok()?.flatten() {
             Some(enabled) => Check::Enabled {
@@ -163,6 +163,11 @@ impl Reader<'_> {
             },
             None => check,
         })
+    }
+
+    /// Whether `node` is a condition that is not turned off.
+    pub(super) fn counts(&mut self, node: &Node) -> bool {
+        self.is_part(node, Part::Condition(None)) && !self.is_off(node)
     }
 
     fn template_condition(&mut self, spot: Spot<'_>) -> Read<Check> {
@@ -184,7 +189,7 @@ impl Reader<'_> {
     }
 
     /// A condition that is a block of fields.
-    fn block(&mut self, node: &Node) -> Read<Check> {
+    pub(super) fn block(&mut self, node: &Node) -> Read<Check> {
         let Some(field) = node.field("condition") else {
             let short = SHORT
                 .into_iter()
@@ -256,6 +261,10 @@ impl Reader<'_> {
 
     /// Entities in a state, or in one of several states. Of several entities
     /// all have to be (`match: all`), or one (`match: any`).
+    ///
+    /// `for` counts from when the entity has changed its state last, also next to
+    /// `attribute` and to a state that a helper says. Home Assistant takes neither any
+    /// more since release 2026.12.
     fn state_condition(&mut self, node: &Node) -> Read<Check> {
         let given = self.given(node, &STATE);
         let entity_ids = self.need(&given, "entity_id");

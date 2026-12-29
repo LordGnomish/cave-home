@@ -26,15 +26,17 @@ class Trial(unittest.TestCase):
 
     def test_a_day_without_an_image_is_no_fault_of_a_change(self):
         for curl in (AWAY, OTHERS, CHANGED):
-            for name, does in (("curl", curl), ("dpkg-deb", "echo amd64")):
+            for name, does in (("curl", curl), ("dpkg-deb", "echo amd64"), ("dpkg", "echo amd64"),
+                               ("cargo-nextest", "")):
                 (self.folder / name).write_text(f"#!/bin/sh\n{does}\n")
                 (self.folder / name).chmod(0o755)
             path = f"{self.folder}:{os.environ['PATH']}"
-            ran = subprocess.run(
-                [ROOT / "packaging/trial/machine.sh", "/dev/null", "/dev/null"],
-                env=os.environ | {"PATH": path}, capture_output=True, text=True, check=False)
-            self.assertEqual(ran.returncode, 75, curl + ran.stderr)
-            self.assertIn("NOT TRIED: ", ran.stderr)
+            for script, files in (("machine.sh", 2), ("tests.sh", 1)):
+                ran = subprocess.run(
+                    [ROOT / "packaging/trial" / script, *["/dev/null"] * files],
+                    env=os.environ | {"PATH": path}, capture_output=True, text=True, check=False)
+                self.assertEqual(ran.returncode, 75, script + curl + ran.stderr)
+                self.assertIn("NOT TRIED: ", ran.stderr)
 
     def test_an_archive_without_the_home_is_noticed(self):
         page = (ROOT / "docs/backup.md").read_text(encoding="utf-8")

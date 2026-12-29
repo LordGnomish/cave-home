@@ -34,6 +34,7 @@
 "home-assistant-libs/aiohue"         = { ask = "pypi aiohue", also = ["aiohue"] }
 "home-assistant-libs/aioshelly"      = { ask = "pypi aioshelly", also = ["aioshelly"] }
 "home-assistant-libs/annotatedyaml"  = { ask = "pypi annotatedyaml", also = ["annotatedyaml"] }
+"airgradienthq/python-airgradient"   = { ask = "pypi airgradient", also = ["airgradient"] }
 "Danielhiversen/pyMetno"             = { ask = "pypi PyMetno", also = ["PyMetno"] }
 "Danielhiversen/pyOpenGarage"        = { ask = "pypi open-garage", also = ["pyOpenGarage", "open-garage"] }
 "emontnemery/hatasmota"              = { ask = "pypi hatasmota", also = ["hatasmota"] }
@@ -86,6 +87,7 @@
 "Koenkk/zigbee2mqtt"                 = { ask = "github", also = ["Zigbee2MQTT"] }
 "lumapu/ahoy"                        = { ask = "github", also = ["AhoyDTU"] }
 "matter-js/matter.js"                = { ask = "github", also = ["matter.js"] }
+"matter-js/matterjs-server"          = { ask = "pypi matter-python-client", also = ["matter-python-client"] }
 "mdn/browser-compat-data"            = { ask = "github", also = ["browser-compat-data"] }
 "music-assistant/server"             = { ask = "github" }
 "NLnetLabs/unbound"                  = { ask = "github" }

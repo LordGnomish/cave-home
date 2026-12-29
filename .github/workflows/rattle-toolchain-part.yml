@@ -1,0 +1,125 @@
+name: Rattle toolchain, one part
+
+on:
+  workflow_call:
+    inputs:
+      part:
+        required: true
+        type: string
+      before:
+        description: The part whose work this one goes on with
+        required: false
+        type: string
+        default: ""
+    outputs:
+      finished:
+        value: ${{ jobs.part.outputs.finished }}
+
+permissions:
+  contents: read
+
+env:
+  # The newest commit on 28 December 2026.
+  RATTLE: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  part:
+    name: part ${{ inputs.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    outputs:
+      finished: ${{ steps.build.outputs.finished }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: room for the build
+        run: |
+          # The biggest things on the runner that nothing here needs.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          # Upstream asks for 32 GiB of memory with twelve jobs. This has 16 and three.
+          sudo fallocate --length 16G /swap-for-rattle
+          sudo chmod 600 /swap-for-rattle
+          sudo mkswap /swap-for-rattle
+          sudo swapon /swap-for-rattle
+          nproc
+          free --gibi
+          df --human-readable /
+
+      - name: the sources of Rattle
+        run: |
+          git init --quiet rattle
+          git -C rattle fetch --quiet --depth 1 https://github.com/anthropics/rattle "$RATTLE"
+          git -C rattle checkout --quiet FETCH_HEAD
+          cd rattle/antt
+          toolchain=$(sed --quiet 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal \
+            --target x86_64-unknown-linux-musl
+          # A later step builds without the network.
+          cargo fetch --locked
+
+      - name: what the part before has done
+        if: inputs.before != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: rattle-part-${{ inputs.before }}
+          path: before
+
+      - name: unpack it
+        if: inputs.before != ''
+        run: |
+          tools/rattle/build-in-parts.sh restore rattle before/state.tar.zst
+          rm before/state.tar.zst
+
+      - name: build
+        id: build
+        run: |
+          status=0
+          tools/rattle/build-in-parts.sh run rattle 315 || status=$?
+          du --summarize --human-readable rattle/rattle/build
+          df --human-readable /
+          case $status in
+            0) echo "finished=true" >> "$GITHUB_OUTPUT" ;;
+            75) echo "finished=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: keep what there is
+        if: always() && steps.build.outcome != 'skipped' && steps.build.outputs.finished != 'true'
+        run: |
+          tools/rattle/build-in-parts.sh save rattle state.tar.zst
+          ls --human-readable --size state.tar.zst
+
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.build.outcome != 'skipped' && steps.build.outputs.finished != 'true'
+        with:
+          name: rattle-part-${{ inputs.part }}
+          path: state.tar.zst
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
+      - name: pack the compiler
+        if: steps.build.outputs.finished == 'true'
+        run: |
+          mkdir compiler
+          cp rattle/rattle/build/rattle rattle/LICENSE rattle/NOTICE compiler/
+          echo "github.com/anthropics/rattle $RATTLE" > compiler/BUILT-FROM
+          (cd compiler && sha256sum rattle | tee SHA256SUMS)
+
+      - uses: actions/upload-artifact@v7
+        if: steps.build.outputs.finished == 'true'
+        with:
+          name: rattle-x86_64-linux
+          path: compiler
+          retention-days: 90
+
+      - name: it proves a program, and the program runs
+        if: steps.build.outputs.finished == 'true'
+        working-directory: rattle/rattle
+        run: |
+          bazel version
+          test "$(echo hello | bazel run //tests/programs/cat)" = hello

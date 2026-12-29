@@ -4,7 +4,7 @@
 //! Two rules make one lamp follow another, and two more the other way around.
 //! Somebody presses twice, or the lamps begin in different states, and from
 //! then on each answer of a lamp starts the next rule, for ever. In Home
-//! Assistant, release 2026.5.2, nothing ends that.
+//! Assistant, nothing ends that.
 //!
 //! Here such a rule rests, for a second at first. Whoever turns a ring that a
 //! rule turns back is in no circle, and has to find the home right soon after

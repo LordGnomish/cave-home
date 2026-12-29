@@ -43,7 +43,7 @@ above.
 
 | At home | How it is noticed |
 | ------- | ----------------- |
-| Hue bridge, WLED strips, ESPHome, Shelly, new Matter devices, accessories for Apple Home, robot vacuums with Valetudo, inverters of SolarEdge | They introduce themselves in the network. |
+| Hue bridge, WLED strips, ESPHome, Shelly, new Matter devices, accessories for Apple Home, robot vacuums with Valetudo, inverters of SolarEdge, monitors of AirGradient | They introduce themselves in the network. |
 | Tasmota | Only if this is switched on in the device. |
 | KNX and free@home, UniFi consoles, cameras and doorbells | They answer when your hub asks who is there. A [UniFi](devices/unifi.md) console brings its cameras and its doorbell with it. |
 | Sticks for Zigbee, Thread and Z-Wave | Your hub sees them at its USB ports. [Zigbee](devices/zigbee.md) says what to do with one. |
