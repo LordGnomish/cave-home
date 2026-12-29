@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::broadcast;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_rustls::TlsAcceptor;
@@ -112,6 +112,9 @@ struct Inner {
 pub struct AccessPoint {
     inner: Arc<Inner>,
     pub address: SocketAddr,
+    /// Bound without listening, so nobody else gets the port while it is away.
+    #[expect(dead_code, reason = "it only has to be there")]
+    held: TcpSocket,
     acceptor: TlsAcceptor,
     running: Option<JoinHandle<()>>,
 }
@@ -122,6 +125,7 @@ impl AccessPoint {
     }
 
     /// Start an access point that knows `house`.
+    #[expect(clippy::unused_async, reason = "all tests wait for it")]
     pub async fn with(house: Value) -> Result<Self, TestError> {
         let inner = Arc::new(Inner {
             manners: Mutex::default(),
@@ -133,13 +137,14 @@ impl AccessPoint {
             busy: Mutex::default(),
             says: broadcast::channel(4096).0,
         });
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let address = listener.local_addr()?;
+        let (held, address) = hold_address()?;
+        let listener = listener(address)?;
         let acceptor = new_certificate()?;
         let running = tokio::spawn(serve(listener, acceptor.clone(), inner.clone()));
         Ok(Self {
             inner,
             address,
+            held,
             acceptor,
             running: Some(running),
         })
@@ -229,7 +234,7 @@ impl AccessPoint {
     /// Put the plug back in.
     pub async fn comes_back(&mut self) -> Result<(), TestError> {
         self.goes_away().await;
-        let listener = TcpListener::bind(self.address).await?;
+        let listener = listener(self.address)?;
         let served = serve(listener, self.acceptor.clone(), self.inner.clone());
         self.running = Some(tokio::spawn(served));
         Ok(())
@@ -248,6 +253,23 @@ impl Drop for AccessPoint {
             running.abort();
         }
     }
+}
+
+/// Bind a new port without listening. The socket keeps other users away.
+fn hold_address() -> Result<(TcpSocket, SocketAddr), TestError> {
+    let socket = TcpSocket::new_v4()?;
+    socket.set_reuseport(true)?;
+    socket.bind(SocketAddr::from(([127, 0, 0, 1], 0)))?;
+    let address = socket.local_addr()?;
+    Ok((socket, address))
+}
+
+/// Listen at an address that the access point is holding.
+fn listener(address: SocketAddr) -> Result<TcpListener, TestError> {
+    let socket = TcpSocket::new_v4()?;
+    socket.set_reuseport(true)?;
+    socket.bind(address)?;
+    Ok(socket.listen(1024)?)
 }
 
 /// A certificate made for this access point, by itself.

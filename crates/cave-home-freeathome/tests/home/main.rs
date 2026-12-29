@@ -4,6 +4,7 @@
 //! made in the test, and an invented house of two floors and thirty devices
 //! ([`house`]).
 
+mod address;
 mod away;
 mod changes;
 mod client;
