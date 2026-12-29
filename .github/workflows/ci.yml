@@ -38,7 +38,11 @@ jobs:
         run: |
           python3 -m unittest discover --start-directory packaging/tests
           python3 -I scripts/tests/test_recordings.py
+          python3 -I scripts/tests/test_crate_reach.py
           python3 tools/rattle/test_build_in_parts.py
+      # scripts/crate-reach.txt names every crate that the program does not reach, with the reason.
+      - name: the crates that the program does not reach
+        run: python3 -I scripts/crate-reach.py
       # What is from others stands in packaging/third-party/sources.toml, and
       # every crate that cargo fetches has a licence that is allowed there.
       - name: what is from others, and its licences
