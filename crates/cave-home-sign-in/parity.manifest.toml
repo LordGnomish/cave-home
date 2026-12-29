@@ -65,9 +65,9 @@ ours = "src/tries.rs::{Rule,Tries}, feature `tries`"
 # ---- unmapped (not in this crate) --------------------------------------------
 
 [[unmapped]]
-area     = "A sign-in for each person and each device"
+area     = "A sign-in for each person"
 priority = "phase-1b"
-note     = "There is one for all devices and one for all people. More than one needs a place to add and to remove them, which is a page of the Portal and not a file."
+note     = "There is one for all people. More than one needs a place to add and to remove them, which is a page of the Portal and not a file. Single devices can have their own: cave-home-binary, src/own_sign_ins.rs."
 
 [[unmapped]]
 area     = "A password of a person's own that nobody can read in the file"

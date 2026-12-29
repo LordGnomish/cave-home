@@ -68,10 +68,17 @@ pub const LARGEST_FORM: usize = 16 * 1024;
 /// the next one.
 pub const TIME_FOR_A_FORM: Duration = Duration::from_secs(10);
 
-/// The messages that one address takes in a minute from devices that only send
-/// (`crate::deliveries`). A weather station sends one every few seconds at most, and a
-/// household has one or two.
+/// The messages that one address takes in a minute from a device that only sends
+/// (`crate::deliveries`). A weather station sends one every few seconds at most.
 pub const DELIVERIES_IN_A_MINUTE: u32 = 60;
+
+/// The devices that send to one address. A household has one or two, and one that is
+/// known keeps its place.
+pub const DELIVERING_DEVICES: usize = 8;
+
+/// How long a device is known that sends nothing: a little longer than the longest pause
+/// of a weather station, which is ten minutes.
+pub const KNOWN_DEVICE: Duration = Duration::from_secs(11 * 60);
 
 /// How long a device may take to be asked. Then the page says that it does not
 /// respond.

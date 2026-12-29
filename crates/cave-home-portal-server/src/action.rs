@@ -12,7 +12,7 @@
 use crate::limits::{TIME_FOR_A_DEVICE, TIME_FOR_A_MOTOR};
 use crate::refusal::Refusal;
 use crate::view;
-use cave_home_hub::Home;
+use cave_home_hub::{Home, State};
 use cave_home_portal::area::{Domain, Entity};
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::Problem;
@@ -32,7 +32,7 @@ pub async fn carry_out(home: &Home, id: &str, word: &str, is_sure: bool) -> Resu
         return Err(Problem::SilentDevice.into());
     }
     let wanted = ActionKind::from_word(word).ok_or(Problem::OldPage)?;
-    if is_under_way(wanted, &state.state) {
+    if is_under_way(wanted, &state.state) || is_so(wanted, &state) {
         return Ok(());
     }
     let next = viewmodel::next_actions(device.domain, &reported);
@@ -146,6 +146,19 @@ fn is_under_way(kind: ActionKind, state: &str) -> bool {
         ActionKind::Unlock => ["unlocking", "opening"].contains(&state),
         _ => false,
     }
+}
+
+/// Whether an `alarm` is off or on as `kind` asks for, or will be when everybody has
+/// left: somebody else was faster. Nobody looks at the code then.
+fn is_so(kind: ActionKind, alarm: &State) -> bool {
+    let next = || alarm.attributes.get("next_state")?.as_str();
+    let state = match &*alarm.state {
+        "arming" => next().unwrap_or_default(),
+        state => state,
+    };
+    let is_off = kind == ActionKind::Disarm && state == "disarmed";
+    let is_on = |way| state.strip_prefix("armed_") == Some(way);
+    is_off || service(kind).strip_prefix("alarm_arm_").is_some_and(is_on)
 }
 
 #[cfg(test)]

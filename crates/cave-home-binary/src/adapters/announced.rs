@@ -12,7 +12,7 @@ use crate::configuration::{DeviceSettings, HomeSettings, Reading};
 use crate::log::log_line;
 use crate::messaging::Clients;
 use cave_home_hub::Home;
-use cave_home_mqtt_discovery::{MqttDiscovery, Settings};
+use cave_home_mqtt_discovery::{MqttDiscovery, Owners, Settings};
 use std::future::Future;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, JoinSet};
@@ -42,8 +42,11 @@ impl Adapter for Announced {
                 "this part of your home has no port for devices".to_owned(),
             ));
         };
+        let mut settings = settings.clone();
+        let owners = devices.clone();
+        settings.owners = Owners::new(move |topic| owners.owner(topic));
         let first = begin(devices.clone(), with.home.clone(), settings.clone()).await?;
-        let (devices, home, settings) = (devices.clone(), with.home.clone(), settings.clone());
+        let (devices, home) = (devices.clone(), with.home.clone());
         let again = move || begin(devices.clone(), home.clone(), settings.clone());
         Ok(Kept::new(first, again))
     }

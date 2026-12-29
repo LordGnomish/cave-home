@@ -18,7 +18,7 @@
 //!    home core saves what it knows when nobody has anything to tell it.
 
 use crate::Component;
-use crate::adapters::{self, Adapters, AtHome, Part, With};
+use crate::adapters::{self, Adapters, AtHome, Cameras, Part, With};
 use crate::automations;
 use crate::config::ConfigLayer;
 use crate::configuration::{
@@ -32,6 +32,7 @@ use crate::messaging::{Messaging, MessagingConfig, Ports};
 use crate::network::{Addresses, Host, Known, Place};
 use crate::newcomers;
 use crate::orders::{self, Counter, Orders};
+use crate::own_sign_ins::OwnSignIns;
 use crate::server::{RuntimeConfig, bind};
 use crate::sign_in::{FILE_NAME, SignIn, USER_NAME};
 use cave_home_hub::{DataFolder, Home, HomeError, PreparedHome};
@@ -144,6 +145,7 @@ struct Devices {
     /// Where they find it with encryption, if that is another port.
     encrypted: Option<Place>,
     sign_in: SignIn,
+    own: OwnSignIns,
 }
 
 /// The open ports for the devices, of which there is one at least.
@@ -197,7 +199,9 @@ impl PreparedHousehold {
                 let page = page.as_ref().map(|(_, listener)| listener);
                 let ports = DevicePorts::open(config, &written.devices, plain, page, &mut say);
                 let ports = ports.await?;
-                ports.map(|ports| Devices::prepare(config, ports))
+                ports.map(|ports| {
+                    Devices::prepare(config, ports, written.devices.announced.as_deref())
+                })
             }
             None => None,
         };
@@ -286,6 +290,9 @@ impl PreparedHousehold {
         }
         let orders = Orders::default();
         let deliveries = Deliveries::default();
+        if let Some(messaging) = &mut household.messaging {
+            messaging.take(&orders);
+        }
         let memory = Memory::default();
         let with = With {
             home: home.clone(),
@@ -297,6 +304,7 @@ impl PreparedHousehold {
             hiding: settings.hiding.clone(),
             at_home: AtHome::default(),
             memory: memory.clone(),
+            cameras: Cameras::default(),
         };
         household.counter = match Counter::open(&core.folder, orders.clone()) {
             Ok(counter) => Some(counter),
@@ -483,7 +491,11 @@ impl DevicePorts {
 }
 
 impl Devices {
-    fn prepare(config: &MessagingConfig, ports: DevicePorts) -> io::Result<Self> {
+    fn prepare(
+        config: &MessagingConfig,
+        ports: DevicePorts,
+        announced: Option<&str>,
+    ) -> io::Result<Self> {
         let place = |listener: &TcpListener| Ok::<_, io::Error>(Place::of(listener.local_addr()?));
         let plain = ports.plain.as_ref().map(|(listener, _)| place(listener));
         let encrypted = ports.encrypted.as_ref().map(place).transpose()?;
@@ -492,11 +504,14 @@ impl Devices {
             (None, Some(encrypted)) => (encrypted, None),
             (None, None) => return Err(io::Error::other("your devices have no port")),
         };
+        let sign_in = SignIn::load_or_create(&config.data_dir).map_err(io::Error::other)?;
+        let prefix = announced.unwrap_or("homeassistant");
         Ok(Self {
             ports,
             place,
             encrypted,
-            sign_in: SignIn::load_or_create(&config.data_dir).map_err(io::Error::other)?,
+            own: OwnSignIns::load(&config.data_dir, sign_in.name(), prefix)?,
+            sign_in,
         })
     }
 
@@ -510,7 +525,7 @@ impl Devices {
             plain,
             encrypted: encrypted.zip(acceptor),
         };
-        let messaging = Messaging::start(ports, &self.sign_in);
+        let messaging = Messaging::start(ports, &self.sign_in, self.own);
         log_line(&sign_in_is_in(
             "devices",
             self.sign_in.is_new(),
@@ -1078,9 +1093,15 @@ mod tests {
             plain: Some((listener, Unencrypted::All)),
             encrypted: None,
         };
-        let devices = Devices::prepare(&config, ports);
+        let devices = Devices::prepare(&config, ports, Some("house"));
         fs::remove_dir_all(&folder)?;
-        let mut whereabouts = Whereabouts::of(Some(&devices?), None)?;
+        let devices = devices?;
+        // No single device is called like that, nor like what announcements begin with.
+        for name in ["workshop", "house"] {
+            let refused = devices.own.add(name).err().unwrap_or_default();
+            assert!(refused.contains("for something else"), "{refused}");
+        }
+        let mut whereabouts = Whereabouts::of(Some(&devices), None)?;
         let mut said = Vec::new();
         whereabouts.look(
             |listens_at| (at("192.0.2.20", listens_at.port()), true),

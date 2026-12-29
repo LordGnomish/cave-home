@@ -13,7 +13,7 @@
 //!   used by [`crate::state::StateMachine`] /
 //!   [`crate::service::ServiceRegistry`] / the automation engine.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventBus`
+//! # Upstream: `homeassistant/core.py::EventBus`
 
 use std::sync::Arc;
 
@@ -28,53 +28,53 @@ use crate::context::Context;
 
 /// Fired when state of an entity is added, removed, or changes value.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::EVENT_STATE_CHANGED`
+/// # Upstream: `homeassistant/const.py::EVENT_STATE_CHANGED`
 pub const EVENT_STATE_CHANGED: &str = "state_changed";
 
 /// Fired when the state is re-reported without value/attribute change.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::EVENT_STATE_REPORTED`
+/// # Upstream: `homeassistant/const.py::EVENT_STATE_REPORTED`
 pub const EVENT_STATE_REPORTED: &str = "state_reported";
 
 /// Fired when a service is called.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::EVENT_CALL_SERVICE`
+/// # Upstream: `homeassistant/const.py::EVENT_CALL_SERVICE`
 pub const EVENT_CALL_SERVICE: &str = "call_service";
 
 /// Fired when a service is registered.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::EVENT_SERVICE_REGISTERED`
+/// # Upstream: `homeassistant/const.py::EVENT_SERVICE_REGISTERED`
 pub const EVENT_SERVICE_REGISTERED: &str = "service_registered";
 
 /// Fired when a service is removed.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::EVENT_SERVICE_REMOVED`
+/// # Upstream: `homeassistant/const.py::EVENT_SERVICE_REMOVED`
 pub const EVENT_SERVICE_REMOVED: &str = "service_removed";
 
 /// Fired on startup completion.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::EVENT_HOMEASSISTANT_START`
+/// # Upstream: `homeassistant/const.py::EVENT_HOMEASSISTANT_START`
 pub const EVENT_HASS_START: &str = "homeassistant_start";
 
 /// Fired on shutdown.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::EVENT_HOMEASSISTANT_STOP`
+/// # Upstream: `homeassistant/const.py::EVENT_HOMEASSISTANT_STOP`
 pub const EVENT_HASS_STOP: &str = "homeassistant_stop";
 
 /// Wildcard event type — matches any event.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::MATCH_ALL`
+/// # Upstream: `homeassistant/const.py::MATCH_ALL`
 pub const MATCH_ALL: &str = "*";
 
 /// Per HA `_verify_event_type_length_or_raise`, event type strings are
 /// capped at 64 characters.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/const.py::MAX_LENGTH_EVENT_EVENT_TYPE`
+/// # Upstream: `homeassistant/const.py::MAX_LENGTH_EVENT_EVENT_TYPE`
 pub const MAX_LENGTH_EVENT_EVENT_TYPE: usize = 64;
 
 /// Origin of a fired event.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventOrigin`
+/// # Upstream: `homeassistant/core.py::EventOrigin`
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum EventOrigin {
@@ -85,7 +85,7 @@ pub enum EventOrigin {
 
 /// Concrete event delivered to listeners.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Event`
+/// # Upstream: `homeassistant/core.py::Event`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
     pub event_type: String,
@@ -98,7 +98,7 @@ pub struct Event {
 impl Event {
     /// New event.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Event.__init__`
+    /// # Upstream: `homeassistant/core.py::Event.__init__`
     #[must_use]
     pub fn new(event_type: String, data: Value, origin: EventOrigin, context: Context) -> Self {
         Self {
@@ -112,7 +112,7 @@ impl Event {
 
     /// JSON-ish dict representation.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::Event.as_dict`
+    /// # Upstream: `homeassistant/core.py::Event.as_dict`
     #[must_use]
     pub fn as_dict(&self) -> Value {
         serde_json::json!({
@@ -182,7 +182,7 @@ impl std::fmt::Debug for ListenerHandle {
 /// and [`async_listeners`](Self::async_listeners) — are part of the
 /// public API and won't break without a major-version bump.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventBus`
+/// # Upstream: `homeassistant/core.py::EventBus`
 pub trait EventBus: Send + Sync + std::fmt::Debug {
     /// Fire an event. Returns immediately; listeners run synchronously
     /// on the firing thread (matching HA core's `async_fire_internal`).
@@ -223,7 +223,7 @@ pub trait EventBus: Send + Sync + std::fmt::Debug {
 
     /// Subscribe for exactly one event, then auto-unsubscribe.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventBus.async_listen_once`
+    /// # Upstream: `homeassistant/core.py::EventBus.async_listen_once`
     fn async_listen_once_dyn(&self, event_type: &str, listener: ListenerFn) -> ListenerHandle;
 
     /// Subscribe for exactly one event (generic helper).
@@ -240,7 +240,7 @@ pub trait EventBus: Send + Sync + std::fmt::Debug {
 
     /// Snapshot of `event_type -> listener_count`.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventBus.async_listeners`
+    /// # Upstream: `homeassistant/core.py::EventBus.async_listeners`
     fn async_listeners(&self) -> Vec<(String, usize)>;
 
     /// Does `step` when it is its turn: not in the middle of what the
@@ -335,7 +335,7 @@ fn verify_event_type(event_type: &str) {
 }
 
 impl EventBus for InMemoryEventBus {
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/core.py::EventBus.async_fire_internal`
+    /// # Upstream: `homeassistant/core.py::EventBus.async_fire_internal`
     fn fire(&self, event: Event) {
         verify_event_type(&event.event_type);
         let listeners = {

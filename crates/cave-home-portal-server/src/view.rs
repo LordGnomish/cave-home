@@ -165,7 +165,7 @@ pub fn placed(home: &Home, state: &State) -> Option<(Entity, EntityState)> {
 const OPENINGS: [&str; 4] = ["door", "garage_door", "opening", "window"];
 
 /// The same for a cover (`CoverDeviceClass`).
-const DOORS: [&str; 3] = ["door", "garage", "gate"];
+const DOORS: [&str; 4] = ["door", "garage", "gate", "window"];
 
 /// Whether `state` is one of something that people can come in by, `None` for
 /// everything else.

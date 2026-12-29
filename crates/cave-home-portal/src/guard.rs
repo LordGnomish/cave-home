@@ -26,6 +26,7 @@ pub fn says(state: &EntityState) -> Words {
         "armed_vacation" => words::ALARM_VACATION,
         "armed_custom_bypass" => words::ALARM_CUSTOM,
         "arming" => words::ALARM_ARMING,
+        "disarming" => words::ALARM_DISARMING,
         "pending" => words::ALARM_PENDING,
         "triggered" => words::ALARM_TRIGGERED,
         // A word that nobody knows is never "off".
@@ -39,7 +40,8 @@ pub fn is_loud(state: &EntityState) -> bool {
 }
 
 /// What it can be asked for next. One that nobody knows anything about can be
-/// turned on and off.
+/// turned on and off. The key "Enter" presses the first button, and does not turn
+/// that one on.
 pub fn next_actions(state: &EntityState) -> Vec<ActionKind> {
     let ways = WAYS
         .iter()
@@ -47,7 +49,7 @@ pub fn next_actions(state: &EntityState) -> Vec<ActionKind> {
     let ways = ways.map(|(way, _)| *way);
     match says(state) {
         words::ALARM_OFF => ways.collect(),
-        words::UNKNOWN => ways.chain([ActionKind::Disarm]).collect(),
+        words::UNKNOWN => std::iter::once(ActionKind::Disarm).chain(ways).collect(),
         _ => vec![ActionKind::Disarm],
     }
 }

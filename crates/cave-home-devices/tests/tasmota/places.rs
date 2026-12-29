@@ -3,9 +3,13 @@
 //! another one stays the same, and another device can take its place.
 
 use crate::device::{Device, lamp, light, wall_switch};
-use crate::support::{Changes, Hub, Scratch, TestResult};
+use crate::log::Log;
+use crate::support::{Changes, Hub, Scratch, TestResult, broker};
+use cave_home_devices::tasmota::Tasmota;
 use cave_home_hub::NewEntity;
 use serde_json::json;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const LAMP: &str = "switch.reading_lamp";
 
@@ -219,5 +223,51 @@ async fn another_name_is_shown_and_the_id_stays() -> TestResult {
         .map(|device| device.name.as_deref())
         .collect();
     assert_eq!(names, [Some("Bedside lamp")]);
+    hub.stop().await
+}
+
+/// Somebody else says that it is the lamp, and whoever is asked says that it cannot be:
+/// here because the lamp is there at its own topic.
+#[tokio::test]
+async fn a_device_that_cannot_be_another_one_is_left_out() -> TestResult {
+    let (log, _listening) = Log::new();
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::without_adapter(&scratch, broker()).await?;
+    let client = hub.server.local_client("tasmota").await?;
+    let asked = Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    let can_have = move |topic: &str, address: &str, is_elsewhere: bool| {
+        assert_eq!(address, "00:00:5E:00:53:01");
+        count.fetch_add(u32::from(topic == "lamp"), Ordering::Relaxed);
+        !is_elsewhere
+    };
+    let adapter = Tasmota::start_with(client, hub.home.clone(), can_have);
+    hub.adapter = Some(adapter.await?);
+    // It can have got a sign-in of its own while it was away.
+    for times in 1..3 {
+        let lamp = lamp().plug_in(&hub).await?;
+        hub.until_it_is(LAMP, "off").await?;
+        assert_eq!(asked.load(Ordering::Relaxed), times);
+        lamp.unplug().await?;
+        hub.until_it_is(LAMP, "unavailable").await?;
+    }
+    let mut lamp = lamp().plug_in(&hub).await?;
+    hub.until_it_is(LAMP, "off").await?;
+    for _ in 0..3 {
+        hub.says("tele/porch/LWT", "Online").await?;
+        let address = r#"{"StatusNET":{"Mac":"00:00:5E:00:53:01"}}"#;
+        hub.says("stat/porch/STATUS5", address).await?;
+        hub.says("stat/porch/POWER", "ON").await?;
+    }
+    let line = log.line(1).await?;
+    assert!(
+        line.contains("the topic `porch` has the MAC address of another one"),
+        "{line}"
+    );
+    hub.call("switch.turn_on", LAMP, json!({})).await?;
+    assert_eq!(lamp.command().await?.topic, "cmnd/lamp/POWER1");
+    hub.until_it_is(LAMP, "on").await?;
+    assert_eq!(hub.ids(), [LAMP]);
+    assert_eq!(log.lines().len(), 1, "{:?}", log.lines());
     hub.stop().await
 }

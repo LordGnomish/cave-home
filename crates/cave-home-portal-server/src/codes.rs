@@ -5,10 +5,11 @@
 //! code counts as one that did not work until the lock has moved. After five of
 //! them ([`CODES_IN_A_ROW`]) the lock takes one a minute, whoever types it, on
 //! whichever page. It is the same with the alarm of another maker, until it has
-//! been turned off.
+//! been turned off. [`CodesInARow`] decides that.
 
 use crate::limits::{CODES_COUNT_FOR, CODES_IN_A_ROW, PAUSE_BETWEEN_CODES};
 use cave_home_hub::{Home, State};
+use cave_home_tries::{CodesInARow, LockRule};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use time::OffsetDateTime;
@@ -18,19 +19,35 @@ use tokio::time::Instant;
 /// knows which codes were wrong, and makes a pause after those itself.
 const COUNTS_THEM_ITSELF: &str = "manual";
 
+/// How many codes one of them takes.
+const RULE: LockRule = LockRule {
+    in_a_row: CODES_IN_A_ROW,
+    pause: PAUSE_BETWEEN_CODES,
+    count_for: CODES_COUNT_FOR,
+};
+
 /// The codes there have been for one device.
 struct Past {
-    /// How many have not worked.
-    codes: u32,
-    /// When the last one came.
-    last: Instant,
+    codes: CodesInARow,
     /// When somebody had last known the code, as far as the device has said so.
     moved: Option<OffsetDateTime>,
 }
 
 /// The codes of all locks and alarms of a home.
-#[derive(Default)]
-pub struct Codes(Mutex<HashMap<String, Past>>);
+pub struct Codes {
+    /// The moment from which the time is counted.
+    began: Instant,
+    locks: Mutex<HashMap<String, Past>>,
+}
+
+impl Default for Codes {
+    fn default() -> Self {
+        Self {
+            began: Instant::now(),
+            locks: Mutex::default(),
+        }
+    }
+}
 
 impl Codes {
     /// Whether the device whose state this is takes a code now. That one counts
@@ -53,36 +70,25 @@ impl Codes {
     /// Whether the device `id` takes one more. Somebody has known the code at
     /// `moved`, or the device does not say when.
     fn takes_one(&self, id: &str, moved: Option<OffsetDateTime>) -> bool {
-        let now = Instant::now();
-        let mut locks = self.0.lock();
-        let past = locks.entry(id.to_owned()).or_insert(Past {
-            codes: 0,
-            last: now,
+        let now = self.began.elapsed();
+        let mut locks = self.locks.lock();
+        let past = locks.entry(id.to_owned()).or_insert_with(|| Past {
+            codes: CodesInARow::new(now),
             moved,
         });
-        let since = now.saturating_duration_since(past.last);
         let has_moved = moved.is_some() && past.moved != moved;
-        if has_moved || since >= CODES_COUNT_FOR {
-            past.codes = 0;
-        }
-        let takes_one = past.codes < CODES_IN_A_ROW || since >= PAUSE_BETWEEN_CODES;
-        if takes_one {
-            *past = Past {
-                codes: past.codes.saturating_add(1),
-                last: now,
-                moved: moved.or(past.moved),
-            };
-        }
+        past.moved = moved.or(past.moved);
+        let takes_one = past.codes.takes_one(now, has_moved, &RULE);
         drop(locks);
         takes_one
     }
 
     /// Whether the device `id` has just had the last code that it takes for a while.
     pub fn has_had_enough(&self, id: &str) -> bool {
-        let locks = self.0.lock();
+        let locks = self.locks.lock();
         locks
             .get(id)
-            .is_some_and(|past| past.codes >= CODES_IN_A_ROW)
+            .is_some_and(|past| past.codes.has_had_enough(&RULE))
     }
 }
 

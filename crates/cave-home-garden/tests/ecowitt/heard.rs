@@ -59,6 +59,61 @@ async fn one_value_that_is_none_does_not_take_the_others_along() -> TestResult {
     hub.stop().await
 }
 
+/// A rule that asks whether it is calm hears that nobody knows.
+#[tokio::test]
+async fn there_is_no_less_than_no_wind_and_no_rain() -> TestResult {
+    let hub = Hub::new()?;
+    let message = with(&[
+        ("windspeedmph", "-1.00"),
+        ("windgustmph", "-0.01"),
+        ("rainratein", "-9999"),
+        ("dailyrainin", "-0.100"),
+        ("solarradiation", "-1.5"),
+        ("tempf", "-9.40"),
+        ("humidity", "50"),
+        ("uv", "-1"),
+        ("winddir", "-90"),
+        ("pm25_ch1", "-1.0"),
+        ("soilmoisture1", "-1"),
+        ("co2_batt", "-1"),
+        // The snow is lower than when somebody has set it to nothing.
+        ("depth_ch1", "-12"),
+    ]);
+    assert_eq!(hub.hear(&message), Heard::Taken);
+    for (name, state) in [
+        ("wind_speed", "unknown"),
+        ("wind_gust", "unknown"),
+        ("rain_rate", "unknown"),
+        ("daily_rain", "unknown"),
+        ("solar_radiation", "unknown"),
+        ("solar_lux", "unknown"),
+        ("outdoor_temperature", "-23.0"),
+        ("feels_like_temperature", "unknown"),
+        ("windchill", "unknown"),
+        ("uv_index", "unknown"),
+        ("wind_direction", "unknown"),
+        ("pm2_5_1", "unknown"),
+        ("soil_moisture_1", "unknown"),
+        ("wh45_battery", "unknown"),
+        ("current_depth_1", "-12"),
+    ] {
+        let id = format!("sensor.gw2000a_{name}");
+        assert_eq!(hub.state(&id).as_deref(), Some(state), "{id}");
+    }
+    // Nor does anybody know how warm it feels in such air.
+    let message = with(&[
+        ("tempf", "95.0"),
+        ("humidity", "-9999"),
+        ("windspeedmph", "1.0"),
+    ]);
+    assert_eq!(hub.hear(&message), Heard::Taken);
+    for name in ["humidity", "feels_like_temperature", "dewpoint"] {
+        let id = format!("sensor.gw2000a_{name}");
+        assert_eq!(hub.state(&id).as_deref(), Some("unknown"), "{id}");
+    }
+    hub.stop().await
+}
+
 #[tokio::test]
 async fn what_is_from_no_station_is_not_taken() -> TestResult {
     let hub = Hub::new()?;
@@ -115,6 +170,43 @@ async fn there_is_room_for_some_stations() -> TestResult {
         ("humidity", "50"),
     ];
     assert_eq!(hub.hear(&message), Heard::TooMany);
+    hub.stop().await
+}
+
+/// One that has gone for good gives its place to a new one, and the others stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_station_that_is_gone_makes_room() -> TestResult {
+    let hub = Hub::with(StationsConfig {
+        gone_after: Duration::from_secs(2),
+        ..StationsConfig::default()
+    })?;
+    let says = |number: usize| {
+        let key = format!("5E0053{number:02}");
+        hub.hear(&[("PASSKEY", &key), ("model", "GW2000A"), ("humidity", "50")])
+    };
+    let is_there = |number: usize| {
+        let start = format!("5E0053{number:02}-");
+        let mut own = hub.home.own_entities("ecowitt").into_iter();
+        own.any(|one| one.unique_id().starts_with(&start))
+    };
+    for number in 0..MOST_STATIONS {
+        assert_eq!(says(number), Heard::Taken);
+    }
+    assert_eq!(says(MOST_STATIONS), Heard::TooMany);
+    // The first one is silent, and all the others go on.
+    let end = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < end {
+        for number in 1..MOST_STATIONS {
+            assert_eq!(says(number), Heard::Taken);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // As long as nobody needs its place it is not forgotten.
+    assert!(is_there(0));
+    assert_eq!(says(MOST_STATIONS), Heard::Taken);
+    assert!(!is_there(0));
+    assert!((1..=MOST_STATIONS).all(is_there));
+    assert_eq!(says(0), Heard::TooMany);
     hub.stop().await
 }
 

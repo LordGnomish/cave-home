@@ -81,12 +81,15 @@ pub fn news(
         let when = moment(home.clock(), changes.since(id));
         return Some(panel_changed(pages, &device, Some(&reported), when));
     }
+    let tile = is_one_device(home, shown, id);
+    let tile = tile.then(|| device_changed(pages, &device, Some(&reported)));
     let is_an_alarm = view::kind(shown) == Some(Domain::Alarm);
     if is_an_alarm && view::is_open(&state).is_some() {
-        // Its page says which windows are open.
-        return news(home, changes, pages, shown, shown);
+        // Its page says which windows are open, and has the tiles of its own ones.
+        let panel = news(home, changes, pages, shown, shown)?;
+        return Some(panel + &tile.unwrap_or_default());
     }
-    is_one_device(home, shown, id).then(|| device_changed(pages, &device, Some(&reported)))
+    tile
 }
 
 /// Whether two entities are parts of one device. Many are of none.

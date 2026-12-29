@@ -1,7 +1,8 @@
 # Matter
 
-Lamps, plugs, sensors, blinds, locks and thermostats with the Matter sign work
-with your home directly, without the internet and without the app of their maker.
+Lamps, plugs, sensors, blinds, garage doors, gates, locks and thermostats with the
+Matter sign work with your home directly, without the internet and without the app
+of their maker.
 
 **Nobody has tried this with a device from a shop yet.** So far it has worked with
 imitated ones. If yours does not work, the command that adds it says why. The log
@@ -56,6 +57,12 @@ the log.
 After a moment the command says what the device is called in a rule. If nobody
 knows who has made it, it says so as well: your hub does not ask the internet for
 the list of makers.
+
+A bridge often knows in which room its lamps are. Your home puts a new lamp into
+the room of the same name, and leaves it where you move it after that.
+
+If your home says that the maker wants you to agree to his terms first, do that in
+his app: add the device there, and share it with your home then.
 
 You need nothing in `configuration.yaml`. If you want your home to be ready for
 Matter devices before there is one, this line is enough:
@@ -117,7 +124,7 @@ devices know that they belong to you.
 - to share a device of your home with another app
 - an update of the software in a device
 - to add a device on the page of your home
-- cameras, vacuums, fans, water valves and household appliances
+- cameras, sirens, vacuums, fans, water valves and household appliances
 
 [The whole list](../../crates/cave-home-matter/parity.manifest.toml) is under
 `[[unmapped]]`.

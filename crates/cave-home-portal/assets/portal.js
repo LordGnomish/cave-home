@@ -150,7 +150,12 @@
     const forms = () => [...place.querySelectorAll("form")];
     const before = new Map(forms().map((form) => [form, form.textContent]));
     const wasHere = place.contains(document.activeElement);
+    // A window that somebody closes is a sentence less above the keys for a code.
+    const keys = () =>
+      [...place.querySelectorAll(".keys")].map((one) => one.getBoundingClientRect().top).join();
+    const stood = keys();
     renew(place.firstElementChild, fresh);
+    if (stood && keys() !== stood) moved = performance.now();
     for (const form of forms()) {
       if (form.textContent === before.get(form)) continue;
       // It is another button, and a code was for the one before.
@@ -420,6 +425,7 @@
       pressed = button;
       return;
     }
+    if (performance.now() - moved < 500) return;
     // A key writes into the field for the code. The field does not get the focus:
     // a phone would show its own keys over these.
     const field = button.form.querySelector("[name=code]");

@@ -39,6 +39,7 @@ fn it_says_what_it_is_and_never_that_it_is_off_if_nobody_knows() {
         ("armed_home", "Alarm is on: somebody is at home", true),
         ("armed_night", "Alarm is on for the night", true),
         ("arming", "Alarm goes on: time to leave", true),
+        ("disarming", "Alarm is being turned off", true),
         ("pending", "Alarm is about to sound: turn it off now", true),
         ("triggered", "The alarm sounds. Check the house.", true),
         ("unknown", "Unknown", false),
@@ -102,7 +103,7 @@ fn it_is_turned_on_in_the_ways_it_has_and_off() -> TestResult {
     assert_eq!(ways(&panel(&house_alarm("disarmed"), Lang::En)?)?, all);
     let two = alarm_with("disarmed", 6.0, "number", &[]);
     assert_eq!(ways(&panel(&two, Lang::En)?)?, ["arm_away", "arm_night"]);
-    for state in ["arming", "armed_home", "pending", "triggered"] {
+    for state in ["arming", "disarming", "armed_home", "pending", "triggered"] {
         let panel = panel(&house_alarm(state), Lang::En)?;
         assert_eq!(ways(&panel)?, ["disarm"], "{state}");
         let is_loud = panel
@@ -115,8 +116,10 @@ fn it_is_turned_on_in_the_ways_it_has_and_off() -> TestResult {
             "{state}"
         );
     }
-    let unknown = ways(&panel(&house_alarm("unknown"), Lang::En)?)?.len();
-    assert_eq!(unknown, 6);
+    // The key "Enter" presses the first one. Nobody turns on by that what may be on.
+    let unknown = panel(&house_alarm("unknown"), Lang::En)?;
+    let unknown = ways(&unknown)?;
+    assert_eq!((unknown[0], &unknown[1..]), ("disarm", &all[..]));
     Ok(())
 }
 
@@ -167,6 +170,17 @@ fn there_is_one_field_for_the_code_and_large_keys() -> TestResult {
     // does not say meanwhile that it has done nothing.
     let waits = "form.dataset.waits || form.dataset.moves ? onTheWay : inTime";
     assert_eq!(script()?.matches(waits).count(), 2);
+    for rule in [
+        // The button says what for, and a key writes into the field.
+        "if (pressed && pressed.form === form) data.set(\"action\", pressed.value);",
+        "field.value = key === \"-\" ? field.value.slice(0, -1) : field.value + key;",
+        // A window that somebody closes is a sentence less above the keys, and they are a
+        // row higher then: what a finger meets now is not what it was meant for.
+        "if (stood && keys() !== stood) moved = performance.now();",
+        "if (performance.now() - moved < 500) return;",
+    ] {
+        assert_eq!(script()?.matches(rule).count(), 1, "{rule}");
+    }
 
     // A word is typed on other keys, and without a code there is no field.
     let word = alarm_with("disarmed", 2.0, "text", &[]);

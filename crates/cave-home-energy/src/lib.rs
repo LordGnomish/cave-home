@@ -68,6 +68,7 @@
 
 pub mod address;
 pub mod balance;
+pub mod counted;
 pub mod day;
 mod house;
 pub mod http;

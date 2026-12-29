@@ -24,7 +24,7 @@ use std::time::Duration;
 use tokio::time::sleep;
 
 const LAMP: &str = "light.example_lamp";
-const DOOR: &str = "binary_sensor.example_lamp_door";
+const DOOR: &str = "binary_sensor.example_lamp";
 
 /// The code of a device that is not in this network.
 const ELSEWHERE: &str = "02491107530";
@@ -47,7 +47,7 @@ automation:
   - alias: Light when somebody comes
     triggers:
       - trigger: state
-        entity_id: binary_sensor.example_lamp_door
+        entity_id: binary_sensor.example_lamp
         to: \"on\"
     actions:
       - action: light.turn_on
@@ -320,7 +320,7 @@ recorder:
 automation:
   - triggers:
       - trigger: state
-        entity_id: binary_sensor.example_lamp_door
+        entity_id: binary_sensor.example_lamp
         to: \"on\"
     actions:
       - action: lock.unlock

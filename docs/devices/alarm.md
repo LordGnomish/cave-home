@@ -131,11 +131,13 @@ The services are `alarm_control_panel.alarm_arm_away`, `alarm_arm_home`,
 It stands above the rooms and says how it is. Its own page has large keys for the
 code, and a button for each way to arm it. Before you arm it, the page names the
 doors and windows that are still open: every sensor with the class `door`,
-`garage_door`, `opening` or `window`, and every garage door and gate. You can arm
-it all the same.
+`garage_door`, `opening` or `window`, and every garage, gate, door and window that
+has a motor. You can arm it all the same. Of a sensor that does not answer the page
+says nothing there: look at the page of your home now and then.
 
-An alarm of another maker looks the same there. The page hands it five codes; if
-they have not turned it off, it hands on one a minute, as with a lock.
+An alarm of another maker, one that comes over MQTT or from ESPHome, looks the same
+there. The page hands it five codes; if they have not turned it off, it hands on one
+a minute, as with a lock.
 
 ## Good to know
 
@@ -165,7 +167,8 @@ they have not turned it off, it hands on one a minute, as with a lock.
 ## Not possible yet
 
 - A code for each person, or a `code_template`.
-- Alarm systems of other makers.
+- Alarm systems of other makers in this section. One that speaks MQTT or runs ESPHome
+  comes into your home without it.
 
 [The whole list](../../crates/cave-home-alarm/parity.manifest.toml) is under
 `[[unmapped]]`.

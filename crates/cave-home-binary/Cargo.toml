@@ -98,6 +98,7 @@ cave-home-presence            = { path = "../cave-home-presence" }
 cave-home-unifi               = { path = "../cave-home-unifi" }
 cave-home-zigbee              = { path = "../cave-home-zigbee" }
 cave-home-water               = { path = "../cave-home-water" }
+cave-home-air-quality         = { path = "../cave-home-air-quality" }
 cave-home-garden              = { path = "../cave-home-garden" }
 
 # The robot vacuums of the household.
@@ -116,6 +117,9 @@ tracing                       = "0.1"
 
 # The sign-in for the household's devices: made at the first start, in a file.
 cave-home-sign-in             = { path = "../cave-home-sign-in" }
+# What the home keeps of the password of a single device.
+sha2                          = "0.10"
+subtle                        = "2"
 
 # The encrypted connections: which certificate the page and the port for the devices
 # show, and the authority of the home.

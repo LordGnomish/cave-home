@@ -24,7 +24,6 @@
 use crate::answer::{self, Answer};
 use crate::entrance::{Entrance, Known, Plain, Trust};
 use crate::forwarded;
-use crate::guests::counted_as;
 use crate::language;
 use crate::sessions::{Cookie, NAME, PlainCookies, Way};
 use crate::settings::Log;
@@ -33,6 +32,7 @@ use crate::words;
 use cave_home_portal::page::Pages;
 use cave_home_portal::serving::{self, SIGN_IN};
 use cave_home_portal::trust::{System, TrustView};
+use cave_home_sign_in::counted_as;
 use cave_home_tls::Name;
 use hyper::body::Incoming;
 use hyper::header::{
@@ -133,8 +133,9 @@ impl Door {
     pub async fn answer(&self, peer: Peer, mut request: Request<Incoming>) -> Answer {
         // Before everything that is for browsers: a station has no name of the home that
         // could be wrong, and no HTTPS it could be led to.
-        if let Some(slot) = self.entrance.deliveries.at(&request) {
-            return slot.answer(request).await;
+        let slot = self.entrance.deliveries.at(&request);
+        if let Some(slot) = slot.filter(|slot| slot.is_brought(&request)) {
+            return slot.answer(peer.address, request).await;
         }
         let Some(caller) = self.caller(peer, request.headers()) else {
             return answer::nothing(StatusCode::BAD_REQUEST);

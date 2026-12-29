@@ -151,6 +151,7 @@ fn call(wish: &Wish) -> (&'static str, Value) {
 mod tests {
     use super::{Asked, carry_out};
     use crate::codes::Codes;
+    use crate::limits::TIME_FOR_A_MOTOR;
     use crate::testing::{Hub, TestResult};
     use crate::view;
     use cave_home_hub::{BoxFuture, Command, Control, ControlError, NewEntity, State};
@@ -161,6 +162,7 @@ mod tests {
     use parking_lot::Mutex;
     use serde_json::{Value, json};
     use std::sync::Arc;
+    use tokio::time::Instant;
 
     /// A device that takes everything and notes how often it was asked.
     #[derive(Default)]
@@ -368,6 +370,27 @@ mod tests {
         players.flatten().collect()
     }
 
+    /// After wrong codes the alarm of the house looks at the next one later and later,
+    /// up to ten seconds, and four of them can wait.
+    #[tokio::test(start_paused = true)]
+    async fn an_alarm_may_take_its_time() -> TestResult {
+        let hub = Hub::new()?;
+        let id = hub.add_silent("alarm_control_panel", "house", "armed_away")?;
+        let asked = Asked {
+            word: "disarm",
+            value: "",
+            other: "",
+            code: "",
+            is_sure: false,
+        };
+        let begun = Instant::now();
+        let done = carry_out(&hub.home, &Codes::default(), &id, &asked).await;
+        assert_eq!(begun.elapsed(), TIME_FOR_A_MOTOR);
+        let problem = done.map_err(|refusal| refusal.problem);
+        assert_eq!(problem, Err(Problem::SilentDevice));
+        Ok(())
+    }
+
     /// The page and the home read by themselves what a device can do. They have
     /// to come to the same: a button that the home refuses would be there for
     /// nothing.
@@ -390,6 +413,7 @@ mod tests {
         let everything = everything.chain(thermostats());
         let everything = everything.chain(fans()).chain(players());
         let everything = everything.chain(alarms());
+        let takes_it_twice = ["alarm_control_panel", "lock", "media_player"];
         let mut asked = 0;
         for (domain, state, attributes) in everything {
             let id = add(domain)?;
@@ -422,7 +446,7 @@ mod tests {
                         asked += 1;
                     }
                     // It is as wanted already, or this is the button of its tile.
-                    None if done.is_ok() && ["lock", "media_player"].contains(&domain) => {
+                    None if done.is_ok() && takes_it_twice.contains(&domain) => {
                         let tile = viewmodel::tile(&entity, &reported, Lang::En);
                         let mut actions = tile.actions.iter();
                         let has_one = actions.any(|action| action.kind.word() == word);

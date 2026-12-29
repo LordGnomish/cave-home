@@ -32,6 +32,7 @@ mod light_strip;
 mod log;
 mod matter;
 mod new_devices;
+mod own_sign_in;
 #[path = "../ports/mod.rs"]
 mod ports;
 mod program;

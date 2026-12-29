@@ -8,7 +8,7 @@
 //! home, without a broker.
 
 use super::*;
-use crate::entity::Message;
+use crate::entity::{Message, Way};
 use cave_home_hub::HomeConfig;
 use cave_home_mqtt::broker::topic::topic_matches;
 use cave_home_mqtt::packet::QoS;
@@ -40,7 +40,9 @@ struct Step {
 #[derive(Debug, Deserialize, PartialEq)]
 struct Answer {
     entities: Vec<Shown>,
-    told: Vec<(String, String, u8, bool)>,
+    /// The topic, the payload, `qos` and `retain` of each message, and for how many
+    /// seconds it counts if the device has said that.
+    told: Vec<Value>,
     error: Option<String>,
 }
 
@@ -367,13 +369,15 @@ fn differ(case: &Case, answers: &[Answer], room: &mut Room) -> Result<Vec<String
             QoS::AtLeastOnce => 1,
             QoS::ExactlyOnce => 2,
         };
+        // What the home says of its own accord has a test of its own.
+        let counts = payload.contains("msg_exp_int");
         let told = told.into_iter().map(|message| {
-            (
-                message.topic,
-                message.payload,
-                qos(message.qos),
-                message.retain,
-            )
+            let way = message.way;
+            let mut told = vec![message.topic.into(), message.payload.into()];
+            told.extend([qos(way.qos).into(), way.retain.into()]);
+            let time = way.counts_for.filter(|_| counts);
+            told.extend(time.map(|time| time.as_secs().into()));
+            Value::Array(told)
         });
         given.push(Answer {
             entities: room.shown(),
@@ -520,6 +524,86 @@ fn whoever_asks_for_what_a_device_does_not_do_is_told_so() -> TestResult {
     room.say(place, &water.to_string(), false)?;
     let told = room.call(heat, &warm).map(|told| told.len());
     assert!(told.is_err_and(|why| why.ends_with("does not have this value")));
+    Ok(())
+}
+
+/// Home Assistant has the broker keep it for the device if that says so (`qos`,
+/// `retain`), and a door could open when nobody stands in front of it any more.
+#[test]
+fn what_opens_something_counts_for_ten_seconds() -> TestResult {
+    let folder = Folder::new("moment")?;
+    let mut room = Room::new(folder.home()?)?;
+    let cover = |class: &str| json!({ "device_class": class });
+    let opens = [
+        ("lock", "unlock", json!({})),
+        ("valve", "open_valve", json!({})),
+        ("valve", "open_valve", json!({ "reports_position": true })),
+        (
+            "alarm_control_panel",
+            "alarm_disarm",
+            json!({ "state_topic": "s" }),
+        ),
+        ("cover", "open_cover", cover("garage")),
+        ("cover", "close_cover", cover("gate")),
+        ("cover", "open_cover", cover("door")),
+        ("cover", "open_cover", cover("window")),
+        // It can be a gate.
+        ("cover", "open_cover", json!({})),
+    ];
+    let others = [
+        ("cover", "open_cover", cover("blind")),
+        ("cover", "open_cover", cover("curtain")),
+        ("cover", "open_cover", cover("shade")),
+        ("cover", "close_cover", cover("shutter")),
+        ("switch", "turn_on", json!({})),
+        ("button", "press", json!({})),
+        // Water that runs on does more harm than a valve that closes late.
+        ("valve", "close_valve", json!({})),
+        ("valve", "close_valve", json!({ "reports_position": true })),
+    ];
+    let mut told = |kind: &str, service: &str, more: &Value, time: Option<u32>| {
+        let mut says = json!({ "name": "a", "command_topic": "c", "qos": 2, "retain": true });
+        if let (Some(says), Some(more)) = (says.as_object_mut(), more.as_object()) {
+            says.extend(more.clone());
+            says.extend(time.map(|time| ("message_expiry_interval".to_owned(), json!(time))));
+        }
+        room.say(
+            &format!("homeassistant/{kind}/a/config"),
+            &says.to_string(),
+            false,
+        )?;
+        let whom = json!({ "entity_id": format!("{kind}.a") });
+        let told = room.call(&format!("{kind}.{service}"), &whom)?;
+        let [message] = &told[..] else {
+            return Err(format!("{kind} was told {told:?}").into());
+        };
+        // No thing changes its announcement as often as that.
+        room.wait(Duration::from_secs(1))?;
+        Ok::<_, TestError>(message.way)
+    };
+    let as_it_says = Way {
+        qos: QoS::ExactlyOnce,
+        retain: true,
+        counts_for: None,
+        clears: false,
+    };
+    let ten_seconds = Way {
+        qos: QoS::AtMostOnce,
+        retain: false,
+        counts_for: Some(Duration::from_secs(10)),
+        clears: true,
+    };
+    // Whoever knows better how long it counts, says so.
+    let an_hour = Way {
+        counts_for: Some(Duration::from_secs(3600)),
+        ..as_it_says
+    };
+    for (things, way) in [(&opens[..], ten_seconds), (&others[..], as_it_says)] {
+        for (kind, service, more) in things {
+            assert_eq!(told(kind, service, more, None)?, way, "{kind} {more}");
+            assert_eq!(told(kind, service, more, Some(3600))?, an_hour, "{kind}");
+        }
+    }
     Ok(())
 }
 
@@ -878,7 +962,7 @@ fn a_device_has_its_limits_for_attributes_and_names() -> TestResult {
 fn a_home_has_so_many_things() -> TestResult {
     let folder = Folder::new("full")?;
     let mut room = Room::new(folder.home()?)?;
-    let known = |number: usize| ("switch".to_owned(), format!("p{number}"));
+    let known = |number: usize| (("switch".to_owned(), format!("p{number}")), None);
     room.devices.remembered = (2..MAX_ENTITIES).map(known).collect();
     let add = |room: &mut Room, number: usize| plug(room, &format!("p{number}"), json!({}));
     // There is room for two.
@@ -1513,4 +1597,263 @@ fn a_part_is_named_in_the_log_only_by_a_plain_name() {
     assert_eq!(named("t", "a b"), "t");
     assert_eq!(named("t", "a\nb"), "t");
     assert_eq!(named("t", &"x".repeat(65)), "t");
+}
+
+/// One that the hub has failed at is known by its place all the same.
+#[test]
+fn a_thing_the_hub_fails_at_keeps_its_place() -> TestResult {
+    let folder = Folder::new("fails-place")?;
+    let mut room = Room::new(folder.home()?)?;
+    plug(&mut room, "a", json!({ "unique_id": "same" }))?;
+    room.devices.fails_at = Some("strange");
+    room.say("state", "strange", false)?;
+    room.devices.fails_at = None;
+    plug(&mut room, "b", json!({ "unique_id": "same" }))?;
+    let is = |room: &Room, state: &str| room.home.states().is_state("switch.a", state);
+    assert!(is(&room, "unavailable"));
+    plug(&mut room, "a", json!({ "unique_id": "same" }))?;
+    assert!(is(&room, "unknown"));
+    Ok(())
+}
+
+/// The states of `names`, each of which is a text at the topic `s`.
+fn texts(room: &Room, names: &[&str]) -> Vec<String> {
+    let states = room.home.states();
+    let state = |name: &&str| states.get(&format!("text.{name}")).map(|state| state.state);
+    names.iter().filter_map(state).collect()
+}
+
+/// A text of the device `device` that listens at `s`.
+fn listen(room: &mut Room, device: &str, name: &str, more: Value) -> TestResult {
+    let mut says = json!({
+        "command_topic": "c", "state_topic": "s", "name": null, "unique_id": name,
+        "default_entity_id": format!("text.{name}"), "device": { "identifiers": device },
+    });
+    if let (Some(says), Value::Object(more)) = (says.as_object_mut(), more) {
+        says.extend(more);
+    }
+    let topic = format!("homeassistant/text/{device}/{name}/config");
+    room.say(&topic, &says.to_string(), false)
+}
+
+/// What a message is worth has one limit in time for all who hear it. What takes
+/// long is left out then, and whatever is quick hears it, whoever is first.
+#[test]
+fn a_message_takes_so_long_and_no_longer() -> TestResult {
+    let folder = Folder::new("time")?;
+    let mut room = Room::new(folder.home()?)?;
+    for name in ["slow_1", "slow_2", "slow_3", "slow_4"] {
+        listen(&mut room, "slow", name, json!({}))?;
+    }
+    listen(&mut room, "other", "quick", json!({}))?;
+    let names = ["slow_1", "slow_2", "slow_3", "slow_4", "quick"];
+    room.devices.takes = Some(("slow", LONGEST_FOR_A_MESSAGE / 2));
+    // The first two have used up the time, and a third one of their device waits
+    // for another message. The device beside them has used none.
+    for word in ["one", "two"] {
+        room.say("s", word, false)?;
+        assert_eq!(
+            texts(&room, &names),
+            [word, word, "unknown", "unknown", word]
+        );
+    }
+    // They are quick now, and it is known of two of them that they were not.
+    room.devices.takes = None;
+    room.say("s", "three", false)?;
+    assert_eq!(texts(&room, &names), ["three"; 5]);
+    Ok(())
+}
+
+/// Whatever is known to be quick hears a message, also when the others of its
+/// device have used up the time.
+#[test]
+fn the_quick_part_of_a_slow_device_hears_everything() -> TestResult {
+    let folder = Folder::new("quick")?;
+    let mut room = Room::new(folder.home()?)?;
+    for name in ["slow_1", "slow_2", "slow_3", "quick"] {
+        listen(&mut room, "one", name, json!({}))?;
+    }
+    let names = ["slow_1", "slow_2", "slow_3", "quick"];
+    room.say("s", "one", false)?;
+    assert_eq!(texts(&room, &names), ["one"; 4]);
+    room.devices.takes = Some(("slow", LONGEST_FOR_A_MESSAGE));
+    // Nobody knows yet that the others are not quick any more.
+    room.say("s", "two", false)?;
+    assert_eq!(texts(&room, &names), ["two"; 4]);
+    room.say("s", "three", false)?;
+    assert_eq!(texts(&room, &names), ["three", "two", "two", "three"]);
+    Ok(())
+}
+
+/// The same with things that do take long: as many as a device can have, each
+/// with a template that looks for something in all of a list again and again.
+#[test]
+fn a_device_with_many_slow_parts_does_not_hold_up_the_others() -> TestResult {
+    let folder = Folder::new("slow")?;
+    let mut room = Room::new(folder.home()?)?;
+    for number in 0..MAX_ENTITIES_OF_A_DEVICE {
+        let name = format!("slow_{number}");
+        let template = format!(
+            "{{% for a in value_json %}}{{% if 'x' in value_json %}}{{% endif %}}{{% endfor %}}{number}"
+        );
+        listen(
+            &mut room,
+            "slow",
+            &name,
+            json!({ "value_template": template }),
+        )?;
+    }
+    let quick = json!({ "value_template": "{{ value_json | length }}" });
+    listen(&mut room, "other", "quick", quick)?;
+    let message = Value::from(vec![1; 1000]).to_string();
+    let begun = Instant::now();
+    room.say("s", &message, false)?;
+    let time = begun.elapsed();
+    assert_eq!(texts(&room, &["slow_0", "quick"]), ["0", "1000"]);
+    // One can have begun just before the end. The rest is for a slow computer.
+    assert!(time < LONGEST_FOR_A_MESSAGE * 5, "{time:?}");
+    Ok(())
+}
+
+/// More would be too long for one announcement.
+const MOST_WORDS: usize = 5000;
+
+/// What a choice of the device `device` between so many words says about itself. With
+/// 3000 it takes a megabyte in the memory of the hub.
+fn choice_of(device: &str, name: &str, words: usize) -> String {
+    let words: Vec<String> = (0..words).map(|number| format!("{number:x}")).collect();
+    let says = json!({
+        "command_topic": "c", "options": words, "name": null, "unique_id": name,
+        "default_entity_id": format!("select.{name}"), "device": { "identifiers": device },
+    });
+    says.to_string()
+}
+
+fn choice(room: &mut Room, device: &str, name: &str, words: usize) -> TestResult {
+    let topic = format!("homeassistant/select/{device}/{name}/config");
+    room.say(&topic, &choice_of(device, name, words), false)
+}
+
+/// How many words `entity_id` has to choose from.
+fn words(room: &Room, entity_id: &str) -> usize {
+    let state = room.home.states().get(entity_id);
+    let options = state.and_then(|state| state.attributes.get("options").cloned());
+    options
+        .as_ref()
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+/// Fill a home with choices of many devices.
+fn fill(room: &mut Room) -> TestResult {
+    for number in 0..80 {
+        choice(
+            room,
+            &format!("d{}", number / 8),
+            &format!("c{number}"),
+            3000,
+        )?;
+    }
+    Ok(())
+}
+
+/// What all announcements take together has an end, and a device has a part of
+/// it.
+#[test]
+fn there_is_room_for_so_many_bytes() -> TestResult {
+    let folder = Folder::new("bytes")?;
+    let mut room = Room::new(folder.home()?)?;
+    for number in 0..40 {
+        choice(&mut room, "one", &format!("a{number}"), 3000)?;
+    }
+    let of_one = room.shown().len();
+    assert!((10..20).contains(&of_one), "{of_one}");
+    fill(&mut room)?;
+    let of_all = room.shown().len();
+    assert!((50..70).contains(&of_all), "{of_all}");
+    // A small one still has its place where a large one has none.
+    plug(&mut room, "small", json!({}))?;
+    assert!(room.home.states().get("switch.small").is_some());
+    // What is there does not grow, and can become smaller. There is room then.
+    choice(&mut room, "one", "a0", MOST_WORDS)?;
+    assert_eq!(words(&room, "select.a0"), 3000);
+    choice(&mut room, "one", "a0", 2)?;
+    assert_eq!(words(&room, "select.a0"), 2);
+    choice(&mut room, "one", "a39", 2500)?;
+    assert_eq!(words(&room, "select.a39"), 2500);
+    // Nor does one of another device come to it.
+    choice(&mut room, "d0", "c0", 2)?;
+    let says = choice_of("one", "c0", 2900);
+    room.say("homeassistant/select/d0/c0/config", &says, false)?;
+    assert_eq!(words(&room, "select.c0"), 2);
+    Ok(())
+}
+
+/// The place at which something is announced can be as long as a topic, and the home
+/// keeps it many times.
+#[test]
+fn a_long_place_takes_its_room() -> TestResult {
+    let folder = Folder::new("bytes-place")?;
+    let mut room = Room::new(folder.home()?)?;
+    for number in 0..100 {
+        let place = format!("{}{number}", "x".repeat(60_000));
+        room.say(
+            &format!("homeassistant/switch/{place}/config"),
+            r#"{"command_topic":"c","name":"a"}"#,
+            false,
+        )?;
+    }
+    let shown = room.shown().len();
+    assert!((10..20).contains(&shown), "{shown}");
+    Ok(())
+}
+
+/// A change that has to wait takes its room as well.
+#[test]
+fn what_waits_has_no_more_room_than_the_rest() -> TestResult {
+    let folder = Folder::new("bytes-waiting")?;
+    let mut room = Room::new(folder.home()?)?;
+    fill(&mut room)?;
+    for words in 0..30 {
+        choice(&mut room, "d0", "c0", 10 + words)?;
+    }
+    assert_eq!(words(&room, "select.c0"), 28);
+    choice(&mut room, "d0", "c0", MOST_WORDS)?;
+    room.wait(Duration::from_secs(60))?;
+    assert_eq!(words(&room, "select.c0"), 39);
+    // Nobody else has the room that one waits for.
+    for words in [10, 11, 12, 2900] {
+        for _ in 0..10 {
+            choice(&mut room, "d0", "c0", words)?;
+            choice(&mut room, "d0", "c0", words + 1)?;
+        }
+    }
+    choice(&mut room, "late", "late", 2900)?;
+    assert!(room.home.states().get("select.late").is_none());
+    Ok(())
+}
+
+/// Whatever has filled the home since the start, those from before come back.
+#[test]
+fn there_is_room_for_what_the_home_knows() -> TestResult {
+    let folder = Folder::new("bytes-known")?;
+    let home = folder.home()?;
+    let mut room = Room::new(home.clone())?;
+    for number in 0..12 {
+        choice(&mut room, "old", &format!("old{number}"), 3000)?;
+    }
+    assert_eq!(room.shown().len(), 12);
+    // The adapter starts anew.
+    let mut room = Room::new(home)?;
+    fill(&mut room)?;
+    let before = room.shown().len();
+    for number in 0..12 {
+        choice(&mut room, "old", &format!("old{number}"), 3001)?;
+    }
+    assert_eq!(words(&room, "select.old11"), 3001);
+    assert_eq!(room.shown().len(), before);
+    // There is more than new ones have room for. One can become smaller all the same.
+    choice(&mut room, "old", "old11", 2)?;
+    assert_eq!(words(&room, "select.old11"), 2);
+    Ok(())
 }

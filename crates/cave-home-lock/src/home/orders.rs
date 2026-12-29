@@ -8,9 +8,10 @@
 use super::LOG;
 use super::codes::{Action, CONTINUOUS, Kind, NukiId};
 use super::words::NotDone;
-use crate::code::{CodeCredential, CodeVerdict, LockCode};
+use crate::code::{CodeCredential, LockCode};
 use cave_home_hub::command::{Code, Lock};
 use cave_home_hub::{BoxFuture, Command, Control, ControlError};
+use cave_home_tries::{Checked, Keypad};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
@@ -156,22 +157,16 @@ pub enum Unlocking {
     Never,
 }
 
-/// Looks after that. The code is compared as a keypad does it
-/// ([`CodeCredential`]): after some wrong ones in a row nobody gets in for a
-/// while, whatever the code.
+/// Looks after that. The code is compared as a keypad does it ([`Keypad`]):
+/// after some wrong ones in a row nobody gets in for a while, whatever the code.
 pub enum Guard {
     Free,
     Code {
-        watch: Mutex<Watch>,
-        pause: Duration,
+        keypad: Mutex<Keypad>,
+        /// The moment from which the keypad counts the time.
+        began: Instant,
     },
     Never,
-}
-
-pub struct Watch {
-    credential: CodeCredential,
-    /// Since when no code is taken.
-    closed: Option<Instant>,
 }
 
 impl Guard {
@@ -179,11 +174,8 @@ impl Guard {
         match unlocking {
             Unlocking::Free => Self::Free,
             Unlocking::WithCode(code) => Self::Code {
-                watch: Mutex::new(Watch {
-                    credential: CodeCredential::enroll(code),
-                    closed: None,
-                }),
-                pause,
+                keypad: Mutex::new(Keypad::new(CodeCredential::enroll(code), pause)),
+                began: Instant::now(),
             },
             Unlocking::Never => Self::Never,
         }
@@ -196,32 +188,17 @@ impl Guard {
     fn check(&self, code: Option<&str>, now: Instant) -> Answer {
         match self {
             Self::Free => Ok(()),
-            Self::Code { watch, pause } => watch.lock().check(code, now, *pause),
+            Self::Code { keypad, began } => {
+                let now = now.saturating_duration_since(*began);
+                let checked = keypad.lock().check(code, now);
+                match checked {
+                    Checked::Right => Ok(()),
+                    Checked::Wrong => Err(NotDone::WrongCode),
+                    Checked::Missing => Err(NotDone::NeedsCode),
+                    Checked::Closed { left } => Err(NotDone::TooManyCodes(left.as_secs().max(1))),
+                }
+            }
             Self::Never => Err(NotDone::NotFromHere),
-        }
-    }
-}
-
-impl Watch {
-    fn check(&mut self, code: Option<&str>, now: Instant, pause: Duration) -> Answer {
-        if let Some(since) = self.closed {
-            let left = (since + pause).saturating_duration_since(now);
-            if !left.is_zero() {
-                return Err(NotDone::TooManyCodes(left.as_secs().max(1)));
-            }
-            self.closed = None;
-            self.credential.reset();
-        }
-        let code = code.ok_or(NotDone::NeedsCode)?;
-        // One that is no code at all is none that somebody tries.
-        let code = LockCode::parse(code).map_err(|_| NotDone::WrongCode)?;
-        match self.credential.verify(&code) {
-            CodeVerdict::Accepted => Ok(()),
-            CodeVerdict::Rejected => Err(NotDone::WrongCode),
-            CodeVerdict::LockedOut => {
-                self.closed = Some(now);
-                Err(NotDone::TooManyCodes(pause.as_secs().max(1)))
-            }
         }
     }
 }

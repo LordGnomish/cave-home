@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the home wants of a device, from the call of a service to the message.
 
+use crate::ear::Ear;
 use crate::support::{Device, Hub, Scratch, TestError, TestResult, plug_in};
+use cave_home_mqtt::packet::QoS;
+use cave_home_mqtt_discovery::{Owners, Settings};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Waker};
 
 #[tokio::test]
@@ -455,5 +460,159 @@ async fn a_command_that_is_kept_needs_nobody_who_listens() -> TestResult {
         .await?;
     device.listen("plug/set").await?;
     assert_eq!(device.hear().await?.1, "ON");
+    hub.stop().await
+}
+
+/// A door does not open when nobody expects it any more, whatever the lock says about
+/// `qos`: whoever has asked is told that it is not connected, and it does not hear
+/// of that when it is back.
+#[tokio::test]
+async fn an_order_for_a_lock_that_is_away_does_not_wait_for_it() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut lock = Ear::at(&hub.server, "door/set").await?;
+    let device = hub.device("door").await?;
+    let says = json!({ "command_topic": "door/set", "name": "Door", "qos": 1 });
+    device.say("homeassistant/lock/door/config", says).await?;
+    hub.until_it_is("lock.door", "unlocked").await?;
+    let door = json!({ "entity_id": "lock.door" });
+    hub.call("lock.unlock", door.clone()).await?;
+    let told = ("UNLOCK".to_owned(), QoS::AtMostOnce, Some(10));
+    assert_eq!(lock.hears().await?, told);
+
+    lock.loses_connection().await?;
+    let said = hub.refused("lock.unlock", door.clone()).await?;
+    assert!(said.contains("not connected"), "{said}");
+    let mut lock = Ear::is_back(&hub.server).await?;
+    hub.call("lock.lock", door).await?;
+    assert_eq!(lock.hears().await?.0, "LOCK", "this one is new");
+    hub.stop().await
+}
+
+/// Water that runs on does more harm than a valve that closes late. One that asks
+/// for it hears that it is to close when it is back, and not that it is to open.
+#[tokio::test]
+async fn a_valve_that_is_away_is_closed_when_it_is_back() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let valve = Ear::at(&hub.server, "garden/set").await?;
+    let device = hub.device("garden").await?;
+    let says = json!({ "command_topic": "garden/set", "name": "Garden", "qos": 1 });
+    device
+        .say("homeassistant/valve/garden/config", says)
+        .await?;
+    hub.until_it_is("valve.garden", "unknown").await?;
+    valve.loses_connection().await?;
+    let garden = json!({ "entity_id": "valve.garden" });
+    hub.call("valve.close_valve", garden.clone()).await?;
+    let said = hub.refused("valve.open_valve", garden).await?;
+    assert!(said.contains("not connected"), "{said}");
+    let mut valve = Ear::is_back(&hub.server).await?;
+    let told = ("CLOSE".to_owned(), QoS::AtLeastOnce, None);
+    assert_eq!(valve.hears().await?, told);
+    hub.stop().await
+}
+
+/// That it is to close is kept for it if it asks for that, until it is opened
+/// again: it would close later, each time it connects.
+#[tokio::test]
+async fn a_valve_that_has_been_opened_does_not_hear_the_order_before() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let mut valve = hub.device("garden").await?;
+    let says = json!({ "command_topic": "garden/set", "name": "Garden", "retain": true });
+    valve.say("homeassistant/valve/garden/config", says).await?;
+    hub.until_it_is("valve.garden", "unknown").await?;
+    let garden = json!({ "entity_id": "valve.garden" });
+    hub.call("valve.close_valve", garden.clone()).await?;
+    // It is not there, and stays closed.
+    hub.refused("valve.open_valve", garden.clone()).await?;
+    valve.listen("garden/set").await?;
+    assert_eq!(valve.hear().await?.1, "CLOSE");
+    hub.call("valve.open_valve", garden).await?;
+    assert_eq!(valve.hear().await?.1, "OPEN");
+    let mut again = hub.device("again").await?;
+    again.listen("garden/set").await?;
+    valve.say("garden/set", "news").await?;
+    assert_eq!(again.hear().await?.1, "news");
+    hub.stop().await
+}
+
+/// One that sleeps says for how long an order is to wait for it.
+#[tokio::test]
+async fn a_valve_can_say_how_long_an_order_counts() -> TestResult {
+    let scratch = Scratch::new()?;
+    let hub = Hub::start(&scratch).await?;
+    let valve = Ear::at(&hub.server, "garden/set").await?;
+    let device = hub.device("garden").await?;
+    let says = json!({
+        "command_topic": "garden/set", "name": "Garden", "qos": 1,
+        "message_expiry_interval": { "hours": 1 },
+    });
+    device
+        .say("homeassistant/valve/garden/config", says)
+        .await?;
+    hub.until_it_is("valve.garden", "unknown").await?;
+    valve.loses_connection().await?;
+    let garden = json!({ "entity_id": "valve.garden" });
+    hub.call("valve.open_valve", garden).await?;
+    let mut valve = Ear::is_back(&hub.server).await?;
+    let (told, qos, left) = valve.hears().await?;
+    assert_eq!((&*told, qos), ("OPEN", QoS::AtLeastOnce));
+    // An hour, or a little less on a machine that is busy.
+    assert!(matches!(left, Some(3500..=3600)), "{left:?}");
+    hub.stop().await
+}
+
+/// The garage has got a sign-in of its own, which nobody else has. A lamp has
+/// introduced itself before that, with a button that leads to the garage.
+#[tokio::test]
+async fn a_button_leads_to_nobody_who_has_a_sign_in_of_their_own() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::without_adapter(&scratch, crate::support::broker().into())?;
+    let has_its_own = Arc::new(AtomicBool::new(false));
+    let is_so = has_its_own.clone();
+    let owner = move |topic: &str| {
+        let is_garage = topic.split('/').any(|level| level == "garage");
+        (is_garage && is_so.load(Ordering::Relaxed)).then(|| "garage".to_owned())
+    };
+    hub.listen_with(Settings {
+        owners: Owners::new(owner),
+        ..Settings::default()
+    })
+    .await?;
+    let mut garage = hub.device("garage").await?;
+    garage.listen("garage/set").await?;
+    let porch = hub.device("porch").await?;
+    let switch = |name: &str| json!({ "name": name, "command_topic": "garage/set" });
+    porch
+        .say("homeassistant/switch/one/config", &switch("One"))
+        .await?;
+    hub.until("it is there", |hub| hub.ids().len() == 1).await?;
+    let one = json!({ "entity_id": "switch.one" });
+    hub.call("switch.turn_on", one.clone()).await?;
+    assert_eq!(garage.hear().await?.1, "ON");
+
+    has_its_own.store(true, Ordering::Relaxed);
+    hub.refused("switch.turn_off", one).await?;
+    // And no other one comes, however it names the topic.
+    let base = json!({ "~": "garage", "name": "Two", "cmd_t": "~/set" });
+    let hears = json!({ "name": "Two", "command_topic": "two/set",
+        "availability": [{ "topic": "garage/there" }] });
+    for says in [switch("Two"), base, hears] {
+        porch.say("homeassistant/switch/two/config", &says).await?;
+    }
+    garage
+        .say("homeassistant/switch/garage/door/config", &switch("Door"))
+        .await?;
+    hub.until("the door is there", |hub| {
+        hub.ids().contains(&"switch.door".to_owned())
+    })
+    .await?;
+    assert!(!hub.ids().contains(&"switch.two".to_owned()));
+    let door = json!({ "entity_id": "switch.door" });
+    hub.call("switch.turn_on", door).await?;
+    // Nothing has come from the other button.
+    assert_eq!(garage.hear().await?.1, "ON");
     hub.stop().await
 }

@@ -88,7 +88,7 @@ const CLOSE: f64 = 1e-12;
 /// calculating finds no answer, and for numbers that are none.
 ///
 /// It is the inverse formula of Vincenty, with which Home Assistant decides
-/// who is in a zone (`util/location.py`, release 2026.5.2).
+/// who is in a zone (`util/location.py`).
 #[must_use]
 pub fn distance(from: (f64, f64), to: (f64, f64)) -> Option<f64> {
     let is_a_number = [from.0, from.1, to.0, to.1].iter().all(|n| n.is_finite());
@@ -160,7 +160,7 @@ impl Circle {
     ///
     /// The doubt counts for being inside: somebody whose telephone knows no
     /// better than "somewhere around here" is here (`in_zone`,
-    /// `components/zone/__init__.py`, release 2026.5.2).
+    /// `components/zone/__init__.py`).
     #[must_use]
     pub fn distance_inside(&self, point: (f64, f64), accuracy: f64) -> Option<f64> {
         distance(point, (self.latitude, self.longitude))
@@ -179,7 +179,7 @@ impl fmt::Debug for Circle {
 mod tests {
     use super::*;
 
-    /// Against `homeassistant.util.location.distance` of release 2026.5.2.
+    /// Against `homeassistant.util.location.distance`.
     #[test]
     fn distances_are_those_of_home_assistant() {
         for (from, to, expected) in [

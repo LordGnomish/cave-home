@@ -72,6 +72,8 @@ pub enum Habit {
     LosesLastAnswer,
     /// When it is asked for that word once more, it has no time.
     BusyAfterThat,
+    /// Somebody has to agree to its terms before it belongs to a home.
+    WantsConsent,
 }
 
 /// What a device keeps when it is without power.
@@ -916,7 +918,8 @@ impl Shared {
         let name = (command.cluster, command.command);
         let refused = self.state.lock().refuses.get(&name).copied();
         // A door is opened only by a command that was announced.
-        let too_slow = command.cluster == 0x101 && !is_timed;
+        let opens = [(0x104, 1), (0x105, 0)].contains(&name) || command.cluster == 0x101;
+        let too_slow = opens && !is_timed;
         let has_lost = !self.has(Habit::LosesLastAnswer);
         let is_busy = name == (0x30, 4) && has_lost && self.has(Habit::BusyAfterThat);
         let refused = refused.or_else(|| is_busy.then_some(0x9C));
@@ -1007,7 +1010,7 @@ impl Shared {
     /// The commands that make it a member of a home.
     fn join(&self, command: Command, fields: &Value) -> TestResult<Answered> {
         let bytes = |name| fields.get(name).and_then(Value::bytes);
-        let fine = || named([(0, Value::from(0_u8)), (1, Value::from(""))]);
+        let said = |code: u8| named([(0, Value::from(code)), (1, Value::from(""))]);
         let (challenge, product) = {
             let state = self.state.lock();
             (state.challenge, state.memory.product.clone())
@@ -1018,13 +1021,12 @@ impl Shared {
                     // Whoever has begun has given up.
                     self.state.lock().give_up();
                 }
-                (1, fine())
+                (1, said(0))
             }
-            (0x30, 2) => (3, fine()),
+            (0x30, 2) => (3, said(0)),
             // Nobody is adding it, or not any more (`NoFailSafe`).
-            (0x30, 4) if self.state.lock().new_member.is_none() => {
-                (5, named([(0, Value::from(3_u8)), (1, Value::from(""))]))
-            }
+            (0x30, 4) if self.state.lock().new_member.is_none() => (5, said(3)),
+            (0x30, 4) if self.has(Habit::WantsConsent) => (5, said(6)),
             (0x30, 4) => {
                 self.state.lock().stay();
                 // The code opens nothing any more.
@@ -1034,7 +1036,7 @@ impl Shared {
                 }
                 self.announce()?;
                 self.network.is_gone(Kind::Waiting, &self.waits_as()?);
-                (5, fine())
+                (5, said(0))
             }
             (0x3E, 0) => {
                 let nonce = bytes(0).ok_or("no nonce")?.try_into()?;
@@ -1140,9 +1142,10 @@ async fn send_report(
     let mut length = 0;
     let all = reports.into_iter().map(|one| (one, true));
     for (one, is_attribute) in all.chain(events.into_iter().map(|one| (one, false))) {
-        length += one.to_bytes().len();
+        let own = one.to_bytes().len();
+        length += own;
         if length > LONGEST_REPORT {
-            length = 0;
+            length = own;
             parts.push((Vec::new(), Vec::new()));
         }
         if let Some((attributes, events)) = parts.last_mut() {
