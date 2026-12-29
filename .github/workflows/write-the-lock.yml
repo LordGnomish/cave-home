@@ -1,0 +1,28 @@
+# For one run on a branch of its own: writes .github/workflows/actions.lock with GitHub's tool.
+name: write the lock of the actions
+on:
+  push:
+    branches: ["rattle/2026-12-30-lock-of-the-actions"]
+permissions:
+  contents: read
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          rm .github/workflows/write-the-lock.yml
+          gh extension install github/gh-actions-lock
+          gh extension list
+          gh actions-lock --no-narrow
+          git status --short
+          echo "BEGIN OF THE LOCK"
+          base64 --wrap=0 .github/workflows/actions.lock
+          echo
+          echo "END OF THE LOCK"
+          git diff -- .github/workflows ':!.github/workflows/write-the-lock.yml'
