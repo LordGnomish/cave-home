@@ -13,6 +13,12 @@
 //! door that closes round again. It looks at the door before, and gives no
 //! order twice.
 //!
+//! An order to close goes out only when the device says that the way in front
+//! of the door is clear. A device that says nothing of the way — no sensor, or
+//! one that has failed — is not known, and after a new start nobody can know
+//! it, so no order to close goes out then either. Opening is never refused
+//! because of the way.
+//!
 //! ```no_run
 //! use cave_home_cover::garage::{Garage, GarageConfig, Key};
 //!

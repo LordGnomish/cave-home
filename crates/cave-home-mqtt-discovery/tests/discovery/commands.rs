@@ -4,7 +4,10 @@
 use crate::ear::Ear;
 use crate::support::{Device, Hub, Scratch, TestError, TestResult, plug_in};
 use cave_home_mqtt::packet::QoS;
+use cave_home_mqtt_discovery::{Owners, Settings};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Waker};
 
 #[tokio::test]
@@ -558,5 +561,58 @@ async fn a_valve_can_say_how_long_an_order_counts() -> TestResult {
     assert_eq!((&*told, qos), ("OPEN", QoS::AtLeastOnce));
     // An hour, or a little less on a machine that is busy.
     assert!(matches!(left, Some(3500..=3600)), "{left:?}");
+    hub.stop().await
+}
+
+/// The garage has got a sign-in of its own, which nobody else has. A lamp has
+/// introduced itself before that, with a button that leads to the garage.
+#[tokio::test]
+async fn a_button_leads_to_nobody_who_has_a_sign_in_of_their_own() -> TestResult {
+    let scratch = Scratch::new()?;
+    let mut hub = Hub::without_adapter(&scratch, crate::support::broker().into())?;
+    let has_its_own = Arc::new(AtomicBool::new(false));
+    let is_so = has_its_own.clone();
+    let owner = move |topic: &str| {
+        let is_garage = topic.split('/').any(|level| level == "garage");
+        (is_garage && is_so.load(Ordering::Relaxed)).then(|| "garage".to_owned())
+    };
+    hub.listen_with(Settings {
+        owners: Owners::new(owner),
+        ..Settings::default()
+    })
+    .await?;
+    let mut garage = hub.device("garage").await?;
+    garage.listen("garage/set").await?;
+    let porch = hub.device("porch").await?;
+    let switch = |name: &str| json!({ "name": name, "command_topic": "garage/set" });
+    porch
+        .say("homeassistant/switch/one/config", &switch("One"))
+        .await?;
+    hub.until("it is there", |hub| hub.ids().len() == 1).await?;
+    let one = json!({ "entity_id": "switch.one" });
+    hub.call("switch.turn_on", one.clone()).await?;
+    assert_eq!(garage.hear().await?.1, "ON");
+
+    has_its_own.store(true, Ordering::Relaxed);
+    hub.refused("switch.turn_off", one).await?;
+    // And no other one comes, however it names the topic.
+    let base = json!({ "~": "garage", "name": "Two", "cmd_t": "~/set" });
+    let hears = json!({ "name": "Two", "command_topic": "two/set",
+        "availability": [{ "topic": "garage/there" }] });
+    for says in [switch("Two"), base, hears] {
+        porch.say("homeassistant/switch/two/config", &says).await?;
+    }
+    garage
+        .say("homeassistant/switch/garage/door/config", &switch("Door"))
+        .await?;
+    hub.until("the door is there", |hub| {
+        hub.ids().contains(&"switch.door".to_owned())
+    })
+    .await?;
+    assert!(!hub.ids().contains(&"switch.two".to_owned()));
+    let door = json!({ "entity_id": "switch.door" });
+    hub.call("switch.turn_on", door).await?;
+    // Nothing has come from the other button.
+    assert_eq!(garage.hear().await?.1, "ON");
     hub.stop().await
 }

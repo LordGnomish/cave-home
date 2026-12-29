@@ -9,6 +9,10 @@ cannot be used.
 
 ## Pair the bridge
 
+If your hub has found the bridge, it is on the page of your home, at the end, behind
+"New devices": press the big button on the bridge, and then "Add" on the page within
+half a minute. Or do it on the hub:
+
 ```sh
 sudo cave-home hue pair
 ```

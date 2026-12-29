@@ -33,12 +33,13 @@ its name leads there.
 | [Door locks and Openers of Nuki](nuki.md) | nothing for a lock with Wi-Fi or Thread; `nuki:` for a bridge, a code or names |
 | [UniFi](unifi.md): who is at home by their phones, the Wi-Fi for guests, cameras, the doorbell, doors | `unifi:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
+| [Lists](lists.md): what to buy, what to do | `todo:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
 | [The alarm of the house](alarm.md) | `alarm_control_panel:` |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | Rules, and [what happens when they switch each other](rules.md) | `automations.yaml` |
 | [What has happened](history.md) | `recorder:` |
-| New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
+| New devices | nothing: they are [on the page of your home](../finding-devices.md#on-the-page-of-your-home), and `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | The page with `https://`, and devices that encrypt | nothing, or [`http:` and `mqtt:`](https.md) |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 

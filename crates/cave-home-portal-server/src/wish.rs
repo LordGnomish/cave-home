@@ -36,11 +36,11 @@ pub struct Asked<'a> {
 }
 
 /// Do with the device `id` what somebody has asked for. `codes` are those that
-/// the locks have had.
+/// the locks and alarms have had.
 ///
 /// # Errors
-/// Those of [`action::carry_out`], [`Problem::WrongCode`] and
-/// [`Problem::TooManyCodes`].
+/// Those of [`action::carry_out`], [`Problem::WrongCode`],
+/// [`Problem::TooManyCodes`] and [`Problem::TooManyCodesForTheAlarm`].
 pub async fn carry_out(
     home: &Home,
     codes: &Codes,
@@ -73,26 +73,30 @@ pub async fn carry_out(
     }
     let (service, mut data) = call(&wish);
     data["entity_id"] = json!(device.id);
-    if let Wish::WithCode(_) = wish {
-        if code.is_empty() {
-            // Nobody has typed anything, whatever the lock says to that.
-            return Err(Problem::WrongCode.into());
-        }
-        if !codes.takes_one(&device.id, state.last_changed) {
+    // A lock is asked for a code only if it wants one.
+    let needs_a_code = match wish {
+        Wish::WithCode(_) => true,
+        Wish::Alarm(_, needs_a_code) => needs_a_code,
+        _ => return action::call(home, &state.domain, service, data, &device.id).await,
+    };
+    if !code.is_empty() {
+        if !codes.may_be_typed(home, &state) {
             return Err(Refusal::no_more_codes(&device.id));
         }
         data["code"] = json!(code);
-        let asked = action::call(home, &state.domain, service, data, &device.id);
-        return asked.await.map_err(|refusal| {
-            let refusal = refusal.of_a_code(&device.id, code);
-            if refusal.problem == Problem::WrongCode && codes.has_had_enough(&device.id) {
-                // "Try again" would lead to nothing now.
-                return Refusal::no_more_codes(&device.id);
-            }
-            refusal
-        });
+    } else if needs_a_code {
+        // Nobody has typed anything, whatever the device says to that.
+        return Err(Problem::WrongCode.into());
     }
-    action::call(home, &state.domain, service, data, &device.id).await
+    let asked = action::call(home, &state.domain, service, data, &device.id);
+    asked.await.map_err(|refusal| {
+        let refusal = refusal.of_a_code(&device.id, code);
+        if refusal.problem == Problem::WrongCode && codes.has_had_enough(&device.id) {
+            // "Try again" would lead to nothing now.
+            return Refusal::no_more_codes(&device.id);
+        }
+        refusal
+    })
 }
 
 /// The service that does it and what it is told, by the names Home Assistant
@@ -137,7 +141,9 @@ fn call(wish: &Wish) -> (&'static str, Value) {
         Wish::Louder => ("volume_up", json!({})),
         Wish::Quieter => ("volume_down", json!({})),
         Wish::Mute(is_silent) => ("volume_mute", json!({ "is_volume_muted": is_silent })),
-        Wish::WithCode(kind) | Wish::Player(kind) => (action::service(*kind), json!({})),
+        Wish::WithCode(kind) | Wish::Player(kind) | Wish::Alarm(kind, _) => {
+            (action::service(*kind), json!({}))
+        }
     }
 }
 
@@ -145,6 +151,7 @@ fn call(wish: &Wish) -> (&'static str, Value) {
 mod tests {
     use super::{Asked, carry_out};
     use crate::codes::Codes;
+    use crate::limits::TIME_FOR_A_MOTOR;
     use crate::testing::{Hub, TestResult};
     use crate::view;
     use cave_home_hub::{BoxFuture, Command, Control, ControlError, NewEntity, State};
@@ -155,6 +162,7 @@ mod tests {
     use parking_lot::Mutex;
     use serde_json::{Value, json};
     use std::sync::Arc;
+    use tokio::time::Instant;
 
     /// A device that takes everything and notes how often it was asked.
     #[derive(Default)]
@@ -171,7 +179,7 @@ mod tests {
     const CODE: &str = "2580";
 
     /// Everything a page can ask for.
-    const WISHES: [(&str, &str); 37] = [
+    const WISHES: [(&str, &str); 43] = [
         ("brightness", "40"),
         ("white", "40"),
         ("colour", "#00ff00"),
@@ -209,6 +217,12 @@ mod tests {
         ("mute", ""),
         ("unmute", ""),
         ("source", "TV"),
+        ("disarm", ""),
+        ("arm_away", ""),
+        ("arm_home", ""),
+        ("arm_night", ""),
+        ("arm_vacation", ""),
+        ("arm_custom", ""),
     ];
 
     /// What a device may say: its kind, its state and its attributes.
@@ -277,6 +291,24 @@ mod tests {
         locks.collect()
     }
 
+    /// With each of their features, with a code and without one.
+    fn alarms() -> Vec<Said> {
+        let alarms = (0..=63).flat_map(|features| {
+            let states = ["disarmed", "armed_away", "arming", "pending", "unknown"];
+            states.into_iter().flat_map(move |state| {
+                [json!("number"), json!(null)].map(|format| {
+                    let says = json!({
+                        "supported_features": features,
+                        "code_arm_required": format.is_string(),
+                        "code_format": format,
+                    });
+                    ("alarm_control_panel", state, says)
+                })
+            })
+        });
+        alarms.collect()
+    }
+
     fn thermostats() -> Vec<Said> {
         let thermostats = (0..=63).flat_map(|features| {
             let bare = json!({ "supported_features": features });
@@ -338,6 +370,27 @@ mod tests {
         players.flatten().collect()
     }
 
+    /// After wrong codes the alarm of the house looks at the next one later and later,
+    /// up to ten seconds, and four of them can wait.
+    #[tokio::test(start_paused = true)]
+    async fn an_alarm_may_take_its_time() -> TestResult {
+        let hub = Hub::new()?;
+        let id = hub.add_silent("alarm_control_panel", "house", "armed_away")?;
+        let asked = Asked {
+            word: "disarm",
+            value: "",
+            other: "",
+            code: "",
+            is_sure: false,
+        };
+        let begun = Instant::now();
+        let done = carry_out(&hub.home, &Codes::default(), &id, &asked).await;
+        assert_eq!(begun.elapsed(), TIME_FOR_A_MOTOR);
+        let problem = done.map_err(|refusal| refusal.problem);
+        assert_eq!(problem, Err(Problem::SilentDevice));
+        Ok(())
+    }
+
     /// The page and the home read by themselves what a device can do. They have
     /// to come to the same: a button that the home refuses would be there for
     /// nothing.
@@ -359,7 +412,8 @@ mod tests {
         let everything = lights().into_iter().chain(covers);
         let everything = everything.chain(thermostats());
         let everything = everything.chain(fans()).chain(players());
-        let codes = Codes::default();
+        let everything = everything.chain(alarms());
+        let takes_it_twice = ["alarm_control_panel", "lock", "media_player"];
         let mut asked = 0;
         for (domain, state, attributes) in everything {
             let id = add(domain)?;
@@ -378,6 +432,8 @@ mod tests {
                     code: CODE,
                     is_sure: true,
                 };
+                // Nobody has typed one before.
+                let codes = Codes::default();
                 let done = carry_out(&hub.home, &codes, &id, &asked_for).await;
                 let times = *device.0.lock() - before;
                 let what = format!("{word} of a {domain} with {said}");
@@ -390,7 +446,7 @@ mod tests {
                         asked += 1;
                     }
                     // It is as wanted already, or this is the button of its tile.
-                    None if done.is_ok() && ["lock", "media_player"].contains(&domain) => {
+                    None if done.is_ok() && takes_it_twice.contains(&domain) => {
                         let tile = viewmodel::tile(&entity, &reported, Lang::En);
                         let mut actions = tile.actions.iter();
                         let has_one = actions.any(|action| action.kind.word() == word);

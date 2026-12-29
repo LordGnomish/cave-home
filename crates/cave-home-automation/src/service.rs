@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::future::BoxFuture;
 use parking_lot::RwLock;
@@ -91,6 +92,9 @@ pub struct ServiceCall {
 pub struct ServiceRegistry {
     services: RwLock<HashMap<String, HashMap<String, Service>>>,
     bus: Arc<dyn EventBus>,
+    /// The switch of a home that only watches. Once it is set, no function
+    /// takes it back.
+    only_watching: AtomicBool,
 }
 
 impl ServiceRegistry {
@@ -99,7 +103,23 @@ impl ServiceRegistry {
         Self {
             services: RwLock::new(HashMap::new()),
             bus,
+            only_watching: AtomicBool::new(false),
         }
+    }
+
+    /// Set the switch of a home that only watches: from now on,
+    /// [`call`](Self::call) refuses every service that does more than answer,
+    /// and sends only the event of the call. There is no function that takes
+    /// the switch back.
+    pub fn watch_only(&self) {
+        self.only_watching.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the switch is set: [`call`](Self::call) refuses every service
+    /// that does more than answer.
+    #[must_use]
+    pub fn only_watching(&self) -> bool {
+        self.only_watching.load(Ordering::SeqCst)
     }
 
     /// Test if `domain.service` is registered.
@@ -186,6 +206,12 @@ impl ServiceRegistry {
 
     /// Async-call a service.
     ///
+    /// A registry that only watches (see [`watch_only`](Self::watch_only))
+    /// refuses every service that does more than answer where its handler
+    /// would be called: the one event of the call is still sent, with
+    /// `only_watched` and the data the schema has made, and the handler is
+    /// not called.
+    ///
     /// # Upstream: `homeassistant/core.py::ServiceRegistry.async_call`
     pub async fn call(
         &self,
@@ -227,30 +253,45 @@ impl ServiceRegistry {
             raw
         };
         let ctx = context.unwrap_or_default();
-        let call = ServiceCall {
-            domain: domain_l.clone(),
-            service: service_l.clone(),
-            data: validated.clone(),
-            context: ctx.clone(),
-            return_response,
-        };
 
         // Unlike in Home Assistant the event does not say what somebody has typed
         // for a lock or an alarm: that is for the handler alone.
-        let mut said = validated;
+        let mut said = validated.clone();
         if let Some(code) = said.get_mut("code") {
             *code = "***".into();
         }
-        self.bus.fire_parts(
-            EVENT_CALL_SERVICE,
-            serde_json::json!({
-                "domain": domain_l,
-                "service": service_l,
-                "service_data": said,
-            }),
-            EventOrigin::Local,
-            ctx,
-        );
+
+        // The switch of a home that only watches stands where the handler is
+        // called: everything that would do more than answer is refused there,
+        // and its handler is not called. The one event of the call says
+        // `only_watched` all the same, with the data the schema has made, so
+        // that everybody can see what the home would have done.
+        let only_watched =
+            self.only_watching() && handler.supports_response != SupportsResponse::Only;
+        let mut event = serde_json::json!({
+            "domain": domain_l.clone(),
+            "service": service_l.clone(),
+            "service_data": said,
+        });
+        if only_watched {
+            event["only_watched"] = Value::Bool(true);
+        }
+        self.bus
+            .fire_parts(EVENT_CALL_SERVICE, event, EventOrigin::Local, ctx.clone());
+
+        if only_watched {
+            return Err(HassError::ServiceValidationError(format!(
+                "{domain_l}.{service_l}: this home only watches, so it is not carried out"
+            )));
+        }
+
+        let call = ServiceCall {
+            domain: domain_l,
+            service: service_l,
+            data: validated,
+            context: ctx,
+            return_response,
+        };
 
         (handler.handler)(call).await
     }

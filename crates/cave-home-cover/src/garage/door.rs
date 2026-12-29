@@ -2,7 +2,7 @@
 //! The device from the start of the home to its stop, and the way to its door.
 
 use super::line::{Failed, Line, Order};
-use super::things::{Door, PLATFORM, Said, things};
+use super::things::{Door, PLATFORM, Said, Way, things};
 use super::{GarageConfig, GarageError, GarageStatus};
 use crate::LOG;
 use crate::shown::Shown;
@@ -239,7 +239,7 @@ impl Known {
             return None;
         }
         // Whoever drives through below a door that opens does not stop it.
-        let is_blocked = order == Order::Close && said.is_blocked == Some(true);
+        let is_blocked = order == Order::Close && said.way == Way::Blocked;
         if !is_blocked && Instant::now() < until {
             return None;
         }
@@ -290,6 +290,18 @@ impl Shared {
         let said = said.ok().and_then(|said| Said::read(&said));
         let said = said.filter(|said| self.is_ours(said));
         let said = said.ok_or_else(|| away("your OpenGarage does not answer"))?;
+        // When the device does not know where the door is, no order goes out,
+        // neither to open nor to close.
+        if said.door == Door::Unknown {
+            let word = match order {
+                Order::Open => "open",
+                Order::Close => "close",
+            };
+            return Err(no(&format!(
+                "your OpenGarage does not know where the door is, so it is not told to {word} — \
+                 look at the door before you try again"
+            )));
+        }
         let goes = self.known.lock().goes.map(|(order, _)| order);
         let is_done = match order {
             Order::Open => matches!(said.door, Door::Open | Door::Opening),
@@ -313,8 +325,21 @@ impl Shared {
                  again when it stands still",
             ));
         }
-        if order == Order::Close && said.is_blocked == Some(true) {
-            return Err(no("something is in the way of the door"));
+        // An order to close goes out only when the device says that the way is
+        // clear. A device that says nothing of the way — no sensor, or one
+        // that has failed — is not known, and after a new start nobody can
+        // know it either.
+        if order == Order::Close {
+            match said.way {
+                Way::Blocked => return Err(no("something is in the way of the door")),
+                Way::Clear => {}
+                Way::Unknown => {
+                    return Err(no(
+                        "your OpenGarage cannot tell whether the way is clear, so somebody has \
+                         to close it at the door itself",
+                    ));
+                }
+            }
         }
         // From here on the door may move, whether anybody hears of it or not:
         // the answer can be lost, and whoever has asked may not wait for it.

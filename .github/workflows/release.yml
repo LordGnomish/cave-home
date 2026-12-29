@@ -6,6 +6,10 @@ name: release
 # for every change of the program on main; and by hand. The packages are kept with the run for 30 days, and each is an
 # update of the one before it. For a tag `v*` they also go on a draft release,
 # which a person looks at and publishes.
+#
+# A release needs the lane and the job cargo test of ci.yml, both green on the
+# same commit. A pull request is checked on its merge with main. The build uses
+# the Rust of the digest that the lane published, or it is red.
 
 on:
   push:
@@ -20,6 +24,8 @@ on:
       - "docs/install.md"
       - "docs/backup.md"
       - ".github/workflows/release.yml"
+      - "scripts/release-ready.py"
+      - "scripts/overflow-checks.py"
   workflow_dispatch:
   pull_request:
     branches: [main]
@@ -31,6 +37,8 @@ on:
       - "docs/install.md"
       - "docs/backup.md"
       - ".github/workflows/release.yml"
+      - "scripts/release-ready.py"
+      - "scripts/overflow-checks.py"
 
 permissions:
   contents: read
@@ -41,14 +49,39 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  ready:
+    name: the lane and cargo test of this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.wait.outputs.commit }}
+      rust: ${{ steps.wait.outputs.rust }}
+    steps:
+      # For a pull request this is its merge with main.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: wait for the lane and cargo test
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BRANCH: ${{ github.head_ref }}
+        run: python3 -I scripts/release-ready.py
+
   build:
     name: build the package (${{ matrix.arch }})
+    needs: ready
     runs-on: ubuntu-latest
     strategy:
       matrix:
         arch: [arm64, amd64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: every package is an update of the one before it
@@ -64,12 +97,71 @@ jobs:
             version=$(packaging/version.sh --of-commit)
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: install rust stable
-        run: rustup update stable && rustup default stable
+      - name: stable Rust from the official channel
+        run: |
+          rustup_home="$RUNNER_TEMP/rustup-home"
+          cargo_home="$RUNNER_TEMP/cargo-home"
+          if [ -e "$rustup_home" ] || [ -e "$cargo_home" ]; then
+            echo "the homes for Rust are not empty" >&2
+            exit 1
+          fi
+          mkdir "$rustup_home" "$cargo_home"
+          curl --fail --silent --show-error --location --retry 5 \
+            --output "$RUNNER_TEMP/rustup-init" \
+            "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
+          curl --fail --silent --show-error --location --retry 5 \
+            --output "$RUNNER_TEMP/rustup-init.sha256" \
+            "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256"
+          expected=$(awk '{print $1}' "$RUNNER_TEMP/rustup-init.sha256")
+          echo "$expected  $RUNNER_TEMP/rustup-init" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          RUSTUP_HOME="$rustup_home" CARGO_HOME="$cargo_home" RUSTUP_INIT_SKIP_PATH_CHECK=yes \
+            "$RUNNER_TEMP/rustup-init" -y --default-toolchain stable --profile minimal --no-modify-path
+          rustc="$rustup_home/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc"
+          if [ ! -x "$rustc" ]; then
+            echo "stable Rust is not in the new home" >&2
+            exit 1
+          fi
+          echo "RUSTC=$rustc" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$rustup_home" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$cargo_home" >> "$GITHUB_ENV"
+          echo "$cargo_home/bin" >> "$GITHUB_PATH"
+      - name: the release keeps overflow-checks
+        run: python3 -I scripts/overflow-checks.py .
+      - name: this is the Rust of the lane
+        env:
+          LANE_RUST: ${{ needs.ready.outputs.rust }}
+          LANE_COMMIT: ${{ needs.ready.outputs.commit }}
+        run: |
+          python3 -I - "$RUSTC" <<'PY'
+          import importlib.util
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location("rattle_lane", "scripts/rattle-lane.py")
+          lane = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(lane)
+          digest = lane.sha256_of_rust(Path(sys.argv[1]))
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          if commit != os.environ["LANE_COMMIT"]:
+              raise SystemExit("this build is not of the commit of the lane")
+          if digest != os.environ["LANE_RUST"]:
+              raise SystemExit("this build is not of the Rust of the lane")
+          print(f"{commit}: stable Rust {digest}")
+          PY
+      - name: cargo and rustup are the ones of this run
+        run: |
+          test "$(command -v rustup)" = "$CARGO_HOME/bin/rustup"
+          test "$(command -v cargo)" = "$CARGO_HOME/bin/cargo"
+          rustup --version
+          cargo --version
       - name: build the package
         run: packaging/build.sh --arch ${{ matrix.arch }} --version "$VERSION"
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
       # For whoever carries the package over on a stick (docs/install.md).
       - name: its checksum
         run: cd target/packages && sha256sum -- *.deb | tee SHA256SUMS
@@ -78,7 +170,7 @@ jobs:
         run: >
           packaging/build.sh --arch ${{ matrix.arch }} --version 0.0.0+20260101000000.0000000
           --program target/packaging/*/release/cave-home --out target/older
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.arch }}
           path: |
@@ -86,7 +178,7 @@ jobs:
             target/packages/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: older-${{ matrix.arch }}
           path: target/older/*.deb
@@ -104,14 +196,14 @@ jobs:
       matrix:
         arch: [arm64, amd64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: package-${{ matrix.arch }}
           path: package
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: older-${{ matrix.arch }}
           path: older
@@ -146,14 +238,14 @@ jobs:
       matrix:
         arch: [arm64, amd64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: package-${{ matrix.arch }}
           path: package
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: older-${{ matrix.arch }}
           path: older
@@ -171,7 +263,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: package-*
           merge-multiple: true

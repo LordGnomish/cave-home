@@ -9,7 +9,7 @@ the way.
 them.
 
 Created: 2026-12-28
-Amends: Charter §1 and §5 ("single unified Rust binary") once step 4 is
+Amends: Charter §1 and §5 ("single unified Rust binary") once step 6 is
 reached, and not before. The Charter is not changed by this record
 Superseded by: —
 
@@ -53,19 +53,33 @@ can go over, if it is first separated from what a home *says and hears*.
    file with its contract. The Rust that is built for every computer is made
    from that file by a script that leaves the contracts out and changes nothing
    else, and CI compares the two. So there are no two versions that can differ,
-   and no foreign call.
-3. **The proof is a check like the others.** It runs in CI on x86-64, with a
-   compiler that is built from the sources of one commit
-   (`.github/workflows/rattle-toolchain.yml`). What the contract does not say is
-   not claimed. No page says that cave-home is "verified"; it may say which
-   sentence is proved.
-4. **The rest goes over when Rattle can carry it.** All of these have to be
+   and no foreign call. Every proved function is `#[total]`, and a promise that
+   holds only under a condition does not become Rust.
+3. **Compiling, testing and proving are three things.** The lane
+   (`.github/workflows/rattle-lane.yml`) compiles the crates of
+   `scripts/rattle-lane.txt` with Rattle and runs their tests, on every pull
+   request. Green means that those crates compile with Rattle and that the
+   tests of `scripts/rattle-lane.tests` pass there, the same as with stable
+   Rust. The lane proves nothing. A proof is a check of its own, on x86-64.
+   What the contract does not say is not claimed. No page says that cave-home
+   is "verified"; it may say which sentence is proved.
+4. **What a contract may say.** Contracts say what must never happen, or that
+   the code follows a rule about which such sentences are proved. Each has a
+   planted mistake that the prover refuses. There is no `requires` on a
+   function that others can call.
+5. **A release needs two green jobs on the same commit.** The lane, and the
+   job `cargo test` of `ci.yml`. A pull request is checked on its merge with
+   main. If either result is missing, the release is red. The digest of Rust
+   covers the host `rustc` and what `sha256_of_rust` reads: that program, the
+   libraries it loads, and the host standard library. It does not cover cargo,
+   zig, or the standard library of the other target.
+6. **The rest goes over when Rattle can carry it.** All of these have to be
    true: it runs on ARM64 Linux; upstream no longer says that it is not for
    production; there is TLS that others have looked at; and a program of ours
    has run in it for a month beside the Rust one with the same answers. Until
    then the shell stays Rust. The autopilot looks at this with every release of
    Rattle, and once a month.
-5. **A move changes nothing that somebody notices.** Tests that are there stay
+7. **A move changes nothing that somebody notices.** Tests that are there stay
    and pass. Code is moved in one commit and changed in another. Pull requests
    that are open land first, so nobody has to join them with a move.
 
@@ -95,8 +109,12 @@ and how many went because they existed twice.
   it everything still builds, since the Rust is in the repository.
 - CI has one more job, on x86-64 only. If the compiler has a mistake, a proof
   may say too much. The tests of the Rust code are there for that as well.
-- The compiler takes about four hours on a runner of GitHub (3 hours and 53
-  minutes the first time) and is kept for 90 days. If upstream moves, the commit
-  is changed in one place.
+  The lane shows that the crates of its list compile with Rattle and that
+  their tests pass. It proves nothing.
+- The compiler comes from release v0.2.0 of rattle-tools/rattle-toolchain.
+  The one that was built from the sources on 28 December has the same
+  checksum, so nobody waits four hours for it any more.
+  `.github/workflows/rattle-toolchain.yml` is only started by hand, for a new
+  commit of Rattle. If upstream moves, the commit is changed in one place.
 - If the script in point 2 turns out not to be enough, the core is written
   twice, and a test gives both the same questions. This record is then amended.

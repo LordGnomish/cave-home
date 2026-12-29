@@ -52,10 +52,10 @@ and everything that takes time unit-testable without sockets.
 
 ## Acceptance criteria
 
-- ✅ `cargo test -p cave-home-mqtt` — **531** unit/integration tests pass, 113
+- ✅ `cargo test -p cave-home-mqtt` — **539** unit/integration tests pass, 119
   of them on sessions, Wills and topic rules (`tests/sessions/`) and 37 on what
   is there after a restart (`tests/storage/`).
-- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+368** runtime
+- ✅ `cargo test -p cave-home-mqtt --features runtime` — **+371** runtime
   tests (framing, and e2e over sockets: TCP, TLS handshake, WebSocket,
   QoS 1 round-trip, persistent session over the wire; 31 of them drive
   the listeners with MQTT 3.1.1 bytes; 30 cover refused CONNECT, session
@@ -76,11 +76,11 @@ and everything that takes time unit-testable without sockets.
   the memory it holds; 42 the sessions and the retained messages: 34 over TCP
   for devices of both versions, 3 the timer, 1 a line of the log, 4 the memory
   of what is kept; 7 a call that is begun and left, a hook that panics, and turns
-  for everybody; 12 the time that wrong passwords take; 28 what is there after a
+  for everybody; 13 the time that wrong passwords take; 28 what is there after a
   restart of the server, 16 of them
   with real files, slow and broken disks and a program that is killed, and the
   limits on connections, subscriptions and unreleased messages, a hook that
-  panics on a packet). 899 total; the
+  panics on a packet). 910 total; the
   tests of the wait for
   CONNECT take about 17 seconds, those of `tests/runtime_backlog.rs` about 20,
   those of a connection that stalls about 25,

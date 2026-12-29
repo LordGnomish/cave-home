@@ -55,12 +55,16 @@ linux_min_kernel = "7.1"
 # anew with them: 0.25 is the model alone.
 fill_ratio              = 0.25
 fill_ratio_basis        = "area/hierarchy model + typed card model + auto-dashboard generator + entity→tile view-model (light/switch/lock/cover/climate/sensor/scene/camera) + EN/DE/TR labels + Developer-view gate + theme/responsive model, all implemented & tested; the pages of 2026-12-23 (home, sign-in, problems, events, files, headers) are implemented & tested and not counted yet; the server, the sign-in and the subscription to the states are in cave-home-portal-server; REST API, editor persistence, other pages deferred"
-test_count              = 343   # 111 unit + 230 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
+test_count              = 361   # 111 unit + 248 integration + 2 doc tests; what the script does is not among them, see [[unmapped]]
 test_port_ratio         = 0.0   # tests designed first-party, none ported
 adr_justified_ratio     = 1.00  # every unfilled item below carries an ADR-019 phase disposition
 honest_ratio            = 1.00  # 0.25 / (0.25 + (1-0.25)*(1-1.00)) = 1.00
 
 # ---- mapped (real implementation present in this crate) --------------------
+
+[[mapped]]
+spec = "The alarm of the house: above the rooms, with its state in words of the home; its page has one field for the code, large keys for it with the script, a button for each way that `supported_features` has, and a sentence for each door and window that is open"
+ours = "src/guard.rs, src/page/guard.rs"
 
 [[mapped]]
 spec = "Charter §3 area model: Home → Areas (rooms) → Entities navigation tree ('rooms over hierarchies', ui-language.md)"
@@ -107,7 +111,7 @@ spec = "Sentences of the pages in EN/DE/TR (docs/ui-language.md, 'Words on the p
 ours = "src/words.rs"
 
 [[mapped]]
-spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; the pages for fourteen problems. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
+spec = "The page of the home as HTML: favourites, scenes, rooms, a tile and a form for every device, a home without a device; the page for signing in; a page for each problem. A tile has the buttons that its device can do, and one that has not said how it is those for both ways. Works without a script"
 ours = "src/page.rs::{Pages,HomeView,DeviceSignIn,Entry,Problem} + src/html.rs + src/icon.rs + assets/portal.css"
 
 [[mapped]]
@@ -141,6 +145,10 @@ ours = "src/page/energy.rs::{Energies,Time,Column}"
 [[mapped]]
 spec = "The page with the next days: what a server has read in the calendars, with a heading for each day that has something and an entry with its name, when it is, where, and in which calendar if there are more. What goes on over midnight says on each day what is of it there. A calendar that cannot be read is named, and the page says when that is not all. The home has a link to it when it has a calendar. It has no script and says that it stands still"
 ours = "src/page/days.rs::{DaysView,Day,Planned}"
+
+[[mapped]]
+spec = "The page of a list: a field for one more entry, a wide button that ticks an entry off or puts it back, one that takes it out, and one for everything that is done; until when and what else somebody has written. Every button is a form. The home has a link to each list"
+ours = "src/page/list.rs::{ListView,ListEntry,Due,ListLink} + src/serving.rs::{ListWish,list_at,list_of}"
 
 [[mapped]]
 spec = "Another name for a device or a room, another room or a new one for a device and what belongs to it, and signing out here or everywhere. All of it are forms that leave the page. Whoever writes is not disturbed while the page renews itself, and what is open stays open"

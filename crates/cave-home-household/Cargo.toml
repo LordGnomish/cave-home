@@ -13,5 +13,22 @@ upstream    = "grocy/grocy"
 port-method = "spec-based (first-party domain model from Grocy-class semantics; no PHP source ported)"
 adr         = "ADR-026"
 
+[dependencies]
+# The files of the lists belong to whoever has the folder of the home.
+cave-home-files = { path = "../cave-home-files" }
+cave-home-hub   = { path = "../cave-home-hub" }
+parking_lot     = "0.12"
+serde           = { version = "1", features = ["derive"] }
+serde_json      = "1"
+thiserror       = "2"
+time            = { version = "0.3", features = ["formatting", "macros", "parsing"] }
+tokio           = { version = "1", features = ["rt"] }
+tracing         = "0.1"
+# Tells an entry from all others, as in Home Assistant.
+uuid            = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
 [lints]
 workspace = true

@@ -17,6 +17,7 @@ mod fans;
 mod hours;
 mod lights;
 mod locks;
+mod only_watches;
 mod own_services;
 mod players;
 mod removed;

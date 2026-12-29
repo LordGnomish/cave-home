@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# What the lane trusts. A change here is a pull request of its own, and the architect looks at it.
+rattle = "3237c1496bb7566637d2bacf51c67d8c984d4e56" # the commit of anthropics/rattle, and with it the library
+compiler = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0" # SHA-256 of build/rattle, from rattle-tools/rattle-toolchain v0.2.0
+bazel = "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c" # SHA-256 of Bazel 9.3.1
+# Stable Rust is not here: the charter wants the newest one (rule 6). The lane prints its digest, and the release has to be built by that one.

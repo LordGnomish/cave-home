@@ -441,7 +441,8 @@ impl State {
     /// of one there is. Whoever the broker does not know is not told: it refuses
     /// that one itself.
     fn is_one_more(&self, connect: &ConnectV5) -> bool {
-        self.broker.signs_in(connect) && !self.conns.contains_key(&connect.client_id)
+        let client_id = self.broker.identifier(connect);
+        self.broker.signs_in(connect) && !self.conns.contains_key(&client_id)
     }
 
     /// Bring a packet from a connection to the broker. Returns `false`,
@@ -552,6 +553,23 @@ impl State {
     fn lost(&mut self, client_id: &str) -> Vec<Action> {
         self.conns.remove(client_id);
         self.broker.network_disconnect(client_id)
+    }
+
+    /// Close the connections of `username`, and let the broker know as for a
+    /// connection that is lost.
+    fn send_away(&mut self, username: &str) {
+        let theirs = self
+            .broker
+            .connected()
+            .filter(|(_, name)| *name == Some(username));
+        let theirs: Vec<String> = theirs.map(|(client_id, _)| client_id.to_owned()).collect();
+        for client_id in theirs {
+            if let Some(registered) = self.conns.get(&client_id) {
+                registered.close(ReasonCode::NotAuthorized);
+            }
+            let actions = self.lost(&client_id);
+            self.apply(actions);
+        }
     }
 
     /// The server stops: every registered connection is closed as the
@@ -2033,6 +2051,25 @@ impl Server {
         self.hub.connect_local(name, self.limits)
     }
 
+    /// The clients on the network that are connected: each client identifier, with
+    /// the user name it has signed in with, in the order of the identifiers.
+    #[must_use]
+    pub fn connected(&self) -> Vec<(String, Option<String>)> {
+        let mut connected: Vec<_> = self.hub.enter(|state| {
+            let connected = state.broker.connected();
+            let owned = connected.map(|(id, name)| (id.to_owned(), name.map(str::to_owned)));
+            owned.collect()
+        });
+        connected.sort_unstable();
+        connected
+    }
+
+    /// Close every connection of `username`, whose sign-in is good for nothing any
+    /// more. A 5.0 client is sent DISCONNECT with Reason Code 0x87, Not authorized.
+    pub fn send_away(&self, username: &str) {
+        self.hub.enter(|state| state.send_away(username));
+    }
+
     /// Accept plain MQTT-over-TCP connections (default port 1883) until the
     /// server is [stopped](Self::stop) or the listening socket cannot be used.
     ///
@@ -2251,7 +2288,7 @@ mod tests {
         ConnMsg, Deadline, Hub, KeepAlive, Limits, Outbox, Registration, State, before,
         serve_stream,
     };
-    use crate::broker::auth::Authenticator;
+    use crate::broker::auth::{Authenticator, Rights};
     use crate::broker::{Broker, BrokerConfig};
     use crate::packet::QoS;
     use crate::v5::packet::{
@@ -2399,6 +2436,42 @@ mod tests {
         }));
         assert_eq!(watcher.handed(), [connack(ReasonCode::Success), granted]);
         Ok((watcher, registration))
+    }
+
+    /// Whoever signs in shares its password with nobody.
+    struct Alone;
+
+    impl Rights for Alone {
+        fn signs_in(&self, _: &str, _: &[u8]) -> Option<bool> {
+            Some(true)
+        }
+
+        fn may_say(&self, _: Option<&str>, _: &str, _: &[u8]) -> Option<bool> {
+            None
+        }
+
+        fn may_hear(&self, _: Option<&str>, _: &str) -> Option<bool> {
+            None
+        }
+
+        fn is_alone(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    /// Where there is no room for one more, it takes the place of its old connection.
+    #[test]
+    fn a_client_of_somebody_who_is_alone_is_not_one_more() -> TestResult {
+        let mut auth = open();
+        auth.ask(Arc::new(Alone));
+        let mut state = state(auth);
+        let hello = || connect("lamp", None, Some(b"secret"));
+        assert!(state.is_one_more(&hello()));
+        let lamp = Connection::new();
+        let registration = state.connect(hello(), &lamp.outbox, LIMITS);
+        registration.ok_or("the lamp was refused")?;
+        assert!(!state.is_one_more(&hello()));
+        Ok(())
     }
 
     #[test]

@@ -63,6 +63,31 @@ a rule yet, so today the files are the only way.
 It is a file of its own because the section `notify` of Home Assistant is about
 something else.
 
+### The devices that the page adds
+
+Added 2026-12-28, with the first button that adds a device. It is what decision 3 has
+announced, and changes none of the others.
+
+1. **`added-devices.yaml` is a file of the home**, next to the two of the household. It
+   has the sections of `configuration.yaml`, a line for each device, and only those
+   sections that the page can write: `wled` today. Any other section in it does not
+   count, and the home says so. What a home does, and who may come in, stands in the
+   files of the household.
+2. **What is written by hand counts.** The same device in both files, by its name or its
+   address, is the one in `configuration.yaml`, and the log names the other one. A
+   person can move a line from one file to the other, or take it out.
+3. **A mistake in one file leaves the other as it is.** The copy of when all was in order
+   is of `configuration.yaml` alone: a device that somebody has taken out would come back
+   with it. The page does not write into a file with a mistake in it.
+4. **It is only added what a person has asked for**, by pressing the button for this one
+   device. The part of the home that it belongs to starts again, and the others go on.
+5. **Only its owner can read it**, although no password can stand in it yet. When the
+   page adds a device that has one, the home also has to say when others can read the
+   file, as it does for `secrets.yaml`.
+
+A Hue bridge is no line in it. It has a file of its own since it can be paired
+(ADR-041), and the page leaves the same one as the command does.
+
 ## What was considered
 
 - **A form of our own**, TOML for example. It would be shorter to read for a
@@ -86,8 +111,8 @@ something else.
   is a later piece of work.
 - A new part of the home comes with its section, its line in
   docs/devices/README.md, and the sentences for its mistakes.
-- The page needs a way of its own to say what is in a home. Until it has one, a
-  family needs somebody who can edit a file, which is not what ADR-007 asks
-  for.
+- The page needs a way of its own to say what is in a home. It has one for light
+  strips and Hue bridges. For everything else a family still needs somebody who can
+  edit a file, which is not what ADR-007 asks for.
 - `notifications.yaml` gets a copy of when it was last in order, like the other
   two. Today there are no messages until a mistake in it is corrected.

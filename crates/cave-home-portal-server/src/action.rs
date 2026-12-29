@@ -12,7 +12,7 @@
 use crate::limits::{TIME_FOR_A_DEVICE, TIME_FOR_A_MOTOR};
 use crate::refusal::Refusal;
 use crate::view;
-use cave_home_hub::Home;
+use cave_home_hub::{Home, State};
 use cave_home_portal::area::{Domain, Entity};
 use cave_home_portal::label::{Lang, Phrase};
 use cave_home_portal::page::Problem;
@@ -32,7 +32,7 @@ pub async fn carry_out(home: &Home, id: &str, word: &str, is_sure: bool) -> Resu
         return Err(Problem::SilentDevice.into());
     }
     let wanted = ActionKind::from_word(word).ok_or(Problem::OldPage)?;
-    if is_under_way(wanted, &state.state) {
+    if is_under_way(wanted, &state.state) || is_so(wanted, &state) {
         return Ok(());
     }
     let next = viewmodel::next_actions(device.domain, &reported);
@@ -71,7 +71,7 @@ pub async fn call(
 ) -> Result<(), Refusal> {
     let services = home.services();
     let call = services.call(domain, service, Some(data), None, false);
-    let time = if view::kind(id).is_some_and(Domain::has_a_motor) {
+    let time = if view::kind(id).is_some_and(Domain::takes_its_time) {
         TIME_FOR_A_MOTOR
     } else {
         TIME_FOR_A_DEVICE
@@ -103,6 +103,12 @@ pub const fn service(kind: ActionKind) -> &'static str {
         ActionKind::Stop => "media_stop",
         ActionKind::Next => "media_next_track",
         ActionKind::Previous => "media_previous_track",
+        ActionKind::Disarm => "alarm_disarm",
+        ActionKind::ArmAway => "alarm_arm_away",
+        ActionKind::ArmHome => "alarm_arm_home",
+        ActionKind::ArmNight => "alarm_arm_night",
+        ActionKind::ArmVacation => "alarm_arm_vacation",
+        ActionKind::ArmCustom => "alarm_arm_custom_bypass",
     }
 }
 
@@ -117,7 +123,16 @@ const fn opposite(kind: ActionKind) -> Option<ActionKind> {
         ActionKind::Unlock => Some(ActionKind::Lock),
         ActionKind::Play => Some(ActionKind::Pause),
         ActionKind::Pause => Some(ActionKind::Play),
-        ActionKind::Run | ActionKind::Stop | ActionKind::Next | ActionKind::Previous => None,
+        ActionKind::Run
+        | ActionKind::Stop
+        | ActionKind::Next
+        | ActionKind::Previous
+        | ActionKind::Disarm
+        | ActionKind::ArmAway
+        | ActionKind::ArmHome
+        | ActionKind::ArmNight
+        | ActionKind::ArmVacation
+        | ActionKind::ArmCustom => None,
     }
 }
 
@@ -131,6 +146,19 @@ fn is_under_way(kind: ActionKind, state: &str) -> bool {
         ActionKind::Unlock => ["unlocking", "opening"].contains(&state),
         _ => false,
     }
+}
+
+/// Whether an `alarm` is off or on as `kind` asks for, or will be when everybody has
+/// left: somebody else was faster. Nobody looks at the code then.
+fn is_so(kind: ActionKind, alarm: &State) -> bool {
+    let next = || alarm.attributes.get("next_state")?.as_str();
+    let state = match &*alarm.state {
+        "arming" => next().unwrap_or_default(),
+        state => state,
+    };
+    let is_off = kind == ActionKind::Disarm && state == "disarmed";
+    let is_on = |way| state.strip_prefix("armed_") == Some(way);
+    is_off || service(kind).strip_prefix("alarm_arm_").is_some_and(is_on)
 }
 
 #[cfg(test)]
@@ -190,13 +218,26 @@ mod tests {
             "binary_sensor",
             "scene",
             "media_player",
+            "alarm_control_panel",
         ] {
             let domain = view::kind(&format!("{name}.x")).ok_or("no such kind")?;
             kinds.insert(domain);
             for state in [
-                "on", "off", "open", "closed", "locked", "unlocked", "jammed", "playing", "paused",
+                "on",
+                "off",
+                "open",
+                "closed",
+                "locked",
+                "unlocked",
+                "jammed",
+                "playing",
+                "paused",
+                "disarmed",
+                "armed_away",
             ] {
-                let state = EntityState::on_off(state).with_number("current_temperature", 20.0);
+                let state = EntityState::on_off(state)
+                    .with_number("current_temperature", 20.0)
+                    .with_number("supported_features", 63.0);
                 for kind in next_actions(domain, &state) {
                     let service = service(kind);
                     assert!(services.has_service(name, service), "{name}.{service}");

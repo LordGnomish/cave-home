@@ -283,6 +283,16 @@ impl Home {
         &self.inner.services
     }
 
+    /// Whether the home only watches: every service that would do more than
+    /// answer is refused by [`ServiceRegistry::call`], and only the event of
+    /// the call is sent. It is set before the start, with
+    /// [`PreparedHome::only_watching`]; while the home runs, no function
+    /// takes it back.
+    #[must_use]
+    pub fn only_watches(&self) -> bool {
+        self.inner.services.only_watching()
+    }
+
     /// What a script and a template need of the home to run in it.
     ///
     /// The states in it are there to be looked at: whoever has an entity
@@ -380,6 +390,20 @@ impl PreparedHome {
             inner.states = Arc::new(StateMachine::with_clock(inner.bus.clone(), clock));
             inner.engine = engine(&inner.states, &inner.services, &inner.bus);
         }
+        self
+    }
+
+    /// Have the home only watch: from the start, every service that would do
+    /// more than answer is refused by [`ServiceRegistry::call`] — nothing is
+    /// carried out, and the event of each call says `only_watched`. A service
+    /// that only answers still answers.
+    ///
+    /// As [`with_clock`](Self::with_clock), this is for before the start:
+    /// while the home runs there is no function that takes the switch back.
+    #[must_use = "the home has not been started"]
+    pub fn only_watching(self) -> Self {
+        // The switch is on the registry, where every call goes through.
+        self.0.inner.services.watch_only();
         self
     }
 

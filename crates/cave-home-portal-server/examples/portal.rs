@@ -10,7 +10,7 @@
 //! the home has no device yet.
 //!
 //! All of them do what the page asks for: a lamp at once, and what has a motor
-//! takes its time. The code of the lock is 2580. What else happens at home is a
+//! takes its time. The code of the lock and of the alarm is 2580. What else happens at home is a
 //! line on the standard input:
 //!
 //! | line | what happens |
@@ -26,7 +26,7 @@
 //! | `stop` | the program ends, as with Ctrl-D |
 
 use cave_home_hub::command::{
-    Climate, Code, Color, Cover, Fan, Lock, MediaPlayer, Percent, Temperature, TurnOn,
+    Alarm, Climate, Code, Color, Cover, Fan, Lock, MediaPlayer, Percent, Temperature, TurnOn,
 };
 use cave_home_hub::{
     Attributes, BoxFuture, Command, Control, ControlError, DeviceInfo, Home, HomeConfig, NewEntity,
@@ -170,6 +170,14 @@ const ROOMS: [(&str, &[Device]); 3] = [
         ],
     ),
 ];
+
+/// What is in no room.
+const EVERYWHERE: Device = (
+    "alarm_control_panel",
+    "House",
+    "disarmed",
+    r#"{"supported_features":63,"code_format":"number","code_arm_required":true}"#,
+);
 
 /// What these three are parts of: one small box on the wall.
 const ONE_BOX: [&str; 3] = ["Hall motion", "Hall temperature", "Hall battery"];
@@ -320,6 +328,34 @@ impl Known {
         Ok(())
     }
 
+    /// Whoever leaves has five seconds.
+    fn alarm(self: Arc<Self>, wanted: Alarm, code: Option<&Code>) -> Result<(), ControlError> {
+        if wanted != Alarm::Trigger && code.map(Code::as_str) != Some(CODE) {
+            return Err(ControlError::Unsuitable(Code::UNSUITABLE.to_owned()));
+        }
+        let rests = match wanted {
+            Alarm::Disarm => "disarmed",
+            Alarm::ArmHome => "armed_home",
+            Alarm::ArmAway => "armed_away",
+            Alarm::ArmNight => "armed_night",
+            Alarm::ArmVacation => "armed_vacation",
+            Alarm::ArmCustom => "armed_custom_bypass",
+            Alarm::Trigger => "triggered",
+        };
+        let wish = self.wishes.fetch_add(1, Ordering::SeqCst) + 1;
+        if matches!(wanted, Alarm::Disarm | Alarm::Trigger) {
+            return self.report(rests, |_| {});
+        }
+        self.report("arming", |_| {})?;
+        tokio::spawn(async move {
+            sleep(Duration::from_secs(5)).await;
+            if self.wishes.load(Ordering::SeqCst) == wish {
+                let _ = self.report(rests, |_| {});
+            }
+        });
+        Ok(())
+    }
+
     /// A thermostat that never gets anywhere: how warm it is stays.
     fn climate(&self, wanted: Climate) -> Result<(), ControlError> {
         let id = self.id.get().map_or("", String::as_str);
@@ -441,6 +477,7 @@ impl Control for Obedient {
                 Command::Climate(wanted) => self.0.climate(wanted),
                 Command::Fan(wanted) => self.0.blow(wanted),
                 Command::MediaPlayer(wanted) => self.0.play(wanted),
+                Command::Alarm(alarm, code) => self.0.clone().alarm(alarm, code.as_ref()),
                 Command::Lock(wanted, code) => self.0.clone().lock(wanted, code.as_ref()),
                 _ => Err(ControlError::NotSupported),
             }
@@ -482,6 +519,9 @@ fn place(home: &Home, id: &str, room: &str) -> Result<(), Box<dyn Error>> {
 }
 
 fn furnish(home: &Home) -> Result<(), Box<dyn Error>> {
+    let (domain, name, state, attributes) = EVERYWHERE;
+    let id = add(home, domain, name)?;
+    home.report(&id, state, serde_json::from_str(attributes)?)?;
     for (room, devices) in ROOMS {
         for (domain, name, state, attributes) in devices {
             let id = add(home, domain, name)?;

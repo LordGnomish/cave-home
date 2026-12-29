@@ -130,12 +130,19 @@ If a crate has to stay behind for a while, `newest.toml` takes an
 exception with a reason and an end date.
 
 The Rust libraries in our `Cargo.toml` files go by the same rule and
-stand in the second table of that workflow. Newer ones come as pull
-requests of Renovate on Monday mornings (`renovate.json`), each step that
-needs work alone. Cargo takes the small steps by itself, because there is
-no `Cargo.lock` here, as far as the Rust that `Cargo.toml` promises can
-build them; the table names what it leaves. A release waits three days
-first, because one that is withdrawn is withdrawn early.
+stand in the second table of that workflow. `Cargo.lock` is part of the
+repository, so the same commit always becomes the same program. Newer
+ones come as pull requests of Renovate on Monday mornings (`renovate.json`),
+each step that needs work alone, and Renovate also raises what stands in
+`Cargo.lock` once a week. Cargo takes the newest library that the Rust of
+today can build. A release waits three days first, because one that is
+withdrawn is withdrawn early. GitHub Actions are raised by Dependabot,
+with the same three-day wait, and Renovate leaves them alone.
+
+Whoever changes a `uses:` line runs `gh actions-lock --no-narrow` and
+commits the updated `.github/workflows/actions.lock` with that change.
+Whoever changes a library in a `Cargo.toml` file writes the new
+`Cargo.lock` and commits it with that change.
 
 ## No backcompat
 

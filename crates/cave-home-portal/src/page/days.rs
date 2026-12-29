@@ -3,9 +3,7 @@
 
 use super::{ANY_DIRECTION, Pages, name_in, shown};
 use crate::html::Markup;
-use crate::icon;
 use crate::label::Lang;
-use crate::serving;
 use crate::words::{self, Words};
 
 /// What the page shows. The server reads it in the calendars; this crate knows
@@ -112,17 +110,6 @@ impl Pages<'_> {
             let says = words::NOT_CERTAIN.text(self.lang);
             item.text_in("p", &[("class", "more")], says);
         }
-    }
-
-    /// The way from the home to that page.
-    pub(super) fn way_to_the_days(&self, main: &mut Markup) {
-        let label = words::CALENDAR.text(self.lang);
-        main.element("nav", &[("aria-label", label)], |nav| {
-            nav.element("a", &[("href", serving::DAYS)], |a| {
-                a.drawing(icon::drawing("calendar", false));
-                a.text_in("span", &[], words::NEXT_DAYS.text(self.lang));
-            });
-        });
     }
 }
 

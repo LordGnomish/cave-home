@@ -1,18 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
 # Builds the compiler of Rattle (github.com/anthropics/rattle) from its sources.
-# There is no release of it. The result is an artifact of the run, and nothing
-# is published. tools/rattle/README.md says what it is for.
+# The usual compiler comes from release v0.2.0 of rattle-tools/rattle-toolchain.
+# This workflow is only started by hand, for a new commit of Rattle. The result
+# is an artifact of the run, and nothing is published. tools/rattle/README.md
+# says what it is for.
 #
 # A runner ends a job after six hours, so the build goes on in up to four parts.
 name: Rattle toolchain
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["autopilot/*-rattle-toolchain"]
-    paths:
-      - .github/workflows/rattle-toolchain.yml
-      - .github/workflows/rattle-toolchain-part.yml
-      - tools/rattle/build-in-parts.sh
 
 permissions:
   contents: read

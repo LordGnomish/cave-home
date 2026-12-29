@@ -98,6 +98,7 @@ fn page_with(name: &str, lang: Lang) -> Result<Element, Box<dyn std::error::Erro
         has_energy: false,
         device_sign_in: DEVICE_SIGN_IN,
         has_calendars: false,
+        lists: &[],
     });
     Ok(html::document(&page)?)
 }
@@ -395,6 +396,7 @@ fn what_a_person_typed_is_text_too() -> TestResult {
                 password_file: &name,
             },
             has_calendars: false,
+            lists: &[],
         });
         let facts = html::document(&start)?;
         let facts: Vec<String> = facts.all("dd").iter().map(|dd| dd.words()).collect();

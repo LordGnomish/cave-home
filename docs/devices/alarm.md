@@ -126,6 +126,19 @@ The services are `alarm_control_panel.alarm_arm_away`, `alarm_arm_home`,
 `alarm_arm_night`, `alarm_arm_vacation`, `alarm_arm_custom_bypass`,
 `alarm_disarm` and `alarm_trigger`. All but the last one take the `code`.
 
+## On the page of your home
+
+It stands above the rooms and says how it is. Its own page has large keys for the
+code, and a button for each way to arm it. Before you arm it, the page names the
+doors and windows that are still open: every sensor with the class `door`,
+`garage_door`, `opening` or `window`, and every garage, gate, door and window that
+has a motor. You can arm it all the same. Of a sensor that does not answer the page
+says nothing there: look at the page of your home now and then.
+
+An alarm of another maker, one that comes over MQTT or from ESPHome, looks the same
+there. The page hands it five codes; if they have not turned it off, it hands on one
+a minute, as with a lock.
+
 ## Good to know
 
 - **The code is a secret.** It is in no line of the log, in no event and not in
@@ -145,7 +158,7 @@ The services are `alarm_control_panel.alarm_arm_away`, `alarm_arm_home`,
 - **Arming does not silence it.** While it sounds, or is about to, everything
   but `alarm_trigger` needs the code, also with `code_arm_required: false`.
 - A window that is open when you arm it is not noticed until somebody closes it
-  and opens it again.
+  and opens it again. The page names it, and a rule that arms the alarm does not.
 - With `disarmed: {trigger_time: 0}`, `alarm_trigger` does nothing while the alarm
   is disarmed. Without it the alarm sounds then as well: good for a button for
   emergencies.
@@ -153,9 +166,9 @@ The services are `alarm_control_panel.alarm_arm_away`, `alarm_arm_home`,
 
 ## Not possible yet
 
-- The page of your home does not show it.
 - A code for each person, or a `code_template`.
-- Alarm systems of other makers.
+- Alarm systems of other makers in this section. One that speaks MQTT or runs ESPHome
+  comes into your home without it.
 
 [The whole list](../../crates/cave-home-alarm/parity.manifest.toml) is under
 `[[unmapped]]`.

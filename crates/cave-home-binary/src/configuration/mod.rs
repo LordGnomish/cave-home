@@ -33,10 +33,12 @@
 //! Home Assistant sees what is still to come. A name that looks like one it knows
 //! is a mistake.
 
+mod added;
 mod devices;
 mod home;
 mod page;
 
+pub use added::add;
 pub use devices::{DeviceSettings, Unencrypted};
 pub use home::HomeSettings;
 pub use page::PageSettings;
@@ -44,6 +46,7 @@ pub use page::PageSettings;
 use crate::automations::{self, Before, Rules, Source, by_hand, typed};
 use crate::config::ConfigLayer;
 use crate::kept;
+use added::Added;
 use cave_home_configuration::{
     Configuration, FILE_NAME, Findings, HomeFile, Node, Place, Problem, Secrets, Value, Written,
     text_of,
@@ -143,6 +146,8 @@ pub struct Reading {
     /// nobody can read that.
     now: Arc<Configuration>,
     state: State,
+    /// The devices that somebody has added on the page.
+    added: Added,
     /// The sections from before, once somebody has asked for them.
     before: OnceCell<Option<Arc<Configuration>>>,
     /// Everything there is to say, with its place.
@@ -203,6 +208,7 @@ impl Reading {
         let mut reading = Self {
             folder: folder.to_owned(),
             now: Arc::default(),
+            added: Added::read(folder),
             state: State::None,
             before: OnceCell::new(),
             said: Vec::new(),
@@ -230,6 +236,8 @@ impl Reading {
                 }
             }
         }
+        // They can have secrets as well.
+        reading.now = Arc::new(reading.now.with_secrets_of(&reading.added.all));
         reading
     }
 
@@ -260,7 +268,22 @@ impl Reading {
         read: impl Fn(&Section<'_>) -> Option<T>,
     ) -> Option<T> {
         self.known.push(name);
-        let mut made = made_of(&self.now, name, &read)?;
+        let now = self.now.clone();
+        let added = self.added_beside(&now, name, &read);
+        let mut made = made_with(&now, name, &added, &read)?;
+        if !made.problems.is_empty() && !added.is_empty() {
+            // Without them there may be nothing wrong.
+            let (place, key) = (added[0].1.place.clone(), added[0].0.clone());
+            match made_of(&now, name, &read) {
+                Some(by_hand) if by_hand.problems.is_empty() => {
+                    self.said.append(&mut made.problems);
+                    self.left_out.push((place, key));
+                    made = by_hand;
+                }
+                Some(by_hand) => made = by_hand,
+                None => {}
+            }
+        }
         self.said.append(&mut made.notes);
         if made.problems.is_empty() {
             self.good.append(&mut made.nodes);
@@ -268,7 +291,13 @@ impl Reading {
         }
         self.said.append(&mut made.problems);
         let before = self.earlier();
-        let before = before.and_then(|before| made_of(&before, name, &read));
+        let before = before.and_then(|before| {
+            // What there is to know about them was said already.
+            let added = self.added.beside(&before, name, &mut Vec::new());
+            let both = made_with(&before, name, &added, &read);
+            let both = both.filter(|both| both.problems.is_empty());
+            both.or_else(|| made_of(&before, name, &read))
+        });
         if let Some(mut before) = before.filter(|before| before.problems.is_empty()) {
             self.good.append(&mut before.nodes);
             self.as_before.push((made.place, name.to_owned()));
@@ -281,7 +310,32 @@ impl Reading {
             &mut self.left_out
         };
         names.push((made.place, name.to_owned()));
-        made.value.filter(|_| counts_in_part)
+        if counts_in_part {
+            return made.value;
+        }
+        let of_the_page = added::alone(name, &added, &read)?;
+        of_the_page.value
+    }
+
+    /// The devices of the section `name` that were added on the page and count beside
+    /// those in `by_hand`. What is wrong with them is told, and then none of them
+    /// counts.
+    fn added_beside<T>(
+        &mut self,
+        by_hand: &Configuration,
+        name: &'static str,
+        read: impl Fn(&Section<'_>) -> Option<T>,
+    ) -> Vec<(String, Node)> {
+        let added = self.added.beside(by_hand, name, &mut self.said);
+        let made = added::alone(name, &added, read);
+        if let Some(mut made) = made.filter(|made| !made.problems.is_empty()) {
+            self.said.append(&mut made.problems);
+            let added = added.into_iter();
+            self.left_out
+                .extend(added.map(|(key, node)| (node.place, key)));
+            return Vec::new();
+        }
+        added
     }
 
     /// Whether the field `field` of the section `name` says yes, by the file as it is
@@ -491,8 +545,13 @@ impl Reading {
     pub fn finish(mut self) -> Settings {
         let rules = self.rules();
         self.tell_the_others();
-        self.said
-            .sort_by(|one, other| one.place().cmp(other.place()));
+        self.said.append(&mut self.added.said);
+        // First those of the household.
+        let is_added = |told: &Problem| told.place().file() == added::FILE_NAME;
+        self.said.sort_by(|one, other| {
+            let place = |told| (is_added(told), told.place());
+            place(one).cmp(&place(other))
+        });
         let said = std::mem::take(&mut self.said);
         let now = self.now.clone();
         let said = said
@@ -505,8 +564,11 @@ impl Reading {
             }
         }
         about.append(&mut self.of_other_files);
+        about.extend(self.what_was_added());
         about.extend(self.open_to_others(&rules));
         about.extend(self.not_read());
+        let lost = self.added.is_lost.then(|| added::FILE_NAME.to_owned());
+        let lost = Vec::from_iter(lost);
         Settings {
             path: self.folder.join(FILE_NAME),
             copy: self.folder.join(COPY_NAME),
@@ -514,7 +576,7 @@ impl Reading {
             state: self.state,
             about,
             as_before: in_order(self.as_before),
-            left_out: [in_order(self.left_out), self.other_files].concat(),
+            left_out: [in_order(self.left_out), lost, self.other_files].concat(),
             partly: in_order(self.partly),
             good: self.good,
             rules,
@@ -571,10 +633,22 @@ impl Reading {
         }
     }
 
+    /// Which devices come from the page, and not from the file of the household.
+    fn what_was_added(&self) -> Option<String> {
+        let names = self.added.names_beside(&self.now);
+        (!names.is_empty()).then(|| {
+            format!(
+                "{} has {}, added on the page of your home",
+                added::FILE_NAME,
+                all_of(&names)
+            )
+        })
+    }
+
     /// The files in which somebody else can have the home do something, or in
     /// which they can read a secret.
     fn open_to_others(&self, rules: &Rules) -> Vec<String> {
-        let mut files = self.now.files.clone();
+        let mut files = [&*self.now.files, &*self.added.all.files].concat();
         if let Source::File { name, path, .. } = &rules.source {
             if !files.iter().any(|file| file.path == *path) {
                 files.extend(HomeFile::look(name, path));
@@ -639,9 +713,22 @@ fn made_of<T>(
     name: &str,
     read: impl Fn(&Section<'_>) -> Option<T>,
 ) -> Option<Made<T>> {
+    made_with(configuration, name, &[], read)
+}
+
+/// The same with those that were `added` behind them. [`Made::nodes`] does not have
+/// these.
+fn made_with<T>(
+    configuration: &Arc<Configuration>,
+    name: &str,
+    added: &[(String, Node)],
+    read: impl Fn(&Section<'_>) -> Option<T>,
+) -> Option<Made<T>> {
     let sections = configuration.sections.iter();
     let sections: Vec<_> = sections.filter(|one| one.name == name).collect();
-    let place = sections.first()?.place.clone();
+    let place = sections.first().map(|first| &first.place);
+    let place = place.or_else(|| added.first().map(|(_, node)| &node.place));
+    let place = place?.clone();
     let mut problems = Vec::new();
     let mut parts = Vec::new();
     for section in sections {
@@ -661,7 +748,7 @@ fn made_of<T>(
     }
     let found = Findings::default();
     let value = read(&Section {
-        nodes: parts.iter().map(|(_, node)| node).collect(),
+        nodes: parts.iter().chain(added).map(|(_, node)| node).collect(),
         found: &found,
         all: configuration,
     });

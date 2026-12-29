@@ -86,6 +86,9 @@ pub enum Action {
 /// How the client identifier of every client inside the process begins
 /// ([`Broker::connect_local`]): the one called `hub` is `$local/hub`.
 ///
+/// Those of a user who shares its sign-in with nobody begin with it as well here
+/// ([`auth::Rights::is_alone`]).
+///
 /// These identifiers are not for the network. A CONNECT that names one is
 /// refused with Reason Code 0x85, Client Identifier not valid (5.0 §3.1.3.1
 /// `[MQTT-3.1.3-8]`; return code 0x02 in 3.1.1, `[MQTT-3.1.3-9]`), whether
@@ -396,12 +399,23 @@ impl Broker {
             }
         }
 
+        let mut will_from_before = None;
+        if self.auth.begins(username.as_deref()) {
+            self.forget_what_was_left(username.as_deref());
+            // It may have been here with a sign-in that it shared: that session ends, as
+            // for whoever comes again. What waits in it would wait for ever, and count as
+            // delivered. Its Will is still to be heard: it says that whoever the client was
+            // called before is gone.
+            let will = self.take_over(&c.client_id, true, &mut actions);
+            will_from_before = will.map(|will| (c.client_id.clone(), will));
+        }
+
         // §3.1.3.1 — assign a client id when the payload one is empty.
-        let (client_id, assigned) = if c.client_id.is_empty() {
-            (self.assign_client_id(), true)
-        } else {
-            (c.client_id.clone(), false)
-        };
+        let assigned = c.client_id.is_empty().then(|| self.assign_client_id());
+        if let Some(assigned) = &assigned {
+            c.client_id.clone_from(assigned);
+        }
+        let client_id = self.identifier(&c);
 
         // §3.1.4 — a second connection with the same id takes over.
         let old_will = self.take_over(&client_id, c.clean_start, &mut actions);
@@ -446,9 +460,7 @@ impl Broker {
         self.tell(|hook| hook.on_connect(&client_id));
 
         let mut props = Vec::new();
-        if assigned {
-            props.push(Property::AssignedClientIdentifier(client_id.clone()));
-        }
+        props.extend(assigned.map(Property::AssignedClientIdentifier));
         actions.push(Action::Send {
             client_id: client_id.clone(),
             packet: PacketV5::ConnAck(ConnAckV5 {
@@ -472,6 +484,9 @@ impl Broker {
         if let Some(w) = old_will {
             self.publish_will(&client_id, w, &mut actions);
         }
+        if let Some((before, will)) = will_from_before {
+            self.publish_will(&before, will, &mut actions);
+        }
         self.end_surplus_sessions(&mut actions);
         actions
     }
@@ -487,13 +502,49 @@ impl Broker {
         if !valid_topic_name(&will.topic) {
             return Err(ReasonCode::TopicNameInvalid);
         }
-        if !self
-            .auth
-            .authorize(username, AclAction::Publish, &will.topic)
-        {
+        if !self.auth.may_say(username, &will.topic, &will.payload) {
             return Err(ReasonCode::NotAuthorized);
         }
         Ok(())
+    }
+
+    /// What the client of `connect` is called here. A client identifier is no secret,
+    /// and gives a session to whoever names it (§3.1.4 `[MQTT-3.1.4-3]`). So those of a
+    /// user who shares its sign-in with nobody ([`auth::Rights::is_alone`]) are other ones
+    /// than those of everybody else.
+    pub(crate) fn identifier(&self, connect: &ConnectV5) -> String {
+        let client_id = &connect.client_id;
+        match &connect.username {
+            Some(name) if self.auth.is_alone(name) => {
+                format!("{LOCAL_CLIENT_PREFIX}{name:?}/{client_id}")
+            }
+            _ => client_id.clone(),
+        }
+    }
+
+    /// Forget what others have left where they may not say anything any more
+    /// ([`auth::Rights::begins`]): their Wills, and the retained messages on the topics
+    /// of `username`.
+    fn forget_what_was_left(&mut self, username: Option<&str>) {
+        let auth = &self.auth;
+        let is_refused = |(client_id, will): (&String, &Will)| {
+            let session = self.sessions.get(client_id)?;
+            let admitted = self.admit_will(session.username.as_deref(), will);
+            admitted.is_err().then(|| client_id.clone())
+        };
+        let wills: Vec<String> = self.wills.iter().filter_map(is_refused).collect();
+        let is_refused = |(topic, message): &(&str, &RetainedMessage)| {
+            auth.authorize(username, AclAction::Subscribe, topic)
+                && !auth.may_say(None, topic, &message.payload)
+        };
+        let retained = self.retained.matching("#").into_iter().filter(is_refused);
+        let retained: Vec<String> = retained.map(|(topic, _)| topic.to_owned()).collect();
+        for client_id in wills {
+            self.remove_will(&client_id);
+        }
+        for topic in retained {
+            self.retained.clear(&topic);
+        }
     }
 
     /// A client identifier for a client that has none (§3.1.3.1
@@ -635,6 +686,23 @@ impl Broker {
         let session = self.sessions.get(client_id);
         let user_name = session.and_then(|s| s.username.as_deref());
         session.is_some_and(|s| s.local) || self.auth.authorize(user_name, action, topic)
+    }
+
+    /// The same for the message `p`.
+    fn may_say(&self, client_id: &str, p: &PublishV5) -> bool {
+        let session = self.sessions.get(client_id);
+        let user_name = session.and_then(|s| s.username.as_deref());
+        session.is_some_and(|s| s.local) || self.auth.may_say(user_name, &p.topic, &p.payload)
+    }
+
+    /// The clients on the network that are connected: each client identifier, with
+    /// the user name of its connection.
+    pub fn connected(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        let connected = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.connected && !s.local);
+        connected.map(|(client_id, s)| (&**client_id, s.username.as_deref()))
     }
 
     // ---- Post-CONNECT packet dispatch ------------------------------------
@@ -988,7 +1056,7 @@ impl Broker {
             }
         }
 
-        if !self.may(client_id, AclAction::Publish, &p.topic) {
+        if !self.may_say(client_id, p) {
             self.metrics.on_message_dropped();
             return Err(ReasonCode::NotAuthorized);
         }
