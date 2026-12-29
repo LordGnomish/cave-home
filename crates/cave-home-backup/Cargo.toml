@@ -41,7 +41,7 @@ tracing     = "0.1"
 # The history of a home, which is written all the time while it is copied.
 cave-home-history = { path = "../cave-home-history", features = ["recorder"] }
 # A database that is copied while it is written.
-rusqlite    = { version = "0.32", features = ["bundled"] }
+rusqlite    = { version = "0.44", features = ["bundled"] }
 time        = { version = "0.3", features = ["macros"] }
 tokio       = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
