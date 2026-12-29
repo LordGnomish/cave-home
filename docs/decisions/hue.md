@@ -19,7 +19,7 @@ go now?**
 | 4 | Something at the bridge is changed that no command of the home is about: its settings, its rooms, its pairing | it is one of these, and the bridge has named its target in its last full answer: a lamp, a room or a zone, a scene, a device that blinks to be found, a sensor or an area on or off, an automation of the bridge on, off, started or stopped | a target that the bridge has not named gets a yes |
 | 5 | A lamp is asked for a value that it does not have | the bridge says that the target has it, and brightness, white, colour, speed and time are inside of the range. For white, a bridge that gives no range or 0 gets 153 to 500 mirek, as Home Assistant does | the coldest and the warmest white change places |
 | 6 | The bridge gets more than it can pass on to the lamps | 100 milliseconds have gone by since the last attempt for a lamp, and a second since the last one for a room or a scene. A second attempt counts like a first one | an attempt that failed is not remembered, so the next one goes at once |
-| 7 | Something starts twice | a second attempt is for a command that says how something shall be: on, off, so bright, this colour, this scene. It is never for one that starts something: an automation, a device that blinks | the start of an automation is tried again |
+| 7 | Something starts twice | a second attempt is for a command that says how something shall be: on, off, so bright, this colour, a scene that stands still. It is never for one that starts something: an automation, a device that blinks, an effect, a scene whose colours move | the start of an automation is tried again |
 
 What is missing, old or not valid counts as no: no certificate, no number in
 it, a time that lies ahead, a bridge that has not said yet what it has, a
@@ -63,8 +63,10 @@ too:
 - **Pairing** is a command of its own, `cave-home hue pair`, and asks only the
   first decision. There is no number to compare with yet, so the number in the
   certificate has to be the one that the bridge says of itself, and a person
-  has to press its button. The home writes down which of the two it was: signed
-  by the maker, or taken over by a person.
+  has to press its button. The key of the home has to come over the connection
+  that has this very certificate. If the maker has not signed it, that is less
+  than a proof, and the person reads that. The home writes down which of the two
+  it was: signed by the maker, or taken over by a person.
 - The function that writes takes the yes as a value that only the decision can
   make. So a new place that writes without asking does not compile. The
   functions of `v1` and of the controllers of `v2` that write are not called
