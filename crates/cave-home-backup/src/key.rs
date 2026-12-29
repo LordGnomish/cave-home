@@ -6,6 +6,11 @@
 //! is shown once and written down on paper: whoever finds the stick, or reads
 //! the disk of the hub years later, cannot open a copy with either.
 
+#![expect(
+    deprecated,
+    reason = "the other kind of key that `age` advises is the next step of ADR-039"
+)]
+
 use crate::BackupError;
 use age::secrecy::ExposeSecret;
 use age::x25519::{Identity, Recipient};
