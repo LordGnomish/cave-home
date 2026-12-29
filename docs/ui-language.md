@@ -526,6 +526,7 @@ What a device is called:
 | free@home sistemi | free@home system | free@home-Anlage |
 | KNX sistemi | KNX system | KNX-Anlage |
 | güneş invertörü | solar inverter | Wechselrichter |
+| hava ölçer | air monitor | Luftmessgerät |
 | robot süpürge | robot vacuum | Saugroboter |
 | UniFi konsolu | UniFi console | UniFi-Konsole |
 | UniFi kapı zili | UniFi doorbell | UniFi-Türklingel |

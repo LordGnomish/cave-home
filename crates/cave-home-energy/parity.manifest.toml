@@ -56,7 +56,7 @@ ours     = "src/day.rs::Counter"
 
 [[mapped]]
 upstream = "homeassistant/components/sensor/const.py, components/{number,select}/__init__.py — classes, units, state classes and attributes"
-ours     = "src/shown.rs::{Kind,Board}"
+ours     = "src/shown.rs::{Kind,Board}; an adapter names a class that is not of its own kind with Kind::Measured"
 
 [[mapped]]
 upstream = "home-assistant-frontend 20261125.7 (Apache-2.0), src/data/energy.ts::{getSummedData,computeConsumptionData,computeConsumptionSingle} and the card for self-sufficiency; homeassistant/util/unit_conversion.py::EnergyConverter"
