@@ -8,12 +8,21 @@
 It leaves things out and changes nothing else, so what runs in a home is what has
 been proved, but for its layout. What it leaves out:
 
-- clauses: `requires`, `ensures`, `panics_only_if`, `total_if`
+- clauses: `ensures`, and `requires` on a private function
 - `ghost ..;`, a field `ghost name: { .. },`, and `prove! { .. };`
 - `impl Model for .. { .. }`, and the `use` of `Model`
 - the marks `#[total]`, `#[never_panics]`, `#![targets(..)]`, and `Drop` in a `derive`
 
 A line that begins with `//~` is for people who read the proof, and is left out too.
+
+Rust that nobody has proved calls what comes out, and knows of no condition. So a promise
+that holds only under one is refused:
+
+- a promise of a function that is not `#[total]`, for it holds only if the function ends;
+- `total_if` and `panics_only_if`;
+- `requires` on a function that others can call;
+- a promise about a type that whoever calls it brings, as `T` or `impl Ord`;
+- the rule of a type (`ghost even: { .. },`) if others can make one that breaks it.
 
 What it adds is the name of the tests: if there is a TO/one/tests.rs, TO/one.rs ends with
 `#[cfg(test)] mod tests;`.
@@ -26,6 +35,7 @@ import subprocess
 import sys
 
 CLAUSES = {"requires", "ensures", "panics_only_if", "total_if"}
+CONDITIONS = {"panics_only_if", "total_if"}
 MARKS = {"total", "never_panics", "targets"}
 #: Only the text of a proof has these, so none may be left.
 SIGNS = set("≡≢×⊎→λℕℤ⊤⊥∷")
@@ -79,12 +89,49 @@ def end_of_proof_text(text, at):
     raise Refused(line_of(text, at) + ": a brace is not closed")
 
 
+def brings_a_type(header):
+    """Whether whoever uses this `fn` or `impl` brings a type: `<T>`, `impl Ord`, `dyn Ord`."""
+    pieces = [(kind, piece) for kind, piece, _ in tokens_of(header) if kind not in ("space", "note")]
+    if any(piece in ("impl", "dyn") for _, piece in pieces[1:]):
+        return True
+    depth, begins = 0, False
+    for (_, before), (kind, piece) in zip(pieces, pieces[1:]):
+        if piece == "<":
+            depth, begins = depth + 1, depth == 0
+        elif piece == ">":
+            depth -= 1
+            if depth == 0:
+                return False
+        elif depth == 0 and piece in ("(", "{"):
+            return False
+        elif depth == 1 and (begins or before == ",") and kind == "word" and piece != "const":
+            return True
+        else:
+            begins = False
+    return False
+
+
+class Block:
+    """What stands between two braces, and what was open around it."""
+
+    def __init__(self, kind="", brings=False, function=None, depth=0):
+        self.kind, self.brings, self.function, self.depth = kind, brings, function, depth
+        self.rule = self.is_open = False
+
+
 class Reader:
     """Goes through a file and notes what is left out, as pairs of begin and end."""
 
     def __init__(self, text):
         self.text = text
         self.left_out = []
+        self.blocks = [Block()]
+        self.depth = 0  # of round and square brackets
+        self.function = None  # name, total, others can call it, they bring a type
+        self.next_item(0)
+
+    def next_item(self, at):
+        self.item, self.words, self.marks = at, [], set()
 
     def next_word(self, at):
         """The next piece from `at` on that is no space and no comment."""
@@ -137,9 +184,13 @@ class Reader:
                 at = self.leave_out(at, match.end())
             elif kind == "sign" and piece == "#":
                 at = self.attribute(at)
+            elif kind == "sign":
+                self.bracket(piece, at)
+                at = match.end()
             elif kind != "word":
                 at = match.end()
             elif piece in CLAUSES:
+                self.promise(piece, at)
                 at = self.clause(at, match.end())
             elif piece == "ghost":
                 at = self.ghost(at, match.end())
@@ -148,12 +199,74 @@ class Reader:
                 _, end = self.expect(end_of_proof_text(self.text, begin), ";")
                 at = self.leave_out(at, end)
             elif piece == "impl":
+                self.words.append(piece)
                 at = self.model(at, match.end())
             elif piece == "use" and re.match(r"use (std|core)::marker::Model;", self.text[at:]):
                 at = self.leave_out(at, self.text.index(";", at) + 1)
+                self.next_item(at)
             else:
+                self.word(piece, at)
                 at = match.end()
         return self.left_out
+
+    def word(self, piece, at):
+        self.words.append(piece)
+        if piece == "pub" and self.blocks[-1].kind == "struct":
+            self.blocks[-1].is_open = True
+        name, _, _ = self.next_word(at + len(piece))
+        if piece != "fn" or name == "(":
+            return
+        around = self.blocks[-1]
+        others = "pub" in self.words or around.kind == "trait"
+        self.function = name, "total" in self.marks, others, around.brings or brings_a_type(self.header(at))
+
+    def header(self, at):
+        """The text from `at` to the first clause or brace."""
+        end = re.compile(rf"\{{|\b(?:{'|'.join(sorted(CLAUSES))})\b").search(self.text, at)
+        return self.text[at:end.start() if end else len(self.text)]
+
+    def bracket(self, piece, at):
+        """Keeps in mind between which braces the text is."""
+        if piece in ("(", "["):
+            self.depth += 1
+        elif piece in (")", "]"):
+            self.depth -= 1
+        elif piece == "{":
+            head = self.text[self.item:at]
+            kind = next((word for word in ("trait", "struct", "enum", "union") if word in self.words), "")
+            is_impl = self.words[:1] == ["impl"] or self.words[:2] == ["unsafe", "impl"]
+            if self.function or self.depth:
+                kind = ""
+            elif is_impl and re.search(r"\bfor\s+(?!<)", head):
+                kind = "trait"
+            brings = not self.function and is_impl and brings_a_type(head[head.index("impl"):])
+            waits = self.function if self.depth else None
+            self.blocks.append(Block(kind, brings, waits, self.depth))
+            self.depth, self.function = 0, None
+        elif piece == "}":
+            closed = self.blocks.pop()
+            if closed.rule and (closed.is_open or closed.kind != "struct"):
+                raise Refused(line_of(self.text, closed.rule) + ": others can make one that breaks this rule")
+            self.depth, self.function = closed.depth, closed.function
+        if piece in ("{", "}", ";") and not self.depth:
+            if piece == ";":
+                self.function = None
+            self.next_item(at + 1)
+
+    def promise(self, word, at):
+        """What Rust that nobody has proved cannot know, stands in no promise."""
+        place = line_of(self.text, at)
+        if self.function is None:
+            raise Refused(f"{place}: a closure promises something, and nobody checks how it ends")
+        name, is_total, others, brings = self.function
+        if word in CONDITIONS:
+            raise Refused(f"{place}: `{word}` is a condition, and Rust does not know it")
+        if word == "requires" and others:
+            raise Refused(f"{place}: `{name}` asks something of whoever calls it, and others can")
+        if not is_total:
+            raise Refused(f"{place}: `{name}` promises something, and nothing says that it ends: #[total]")
+        if others and brings:
+            raise Refused(f"{place}: `{name}` promises something about a type that others bring")
 
     def clause(self, at, end):
         """`ensures { .. }` or `ensures name { .. }`, before a body or another clause."""
@@ -173,8 +286,12 @@ class Reader:
             if sign not in (":", "="):
                 raise Refused(line_of(self.text, at) + ": this ghost is not known")
             closes = "," if sign == ":" else ";"
+            if sign == ":":
+                self.blocks[-1].rule = at
             begin, _ = self.expect(after, "{")
         _, end = self.expect(end_of_proof_text(self.text, begin), closes)
+        if closes == ";":
+            self.next_item(end)
         return self.leave_out(at, end)
 
     def model(self, at, end):
@@ -187,6 +304,7 @@ class Reader:
         inside.read()
         if says(inside.without()):
             raise Refused(line_of(self.text, at) + ": a Model has only what is ghost")
+        self.next_item(close)
         return self.leave_out(at, close)
 
     def attribute(self, at):
@@ -197,6 +315,7 @@ class Reader:
             return at + 1
         close = self.closed(end - 1)
         name, _, after = self.next_word(end)
+        self.marks.add(name)
         if name in MARKS:
             return self.leave_out(at, close)
         if name != "derive":
