@@ -21,7 +21,7 @@ jobs:
     name: cargo fmt
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: install rust stable
         run: rustup update stable && rustup default stable
       - name: cargo fmt --check
@@ -31,7 +31,7 @@ jobs:
     name: sources and licences
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: install rust stable
         run: rustup update stable && rustup default stable
       - name: the tests of the scripts
@@ -48,7 +48,7 @@ jobs:
     name: cargo clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: install rust stable
         run: rustup update stable && rustup default stable && rustup component add clippy
       - name: cargo clippy
@@ -64,7 +64,7 @@ jobs:
     name: cargo check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: install rust stable
         run: rustup update stable && rustup default stable
       - name: cargo check
@@ -80,7 +80,7 @@ jobs:
       # and take less room; the line of a panic is told all the same.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: install rust stable
         run: rustup update stable && rustup default stable
       # cargo starts one test program after the other, and there are more than
