@@ -13,9 +13,9 @@ use crate::mac::hmac_sha256;
 use hmac::Mac;
 use p256::elliptic_curve::bigint::{ArrayEncoding, NonZero, U384};
 use p256::elliptic_curve::ops::Reduce;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p256::elliptic_curve::{Curve, PrimeField};
-use p256::{AffinePoint, EncodedPoint, NistP256, ProjectivePoint, Scalar, U256};
+use p256::{AffinePoint, NistP256, ProjectivePoint, Scalar, Sec1Point, U256};
 use sha2::Sha256;
 
 /// A point as it goes over the network.
@@ -290,7 +290,7 @@ fn reduce(wide: U384) -> Scalar {
     let rest = Option::from(NonZero::new(U384::from_be_slice(&order)))
         .map_or(U384::ZERO, |order| wide.rem(&order));
     let bytes = rest.to_be_byte_array();
-    <Scalar as Reduce<U256>>::reduce(U256::from_be_slice(&bytes[16..]))
+    <Scalar as Reduce<U256>>::reduce(&U256::from_be_slice(&bytes[16..]))
 }
 
 fn scalar(bytes: &[u8; 32]) -> Result<Scalar, MatterError> {
@@ -298,15 +298,15 @@ fn scalar(bytes: &[u8; 32]) -> Result<Scalar, MatterError> {
 }
 
 fn point(bytes: &Share) -> Result<ProjectivePoint, MatterError> {
-    let encoded = EncodedPoint::from_bytes(bytes).map_err(|_| failed("this is no point"))?;
-    Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&encoded))
+    let encoded = Sec1Point::from_bytes(bytes).map_err(|_| failed("this is no point"))?;
+    Option::<AffinePoint>::from(AffinePoint::from_sec1_point(&encoded))
         .map(ProjectivePoint::from)
         .ok_or_else(|| failed("this is no point"))
 }
 
 fn share(point: &ProjectivePoint) -> Share {
     let mut bytes = [0; 65];
-    let encoded = point.to_affine().to_encoded_point(false);
+    let encoded = point.to_affine().to_sec1_point(false);
     // The point at infinity is one byte long. No share ever is that point but
     // with a chance of one in 2^256, and nobody takes it then.
     if let Ok(long) = encoded.as_bytes().try_into() {
@@ -317,9 +317,9 @@ fn share(point: &ProjectivePoint) -> Share {
 
 /// The point that `text` writes down.
 fn fixed(text: &str) -> ProjectivePoint {
-    text.parse::<EncodedPoint>()
+    text.parse::<Sec1Point>()
         .ok()
-        .and_then(|encoded| Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&encoded)))
+        .and_then(|encoded| Option::<AffinePoint>::from(AffinePoint::from_sec1_point(&encoded)))
         .map(ProjectivePoint::from)
         .unwrap_or_default()
 }
