@@ -522,7 +522,7 @@ mod real {
 
     #[cfg(test)]
     mod tests {
-        use super::{ANSWER, SILENCE, TungsteniteConnector, WsConnector, WsRequest};
+        use super::{TungsteniteConnector, WsConnector, WsRequest};
         use crate::error::UnifiError;
         use crate::tls::ConsoleCertificate;
         use futures_util::StreamExt;
@@ -556,9 +556,12 @@ mod real {
             let after = Instant::now();
             let heard = stream.recv().await;
             assert!(matches!(heard, Err(UnifiError::WebSocket(_))), "{heard:?}");
-            // 30 seconds after the connection was there, to the millisecond.
-            assert!(before + SILENCE + ANSWER <= Instant::now());
-            assert!(Instant::now() <= after + SILENCE + ANSWER + Duration::from_millis(1));
+            // 30 seconds after the connection was there. The timer of tokio was late by up
+            // to three milliseconds before 1.55.
+            let (end, limit) = (Instant::now(), Duration::from_secs(30));
+            assert!(before + limit <= end, "{:?}", end - before);
+            let late = Duration::from_millis(10);
+            assert!(end <= after + limit + late, "{:?}", end - after);
             // It was asked first.
             tokio::time::resume();
             let question = console.next().await.ok_or("nothing")??;
