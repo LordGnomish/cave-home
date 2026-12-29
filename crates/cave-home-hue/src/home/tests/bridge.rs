@@ -12,7 +12,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::broadcast;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_rustls::TlsAcceptor;
@@ -85,6 +85,8 @@ pub struct TestBridge {
     address: SocketAddr,
     acceptor: TlsAcceptor,
     running: Option<JoinHandle<()>>,
+    /// Its port, while it is away.
+    kept: Option<TcpSocket>,
 }
 
 impl TestBridge {
@@ -105,6 +107,7 @@ impl TestBridge {
             address,
             acceptor,
             running: Some(running),
+            kept: None,
         })
     }
 
@@ -150,13 +153,17 @@ impl TestBridge {
         if let Some(running) = self.running.take() {
             running.abort();
             let _ = running.await;
+            self.kept = keep(self.address).ok();
         }
     }
 
     /// Put the plug back in.
     pub async fn comes_back(&mut self) -> Result<(), TestError> {
         self.goes_away().await;
-        let listener = TcpListener::bind(self.address).await?;
+        let listener = match self.kept.take() {
+            Some(kept) => kept.listen(1024)?,
+            None => TcpListener::bind(self.address).await?,
+        };
         let served = serve(listener, self.acceptor.clone(), self.inner.clone());
         self.running = Some(tokio::spawn(served));
         Ok(())
@@ -177,6 +184,16 @@ impl TestBridge {
         self.acceptor = new_certificate()?;
         self.comes_back().await
     }
+}
+
+/// The port of somebody who is away: nobody answers there, and nobody else gets it.
+/// It is free only for the moment between the two.
+fn keep(address: SocketAddr) -> std::io::Result<TcpSocket> {
+    let socket = TcpSocket::new_v4()?;
+    // Connections of before may still be ending there.
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    Ok(socket)
 }
 
 impl Drop for TestBridge {
