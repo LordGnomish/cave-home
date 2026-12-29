@@ -92,6 +92,11 @@ impl Message {
         }
     }
 
+    /// Without a picture that only the hub has.
+    pub fn forget_picture(&mut self) {
+        self.attachment.take_if(|file| file.is_of_the_home());
+    }
+
     /// What other messages replace it by.
     pub fn sequence(&self) -> &str {
         self.sequence_id.as_deref().unwrap_or(&self.id)
@@ -120,11 +125,40 @@ impl Message {
     }
 }
 
-/// A file somewhere else that a message points to.
+/// A file that a message points to: somewhere else, or a picture of the home, which
+/// ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
     pub name: String,
     pub url: String,
+    /// `image/jpeg`, say.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// In bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Until when it can be fetched, in seconds since 1970. Only a picture of the
+    /// home has an end that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<u64>,
+}
+
+impl Attachment {
+    /// The file with the name `name` at the address `url`, somewhere else.
+    pub const fn elsewhere(name: String, url: String) -> Self {
+        Self {
+            name,
+            url,
+            kind: None,
+            size: None,
+            expires: None,
+        }
+    }
+
+    /// Whether the hub has it, in its memory only.
+    pub const fn is_of_the_home(&self) -> bool {
+        self.expires.is_some()
+    }
 }
 
 /// What `null` stands for: nothing, as if it was left out. Some programs write
