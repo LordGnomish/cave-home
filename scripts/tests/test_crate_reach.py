@@ -28,7 +28,13 @@ class CrateReach(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = pathlib.Path(temporary.name)
         (root / "crates").mkdir()
+        self.write_members(root)
         return root
+
+    def write_members(self, root: pathlib.Path, *more: str) -> None:
+        folders = sorted(one.name for one in (root / "crates").iterdir())
+        members = [f"crates/{one}" for one in [*folders, *more]]
+        (root / "Cargo.toml").write_text(f"[workspace]\nmembers = {members}\n")
 
     def add_crate(
         self,
@@ -48,6 +54,7 @@ class CrateReach(unittest.TestCase):
         if toml.strip():
             text += toml.strip() + "\n"
         manifest.write_text(text, encoding="utf-8")
+        self.write_members(root)
 
     def write_table(self, root: pathlib.Path, lines: list[str]) -> pathlib.Path:
         path = root / "scripts" / "crate-reach.txt"
@@ -102,6 +109,24 @@ class CrateReach(unittest.TestCase):
         )
         self.add_crate(root, "holder", package="real-name")
         self.assert_reaches(root, {"start", "real-name"})
+
+    def test_a_dependency_that_takes_its_form_from_the_workspace_is_red(self):
+        root = self.workspace()
+        toml = "[dependencies]\nholder.workspace = true\n"
+        self.add_crate(root, "start", toml=toml)
+        [error] = crate_reach.scan_workspace(root, "start").errors[:1]
+        self.assertIn("crates/start/Cargo.toml: holder takes its form", error)
+
+    def test_a_member_without_a_folder_and_a_folder_that_is_no_member(self):
+        root = self.workspace()
+        self.add_crate(root, "start")
+        table = self.write_table(root, [])
+        self.write_members(root, "gone")
+        [error] = crate_reach.check(root, table, start="start")
+        self.assertIn("only in crates: crates/gone", error)
+        (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
+        [error] = crate_reach.check(root, table, start="start")
+        self.assertIn("only in crates: crates/start", error)
 
     def test_a_dev_dependency_does_not_count(self):
         root = self.workspace()

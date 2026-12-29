@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check which workspace crates cave-home-binary never reaches.
 
+This is a list that describes. It is no permission to take a crate out.
+
 Reads every crates/*/Cargo.toml with tomllib and follows dependencies and
 build-dependencies, including optional, renamed and target-specific ones.
 dev-dependencies are ignored. Without an option it checks
@@ -61,84 +63,28 @@ def _read_manifest(manifest: Path, root: Path) -> tuple[dict | None, str | None]
     return data, None
 
 
-def _add_dependency_table(
-    names: set[str],
-    table: object,
-    label: str,
-    manifest: Path,
-    root: Path,
-    errors: list[str],
-) -> None:
-    if table is None:
-        return
-    if not isinstance(table, dict):
-        errors.append(
-            f"cannot read {_shown(manifest, root)}: {label} must be a table"
-        )
-        return
-
-    for alias, specification in table.items():
-        if not isinstance(alias, str) or not alias:
-            errors.append(
-                f"cannot read {_shown(manifest, root)}: "
-                f"{label} has a dependency without a name"
-            )
-            continue
-
-        package = alias
-        if isinstance(specification, dict):
-            package = specification.get("package", alias)
-        elif not isinstance(specification, str):
-            errors.append(
-                f"cannot read {_shown(manifest, root)}: "
-                f"{label}.{alias} must be a version or a table"
-            )
-            continue
-
-        if not isinstance(package, str) or not package:
-            errors.append(
-                f"cannot read {_shown(manifest, root)}: "
-                f"{label}.{alias} has no package name"
-            )
-            continue
-        names.add(package)
-
-
-def _dependency_names(
-    data: dict, manifest: Path, root: Path
-) -> tuple[set[str], list[str]]:
+def _dependency_names(data: dict) -> set[str]:
+    """The packages that this crate names, whatever it calls them itself."""
     names: set[str] = set()
-    errors: list[str] = []
-
-    for kind in ("dependencies", "build-dependencies"):
-        _add_dependency_table(
-            names, data.get(kind), f"[{kind}]", manifest, root, errors
-        )
-
-    targets = data.get("target", {}) or {}
-    if not isinstance(targets, dict):
-        errors.append(
-            f"cannot read {_shown(manifest, root)}: [target] must be a table"
-        )
-        return names, errors
-
-    for target, target_table in targets.items():
-        if not isinstance(target_table, dict):
-            errors.append(
-                f"cannot read {_shown(manifest, root)}: "
-                f"[target.{target}] must be a table"
-            )
-            continue
+    for part in [data, *data.get("target", {}).values()]:
         for kind in ("dependencies", "build-dependencies"):
-            _add_dependency_table(
-                names,
-                target_table.get(kind),
-                f"[target.{target}.{kind}]",
-                manifest,
-                root,
-                errors,
-            )
-    return names, errors
+            for alias, how in part.get(kind, {}).items():
+                details = how if isinstance(how, dict) else {}
+                if details.get("workspace"):
+                    raise ValueError(f"{alias} takes its form from the workspace")
+                names.add(details.get("package", alias))
+    return names
+
+
+def _member_errors(root: Path) -> list[str]:
+    """The workspace of Cargo and the folders in crates have to be the same."""
+    try:
+        text = (root / "Cargo.toml").read_text(encoding="utf-8")
+        members = set(tomllib.loads(text)["workspace"]["members"])
+    except (OSError, KeyError, ValueError) as error:
+        return [f"cannot read the members in Cargo.toml: {error}"]
+    folders = {f"crates/{one.parent.name}" for one in root.glob("crates/*/Cargo.toml")}
+    return [f"only in Cargo.toml or only in crates: {one}" for one in sorted(members ^ folders)]
 
 
 def _load_crates(root: Path) -> tuple[dict[str, Crate], list[str]]:
@@ -169,9 +115,10 @@ def _load_crates(root: Path) -> tuple[dict[str, Crate], list[str]]:
             )
             continue
 
-        dependencies, dependency_errors = _dependency_names(data, manifest, root)
-        errors.extend(dependency_errors)
-        crates[name] = Crate(name, manifest, data, dependencies)
+        try:
+            crates[name] = Crate(name, manifest, data, _dependency_names(data))
+        except (AttributeError, ValueError) as error:
+            errors.append(f"cannot read {_shown(manifest, root)}: {error}")
 
     return crates, errors
 
@@ -257,7 +204,7 @@ def check(
     if table_path is None:
         table_path = root / "scripts" / "crate-reach.txt"
     scan = scan_workspace(root, start)
-    return [*scan.errors, *table_errors(scan, Path(table_path))]
+    return [*_member_errors(root), *scan.errors, *table_errors(scan, Path(table_path))]
 
 
 def _rust_line_count(crate: Crate) -> int:
