@@ -208,7 +208,13 @@ jobs:
               ["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True
           ).stdout.strip()
           Path(os.environ["RUNNER_TEMP"], "rattle-lane.txt").write_text(
-              f"commit={commit}\nrust={digest}\n"
+              f"commit={commit}\n"
+              f"repository={os.environ['GITHUB_REPOSITORY']}\n"
+              f"workflow=rattle-lane.yml\n"
+              f"event={os.environ['GITHUB_EVENT_NAME']}\n"
+              f"run_id={os.environ['GITHUB_RUN_ID']}\n"
+              f"attempt={os.environ['GITHUB_RUN_ATTEMPT']}\n"
+              f"rust={digest}\n"
           )
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"commit={commit}\n")

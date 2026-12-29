@@ -113,3 +113,20 @@ jobs:
       # the feature.
       - name: cargo test (cave-home-mqtt, feature runtime)
         run: cargo nextest run -p cave-home-mqtt --all-targets --features runtime --locked
+      # After every test of this job. The release reads this record.
+      - name: the commit of this run
+        run: |
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "repository=$GITHUB_REPOSITORY"
+            echo "workflow=ci.yml"
+            echo "event=$GITHUB_EVENT_NAME"
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "attempt=$GITHUB_RUN_ATTEMPT"
+          } > "$RUNNER_TEMP/cargo-test.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cargo-test
+          path: ${{ runner.temp }}/cargo-test.txt
+          if-no-files-found: error
+          retention-days: 30

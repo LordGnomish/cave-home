@@ -5,6 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7'
+        - 'actions/upload-artifact@v7'
     '.github/workflows/debian-14.yml':
         - 'actions/checkout@v7'
     '.github/workflows/rattle-lane.yml':

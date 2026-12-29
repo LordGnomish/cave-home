@@ -69,7 +69,10 @@ can go over, if it is first separated from what a home *says and hears*.
    function that others can call.
 5. **A release needs two green jobs on the same commit.** The lane, and the
    job `cargo test` of `ci.yml`. A pull request is checked on its merge with
-   main. If either result is missing, the release is red.
+   main. If either result is missing, the release is red. The digest of Rust
+   covers the host `rustc` and what `sha256_of_rust` reads: that program, the
+   libraries it loads, and the host standard library. It does not cover cargo,
+   zig, or the standard library of the other target.
 6. **The rest goes over when Rattle can carry it.** All of these have to be
    true: it runs on ARM64 Linux; upstream no longer says that it is not for
    production; there is TLS that others have looked at; and a program of ours
