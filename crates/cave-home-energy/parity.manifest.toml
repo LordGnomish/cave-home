@@ -29,12 +29,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 8 entries under [[mapped]], 8 under [[unmapped]].
-fill_ratio          = 0.50
-fill_ratio_basis    = "8 [[mapped]] of 16 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 9 entries under [[mapped]], 8 under [[unmapped]].
+fill_ratio          = 0.53
+fill_ratio_basis    = "9 [[mapped]] of 17 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate, none is a test of Home Assistant
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.50 / (0.50 + (1-0.50)*(1-1.00))
+honest_ratio        = 1.00  # 0.53 / (0.53 + (1-0.53)*(1-1.00))
 
 # ---- mapped (implemented and tested in this crate) ---------------------------
 
@@ -61,6 +61,10 @@ ours     = "src/shown.rs::{Kind,Board}"
 [[mapped]]
 upstream = "home-assistant-frontend 20261125.7 (Apache-2.0), src/data/energy.ts::{getSummedData,computeConsumptionData,computeConsumptionSingle} and the card for self-sufficiency; homeassistant/util/unit_conversion.py::EnergyConverter"
 ours     = "src/report.rs — a day, a week or a month from what the counters have counted. A battery behind the inverter of a roof is taken out of what that gives, and nothing is said about a house of which a part is not known; there Home Assistant counts 0"
+
+[[mapped]]
+spec = "What a counter has counted in an hour, where it says 0 for a while or changes its unit; whether one that says nothing sleeps every night or is gone"
+ours = "src/counted.rs::{steps,Heard}"
 
 [[mapped]]
 spec = "One question to a device over HTTP/1.1, with a time, a size, and a name and a password"
@@ -129,6 +133,10 @@ ours         = "tests/house.rs"
 [[spec_test]]
 designed_for = "Two houses over a change of the clocks, with a meter that is replaced, counters that begin each day at 0, say a little less or nothing for a while: every hour and every day as the recorder and the page of Home Assistant have it; 300 ways in which energy comes and goes in an hour"
 ours         = "tests/report.rs, tests/data/{energy.json,ask_home_assistant.py}"
+
+[[spec_test]]
+designed_for = "Counters that say nonsense, hour by hour, and devices that are away at night, by day or for days"
+ours         = "tests/counted.rs"
 
 [[spec_test]]
 designed_for = "Setting a number, what is reported and what not, and answers over HTTP of every kind"
