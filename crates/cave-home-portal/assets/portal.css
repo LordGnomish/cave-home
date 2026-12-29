@@ -1495,6 +1495,7 @@ code {
 
 /* What the hub has found: one below the other, with a line between them. */
 .found {
+  --columns: 1;
   margin: 0 0 1rem;
   padding: 0;
   list-style: none;

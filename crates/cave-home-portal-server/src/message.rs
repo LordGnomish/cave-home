@@ -44,6 +44,8 @@ pub enum Message {
     Failed,
     /// Somebody has signed out, and the hub could not write that down.
     OutForNow,
+    /// On the page about new devices: somebody has added one.
+    Added,
     /// On any other page: the form has led to nothing, because of this.
     Refused(Problem),
 }
@@ -57,6 +59,7 @@ impl Message {
             Self::Later,
             Self::Failed,
             Self::OutForNow,
+            Self::Added,
         ];
         let of_the_others = Problem::ALL.into_iter().map(Self::Refused);
         of_signing_in.into_iter().chain(of_the_others)
@@ -70,6 +73,7 @@ impl Message {
             Self::Later => "later",
             Self::Failed => "failed",
             Self::OutForNow => "out-for-now",
+            Self::Added => "added",
             Self::Refused(problem) => match problem {
                 Problem::NoPage => "no-page",
                 Problem::OldPage => "old-page",
@@ -78,6 +82,7 @@ impl Message {
                 Problem::NotAll => "not-all",
                 Problem::NotPossible => "not-possible",
                 Problem::NotDone => "not-done",
+                Problem::NotPressed => "not-pressed",
                 Problem::WrongCode => "wrong-code",
                 Problem::TooManyCodes => "too-many-codes",
                 Problem::TooManyCodesForTheAlarm => "too-many-codes-for-the-alarm",
@@ -106,7 +111,7 @@ impl Message {
             Self::Later => Entry::Later { name },
             Self::Failed => Entry::Failed { name },
             Self::OutForNow => Entry::OutForNow { name },
-            Self::Refused(_) => return None,
+            Self::Added | Self::Refused(_) => return None,
         })
     }
 
@@ -162,7 +167,7 @@ mod tests {
         assert_eq!(values.len(), Message::all().count(), "{values:?}");
         // The page for signing in has words for its own and for no other.
         for message in Message::all() {
-            let is_for_another_page = matches!(message, Message::Refused(_));
+            let is_for_another_page = matches!(message, Message::Added | Message::Refused(_));
             assert_eq!(message.entry("family").is_none(), is_for_another_page);
         }
         Ok(())

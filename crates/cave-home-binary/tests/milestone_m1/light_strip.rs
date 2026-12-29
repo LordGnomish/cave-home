@@ -21,8 +21,8 @@ use tokio::task::JoinHandle;
 
 /// A strip that is called `Shelf`. It is off, and does not tell of changes by
 /// itself.
-struct LightStrip {
-    address: SocketAddr,
+pub struct LightStrip {
+    pub address: SocketAddr,
     is_on: Arc<AtomicBool>,
     /// The page of every question, and what was sent with it.
     asked: UnboundedReceiver<(String, String)>,
@@ -36,7 +36,7 @@ impl Drop for LightStrip {
 }
 
 impl LightStrip {
-    async fn plug_in() -> Result<Self, TestError> {
+    pub async fn plug_in() -> Result<Self, TestError> {
         let listener = TcpListener::bind((own_address(), 0)).await?;
         let address = listener.local_addr()?;
         let is_on = Arc::<AtomicBool>::default();

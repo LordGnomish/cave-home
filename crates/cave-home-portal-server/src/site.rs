@@ -126,6 +126,7 @@ impl Site {
             Method::POST => match path {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
                 serving::SIGN_OUT => self.sign_out(&reader, &host, request).await,
+                serving::NEW_DEVICES => self.add_device(&reader, &host, request).await,
                 serving::ACTION => self.action(reader, &host, request, Address::Home).await,
                 path => match Address::of(path) {
                     Some(page @ (Address::Device(_) | Address::Room(_))) => {
@@ -382,7 +383,8 @@ async fn form(request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
 /// Whether there is a page at `path` that somebody can come back to from a
 /// form.
 fn has_forms(path: &str) -> bool {
-    [serving::SIGN_IN, serving::SIGN_OUT].contains(&path) || Address::of(path).is_some()
+    [serving::SIGN_IN, serving::SIGN_OUT, serving::NEW_DEVICES].contains(&path)
+        || Address::of(path).is_some()
 }
 
 /// Whether a browser with these `headers` will show the answer. It asks for a
