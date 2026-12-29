@@ -32,6 +32,13 @@ everything that was found, for programs.
 How to have it look in one network only, or not at all, stands in
 [a page of its own](devices/finding.md).
 
+## On the page of your home
+
+At the end of the page of your home, "New devices" shows the same without technical
+words, for everybody who can sign in there. It only shows them: a device that has your
+hub in its own settings comes by itself, and for the others somebody needs the command
+above.
+
 ## What it can find
 
 | At home | How it is noticed |

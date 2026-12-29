@@ -86,23 +86,31 @@ own and is not compared here.
 | A template with very much to do | takes as long as it takes | ends with an error after a million steps, or after two million things in lists: the whole home waits for its answer | `automation/src/template/work.rs` |
 | A slip in one rule | this rule is set aside, the others run | the whole file counts as it was when it was last in order: a home that runs half of what a person wrote does something nobody has written | `automation/src/rules/mod.rs`, `binary/src/automations.rs` |
 | A clock that is set forward | what is due comes late by as much | noticed within a minute; what was due in between is not made up for, unless it is less than a minute late | `automation/src/clock/alarms.rs`, `helpers/src/kinds/schedule.rs`, `presence/src/sun.rs` |
-| A day without a sunrise or a sunset | the condition ends in an error | the bound that is not there is not met; where the clocks are a day ahead of the sun, it is today's sunset and not tomorrow's | `automation/src/automation/places.rs` |
+| A day without a sunrise or a sunset (there 2026.12.3) | the bound that is not there is not met, and `after: sunset` with `before: sunrise` is no at noon in the polar night | that one is yes all day then: a lamp for the night is on while it is dark; where the clocks are a day ahead of the sun, it is today's sunset and not tomorrow's | `automation/src/automation/places.rs` |
+| In a condition for a state, `for` next to `attribute` or to a state that a helper says; `error: true` next to `response_variable` (there 2026.12.3) | the rule is set aside | taken as before, and `for` counts from the last change of the state: with one mistake a home follows none of its rules, so all of them would end with an update | `automation/src/rules/{conditions,steps}.rs` |
+| The names of six triggers from before release 2026.12, `vacuum.docked` say | the rule is set aside | they mean the same as the new ones, for the same reason | `automation/src/rules/domains.rs` |
+| `shuffle` with a seed | the order that Python gives | the same order each time, and another one than there: Python's random numbers are not rebuilt for it | `automation/src/template/lists.rs` |
 | Calendar triggers | look every 15 minutes | every minute: a new event may begin soon | `automation/src/automation/watch/calendars.rs` |
 | `on` where a text belongs, `delay: 5:00`, `code: 0123` | YAML makes `True`, 300 and 83 of them | the person is asked for quotes: it can mean two things | `automation/src/rules/mod.rs`, `helpers/src/reader.rs` |
-| `script.turn_on` for a script that runs already and cannot run once more | returns when that run ends | returns at once: nothing has begun that it could wait for | `helpers/src/acting.rs` |
-| Scripts that start each other a hundred times in five seconds | go on for ever | end, with a line in the log | `helpers/src/script.rs` |
-| A scene of `scene.create` when the files are read again | is gone | is still there | `helpers/src/scene.rs` |
+| Scripts that start each other a hundred times in five seconds (there 2026.12.3) | go on for ever | end, with a line in the log | `helpers/src/script.rs` |
+| A scene of `scene.create` when the files are read again (there 2026.12.3) | is gone | is still there | `helpers/src/scene.rs` |
 | A scene that opens a garage, a gate, a door or a lock | says only what is in it | says in `opens` which covers and locks it opens, so that a page can ask before somebody is let in | `helpers/src/scene.rs` |
+| A text whose `pattern` nobody can read (there 2026.12.3) | is in the home, and every call for it is an error | is a mistake in the file | `helpers/src/kinds/text.rs` |
 | The values of helpers | saved every 15 minutes and at the stop | a second after a change, and every minute while changes go on: a power failure must not take back what somebody has set | `helpers/src/memory.rs` |
 
 ### Groups
 
+Compared with 2026.12.3; `groups/tests/compared/groups.yaml` has a case for each
+of the first five.
+
 | What | There | Here, and why | Where |
 |---|---|---|---|
-| A group that is in itself, also through another one | changes for ever, or not at all | is a mistake in the file | `groups/src/config.rs` |
-| A member that cannot do what the group is asked for | makes the whole call an error in some cases | is left out, the others do it | `groups/src/asks.rs` |
+| A group that is in itself, also through another one | every call for it is an error | is a mistake in the file | `groups/src/nested.rs` |
+| More than 20 groups in one another | have a state; with some eighty in a row a call for the outermost one is an error | are a mistake in the file, or are left out at the start with a line in the log: each of them is found out in the turn of the change below it, and there has to be an end to that | `groups/src/nested.rs` |
+| A member that cannot do what the group is asked for | is asked all the same, and with some services the whole call is an error | is left out, the others do it | `groups/src/asks.rs` |
 | `media_player.volume_up` for a group | all get the same volume | each gets louder from where it is | `groups/src/asks.rs` |
 | A group of people, locks or blinds, none of which says anything | everybody is away, every door is locked | `unknown`: nobody knows it | `groups/src/combine/old.rs` |
+| A group of blinds with a garage, a gate or a door in it, without a `device_class` in the file | has none | has that of the first of these: the page asks before they open, and asks for the group as well | `groups/src/combine/moving.rs` |
 | A group for messages with the name of an action that is there | takes its place | is left out, and the log says so | `groups/src/messages.rs` |
 
 ### Files, people, history, calendars, messages
@@ -122,21 +130,26 @@ own and is not compared here.
 | A meter says for the first time when it began (`last_reset`; there 2026.12.3) | it has begun again, and all that it shows is counted once more | it goes on: nothing was used in that moment | `history/src/store/window.rs` |
 | Attributes in the history (there 2026.12.3) | all of them, for ten days | those that people look at over time; every value for ten days, averages of five minutes for 60 days and of an hour for ten years: a small computer has a small disk | `history/src/recorder/attributes.rs`, `history/src/store/mod.rs` |
 | A calendar whose server does not answer | unavailable | goes on with what the server said last, also after a restart; looks for the next event five years ahead and not one | `calendar/src/home/{kept,calendars}.rs` |
+| `calendar.create_event` (there 2026.12.3 with its local calendar) | writes the whole file anew; the two ends have to be at the same distance from Greenwich; in the hour that the clocks show twice the first one counts; no limit | adds a block and leaves the rest of the file; they may differ; the moment that was meant; texts of 16 KB and 500 events a day at most, because a rule that runs wild would wear out the disk | `calendar/src/home/{create,calendars}.rs` |
 | Reading a calendar (there with `ical` 13.2.2) | one wrong event takes the calendar out | the event is left out and the others are there; a cancelled event is not shown; a changed one takes the place of the old one also if its time is in UTC; `UNTIL` with a day has that day in it | `calendar/src/feed/` |
 | A message to several people (there 2026.12.3) | only the log says who could not be told | the call does as well, after all the others have been told; the event of a button has the `person` in it | `notify/src/runtime/services.rs` |
 | `exclude` in `notify.send_message` (there 2026.12.3) | takes floors, labels and devices as well; says nothing of a name that is not there; a group is one more entity, and tells all of its own | those three are refused, the log names whoever is not there, and `notify.family` stands for its people: somebody who was to be left out would have the message | `notify/src/runtime/services.rs` |
+| The picture of a camera with a message (there 2026.12.3) | an iPhone shows `entity_id` live; `image` is taken when the phone asks | one picture of the moment the message is made, for three hours, and the message does not wait longer than five seconds: who rang is on it, and not the empty doorstep | `notify/src/runtime/pictures.rs` |
+| `authenticationRequired` at a button (there 2026.12.3) | the iPhone asks for its code | the phone gets a second question, whose button counts once and for two minutes, and the first one asks for ten minutes after its message: the ntfy app cannot ask for the code, and one tap in a pocket opens no door | `notify/src/runtime/answers.rs` |
 | Topics of the message server (there ntfy 2.39.0) | open, unless a setting says otherwise | closed: what the home writes is for one person | manifest of `notify` |
-| The energy of a day, a week or a month (there 2026.12.3), and a part of which nothing is known | the part counts as 0, and the sum is shown | the part is named and there is no sum; when one of the counters is new, all of them count from then on: a sum without the roof is not what the home has used | `energy/src/report.rs`, `binary/src/energies.rs` |
+| The energy of a day, a week or a month (there 2026.12.3), and a part of which nothing is known | the part counts as 0, and the sum is shown | the part is named and there is no sum; when the home comes to know one of the counters later, all of them count from then on, unless it begins at 0 and so had nothing to count before: a sum without the roof is not what the home has used | `energy/src/report.rs`, `binary/src/energies.rs` |
 | The same, and a battery behind the inverter of a roof | what it gives counts twice, as sun and as battery | it is taken out of what that inverter gives | `energy/src/report.rs` |
+| The same, and a counter that says 0 for ten minutes and goes on where it was | it has begun again and counted all of its years; a person takes that out by hand | a step that no house can have made since the counter was heard last is what it says more than before, and nothing if that cannot be either: there is no tool to take it out. One that tells once a day can have counted all day | `energy/src/counted.rs` |
+| The same, and a part that falls silent by day | the others go on counting: a house without its sun | nothing is added up after that, and the part is named with the hour; one that is silent every night is asleep and has counted nothing, but for the meter at the grid | `energy/src/counted.rs`, `binary/src/energies.rs` |
 | Weather without an answer (not in the program yet) | unavailable | the last forecast goes on, and `last_answer` says how old it is | `weather/src/weather.rs` |
 | A message of an Ecowitt station with one value that cannot be read (there 2026.12.3) | the whole message is lost | that value is unknown, the others count | `garden/src/ecowitt/message.rs` |
 | A wind, a rain or a light below 0 from such a station | shown as it comes | unknown: a rule with `below:` would take it for calm and dry | `garden/src/ecowitt/message.rs` |
 | The forecast of a day (not in the program yet) | the hour behind noon stands for the day | the afternoon does, and four smaller points of rain, extremes and hours | top of `weather/src/forecast.rs` |
 | What stations send to `/api/webhook/` (there 2026.12.3) | any number of messages and stations; a path that nobody has is answered as if it were there | 60 messages in a minute from each device, with 16 KiB each, and eight stations, of which one that has been silent for three days gives its place to a new one, so that one that goes wrong does not keep the home busy; a path that nobody has is no page, like any other that is not there | `portal-server/src/deliveries.rs`, `garden/src/ecowitt/stations.rs` |
 | `vpd` of an Ecowitt station (there 2026.12.3) | every place behind the point that the conversion gives | one, like its other numbers: a change in the eleventh is no news for a rule or the history | `garden/src/ecowitt/message.rs` |
-| Something below 0 from a monitor of AirGradient, but for the temperature (there 2026.12.3) | shown as it comes | unknown: the air would count as good | `air-quality/src/airgradient/message.rs` |
+| Something below 0 from a monitor of AirGradient, and a temperature below −273.15 °C (there 2026.12.3) | shown as it comes | unknown: the air would count as good, and a heating would go on | `air-quality/src/airgradient/message.rs` |
 | The air of a room with such a monitor | numbers | also a word for it and an advice, by the carbon dioxide alone: an open window helps against that, and not against dust. Without a number there is no word | `air-quality/src/airgradient/things.rs` |
-| Such a monitor that misses one answer, or has older software than 3.1.1 | unavailable at once; not taken in | unavailable after the second one; taken in when it answers, since nothing is set in it | `air-quality/src/airgradient/mod.rs` |
+| Such a monitor that misses one answer, or has older software than 3.1.1 | unavailable at once; not taken in | unavailable after three minutes without an answer, since a rule that tells somebody of bad air tells it again after each gap; taken in when it answers, since nothing is set in it | `air-quality/src/airgradient/mod.rs` |
 
 ### Devices
 
@@ -175,9 +188,39 @@ own and is not compared here.
 | A garage door with OpenGarage | the button of the device is pressed, which turns a door that is closing round again | `open` or `close` is asked for, and nothing if the door is there already | `cover/src/garage/` |
 | Somfy: a motor of which the box does not know what it moves; a device that can stop | a cover without a class; some cannot be stopped | a `gate` until the household says what it is, because a gate asks before it opens; it can be stopped, whatever it is | `cover/src/somfy/kinds.rs` |
 | Robot vacuums: the rooms of `vacuum.clean_area` | a person says in a dialogue which they are | those with the same name, or those in the settings | `vacuum/src/valetudo/services.rs` |
-| MQTT discovery (not in the program yet) | a light that is announced again forgets its colour, and keeps an old schema until the next start; a device without a name is called `MQTT` | it keeps the colour, the new schema counts at once, and the name is not made up | `mqtt-discovery/src/devices/tests.rs` |
-| Heat pump (not in the program yet) | `heating` whenever the compressor runs | hot water, defrosting and cooling are said; "on" goes on as it was | `hvac/src/home/entities.rs` |
-| Shelly (not in the program yet) | voltage, current, the energy of each phase and what is about the device itself are hidden at first | the first three are shown and the rest is left out: the home cannot hide any | `shelly/src/gen2/things.rs` |
+| MQTT discovery: an order for a lock, a valve, an alarm, or a cover that may be a gate | goes out as the announcement says (`qos`, `retain`), so it can wait for the device for hours; it has an end if the announcement gives one (2026.12.3) | without `message_expiry_interval` it counts for ten seconds, once and not kept: a gate must not open when nobody stands in front of it any more. Whoever has asked is told that the device is not connected. Only that a valve is to close goes out as announced | `mqtt-discovery/src/entity.rs` |
+| MQTT discovery | a light that is announced again forgets its colour, and keeps an old schema until the next start; a device without a name is called `MQTT` | it keeps the colour, the new schema counts at once, and the name is not made up | `mqtt-discovery/src/devices/tests.rs` |
+| Heat pump: what it does | `heating` whenever the compressor runs, and `cooling` if it says so | hot water and defrosting are said as well; "on" goes on as it was | `hvac/src/home/entities.rs` |
+| Heat pump: how often it is set | as often as somebody calls | 30 times in an hour and 100 times in a day at most, with a part kept for whoever is cold; after that a call is an error that says until when. The way back from extra heat is always written. The heat pump keeps what it is told in a memory that wears out | `hvac/src/home/pump.rs` |
+| Heat pump: extra heat while the sun shines | is not there | a switch and a service, for a time, with the way back in a file: it is found also after a restart | `hvac/src/home/extra.rs` |
+| Heat pump: the hot water (`water_heater`) | one for each circuit; the temperature that it is to have is not said while its times say off; an `operation_mode` in `set_temperature` is dropped | one, because the heat pump has one setting for it; the temperature is always said; a call with an `operation_mode` is an error, because nobody can switch the hot water that way | `hvac/src/home/entities.rs` |
+| Shelly (there 2026.12.3; not in the program yet) | voltage, current, the energy of each phase and what is about the device itself are hidden at first | the first three are shown and the rest is left out: the home cannot hide any | `shelly/src/gen2/things.rs` |
+| Shelly: a sensor with a battery that came by itself and does not call any more (there 2026.12.3) | is unavailable until somebody removes it | leaves the home after 2.2 of its periods, unless a person has given a name or a room to anything of it, and has its ids again when it calls: nobody has written it down, so nobody would know what it is | `shelly/src/{keeper/mod,shown}.rs` |
+| Shelly: which one of several (there 2026.12.3) | sensors of one box can have the same name, two circuit breakers in one box are one device, and the software of an old relay is `20230913-112003/v1.14.0-gcb84623` | each has its own name or a number, each breaker is a part of the box as a relay is, and it is `1.14.0`: a person has to find the right one | `shelly/src/gen1/things.rs`, `shelly/src/gen2/{known,things}.rs` |
+| Shelly: a number of the household that the app draws as a bar (there 2026.12.3) | left out | a sensor: somebody has made it to see it | `shelly/src/gen2/things.rs` |
+| Shelly: a blind of the first generation that does not know its position (there 2026.12.3) | is closed at the next question, up to a minute after it has stopped | is closed when it stops: a rule may wait for it | `shelly/src/gen1/known.rs` |
+
+### The alarm of the house
+
+"There" is the platform `manual` of Home Assistant 2026.12.3. An alarm is as
+serious as a lock (ADR-016): it says nothing that is not so, and nobody is locked
+out.
+
+| What | There | Here, and why | Where |
+|---|---|---|---|
+| The home starts again | an alarm that sounded waits for its `delay_time` once more; one that was armed a moment ago is `arming` again | everything goes on, and what was over by then is over: whoever has left finds it armed | `alarm/src/home/kept.rs` |
+| It was about to sound when the power failed, and is back after that time | armed again, and nobody has heard anything | it sounds as soon as the home is there, whenever that is: nobody has heard it yet | `alarm/src/home/kept.rs` |
+| It sounded when the home stopped | is `triggered` before the rules are there | `pending` until they are, and then `triggered`: otherwise the rule for the siren hears nothing | `alarm/src/home/running.rs` |
+| Nobody knows whether it was armed: its file is damaged or gone, or could not be written before the power failed | `disarmed` | `unknown`, and the log says so | `alarm/src/home/running.rs` |
+| When it is written down | every 15 minutes and at the stop | as soon as it has changed: a power failure must not disarm the house | `alarm/src/home/kept.rs` |
+| Arming it while it is `pending` or `triggered`, with `code_arm_required: false` | silences it without a code | needs the code | `alarm/src/home/running.rs` |
+| `alarm_trigger` while it sounds, or after `disarm_after_trigger` has disarmed it | an error; nothing | nothing changes; it sounds again | `alarm/src/home/panel.rs` |
+| `alarm_trigger` while somebody leaves for a way with `trigger_time: 0` | `triggered` for an instant, and armed at once | nothing: this way does not sound, and whoever leaves has all of the time | `alarm/src/home/panel.rs` |
+| Arming it in another way while somebody leaves | `previous_state` is the way it was never armed in | what it really was before | `alarm/src/home/panel.rs` |
+| Somebody sets the clock | the times that run end earlier or later | they do not change | `alarm/src/home/panel.rs` |
+| An alarm without a `code` | something has to be typed to arm it | nothing has to | `alarm/src/home/running.rs` |
+| Wrong codes | as fast as somebody can type | after five, a pause of up to ten seconds before each: nobody is refused, or one person could keep the others out | `alarm/src/home/tries.rs` |
+| `code: 0123` | YAML makes 83 of it | `0123`, as it stands there | `alarm/src/home/config.rs` |
 
 ## What should rather become the same as there
 

@@ -2,7 +2,7 @@
 //! A monitor that is away, says something else, or says less than before.
 
 use crate::support::{Desk, NEWER, OLDER, home, indoors, reply, start};
-use cave_home_air_quality::airgradient::MonitorConfig;
+use cave_home_air_quality::airgradient::{MonitorConfig, SILENT_AFTER};
 use cave_home_energy::Lang;
 use cave_home_energy::testing::{Log, Reply, TestResult};
 use serde_json::{Value, json};
@@ -26,8 +26,36 @@ async fn one_that_is_away_is_not_available_and_comes_back() -> TestResult {
     desk.says(reply(&indoors(1500)));
     desk.device.plug_in_again().await?;
     home.until_they_are(&[(CO2, "1500"), (AIR, "poor")]).await?;
+    // Each time is told of.
+    desk.device.unplug().await;
+    home.until_it_is(CO2, "unavailable").await?;
+    assert_eq!(log.lines().len(), 2);
     monitor.stop().await;
     assert_eq!(home.state(CO2).as_deref(), Some("unavailable"));
+    home.stop().await
+}
+
+/// Such as one that starts again. Whoever hears of bad air is not to hear of it twice.
+#[tokio::test]
+async fn one_that_is_away_for_a_moment_is_still_there() -> TestResult {
+    let log = Log::listen();
+    let desk = Desk::new(OLDER, &indoors(600)).await?;
+    let home = home()?;
+    let config = MonitorConfig {
+        silent_after: SILENT_AFTER,
+        ..desk.config()?
+    };
+    let monitor = start(config, &home)?;
+    home.until_it_is(CO2, "600").await?;
+    desk.says(Reply::With(500, String::new()));
+    let asked = desk.device.asked().len();
+    let question = format!("GET {OLDER}");
+    desk.device.is_asked(&question, asked + 6).await?;
+    assert_eq!(home.state(CO2).as_deref(), Some("600"));
+    assert_eq!(log.lines(), [""; 0]);
+    desk.says(reply(&indoors(700)));
+    home.until_it_is(CO2, "700").await?;
+    monitor.stop().await;
     home.stop().await
 }
 
@@ -90,10 +118,13 @@ async fn what_nobody_knows_is_unknown() -> TestResult {
 #[tokio::test]
 async fn something_else_is_not_shown_and_told_once() -> TestResult {
     let log = Log::listen();
+    let mut endless = indoors(600);
+    endless["more"] = json!(" ".repeat(16 * 1024));
     for answer in [
         reply(&json!({ "rco2": 600 })),
         reply(&json!({ "serialno": "../x", "model": "I-9PSL", "firmware": "1", "boot": 1 })),
         reply(&json!([1, 2])),
+        reply(&endless),
         reply(&Value::Null),
         Reply::With(500, String::new()),
     ] {
@@ -101,7 +132,12 @@ async fn something_else_is_not_shown_and_told_once() -> TestResult {
         desk.says(answer);
         let home = home()?;
         let before = log.lines().len();
-        let monitor = start(desk.config()?, &home)?;
+        // Nobody waits so long for one that has never answered.
+        let config = MonitorConfig {
+            silent_after: SILENT_AFTER,
+            ..desk.config()?
+        };
+        let monitor = start(config, &home)?;
         desk.device.is_asked(&format!("GET {OLDER}"), 5).await?;
         assert!(home.home.own_entities("airgradient").is_empty());
         let lines = log.lines().split_off(before);

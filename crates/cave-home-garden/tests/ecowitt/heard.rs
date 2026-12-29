@@ -75,6 +75,9 @@ async fn there_is_no_less_than_no_wind_and_no_rain() -> TestResult {
         ("winddir", "-90"),
         ("pm25_ch1", "-1.0"),
         ("soilmoisture1", "-1"),
+        ("co2_batt", "-1"),
+        // The snow is lower than when somebody has set it to nothing.
+        ("depth_ch1", "-12"),
     ]);
     assert_eq!(hub.hear(&message), Heard::Taken);
     for (name, state) in [
@@ -91,9 +94,22 @@ async fn there_is_no_less_than_no_wind_and_no_rain() -> TestResult {
         ("wind_direction", "unknown"),
         ("pm2_5_1", "unknown"),
         ("soil_moisture_1", "unknown"),
+        ("wh45_battery", "unknown"),
+        ("current_depth_1", "-12"),
     ] {
         let id = format!("sensor.gw2000a_{name}");
         assert_eq!(hub.state(&id).as_deref(), Some(state), "{id}");
+    }
+    // Nor does anybody know how warm it feels in such air.
+    let message = with(&[
+        ("tempf", "95.0"),
+        ("humidity", "-9999"),
+        ("windspeedmph", "1.0"),
+    ]);
+    assert_eq!(hub.hear(&message), Heard::Taken);
+    for name in ["humidity", "feels_like_temperature", "dewpoint"] {
+        let id = format!("sensor.gw2000a_{name}");
+        assert_eq!(hub.state(&id).as_deref(), Some("unknown"), "{id}");
     }
     hub.stop().await
 }

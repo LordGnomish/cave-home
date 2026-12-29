@@ -126,6 +126,13 @@ async fn another_address_is_no_page() -> TestResult {
     assert_eq!(heard.count(), 0);
     // Whoever asks is told nothing, and whoever listens knows that somebody has.
     assert_eq!(heard.others(), 3);
+    // With the protocol of Wunderground a station writes what it measures right behind
+    // what somebody has typed into it.
+    for asked in [&format!("{WORD}?ID=1"), &format!("{WORD}ID=1"), &other] {
+        let line = format!("GET /api/webhook/{asked}");
+        assert_eq!(house.send(&line, "").await?.0, 404, "{asked}");
+    }
+    assert_eq!(heard.others(), 5);
     // Nobody listens any more.
     assert_eq!(house.deliver(WORD, "a=1").await?.0, 200);
     drop(delivery);

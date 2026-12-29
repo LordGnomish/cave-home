@@ -474,7 +474,10 @@ impl Unifi {
         self.stop.send_replace(true);
         for line in self.lines {
             if let Err(error) = line.await {
-                tracing::error!(target: "cave_home_unifi", "a connection has ended: {error}");
+                tracing::error!(
+                    target: "cave_home_unifi",
+                    "a connection has ended: {error} — start your home again"
+                );
             }
         }
         self.rest.hands.rest().await;

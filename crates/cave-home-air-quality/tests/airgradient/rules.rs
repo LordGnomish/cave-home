@@ -33,7 +33,7 @@ async fn somebody_is_told_to_open_a_window_once() -> TestResult {
         name: Some("Bedroom".to_owned()),
         ..desk.config()?
     };
-    let monitor = start(config, &home)?;
+    let monitor = start(config.clone(), &home)?;
     home.until_it_is(AIR, "good").await?;
     let (sender, mut told) = unbounded_channel::<Value>();
     let handler = service_handler(move |call| {
@@ -66,6 +66,15 @@ async fn somebody_is_told_to_open_a_window_once() -> TestResult {
     home.clock.pass(Duration::from_secs(301));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(told.try_recv().is_err());
+    // The monitor was away, and nobody knows what it was meanwhile.
+    monitor.stop().await;
+    let monitor = start(config, &home)?;
+    home.until_it_is(AIR, "very_poor").await?;
+    home.clock.pass(Duration::from_secs(301));
+    let said = within("the second message", told.recv()).await?;
+    let said = said.ok_or("it is gone")?;
+    let expected = "Bedroom: Ventilate now and avoid strenuous activity indoors.";
+    assert_eq!(said["message"], expected);
     monitor.stop().await;
     home.stop().await
 }

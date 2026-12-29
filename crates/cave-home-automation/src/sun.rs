@@ -70,8 +70,7 @@ pub struct Position {
     pub azimuth: f64,
 }
 
-/// A sun that is lower than this cannot be seen (`components/sun/entity.py`,
-/// release 2026.5.2).
+/// A sun that is lower than this cannot be seen (`components/sun/entity.py`).
 pub const HORIZON: f64 = -0.833;
 
 /// How much of the sky the sun takes to each side of its middle.

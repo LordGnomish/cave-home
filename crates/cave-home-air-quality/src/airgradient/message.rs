@@ -10,6 +10,9 @@ use serde_json::{Map, Value};
 /// The most a monitor says at once: usually it is a twentieth.
 pub const REPORT: usize = 16 * 1024;
 
+/// Nothing is as cold as this, in °C.
+const COLDEST: f64 = -273.15;
+
 /// The two ways to ask a monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
@@ -85,7 +88,7 @@ impl Measures {
             pm02: amount(dust),
             pm10: amount(&["pm10"]),
             pm003: amount(&["pm003Count"]),
-            temperature: any(temperature),
+            temperature: any(temperature).filter(|degrees| *degrees > COLDEST),
             humidity: amount(humidity),
             co2: amount(&[co2]),
             tvoc: amount(&["tvocIndex"]),
@@ -118,7 +121,7 @@ fn is_serial(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Form, Measures};
+    use super::{Form, Map, Measures, Value, is_serial};
 
     /// The compared answers have each of these only in some of them.
     #[test]
@@ -141,5 +144,49 @@ mod tests {
         ] {
             assert!(!read(text), "{text}");
         }
+    }
+
+    #[test]
+    fn a_serial_number_has_an_end() {
+        assert!(is_serial(&"5".repeat(32)));
+        assert!(!is_serial(&"5".repeat(33)));
+    }
+
+    /// Air with nothing in it would be good, and dry.
+    #[test]
+    fn only_the_temperature_is_below_0() -> Result<(), &'static str> {
+        for (form, names) in [
+            (
+                Form::Older,
+                "serialno pm02Compensated atmpCompensated rhumCompensated rco2",
+            ),
+            (Form::Newer, "serialNumber pm25 temperature humidity co2"),
+        ] {
+            let same = "pm01 pm10 pm003Count tvocIndex noxIndex battPercent";
+            let names = names.split(' ').chain(same.split(' '));
+            let mut said: Map<_, _> = names.map(|name| (name.to_owned(), (-1).into())).collect();
+            for name in ["serialno", "serialNumber", "model", "firmware"] {
+                said.insert(name.to_owned(), "5e005301".into());
+            }
+            let read = Measures::read(form, Value::Object(said).to_string().as_bytes());
+            let read = read.ok_or("no monitor")?;
+            assert_eq!(read.temperature, Some(-1.0));
+            let dust = [read.pm01, read.pm02, read.pm10, read.pm003];
+            assert_eq!(dust, [None; 4]);
+            let others = [read.humidity, read.co2, read.tvoc, read.nox, read.battery];
+            assert_eq!(others, [None; 5]);
+        }
+        Ok(())
+    }
+
+    /// A heating is not to go on by it.
+    #[test]
+    fn a_temperature_that_cannot_be_is_none() -> Result<(), &'static str> {
+        let start = r#"{"serialNumber": "5e005301", "model": "", "firmware": "", "temperature": "#;
+        for (said, expected) in [("-1000", None), ("-273.15", None), ("-40.5", Some(-40.5))] {
+            let read = Measures::read(Form::Newer, format!("{start}{said}}}").as_bytes());
+            assert_eq!(read.ok_or("no monitor")?.temperature, expected, "{said}");
+        }
+        Ok(())
     }
 }

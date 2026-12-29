@@ -7,6 +7,7 @@ use cave_home_energy::testing::{Device, Reply, TestError, TestHome, quick};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
 use time::macros::datetime;
 
 pub const OLDER: &str = "/measures/current";
@@ -47,6 +48,7 @@ impl Desk {
         let address = Address::read(&self.device.address.to_string(), 80)?;
         Ok(MonitorConfig {
             pace: quick(),
+            silent_after: Duration::ZERO,
             ..MonitorConfig::at(address)
         })
     }

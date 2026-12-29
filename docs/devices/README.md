@@ -34,6 +34,7 @@ its name leads there.
 | [UniFi](unifi.md): who is at home by their phones, the Wi-Fi for guests, cameras, the doorbell, doors | `unifi:` |
 | [Calendars](calendars.md): the days of the bins, the family | `calendar:` |
 | Switches, numbers and texts of your own, counters, timers, weekly plans, scenes, scripts | [`input_boolean:`, `timer:`, `scene:` and others](helpers.md) |
+| [The alarm of the house](alarm.md) | `alarm_control_panel:` |
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | Rules, and [what happens when they switch each other](rules.md) | `automations.yaml` |
 | [What has happened](history.md) | `recorder:` |
@@ -58,9 +59,9 @@ has none, say what it is:
 before it closes one. On its page a garage that can stop on its way has a second
 answer, *Open a little*, for some air or for the cat.
 
-A Shelly and an actuator for blinds of free@home always say that they move
-something at a window, and that cannot be changed yet. A garage behind one of them
-opens with one press, and *All blinds down* closes it.
+An actuator for blinds of free@home always says that it moves something at a
+window, and that cannot be changed yet. A garage behind one of them opens with one
+press, and *All blinds down* closes it.
 
 ## Passwords
 

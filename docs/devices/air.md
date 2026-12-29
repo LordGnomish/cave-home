@@ -38,13 +38,15 @@ For a monitor called Bedroom:
 | `sensor.bedroom_battery_percentage` | for a monitor with a battery |
 
 A model has only some of them. The names are those that Home Assistant gives in
-English; in a German or a Turkish home they are in that language.
+English. In a German or a Turkish home they are in that language:
+`sudo cave-home devices` shows what they are.
 
 **The word for the air goes by the carbon dioxide alone**: `fair` begins at 800 parts
 in a million, `sensitive` at 1,000, `poor` at 1,400, `very_poor` at 2,000 and
 `hazardous` at 5,000. Dust is not a part of it, because an open window helps against
-stale air, and lets dust in when there is smoke outside. A monitor that does not answer
-is not available: that is no good air.
+stale air, and lets dust in when there is smoke outside. So `good` does not say that the
+air is clean. A monitor that has not answered for three minutes is not available: that is
+no good air.
 
 ## Say when it is time to open a window
 
@@ -63,8 +65,14 @@ automation:
           message: "Bedroom: {{ state_attr('sensor.bedroom_air', 'advice') }}"
 ```
 
-It is said once, and again only when the air has been better in between. For
-messages to your phones there is [`notifications.yaml`](README.md).
+It is said once, and again when the air has been better in between, or the monitor was
+away for more than three minutes: nobody knows what it was then. Air that is bad already
+when your home starts is told to nobody. To hear of it too, add the trigger
+`homeassistant` with `event: start`, and the same limit as a condition, as in [the rule
+for the awning](weather-station.md#bring-the-awning-in-when-the-wind-rises).
+
+For a room without a window write into `message` what helps there. Nobody is told without
+such a rule. For messages to your phones there is [`notifications.yaml`](README.md).
 
 ## If something does not work
 

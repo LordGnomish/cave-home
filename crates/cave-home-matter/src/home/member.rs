@@ -13,7 +13,7 @@
 //! for nothing: while a new session is made, everything else goes on.
 
 use super::picture::{Changes, Picture, is_incomplete};
-use super::tell::{Tell, Way, tell};
+use super::tell::{Tell, Way, has_open_door, tell};
 use super::things::{LOCKS, SWITCHES, Things};
 use super::{Device, LOG, Shared};
 use crate::case::Resumption;
@@ -462,9 +462,7 @@ impl Member {
             }
             old.session.close().await;
         }
-        // All of it is new. What the device had before and does not say any
-        // more it has not got any more.
-        work.picture = Picture::default();
+        work.picture.begin_again();
         work.picture.take(met.report.attributes);
         work.question = None;
         work.wonder();
@@ -826,6 +824,7 @@ fn carry_out(
     picture: &Picture,
 ) -> BoxFuture<'static, (Order, Result<(), Failed>)> {
     let tells = tell(picture, order.endpoint, order.way, &order.asked);
+    let has_open_door = has_open_door(picture, order.endpoint, &order.asked);
     order.is_out.fetch_or(tells.is_ok(), Ordering::Relaxed);
     Box::pin(async move {
         let done = match tells {
@@ -834,7 +833,10 @@ fn carry_out(
             Ok(tells) => tokio::select! {
                 biased;
                 () = order.answer.closed() => Err(Failed::GivenUp),
-                done = say(&session, tells) => done,
+                done = say(&session, tells) => done.map_err(|failed| match failed {
+                    Failed::Refused(_) if has_open_door => Failed::Refused(open_door()),
+                    failed => failed,
+                }),
             },
             Err(error) => Err(Failed::Refused(error)),
         };
@@ -867,6 +869,12 @@ async fn say(session: &Session, tells: Vec<Tell>) -> Result<(), Failed> {
 /// The error for a device that cannot be told anything at the moment.
 pub fn away() -> ControlError {
     ControlError::Unreachable("it is not connected to your home".to_owned())
+}
+
+/// The error for a lock that cannot be locked while its door is open.
+fn open_door() -> ControlError {
+    let why = "the door is open — close it all the way, and lock it again";
+    ControlError::Unsuitable(why.to_owned())
 }
 
 /// The error for a lock that may have done what it was told, or not.

@@ -81,6 +81,11 @@ pub struct Installation {
     pub notes: Vec<Note>,
 }
 
+/// Where a line of the text is for whoever has nothing but the text.
+fn in_the_file(line: usize) -> String {
+    format!("line {line} of the file")
+}
+
 /// One thing in an [`Installation`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thing<'a> {
@@ -92,6 +97,8 @@ pub struct Thing<'a> {
     pub unique_id: String,
     /// The line it starts in, counted from 1.
     pub line: usize,
+    /// Where a person finds it ([`Installation::is_from`]).
+    pub place: String,
 }
 
 impl Installation {
@@ -102,7 +109,17 @@ impl Installation {
             name: &entity.name,
             unique_id: entity.kind.unique_id(),
             line: entity.line,
+            place: entity.place.clone(),
         })
+    }
+
+    /// The text comes from somewhere else, one or several files say. `place` says
+    /// where a line of the text is there, `configuration.yaml, line 12` for
+    /// example. What the home says about a thing later on names that place.
+    pub fn is_from(&mut self, place: impl Fn(usize) -> String) {
+        for entity in &mut self.entities {
+            entity.place = place(entity.line);
+        }
     }
 }
 

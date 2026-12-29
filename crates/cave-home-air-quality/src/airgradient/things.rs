@@ -88,8 +88,8 @@ pub fn things(measures: &Measures, language: Lang) -> Vec<Shown> {
         air.map(word).map(str::to_owned),
     );
     if let Some(air) = air {
-        let advice = json!(air.advice(language));
-        word.more.insert("advice".to_owned(), advice);
+        let advice = advice(air, language);
+        word.more.insert("advice".to_owned(), json!(advice));
     }
     all.push(word);
     all
@@ -103,6 +103,16 @@ fn air(co2: Option<f64>) -> Option<AirCategory> {
     classify(Pollutant::CarbonDioxide, co2)
 }
 
+/// What to do about it. Good air is fresh here, and nobody says that it is clean: there
+/// can be smoke in it.
+const fn advice(air: AirCategory, language: Lang) -> &'static str {
+    match air {
+        AirCategory::Good => FRESH.text(language),
+        AirCategory::Fair => FRESH_ENOUGH.text(language),
+        _ => air.advice(language),
+    }
+}
+
 const fn word(air: AirCategory) -> &'static str {
     match air {
         AirCategory::Good => "good",
@@ -114,6 +124,12 @@ const fn word(air: AirCategory) -> &'static str {
     }
 }
 
+const FRESH: Name = Name::new("The air is fresh.", "Die Luft ist frisch.", "Hava taze.");
+const FRESH_ENOUGH: Name = Name::new(
+    "The air is still fresh enough.",
+    "Die Luft ist noch frisch genug.",
+    "Hava hâlâ yeterince taze.",
+);
 const AIR: Name = Name::new("Air", "Luft", "Hava");
 const PM1: Name = Name::new("PM1", "Feinstaub PM1", "İnce toz PM1");
 const PM25: Name = Name::new("PM2.5", "Feinstaub PM2.5", "İnce toz PM2.5");
@@ -128,7 +144,9 @@ const BATTERY: Name = Name::new("Battery percentage", "Batterieladestand", "Bata
 
 #[cfg(test)]
 mod tests {
-    use super::{WORDS, air, word};
+    use super::{WORDS, advice, air, word};
+    use crate::category::AirCategory;
+    use cave_home_energy::Lang;
 
     #[test]
     fn the_words_begin_where_the_page_says() {
@@ -140,5 +158,19 @@ mod tests {
             assert_eq!(air(Some(co2 - 1.0)).map(word), before.copied(), "{co2}");
         }
         assert_eq!(air(None), None);
+    }
+
+    /// The carbon dioxide is low in a room full of smoke as well.
+    #[test]
+    fn nobody_says_that_the_air_is_clean() {
+        let says = |air| [Lang::En, Lang::De, Lang::Tr].map(|language| advice(air, language));
+        let fresh = ["The air is fresh.", "Die Luft ist frisch.", "Hava taze."];
+        assert_eq!(says(AirCategory::Good), fresh);
+        let enough = [
+            "The air is still fresh enough.",
+            "Die Luft ist noch frisch genug.",
+            "Hava hâlâ yeterince taze.",
+        ];
+        assert_eq!(says(AirCategory::Fair), enough);
     }
 }

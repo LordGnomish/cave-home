@@ -61,7 +61,7 @@ pub fn add(fields: &[(String, String)], readings: &mut Vec<Reading>) {
             light,
         );
     }
-    let (warmth, humidity) = (said("tempf"), said("humidity"));
+    let (warmth, humidity) = (said("tempf"), said_as("humidity", amount));
     if let (Some(warmth), Some(wind)) = (warmth, said_as("windspeedmph", amount)) {
         let both = warmth.zip(wind);
         let state = both.and_then(|(warmth, wind)| short(celsius(windchill(warmth, wind)?)));

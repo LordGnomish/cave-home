@@ -3,7 +3,7 @@
 //! all sockets.
 
 use super::{Member, Shown, UNAVAILABLE, attributes, average};
-use crate::units::{Units, shown_in};
+use cave_home_hub::units::{Units, shown_in, written};
 use cave_home_hub::{Attributes, State};
 use serde_json::{Value, json};
 
@@ -56,7 +56,8 @@ impl Calculation {
         Some(match self {
             Self::Min => lowest(),
             Self::Max => highest(),
-            Self::Mean => (average(&numbers), None),
+            // Nought has no sign there.
+            Self::Mean => (average(&numbers) + 0.0, None),
             Self::Median => (median(numbers), None),
             Self::Last => {
                 let mut last = (first_member, first);
@@ -229,56 +230,14 @@ pub fn sensor(sensor: &Sensor, members: &[Member], allowed: &mut Option<Allowed>
     }
     Shown {
         is_available: there.clone().any(|one| one.state != UNAVAILABLE),
-        state: value.filter(|value| value.is_finite()).map(shown),
+        state: value.filter(|value| value.is_finite()).map(written),
         attributes: said,
-    }
-}
-
-/// `number` as Home Assistant writes a state: with 15 digits at most
-/// (`FLOAT_PRECISION`, `helpers/entity.py`), and one behind the point at least.
-fn shown(number: f64) -> String {
-    let text = format!("{number:.14e}");
-    let (digits, power) = text.split_once('e').unwrap_or((&text, "0"));
-    let power: i32 = power.parse().unwrap_or_default();
-    let places = usize::try_from(14 - power).ok();
-    let Some(places) = places.filter(|_| (-4..14).contains(&power)) else {
-        let digits = digits.trim_end_matches('0').trim_end_matches('.');
-        let sign = if power < 0 { '-' } else { '+' };
-        return format!("{digits}e{sign}{:02}", power.abs());
-    };
-    let text = format!("{number:.places$}");
-    let short = text.trim_end_matches('0');
-    if short.ends_with('.') {
-        format!("{short}0")
-    } else {
-        short.to_owned()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// What Python 3.14 writes with `f"{number:.15}"`.
-    #[test]
-    fn numbers_are_written_as_in_home_assistant() {
-        for (number, expected) in [
-            (20.0, "20.0"),
-            (0.0, "0.0"),
-            (-0.5, "-0.5"),
-            (100.0, "100.0"),
-            (60.699_999_999_999_996, "60.7"),
-            (0.0001, "0.0001"),
-            (0.000_012_34, "1.234e-05"),
-            (123_456_789_012_345.0, "1.23456789012345e+14"),
-            (12_345_678_901_234.56, "12345678901234.6"),
-            (1e14, "1e+14"),
-            (1.5e15, "1.5e+15"),
-            (1e20, "1e+20"),
-        ] {
-            assert_eq!(shown(number), expected);
-        }
-    }
 
     #[test]
     fn a_deviation_needs_two_numbers() {

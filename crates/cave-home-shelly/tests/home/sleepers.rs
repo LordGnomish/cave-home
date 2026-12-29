@@ -107,8 +107,10 @@ async fn a_sensor_that_does_not_come_any_more_is_gone_after_its_time() -> TestRe
         })
     };
     is_in_file(true).await?;
-    hub.until_it_is("sensor.bath_humidity", "unavailable")
-        .await?;
+    hub.until("the sensor is gone", |hub| {
+        hub.state("sensor.bath_humidity").is_none()
+    })
+    .await?;
     // Not before twice its period and a bit.
     assert!(
         started.elapsed() >= Duration::from_millis(2200),
@@ -336,8 +338,7 @@ async fn what_was_said_too_long_ago_is_not_shown() -> TestResult {
     std::fs::write(&memory, kept.to_string())?;
     hub.look_after(config()?)?;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let state = hub.state("sensor.bath_humidity");
-    assert_eq!(state.as_deref(), Some("unavailable"));
+    assert_eq!(hub.state("sensor.bath_humidity"), None);
     hub.stop().await
 }
 

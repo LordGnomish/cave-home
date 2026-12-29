@@ -46,7 +46,7 @@ use thiserror::Error;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 const LOG: &str = "cave_home_air_quality";
 const PLATFORM: &str = "airgradient";
@@ -55,8 +55,11 @@ const MAKER: &str = "AirGradient";
 /// So often Home Assistant asks a monitor.
 pub const EVERY: Duration = Duration::from_secs(60);
 
-/// So often a monitor may not answer before it counts as gone.
-const MISSES: u32 = 2;
+/// So long a monitor may miss every question before it counts as gone.
+///
+/// It misses some now and then, and when it starts again with new software. A rule that
+/// tells somebody of bad air would tell it once more after each time.
+pub const SILENT_AFTER: Duration = Duration::from_secs(3 * 60);
 
 /// The settings of one monitor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +69,8 @@ pub struct MonitorConfig {
     pub name: Option<String>,
     pub language: Lang,
     pub pace: Pace,
+    /// See [`SILENT_AFTER`].
+    pub silent_after: Duration,
 }
 
 impl MonitorConfig {
@@ -80,7 +85,13 @@ impl MonitorConfig {
                 poll: EVERY,
                 ..Pace::default()
             },
+            silent_after: SILENT_AFTER,
         }
+    }
+
+    /// Whether one counts as gone that has answered `so_long` ago.
+    fn is_gone(&self, so_long: Duration) -> bool {
+        so_long >= self.pace.poll + self.silent_after
     }
 }
 
@@ -115,7 +126,7 @@ impl Monitor {
             config,
             form: Form::Older,
             serial: None,
-            misses: 0,
+            heard: None,
             is_said: Vec::new(),
         };
         Ok(Self {
@@ -131,7 +142,10 @@ impl Monitor {
         // Nobody hears it if it has ended already.
         let _ = stop.send(());
         if let Err(error) = running.await {
-            tracing::error!(target: LOG, "a monitor for the air has ended: {error}");
+            tracing::error!(
+                target: LOG,
+                "a monitor for the air has ended: {error} — start your home again"
+            );
         }
     }
 }
@@ -143,8 +157,8 @@ struct Asker {
     form: Form,
     /// The one that has answered last.
     serial: Option<String>,
-    /// How often in a row there was no answer.
-    misses: u32,
+    /// And when.
+    heard: Option<Instant>,
     /// What the log says since the last answer.
     is_said: Vec<NoAnswer>,
 }
@@ -204,7 +218,7 @@ impl Asker {
     }
 
     fn show(&mut self, measures: &Measures) -> Result<(), Refused> {
-        self.misses = 0;
+        self.heard = Some(Instant::now());
         self.is_said.clear();
         let before = self.serial.replace(measures.serial.clone());
         if let Some(before) = before.filter(|before| *before != measures.serial) {
@@ -236,10 +250,11 @@ impl Asker {
         }
     }
 
-    /// The monitor has not answered.
+    /// The monitor has not answered. If it has never done so, its address is wrong, say,
+    /// and nobody waits.
     fn miss(&mut self, why: NoAnswer) -> Result<(), Refused> {
-        self.misses = self.misses.saturating_add(1);
-        if self.misses < MISSES {
+        let is_gone = |heard: Instant| self.config.is_gone(heard.elapsed());
+        if !self.heard.is_none_or(is_gone) {
             return Ok(());
         }
         self.board.take_away("")?;
@@ -259,6 +274,26 @@ impl Asker {
                      understands — check the address, and update the monitor if it is one"
                 );
             }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EVERY, MonitorConfig, SILENT_AFTER};
+    use cave_home_energy::Address;
+    use std::time::Duration;
+
+    /// Also one that is asked only once in an hour.
+    #[test]
+    fn a_monitor_has_some_minutes_to_come_back() -> Result<(), Box<dyn std::error::Error>> {
+        let mut config = MonitorConfig::at(Address::read("192.0.2.50", 80)?);
+        assert_eq!(config.pace.poll, EVERY);
+        for poll in [EVERY, Duration::from_secs(3600)] {
+            config.pace.poll = poll;
+            assert!(!config.is_gone(poll + Duration::from_secs(179)));
+            assert!(config.is_gone(poll + SILENT_AFTER));
         }
         Ok(())
     }

@@ -112,12 +112,17 @@ impl Deliveries {
         })
     }
 
-    /// Who listens where `request` goes to.
+    /// Who listens where `request` goes to. A question can have more behind the word: a
+    /// station that asks writes there what it measures, also without a `?`.
     pub(crate) fn at<B>(&self, request: &Request<B>) -> Option<Arc<Slot>> {
-        let word = request.uri().path().strip_prefix(PATH)?;
+        let word = request.uri().path().strip_prefix(PATH)?.as_bytes();
+        let asks = request.method() != Method::POST;
         let all = self.0.lock().clone();
         // How long this takes does not tell how much of the word was right.
-        let is_it = |slot: &Arc<Slot>| slot.word.as_bytes().ct_eq(word.as_bytes()).into();
+        let is_it = |slot: &Arc<Slot>| {
+            let start = word.get(..slot.word.len()).filter(|_| asks);
+            slot.word.as_bytes().ct_eq(start.unwrap_or(word)).into()
+        };
         all.into_iter().find(is_it)
     }
 }

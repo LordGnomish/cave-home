@@ -18,8 +18,10 @@
 //!   done in its time is left.
 
 mod airgradient;
+mod alarm;
 mod announced;
 mod calendars;
+mod cameras;
 mod ecowitt;
 mod energy;
 mod esphome;
@@ -49,7 +51,8 @@ mod vicare;
 mod wled;
 mod zigbee;
 
-pub use finder::where_it_is_off;
+pub use cameras::Cameras;
+pub use finder::{looks, where_it_is_off};
 pub use unifi::to_ask as unifi_console;
 pub use vicare::{account, for_its_user, forget_the_account};
 
@@ -103,6 +106,7 @@ const ALL: &[Entry] = &[
     entry::<energy::Balance>(),
     entry::<messages::Messages>(),
     // What they do is for all the others.
+    entry::<alarm::AlarmOfTheHouse>(),
     entry::<helpers::Helpers>(),
     entry::<groups::Groups>(),
     // The last one: what the others have is not new.
@@ -200,6 +204,8 @@ pub struct With {
     pub deliveries: Deliveries,
     /// Where the page asks what the home remembers.
     pub memory: Memory,
+    /// The one with the cameras says so here, and whoever shows them asks.
+    pub cameras: Cameras,
     /// What the adapters of this home have. [`Adapters::start`] fills it.
     pub at_home: AtHome,
 }
@@ -457,7 +463,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 30] = [
+    const FINDS: [(&str, &[Kind]); 31] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -494,6 +500,7 @@ mod tests {
         ("the forecast for your roofs", &[]),
         ("the energy of your home", &[]),
         ("the messages to your phones", &[]),
+        ("the alarm of your house", &[]),
         ("the part with your timers, scenes and scripts", &[]),
         ("the part with your groups", &[]),
         ("the search for new devices", &[]),
@@ -627,6 +634,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }))
         }
 
@@ -641,6 +649,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }
         }
     }
