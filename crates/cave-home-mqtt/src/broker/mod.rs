@@ -399,12 +399,15 @@ impl Broker {
             }
         }
 
+        let mut will_from_before = None;
         if self.auth.begins(username.as_deref()) {
             self.forget_what_was_left(username.as_deref());
             // It may have been here with a sign-in that it shared: that session ends, as
             // for whoever comes again. What waits in it would wait for ever, and count as
-            // delivered.
-            self.take_over(&c.client_id, true, &mut actions);
+            // delivered. Its Will is still to be heard: it says that whoever the client was
+            // called before is gone.
+            let will = self.take_over(&c.client_id, true, &mut actions);
+            will_from_before = will.map(|will| (c.client_id.clone(), will));
         }
 
         // §3.1.3.1 — assign a client id when the payload one is empty.
@@ -480,6 +483,9 @@ impl Broker {
         // session that ended has no subscriptions left.
         if let Some(w) = old_will {
             self.publish_will(&client_id, w, &mut actions);
+        }
+        if let Some((before, will)) = will_from_before {
+            self.publish_will(&before, will, &mut actions);
         }
         self.end_surplus_sessions(&mut actions);
         actions
