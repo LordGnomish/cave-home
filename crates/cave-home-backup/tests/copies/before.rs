@@ -3,7 +3,8 @@
 //!
 //! The one in `tests/written-2026-12-29` is of an invented home. The program of
 //! that day made it, and it is never made again: each later one has to restore
-//! it.
+//! it. How it was made stands in the `README.md` of that folder in
+//! `cave-home-kine-rs`.
 
 use crate::support::{PROGRAM, Scratch, TestResult, about, file_of, restore_to, tree};
 use cave_home_backup::{Backup, RecoveryKey, check};

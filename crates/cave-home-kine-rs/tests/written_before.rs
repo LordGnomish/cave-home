@@ -5,7 +5,7 @@
 //! program of that day wrote them, and they are never written again: each later
 //! one has to read them. `kine.db` was closed after [`first_days`]. In
 //! `kine.db-wal` is what lay beside it when the power failed, right after
-//! [`last_minute`].
+//! [`last_minute`]. The `README.md` there says how they were made.
 #![cfg(feature = "sqlite")]
 
 use cave_home_kine_rs::RangeRequest;

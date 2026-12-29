@@ -5,7 +5,8 @@
 //! program of that day wrote them, and they are never written again: with each
 //! later one the two have to know each other. `matter-home.json` is the file of
 //! the hub. `device.txt` has the certificates that the device was given. Every
-//! key is one number again and again.
+//! key is one number again and again. How they were made stands in the
+//! `README.md` of that folder in `cave-home-kine-rs`.
 
 use crate::TestResult;
 use crate::support::Folder;
