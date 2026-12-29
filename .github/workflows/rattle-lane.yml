@@ -41,48 +41,84 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          flag = "--write-tests"
-          for path in sorted(Path(".github/workflows").glob("*.yml")):
-              text = path.read_text().replace("\\\n", " ")
-              for line in text.splitlines():
-                  if "rattle-lane.py" in line and flag in line:
-                      raise SystemExit(f"{path} calls --write-tests")
+          flag = "--write" + "-tests"
+          folder = Path(".github/workflows")
+          for path in sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")]):
+              if flag in path.read_text():
+                  raise SystemExit(f"{path} calls {flag}")
           PY
 
       - name: the release keeps overflow-checks
         run: |
           python3 - <<'PY'
           import os
+          import re
           import tomllib
           from pathlib import Path
+
+          OFF = re.compile(r"overflow-checks\s*=\s*(?:off|false|no|0)\b", re.IGNORECASE)
+
+          def rustflags_text(value):
+              if value is None:
+                  return ""
+              if isinstance(value, list):
+                  return " ".join(str(part) for part in value)
+              return str(value)
+
+          def refuse_rustflags(value, where):
+              text = rustflags_text(value).replace("\x1f", " ")
+              if OFF.search(text):
+                  raise SystemExit(f"{where} switches overflow-checks off")
 
           def switched_off(profile, where):
               if not isinstance(profile, dict):
                   return
               if profile.get("overflow-checks") is False:
                   raise SystemExit(f"{where} switches overflow-checks off")
+              override = profile.get("build-override")
+              if isinstance(override, dict) and override.get("overflow-checks") is False:
+                  raise SystemExit(f"{where} build-override switches overflow-checks off")
               packages = profile.get("package", {})
               if isinstance(packages, dict):
                   for name, settings in packages.items():
                       if isinstance(settings, dict) and settings.get("overflow-checks") is False:
                           raise SystemExit(f"{where} switches overflow-checks off for {name}")
 
+          def check_config(path):
+              if not path.is_file():
+                  return
+              data = tomllib.loads(path.read_text())
+              build = data.get("build", {})
+              if isinstance(build, dict):
+                  refuse_rustflags(build.get("rustflags"), f"{path} [build]")
+              targets = data.get("target", {})
+              if isinstance(targets, dict):
+                  for name, settings in targets.items():
+                      if isinstance(settings, dict):
+                          refuse_rustflags(settings.get("rustflags"), f"{path} [target.{name}]")
+              profiles = data.get("profile", {})
+              if isinstance(profiles, dict):
+                  for name, profile in profiles.items():
+                      switched_off(profile, f"{path} [{name}]")
+
           root = tomllib.loads(Path("Cargo.toml").read_text())
           release = root.get("profile", {}).get("release", {})
           if release.get("overflow-checks") is not True:
               raise SystemExit("Cargo.toml does not set overflow-checks = true for the release")
           switched_off(release, "Cargo.toml")
-          for path in [Path("Cargo.toml"), Path(".cargo/config.toml"), *Path("crates").glob("*/Cargo.toml")]:
-              if not path.is_file():
-                  continue
+          for path in [Path("Cargo.toml"), *Path("crates").glob("*/Cargo.toml")]:
               data = tomllib.loads(path.read_text())
               profiles = data.get("profile", {})
               if isinstance(profiles, dict):
                   for name, profile in profiles.items():
                       switched_off(profile, f"{path} [{name}]")
+          check_config(Path(".cargo/config.toml"))
+          check_config(Path(".cargo/config"))
           env = os.environ.get("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "")
           if env.lower() in ("false", "0", "off", "no"):
               raise SystemExit("the environment switches overflow-checks off")
+          refuse_rustflags(os.environ.get("RUSTFLAGS"), "RUSTFLAGS")
+          refuse_rustflags(os.environ.get("CARGO_ENCODED_RUSTFLAGS"), "CARGO_ENCODED_RUSTFLAGS")
           PY
 
       - name: the pinned compiler, Bazel and sources of Rattle
@@ -127,6 +163,11 @@ jobs:
           curl --fail --silent --show-error --location --retry 5 \
             --output "$RUNNER_TEMP/rustup-init" \
             "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
+          curl --fail --silent --show-error --location --retry 5 \
+            --output "$RUNNER_TEMP/rustup-init.sha256" \
+            "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256"
+          expected=$(awk '{print $1}' "$RUNNER_TEMP/rustup-init.sha256")
+          echo "$expected  $RUNNER_TEMP/rustup-init" | sha256sum --check
           chmod +x "$RUNNER_TEMP/rustup-init"
           RUSTUP_HOME="$rustup_home" CARGO_HOME="$cargo_home" RUSTUP_INIT_SKIP_PATH_CHECK=yes \
             "$RUNNER_TEMP/rustup-init" -y --default-toolchain stable --profile minimal --no-modify-path

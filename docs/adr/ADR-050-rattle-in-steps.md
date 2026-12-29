@@ -9,7 +9,7 @@ the way.
 them.
 
 Created: 2026-12-28
-Amends: Charter §1 and §5 ("single unified Rust binary") once step 4 is
+Amends: Charter §1 and §5 ("single unified Rust binary") once step 6 is
 reached, and not before. The Charter is not changed by this record
 Superseded by: —
 
@@ -54,8 +54,7 @@ can go over, if it is first separated from what a home *says and hears*.
    from that file by a script that leaves the contracts out and changes nothing
    else, and CI compares the two. So there are no two versions that can differ,
    and no foreign call. Every proved function is `#[total]`, and a promise that
-   holds only under a condition does not become Rust. The script that keeps
-   this belongs to pull request 259 and is not touched here.
+   holds only under a condition does not become Rust.
 3. **Compiling, testing and proving are three things.** The lane
    (`.github/workflows/rattle-lane.yml`) compiles the crates of
    `scripts/rattle-lane.txt` with Rattle and runs their tests, on every pull
