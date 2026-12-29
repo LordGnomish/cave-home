@@ -31,7 +31,7 @@
 ## Gotchas for the next ray
 - **`unsafe_code = "forbid"`** is workspace-wide; rustls/ring are deps (fine),
   our code is unsafe-free — keep it that way.
-- **Cargo.lock is gitignored** in this repo — do not try to commit it.
+- **Cargo.lock is part of the repository** — commit it with the change.
 - The `tls` feature MUST stay off by default; the decision core's selling point
   is std-only. rustls **must** keep `default-features = false, features=["ring",…]`
   or the build pulls aws-lc and breaks offline.

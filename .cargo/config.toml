@@ -1,0 +1,4 @@
+# Charter §7: newest stable Rust. Cargo.toml still names 1.85, so without
+# this Cargo would keep libraries that need a newer Rust out of the resolve.
+[resolver]
+incompatible-rust-versions = "allow"
