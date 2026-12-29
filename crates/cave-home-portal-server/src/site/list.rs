@@ -52,9 +52,15 @@ impl Site {
         let Some(form) = form(request, &[signed_in.cookie]).await else {
             return reader.refused(Problem::OldPage, &path);
         };
-        match list.carry_out(&self.home, |name| form.field(name)).await {
+        let turn = self.lists.lock().await;
+        let done = list.carry_out(&self.home, |name| form.field(name)).await;
+        drop(turn);
+        match done {
             Ok(()) => answer::see_other(&path),
-            Err(problem) => reader.refused(problem, &path),
+            Err(refusal) => {
+                self.refusals.tell(&refusal);
+                reader.refused(refusal.problem, &path)
+            }
         }
     }
 }

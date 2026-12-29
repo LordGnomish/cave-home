@@ -70,10 +70,11 @@ fn lists(section: &Section<'_>) -> Vec<ListConfig> {
         let name = block.needed("name", |node| {
             let name = node.to_text()?.trim();
             let id = slugify(name);
-            let expected = Expected::Said("a name with a letter or a digit in it");
-            (!id.is_empty())
-                .then(|| (id, name.to_owned()))
-                .ok_or(expected)
+            match id.len() {
+                0 => Err(Expected::Said("a name with a letter or a digit in it")),
+                1..=64 => Ok((id, name.to_owned())),
+                _ => Err(Expected::Said("a shorter name")),
+            }
         });
         let place = block.place().clone();
         block.finish();
@@ -138,6 +139,11 @@ mod tests {
 
     #[test]
     fn mistakes_about_lists_are_told() -> TestResult {
+        // The home would have none of its lists then, and nobody would say so.
+        let long = "Books ".repeat(11);
+        let (settings, told) = read(&format!("todo: [{{name: Books}}, {{name: {long}}}]\n"))?;
+        assert_eq!(settings, None);
+        assert!(told[0].contains("`name` needs a shorter name"), "{told:?}");
         let text = "\
 todo:
   - {name: Books}

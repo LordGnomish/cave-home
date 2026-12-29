@@ -20,6 +20,7 @@ its name leads there.
 | [Who is at home, zones, the sun](people.md) | `person:`, `zone:`, `sun:`, `device_tracker:` |
 | Garden: [OpenSprinkler](opensprinkler.md) | `opensprinkler:` |
 | The weather in your garden, with a [station of Ecowitt](weather-station.md) | `ecowitt:` |
+| The air in your rooms, with a [monitor of AirGradient](air.md) | `airgradient:` |
 | Inverters, batteries and meters with SunSpec | [`sunspec:`](solar.md#inverters-and-meters-with-sunspec) |
 | Wallboxes and cars with evcc | [`evcc:`](solar.md#wallboxes-and-cars-with-evcc) |
 | Microinverters behind an OpenDTU | [`opendtu:`](solar.md#microinverters-behind-an-opendtu) |
@@ -38,7 +39,7 @@ its name leads there.
 | Several things as one: lamps, blinds, people, the mean of some sensors | [`group:` and `platform: group`](groups.md) |
 | Rules, and [what happens when they switch each other](rules.md) | `automations.yaml` |
 | [What has happened](history.md) | `recorder:` |
-| New devices | nothing: `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
+| New devices | nothing: they are [on the page of your home](../finding-devices.md#on-the-page-of-your-home), and `sudo cave-home found` shows them. [`finder:`](finding.md) says where to look |
 | The page with `https://`, and devices that encrypt | nothing, or [`http:` and `mqtt:`](https.md) |
 | Messages to your phones | [`notifications.yaml`](../../crates/cave-home-notify/src/lib.rs) |
 

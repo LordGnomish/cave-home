@@ -38,6 +38,13 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
             r#"<rect x="4.8" y="10.6" width="14.4" height="10" rx="2.6"/>"#,
             r#"<path d="M8.2 10.6V6.1a3.8 3.8 0 0 1 7.4-1.2M12 14.4v2.4"/>"#
         ),
+        ("shield", false) => {
+            r#"<path d="M12 2.8l7.4 2.6v5.8c0 4.6-3 8-7.4 10-4.4-2-7.4-5.4-7.4-10V5.4z"/>"#
+        }
+        ("shield", true) => concat!(
+            r#"<path d="M12 2.8l7.4 2.6v5.8c0 4.6-3 8-7.4 10-4.4-2-7.4-5.4-7.4-10V5.4z"/>"#,
+            r#"<path d="M8.4 11.8l2.6 2.6 4.8-5"/>"#
+        ),
         ("blinds", false) => concat!(
             r#"<path d="M3.4 3.6h17.2M5.4 3.6v16.8h13.2V3.6"/>"#,
             r#"<path d="M5.4 7h13.2M5.4 10.3h13.2M5.4 13.6h13.2M5.4 16.9h13.2"/>"#
@@ -71,6 +78,9 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
             r#"<circle cx="12" cy="14.6" r="3.2"/><path d="M12 7h.1"/>"#
         ),
         // ---- buttons ----
+        ("back", _) => {
+            r#"<path d="M8.6 5.6h11.8v12.8H8.6L3.2 12zM11.8 9.4l5.2 5.2M17 9.4l-5.2 5.2"/>"#
+        }
         ("minus", _) => r#"<path d="M5.6 12h12.8"/>"#,
         ("plus", _) => r#"<path d="M5.6 12h12.8M12 5.6v12.8"/>"#,
         ("previous", _) => r#"<path d="M6.4 5.8v12.4M18 6.2v11.6L9.6 12z"/>"#,
@@ -91,17 +101,24 @@ pub fn drawing(name: &str, on: bool) -> &'static str {
         ("door", _) => {
             r#"<path d="M3.4 20.4h17.2M6.4 20.4V5a1.8 1.8 0 0 1 1.8-1.8h7.6A1.8 1.8 0 0 1 17.6 5v15.4M14 12.2h.1"/>"#
         }
-        ("list", _) => {
-            r#"<path d="M9.4 6.6h10.2M9.4 12h10.2M9.4 17.4h10.2M4.6 6.6h1M4.6 12h1M4.6 17.4h1"/>"#
-        }
-        ("to-tick", _) => r#"<circle cx="12" cy="12" r="8.4"/>"#,
-        ("ticked", _) => r#"<circle cx="12" cy="12" r="8.4"/><path d="M8.2 12.2l2.7 2.7 5-5.4"/>"#,
-        ("cross", _) => r#"<path d="M7 7l10 10M17 7L7 17"/>"#,
-        ("calendar", _) => {
-            r#"<path d="M4.4 6.2h15.2v13.4H4.4zM4.4 10.4h15.2M8.4 3.8v3.6M15.6 3.8v3.6"/>"#
-        }
         ("dots", _) => {
             r#"<circle cx="5.4" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.6" cy="12" r="1.7"/>"#
+        }
+        _ => of_a_plan(name),
+    }
+}
+
+/// The same for what a family has written down: its lists and its calendars.
+fn of_a_plan(name: &str) -> &'static str {
+    match name {
+        "list" => {
+            r#"<path d="M9.4 6.6h10.2M9.4 12h10.2M9.4 17.4h10.2M4.6 6.6h1M4.6 12h1M4.6 17.4h1"/>"#
+        }
+        "to-tick" => r#"<circle cx="12" cy="12" r="8.4"/>"#,
+        "ticked" => r#"<circle cx="12" cy="12" r="8.4"/><path d="M8.2 12.2l2.7 2.7 5-5.4"/>"#,
+        "cross" => r#"<path d="M7 7l10 10M17 7L7 17"/>"#,
+        "calendar" => {
+            r#"<path d="M4.4 6.2h15.2v13.4H4.4zM4.4 10.4h15.2M8.4 3.8v3.6M15.6 3.8v3.6"/>"#
         }
         _ => {
             r#"<path d="M3.2 11.2L12 3.8l8.8 7.4M5.6 9.4v10.4h12.8V9.4M9.6 19.8v-4.4a2.4 2.4 0 0 1 4.8 0v4.4"/>"#

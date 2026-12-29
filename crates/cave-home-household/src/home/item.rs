@@ -94,6 +94,12 @@ pub struct Change {
     pub description: Edit<String>,
 }
 
+/// What every version of the file has.
+#[derive(Deserialize)]
+struct Version {
+    version: u32,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
@@ -141,13 +147,15 @@ impl List {
     /// It is none, or from a newer home. This says what, and nothing of what is
     /// in the list.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        // A newer home may write more into it than this one knows.
+        let version = serde_json::from_slice(bytes);
+        if version.is_ok_and(|Version { version }| version != VERSION) {
+            return Err("it is from another version of cave-home".to_owned());
+        }
         let written: Written = serde_json::from_slice(bytes).map_err(|error| {
             let (line, column) = (error.line(), error.column());
             format!("it is not as your home writes it, at line {line}, column {column}")
         })?;
-        if written.version != VERSION {
-            return Err("it is from another version of cave-home".to_owned());
-        }
         let mut ids = HashSet::new();
         if !written.items.iter().all(|item| ids.insert(&item.uid)) {
             return Err("two of its entries have the same `uid`".to_owned());
@@ -173,13 +181,23 @@ impl List {
             .count()
     }
 
-    /// Whether there is no room for one more entry.
-    pub fn is_full(&self) -> bool {
+    /// How many bytes its texts have.
+    pub fn length(&self) -> usize {
         let text = |item: &Item| {
             let description = item.description.as_ref().map_or(0, String::len);
             item.summary.len() + description
         };
-        self.items.len() >= MOST || self.items.iter().map(text).sum::<usize>() >= MOST_TEXT
+        self.items.iter().map(text).sum()
+    }
+
+    /// Whether there is no room for one more entry.
+    pub fn is_full(&self) -> bool {
+        self.items.len() >= MOST || self.length() >= MOST_TEXT
+    }
+
+    /// Whether its texts are longer than they were `before`, and too long.
+    pub fn is_too_long(&self, before: usize) -> bool {
+        self.length() > before.max(MOST_TEXT)
     }
 
     /// Put one more at the end.
@@ -268,5 +286,32 @@ impl Item {
         say("description", self.description.clone());
         say("completed", self.completed.map(Into::into));
         Value::Object(said)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::List;
+
+    /// Somebody has an older home again, and the list needs nothing but the newer one.
+    #[test]
+    fn a_file_of_a_newer_home_is_told_from_a_damaged_one() {
+        let error = |text: &str| List::read(text.as_bytes()).err().unwrap_or_default();
+        for newer in [
+            r#"{ "version": 2, "items": [] }"#,
+            r#"{ "version": 2, "order": [], "items": [{ "id": 1, "who": "Ada" }] }"#,
+        ] {
+            let error = error(newer);
+            assert_eq!(error, "it is from another version of cave-home", "{newer}");
+        }
+        let damaged = error(r#"{ "version": 1, "items": [{ "id": 1 }] }"#);
+        assert!(damaged.contains("at line 1"), "{damaged}");
+    }
+
+    #[test]
+    fn no_log_says_what_a_family_needs() {
+        let mut list = List::default();
+        list.add("Milk".to_owned(), None, None);
+        assert_eq!(format!("{list:?}"), "List { items: 1, .. }");
     }
 }

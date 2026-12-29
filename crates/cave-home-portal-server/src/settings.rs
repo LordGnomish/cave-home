@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What the program that starts the home says to the Portal.
 
+use cave_home_hub::BoxFuture;
 use cave_home_portal::newcomer::Search;
+use cave_home_portal::page::Problem;
 use parking_lot::Mutex;
 use std::fmt;
+use std::future::ready;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -68,17 +71,57 @@ impl HubAddress {
 /// Somebody is asked each time the page is opened, so what is on it is true at that
 /// moment.
 #[derive(Clone)]
-pub struct NewDevices(Arc<dyn Fn() -> io::Result<Search> + Send + Sync>);
+pub struct NewDevices {
+    look: Arc<dyn Fn() -> io::Result<Search> + Send + Sync>,
+    add: Arc<Add>,
+}
+
+/// Adds the device with this id.
+type Add = dyn Fn(String) -> BoxFuture<'static, Result<(), NotAdded>> + Send + Sync;
+
+/// Why a device was not added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotAdded {
+    /// What the page says.
+    pub problem: Problem,
+    /// What the log says, if there is more to say.
+    pub reason: Option<String>,
+}
 
 impl NewDevices {
     /// `look` may read a file: it is called where that keeps nobody waiting. Its error
     /// is a sentence for the log.
     pub fn new(look: impl Fn() -> io::Result<Search> + Send + Sync + 'static) -> Self {
-        Self(Arc::new(look))
+        Self {
+            look: Arc::new(look),
+            add: Arc::new(|_| {
+                let problem = Problem::NotPossible;
+                let reason = None;
+                Box::pin(ready(Err(NotAdded { problem, reason })))
+            }),
+        }
+    }
+
+    /// Somebody can add the devices of which [`NewDevice::can_be_added`] says so, and
+    /// `add` does that. It is called once for each time that somebody has pressed the
+    /// button, and the page waits for it.
+    ///
+    /// [`NewDevice::can_be_added`]: cave_home_portal::newcomer::NewDevice::can_be_added
+    #[must_use]
+    pub fn adding(
+        self,
+        add: impl Fn(String) -> BoxFuture<'static, Result<(), NotAdded>> + Send + Sync + 'static,
+    ) -> Self {
+        let add = Arc::new(add);
+        Self { add, ..self }
+    }
+
+    pub(crate) async fn add(&self, id: &str) -> Result<(), NotAdded> {
+        (self.add)(id.to_owned()).await
     }
 
     pub(crate) async fn look(&self) -> io::Result<Search> {
-        let look = self.0.clone();
+        let look = self.look.clone();
         let search = tokio::task::spawn_blocking(move || look()).await;
         search.map_err(io::Error::other)?
     }

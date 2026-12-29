@@ -225,6 +225,26 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | Scene that opens one of these: before it runs, with the names of what it opens | Bu şunları da açar: {}. Başlatılsın mı? | This also opens {}. Run it? | Das öffnet auch {}. Starten? |
 | … the answer | Evet, başlat | Yes, run | Ja, starten |
 | Lock: the field for the code that it wants | Kod | Code | Code |
+| Home: heading above the alarm | Evin alarmı | The alarm of the house | Der Alarm des Hauses |
+| Alarm: nobody watches | Alarm kapalı | Alarm is off | Alarm ist aus |
+| … it is on, and nobody is there | Alarm açık: evde kimse yok | Alarm is on: nobody is at home | Alarm ist an: Niemand ist zuhause |
+| … it is on, and somebody is there | Alarm açık: evde biri var | Alarm is on: somebody is at home | Alarm ist an: Jemand ist zuhause |
+| … it is on for the night | Alarm gece için açık | Alarm is on for the night | Alarm ist an für die Nacht |
+| … it is on for longer | Alarm tatil için açık | Alarm is on for the holidays | Alarm ist an für den Urlaub |
+| … it is on without a part of it | Alarm açık, bir bölümü kapalı | Alarm is on, without a part of it | Alarm ist an, ohne einen Teil davon |
+| … somebody leaves | Alarm açılıyor: çıkma zamanı | Alarm goes on: time to leave | Alarm geht an: Zeit zu gehen |
+| … it has the code, and is not off yet | Alarm kapatılıyor | Alarm is being turned off | Alarm wird ausgeschaltet |
+| … it is about to sound | Alarm çalmak üzere: şimdi kapat | Alarm is about to sound: turn it off now | Alarm geht gleich los: Schalte ihn jetzt aus |
+| … it sounds | Alarm çalıyor. Evi kontrol et. | The alarm sounds. Check the house. | Der Alarm geht los. Sieh im Haus nach. |
+| Alarm: button that turns it off | Alarmı kapat | Turn the alarm off | Alarm ausschalten |
+| … button that turns it on, when everybody leaves | Aç: herkes çıkıyor | Turn on: everybody leaves | Einschalten: Alle gehen |
+| … when somebody stays | Aç: evde biri kalıyor | Turn on: somebody stays | Einschalten: Jemand bleibt |
+| … when everybody sleeps | Aç: iyi geceler | Turn on: good night | Einschalten: Gute Nacht |
+| … when nobody is there for longer | Aç: tatil | Turn on: holidays | Einschalten: Urlaub |
+| … without a part of it | Aç: bir bölümü kapalı | Turn on: without a part of it | Einschalten: Ohne einen Teil davon |
+| Alarm: a window or a door that is open while somebody turns it on | {} hâlâ açık. | {} is still open. | {} ist noch offen. |
+| … what that means | Önce kapat: alarm, zaten açık olanı fark etmez. | Close it first: the alarm does not notice what is open already. | Schließ das zuerst: Der Alarm bemerkt nicht, was schon offen ist. |
+| Alarm: key that takes the last digit back, for a screen reader | Son rakamı sil | Delete the last digit | Letzte Ziffer löschen |
 | Slider, colour or list on a page that does not update by itself: button | Uygula | Set | Übernehmen |
 | Device: above what else belongs to it | Aynı cihazdan | Also from this device | Vom selben Gerät |
 | Device: opens the form for its name and its room | Ad ve oda | Name and room | Name und Raum |
@@ -276,7 +296,12 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … | Eklemek için cihazın anahtarı gerekir. O, cihazı kuran kişidedir. | To add it, you need its key. Whoever set it up has that. | Zum Hinzufügen brauchst du seinen Schlüssel. Den hat, wer es eingerichtet hat. |
 | … nothing helps | Hub'ın bunu henüz ekleyemiyor. | Your hub cannot take this in yet. | Das kann dein Hub noch nicht aufnehmen. |
 | … link; the address of the hub and the rest are below the list | Ayarlarını aç | Open its settings | Einstellungen öffnen |
-| New devices: below the list | Bu sayfa yalnızca neler olduğunu gösterir. Eklemeyi hub'ınla ilgilenen kişi yapabilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler. | This page only shows what is there. Whoever looks after your hub can add it: the command “sudo cave-home found” on the hub says how. | Diese Seite zeigt nur, was da ist. Hinzufügen kann es, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie. |
+| New devices: below the list | Buradaki her şey henüz bu sayfadan eklenemiyor. Kalanını hub'ınla ilgilenen kişi ekleyebilir: hub'daki “sudo cave-home found” komutu nasıl yapılacağını söyler. | Not everything here can be added on this page yet. Whoever looks after your hub can add the rest: the command “sudo cave-home found” on the hub says how. | Nicht alles hier lässt sich schon auf dieser Seite hinzufügen. Den Rest kann hinzufügen, wer sich um deinen Hub kümmert: Der Befehl „sudo cave-home found“ auf dem Hub sagt, wie. |
+| New devices: button | Ekle | Add | Hinzufügen |
+| … above the button, for a bridge | Üzerindeki büyük düğmeye bas. Sonra yarım dakika içinde “Ekle”ye bas. | Press the big button on it. Then press “Add” within half a minute. | Drücke den großen Knopf darauf. Drücke dann innerhalb einer halben Minute „Hinzufügen“. |
+| … somebody has pressed it | Ekleniyor. Bir dakika içinde evinin sayfasında görünür. | It is being added. It appears on the page of your home within a minute. | Es wird hinzugefügt. In einer Minute erscheint es auf der Seite deines Zuhauses. |
+| … and not the one on the bridge | Cihazın üzerindeki düğmeye basılmadı | The button on the device has not been pressed | Der Knopf am Gerät wurde nicht gedrückt |
+| … what helps | Ona bas ve sonra yarım dakika içinde “Ekle”ye bas. | Press it, and then press “Add” within half a minute. | Drücke ihn und dann innerhalb einer halben Minute „Hinzufügen“. |
 | New devices: there are none | Evde yeni bir şey yok. | There is nothing new at home. | Es ist nichts Neues im Zuhause. |
 | … the hub has not looked yet | Hub'ın hâlâ arıyor. Bir dakika sonra bu sayfayı yeniden aç. | Your hub is still looking. Open this page again in a minute. | Dein Hub sucht noch. Öffne diese Seite in einer Minute noch einmal. |
 | … nobody looks | Hub'ın yeni cihaz aramıyor. Ayarlarında öyle yazıyor. | Your hub does not look for new devices. Its settings say so. | Dein Hub sucht nicht nach neuen Geräten. So steht es in seinen Einstellungen. |
@@ -301,6 +326,8 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what to do | Kontrol et ve yeniden dene. | Check it and try again. | Prüfe ihn und versuche es noch einmal. |
 | Lock: it has had five codes that did not work | Kilit şu anda kod kabul etmiyor | The lock takes no code at the moment | Das Schloss nimmt gerade keinen Code an |
 | … what to do | İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene. | After five that did not work it waits, a minute or longer. Then try again. | Nach fünf, die nicht funktioniert haben, wartet es, eine Minute oder länger. Versuche es dann noch einmal. |
+| Alarm: it has had as many | Alarm şu anda kod kabul etmiyor | The alarm takes no code at the moment | Der Alarm nimmt gerade keinen Code an |
+| … what to do | İşe yaramayan beş koddan sonra bir dakika ya da daha uzun bekler. Sonra yeniden dene. | After five that did not work it waits, a minute or longer. Then try again. | Nach fünf, die nicht funktioniert haben, wartet er, eine Minute oder länger. Versuche es dann noch einmal. |
 | Garage, gate, door or lock: a page of before has not asked | Henüz bir şey açılmadı | Nothing has opened yet | Es wurde noch nichts geöffnet |
 | … what to do | Düğmeye bir kez daha bas ve soruyu yanıtla. | Press the button once more and answer the question. | Drücke den Knopf noch einmal und beantworte die Frage. |
 | … for somebody who sees the question | Önce soruyu yanıtla. | Answer the question first. | Beantworte zuerst die Frage. |
@@ -324,6 +351,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … what the battery gave | Pilden alınan | Taken from the battery | Aus der Batterie geholt |
 | … what went into it | Pile yüklenen | Stored in the battery | In die Batterie geladen |
 | … what the car has taken, which is a part of what the home has | Bunun arabaya yükleneni | Of that, for the car | Davon für das Auto |
+| … the same where nobody knows what the home has taken | Arabaya yüklenen | Into the car | In das Auto |
 | … above the picture | Nereden geldi | Where it came from | Woher er kam |
 | … a part of each column | Güneş | Sun | Sonne |
 | … | Pil | Battery | Batterie |
@@ -334,6 +362,7 @@ its class in Home Assistant; one without a class here is "On" or "Off".
 | … above the sums there | Toplam | Together | Zusammen |
 | … the home has known its meters only since then; `{}` is an hour or a day | Sayım başlangıcı: {} | Counted since: {} | Gezählt seit: {} |
 | … a part has no meter, or the home has not heard of it; `{}` is a list | Bilinmiyor: {} | Not known: {} | Nicht bekannt: {} |
+| … after the name of a part that says nothing any more; `{}` is an hour or a day | son haber {} | nothing heard since {} | nichts mehr gehört seit {} |
 | … what follows from it | Bu bilinmeden evinin ne kadar kullandığı söylenemez. | Without that, nobody can say how much your home has used. | Ohne das kann niemand sagen, wie viel dein Zuhause verbraucht hat. |
 | … nothing is known about that time | Bu zaman hakkında henüz bir şey bilinmiyor. Bir saat sonra yeniden bak. | Nothing is known about this time yet. Look again in an hour. | Über diese Zeit ist noch nichts bekannt. Sieh in einer Stunde noch einmal nach. |
 | … a day of the week, short | Pzt | Mon | Mo |
@@ -538,6 +567,7 @@ What a device is called:
 | free@home sistemi | free@home system | free@home-Anlage |
 | KNX sistemi | KNX system | KNX-Anlage |
 | güneş invertörü | solar inverter | Wechselrichter |
+| hava ölçer | air monitor | Luftmessgerät |
 | robot süpürge | robot vacuum | Saugroboter |
 | UniFi konsolu | UniFi console | UniFi-Konsole |
 | UniFi kapı zili | UniFi doorbell | UniFi-Türklingel |
@@ -595,6 +625,18 @@ screen, before and after signing in, says so in all three languages at once.
 | Turkish | English | German |
 | ------- | ------- | ------ |
 | Bu bir taslak. Burada gördüğün ev uydurma, kendi evinle bağlantısı yok. | This is a mock-up. The home shown here is made up and not connected to yours. | Das ist ein Entwurf. Das Zuhause hier ist erfunden und nicht mit deinem verbunden. |
+
+## What the home writes to the phones by itself
+
+Proposed 2026-12-24, together with the messages (`crates/cave-home-notify`). The
+same texts are in `src/label.rs` there; a test compares them. `{}` is the name of
+the file. What a rule, a program or a person writes is shown as they wrote it.
+
+| Where | Turkish | English | German |
+| ----- | ------- | ------- | ------ |
+| Message without a text | Yeni bir şey var | triggered | Es gibt etwas Neues |
+| Message with a file and without a text | Bir dosya geldi: {} | You received a file: {} | Eine Datei ist da: {} |
+| Phone, until it has fetched the message | Yeni mesaj | New message | Neue Nachricht |
 
 ## Error-message style
 

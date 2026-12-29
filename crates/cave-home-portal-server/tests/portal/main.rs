@@ -14,6 +14,7 @@ mod encrypted;
 mod energy;
 mod entrances;
 mod events;
+mod guard;
 mod home_page;
 mod lists;
 mod locks;

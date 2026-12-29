@@ -21,6 +21,8 @@
 mod address;
 mod alarm;
 mod announced;
+#[path = "../bridge/mod.rs"]
+mod bridge;
 mod browser;
 mod by_hand;
 mod chosen;
@@ -32,6 +34,7 @@ mod light_strip;
 mod log;
 mod matter;
 mod new_devices;
+mod own_sign_in;
 #[path = "../ports/mod.rs"]
 mod ports;
 mod program;

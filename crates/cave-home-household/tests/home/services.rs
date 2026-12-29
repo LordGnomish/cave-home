@@ -166,7 +166,8 @@ async fn several_entries_go_at_once_or_none() -> TestResult {
     let wrong = wrong.err().ok_or("it was no error")?;
     assert!(wrong.contains("Tea"), "{wrong}");
     assert_eq!(rig.items().await?.len(), 4);
-    rig.call("remove_item", json!({ "item": ["Milk", "Salt"] }))
+    rig.call("add_item", json!({ "item": 7 })).await?;
+    rig.call("remove_item", json!({ "item": ["Milk", 7, "Salt"] }))
         .await?;
     assert_eq!(
         rig.names().await?,
@@ -215,6 +216,17 @@ async fn what_a_list_cannot_take_is_told() -> TestResult {
         (
             "add_item",
             json!({ "item": "Tea", "due_datetime": "soon" }),
+            "`due_datetime`",
+        ),
+        // Nobody could read the file again.
+        (
+            "add_item",
+            json!({ "item": "Tea", "due_date": "-0001-12-31" }),
+            "`due_date`",
+        ),
+        (
+            "add_item",
+            json!({ "item": "Tea", "due_datetime": "0000-01-01T00:00:00+14:00" }),
             "`due_datetime`",
         ),
         (
@@ -314,6 +326,40 @@ async fn two_entries_with_one_name() -> TestResult {
     rig.hands.pass(std::time::Duration::from_secs(3600));
     rig.call("update_item", done).await?;
     assert_eq!(rig.items().await?, before);
+    rig.stop().await?;
+    Ok(())
+}
+
+/// As a template says it: `{{ now() + timedelta(hours=2) }}` has parts of a second
+/// and how far it is from Greenwich.
+#[tokio::test]
+async fn a_time_can_come_from_a_template() -> TestResult {
+    let rig = Rig::new().await?;
+    for said in [
+        "2027-01-06 15:30:00.123456+03:00",
+        "2027-01-06T15:30:00.5",
+        "2027-01-06T12:30:00.123456Z",
+        "2027-01-06T12:30:00+0000",
+        "2027-01-06 07:30-05",
+    ] {
+        rig.call("add_item", json!({ "item": said, "due_datetime": said }))
+            .await?;
+        let items = rig.items().await?;
+        let due = items.last().map(|item| item["due"].clone());
+        assert_eq!(due, Some(json!("2027-01-06T15:30:00+03:00")), "{said}");
+    }
+    for said in [
+        "2027-01-06 15:30:00+",
+        "2027-01-06 15:30:00+3",
+        "2027-01-06 15:30:00 soon",
+        "2027-01-06 15:30.5",
+        "2027-01-06 15",
+        "15:30:00",
+    ] {
+        let wrong = rig.call("add_item", json!({ "item": said, "due_datetime": said }));
+        let wrong = wrong.await.err().ok_or(said)?;
+        assert!(wrong.contains("`due_datetime`"), "{said}: {wrong}");
+    }
     rig.stop().await?;
     Ok(())
 }

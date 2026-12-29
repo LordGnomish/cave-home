@@ -17,9 +17,11 @@
 //! - They stop the other way round, before the home does. What one of them has not
 //!   done in its time is left.
 
+mod airgradient;
 mod alarm;
 mod announced;
 mod calendars;
+mod cameras;
 mod ecowitt;
 mod energy;
 mod esphome;
@@ -50,6 +52,7 @@ mod vicare;
 mod wled;
 mod zigbee;
 
+pub use cameras::Cameras;
 pub use finder::{looks, where_it_is_off};
 pub use unifi::to_ask as unifi_console;
 pub use vicare::{account, for_its_user, forget_the_account};
@@ -66,9 +69,9 @@ use cave_home_hub::{BoxFuture, Home};
 use cave_home_portal_server::Deliveries;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Mutex as Turns, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -89,6 +92,7 @@ const ALL: &[Entry] = &[
     entry::<wled::LightStrips>(),
     entry::<opensprinkler::Garden>(),
     entry::<ecowitt::WeatherStations>(),
+    entry::<airgradient::AirMonitors>(),
     entry::<sunspec::Inverters>(),
     entry::<evcc::Wallboxes>(),
     entry::<opendtu::Microinverters>(),
@@ -202,24 +206,33 @@ pub struct With {
     pub deliveries: Deliveries,
     /// Where the page asks what the home remembers.
     pub memory: Memory,
+    /// The one with the cameras says so here, and whoever shows them asks.
+    pub cameras: Cameras,
     /// What the adapters of this home have. [`Adapters::start`] fills it.
     pub at_home: AtHome,
 }
 
 /// What the adapters of a home have.
 #[derive(Clone, Default)]
-pub struct AtHome(Arc<Vec<Has>>);
+pub struct AtHome(Arc<Mutex<Vec<(&'static str, Has)>>>);
 
 impl AtHome {
+    /// The adapter `name` has this from now on.
+    fn is_now(&self, name: &'static str, has: Option<Has>) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|(known, _)| *known != name);
+        all.extend(has.map(|has| (name, has)));
+    }
+
     /// At this moment, in the home with its data in `folder`.
     fn now(&self, folder: &Path) -> Vec<Known> {
-        self.0.iter().flat_map(|has| has(folder)).collect()
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().flat_map(|(_, has)| has(folder)).collect()
     }
 }
 
 /// An adapter in the list of all of them.
 struct Entry {
-    #[cfg(test)]
     name: &'static str,
     component: Component,
     read: fn(&mut Reading, &HomeSettings) -> Option<Box<dyn Part>>,
@@ -227,7 +240,6 @@ struct Entry {
 
 const fn entry<A: Adapter>() -> Entry {
     Entry {
-        #[cfg(test)]
         name: A::NAME,
         component: A::COMPONENT,
         read: |reading, home| {
@@ -313,12 +325,42 @@ pub fn read(
     parts
 }
 
+/// The adapter for light strips, for [`read_again`] and [`Again::with`].
+pub const LIGHT_STRIPS: &str = <wled::LightStrips as Adapter>::NAME;
+
+/// Has the adapter `name` read its sections in `folder` once more, as at a start.
+/// `None` if this home does not have it.
+pub fn read_again(folder: &Path, name: &str) -> Option<Box<dyn Part>> {
+    let mut reading = Reading::of(folder);
+    let home = HomeSettings::read(&mut reading);
+    let entry = ALL.iter().find(|entry| entry.name == name)?;
+    (entry.read)(&mut reading, &home)
+}
+
 /// The adapters of a home that runs.
 #[derive(Default)]
 pub struct Adapters {
-    all: Vec<Running>,
+    all: Arc<Turns<All>>,
     /// Whether the home follows its rules already.
     rules: watch::Sender<bool>,
+    /// What they were started with.
+    with: Option<Arc<With>>,
+}
+
+#[derive(Default)]
+struct All {
+    /// In the order in which they have started.
+    running: Vec<Running>,
+    /// The home stops, and none of them starts any more.
+    is_over: bool,
+}
+
+/// Has one of them start again while the home runs.
+#[derive(Clone)]
+pub struct Again {
+    all: Arc<Turns<All>>,
+    rules: watch::Receiver<bool>,
+    with: Arc<With>,
 }
 
 struct Running {
@@ -347,20 +389,33 @@ impl Patience {
 impl Adapters {
     /// Starts `parts`, one after the other.
     pub async fn start(parts: Vec<Box<dyn Part>>, mut with: With) -> Self {
-        with.at_home = AtHome(Arc::new(parts.iter().map(|part| part.known()).collect()));
-        let (with, patience) = (Arc::new(with), Patience::begin());
-        let mut adapters = Self::default();
-        for part in parts {
-            let (stop, stopped) = oneshot::channel();
-            let (tried, first) = oneshot::channel();
-            let name = part.name();
-            let rules = adapters.rules.subscribe();
-            let task = tokio::spawn(look_after(part, with.clone(), rules, stopped, tried));
-            adapters.all.push(Running { name, stop, task });
-            // Whatever has come of it, the next one can start.
-            let _ = timeout_at(patience.next(), first).await;
+        with.at_home = AtHome::default();
+        for part in &parts {
+            with.at_home.is_now(part.name(), Some(part.known()));
         }
+        let (with, patience) = (Arc::new(with), Patience::begin());
+        let adapters = Self {
+            with: Some(with.clone()),
+            ..Self::default()
+        };
+        let mut all = adapters.all.lock().await;
+        for part in parts {
+            let rules = adapters.rules.subscribe();
+            let running = Running::begin(part, with.clone(), rules, patience.next());
+            all.running.push(running.await);
+        }
+        drop(all);
         adapters
+    }
+
+    /// The way to start one of them again. `None` for a home that has not started
+    /// any.
+    pub fn again(&self) -> Option<Again> {
+        Some(Again {
+            all: self.all.clone(),
+            rules: self.rules.subscribe(),
+            with: self.with.clone()?,
+        })
     }
 
     /// The home follows its rules from now on.
@@ -372,17 +427,76 @@ impl Adapters {
     /// more, or has had its time.
     pub async fn stop(self) {
         let patience = Patience::begin();
-        for Running {
+        let mut all = self.all.lock().await;
+        all.is_over = true;
+        while let Some(last) = all.running.pop() {
+            last.end(patience.next()).await;
+        }
+    }
+}
+
+impl Again {
+    /// Ends the adapter `name`, and has `part` take its place. The others go on as
+    /// they are.
+    pub async fn with(&self, name: &'static str, part: Option<Box<dyn Part>>) {
+        let mut all = self.all.lock().await;
+        if all.is_over {
+            return;
+        }
+        let patience = Patience::begin();
+        let before = all.running.iter().position(|one| one.name == name);
+        if let Some(before) = before {
+            all.running.remove(before).end(patience.next()).await;
+        }
+        let known = part.as_ref().map(|part| part.known());
+        self.with.at_home.is_now(name, known);
+        let Some(part) = part else { return };
+        let running = Running::begin(part, self.with.clone(), self.rules.clone(), patience.next());
+        let running = running.await;
+        // One that is new has the place that it has at a start as well.
+        let place = |name| ALL.iter().position(|entry| entry.name == name);
+        let is_later = |one: &Running| place(one.name) > place(name);
+        let later = || all.running.iter().position(is_later);
+        let at = before.or_else(|| place(name).and_then(|_| later()));
+        let at = at.unwrap_or(all.running.len());
+        all.running.insert(at, running);
+    }
+
+    #[cfg(test)]
+    fn at_home(&self) -> AtHome {
+        self.with.at_home.clone()
+    }
+}
+
+impl Running {
+    /// Has `part` run from now on. It is back when that has started, or has tried to,
+    /// or at `end`.
+    async fn begin(
+        part: Box<dyn Part>,
+        with: Arc<With>,
+        rules: watch::Receiver<bool>,
+        end: Instant,
+    ) -> Self {
+        let (stop, stopped) = oneshot::channel();
+        let (tried, first) = oneshot::channel();
+        let name = part.name();
+        let task = tokio::spawn(look_after(part, with, rules, stopped, tried));
+        // Whatever has come of it, the next one can start.
+        let _ = timeout_at(end, first).await;
+        Self { name, stop, task }
+    }
+
+    /// Stops it, and waits for that until `end`.
+    async fn end(self, end: Instant) {
+        let Self {
             name,
             stop,
             mut task,
-        } in self.all.into_iter().rev()
-        {
-            let _ = stop.send(());
-            if timeout_at(patience.next(), &mut task).await.is_err() {
-                log_line(&format!("{name} did not end in time, and is left as it is"));
-                task.abort();
-            }
+        } = self;
+        let _ = stop.send(());
+        if timeout_at(end, &mut task).await.is_err() {
+            log_line(&format!("{name} did not end in time, and is left as it is"));
+            task.abort();
         }
     }
 }
@@ -447,6 +561,7 @@ fn about(name: &str, started: &Result<(), NotNow>, told: &mut Option<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::newcomers::Newcomers;
     use cave_home_finder::{Found, Kind, Language, Notice, Standing, Step};
     use cave_home_hub::HomeConfig;
     use std::collections::BTreeMap;
@@ -459,7 +574,7 @@ mod tests {
     /// What the finder finds for each adapter. A new one has its line here, and
     /// its step in `cave_home_finder::Notice`: until then a person reads of the
     /// device that the home cannot take it in yet.
-    const FINDS: [(&str, &[Kind]); 31] = [
+    const FINDS: [(&str, &[Kind]); 32] = [
         ("the history of your home", &[]),
         ("the sun, the zones and the people of your home", &[]),
         ("the calendars of your home", &[]),
@@ -477,6 +592,7 @@ mod tests {
         ("your light strips", &[Kind::Wled]),
         ("your OpenSprinkler", &[]),
         ("your weather station", &[]),
+        ("your monitors for the air", &[Kind::AirMonitor]),
         (
             "your inverters and meters with SunSpec",
             &[Kind::SolarInverter],
@@ -630,6 +746,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }))
         }
 
@@ -644,6 +761,7 @@ mod tests {
                 hiding: Arc::default(),
                 at_home: AtHome::default(),
                 memory: Memory::default(),
+                cameras: Cameras::default(),
             }
         }
     }
@@ -724,6 +842,98 @@ mod tests {
                 (4, "a has stopped"),
             ],
         );
+        Ok(())
+    }
+
+    /// Somebody has added a device on the page: the others do not notice it.
+    #[tokio::test(start_paused = true)]
+    async fn one_of_them_starts_again_with_other_settings() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let parts: Vec<Box<dyn Part>> =
+            vec![Box::new(actor("a", &diary)), Box::new(actor("b", &diary))];
+        let adapters = Adapters::start(parts, place.with()).await;
+        adapters.rules_are_there();
+        sleep(Duration::from_millis(100)).await;
+        diary.take();
+        let again = adapters.again().ok_or("it has not started")?;
+        let new = Actor {
+            has: 2,
+            ..actor("a", &diary)
+        };
+        again.with("a", Some(Box::new(new))).await;
+        sleep(Duration::from_millis(100)).await;
+        let began = [
+            (0, "a stops"),
+            (0, "a has stopped"),
+            (0, "a tries"),
+            (0, "a sees 2"),
+            (0, "a runs"),
+            (0, "a hears of the rules"),
+        ];
+        expect(&diary, &began);
+        assert_eq!(again.at_home().now(Path::new("")).len(), 2);
+        // One that was not there before.
+        again.with("c", Some(Box::new(actor("c", &diary)))).await;
+        sleep(Duration::from_millis(100)).await;
+        let began = [
+            (0, "c tries"),
+            (0, "c sees 2"),
+            (0, "c runs"),
+            (0, "c hears of the rules"),
+        ];
+        expect(&diary, &began);
+        adapters.stop().await;
+        let ends: Vec<String> = diary.take().into_iter().map(|line| line.1).collect();
+        let is_first = |what: &str| ends.iter().position(|line| line == what);
+        assert!(is_first("b stops") < is_first("a stops"), "{ends:?}");
+        assert_eq!(ends.len(), 6, "{ends:?}");
+        // The home stops, and nothing begins any more.
+        again.with("a", Some(Box::new(actor("a", &diary)))).await;
+        expect(&diary, &[]);
+        Ok(())
+    }
+
+    /// Somebody has written something wrong next to the devices of the page since the
+    /// start. The strips that the home has go on without the new one, and nobody reads
+    /// that it is being added.
+    #[tokio::test]
+    async fn a_strip_that_is_kept_out_takes_no_other_along() -> TestResult {
+        let (place, diary) = (Place::new()?, Diary::new());
+        let write = |name: &str, text: &str| std::fs::write(place.0.folder.join(name), text);
+        let found = r#"{"version": 1, "found": [{"id": "wled:1", "kind": "wled",
+            "name": null, "model": null, "unique_id": "1",
+            "place": {"network": ["127.0.0.3:9"]}, "ids": ["service:1"]}]}"#;
+        write("found-devices.json", found)?;
+        let parts: Vec<Box<dyn Part>> = vec![Box::new(actor(LIGHT_STRIPS, &diary))];
+        let adapters = Adapters::start(parts, place.with()).await;
+        let home = Newcomers::new(place.0.folder.clone(), true, adapters.again());
+        diary.take();
+        for by_hand in ["", "wled: 127.0.0.2:9\n"] {
+            write("configuration.yaml", by_hand)?;
+            write("added-devices.yaml", "wled a: 127.0.0.4:9/x\n")?;
+            let refused = home.add("wled:1").await.err().ok_or("it was added")?;
+            assert!(refused.reason.unwrap_or_default().contains("check-config"));
+            expect(&diary, &[]);
+        }
+        // Once that is corrected it is a part of the home, and of a second press
+        // nobody notices anything.
+        write("added-devices.yaml", "wled a: 127.0.0.4:9\n")?;
+        let ends = ["stops", "has stopped"].map(|what| format!("{LIGHT_STRIPS} {what}"));
+        home.add("wled:1")
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        expect(&diary, &[(0, &ends[0]), (0, &ends[1])]);
+        let written = std::fs::read(place.0.folder.join("added-devices.yaml"))?;
+        write("added-devices.yaml", "")?;
+        home.add("wled:1")
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(
+            std::fs::read(place.0.folder.join("added-devices.yaml"))?,
+            b""
+        );
+        assert!(String::from_utf8(written)?.ends_with("\nwled 1: 127.0.0.3:9\n"));
+        adapters.stop().await;
         Ok(())
     }
 
@@ -906,10 +1116,10 @@ mod tests {
                 ..actor("b", &diary)
             }),
         ];
-        let mut adapters = Adapters::start(parts, place.with()).await;
+        let adapters = Adapters::start(parts, place.with()).await;
         // From now on it hangs.
         let hangs = tokio::spawn(std::future::pending::<()>());
-        let before = std::mem::replace(&mut adapters.all[1].task, hangs);
+        let before = std::mem::replace(&mut adapters.all.lock().await.running[1].task, hangs);
         diary.take();
         let begin = Instant::now();
         adapters.stop().await;

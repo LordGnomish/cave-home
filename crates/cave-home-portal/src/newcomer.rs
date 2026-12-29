@@ -21,10 +21,14 @@ pub enum Search {
 /// A device that is not in the home yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewDevice {
+    /// What the hub calls it, for the form that adds it.
+    pub id: String,
     pub sort: Sort,
     /// What it calls itself.
     pub name: Option<String>,
     pub needs: Needs,
+    /// Whether somebody can add it on the page.
+    pub can_be_added: bool,
 }
 
 /// What a device is for the people of the home.
@@ -97,7 +101,7 @@ pub enum Needs {
 }
 
 impl Needs {
-    pub(crate) const fn words(&self) -> Option<Words> {
+    const fn words(&self) -> Option<Words> {
         match self {
             // Its link says it.
             Self::Nothing | Self::ItsSettings(_) => None,
@@ -108,9 +112,19 @@ impl Needs {
             Self::NewerHub => Some(words::NEEDS_A_NEWER_HUB),
         }
     }
+}
 
-    /// Whether it gets in at the hub itself.
+impl NewDevice {
+    /// What somebody has to do, or to have.
+    pub(crate) const fn words(&self) -> Option<Words> {
+        match self.needs {
+            Needs::Button if self.can_be_added => Some(words::PRESS_AND_ADD),
+            _ => self.needs.words(),
+        }
+    }
+
+    /// Whether somebody has to go to the hub itself for it.
     pub(crate) const fn is_added_at_the_hub(&self) -> bool {
-        !matches!(self, Self::ItsSettings(_) | Self::NewerHub)
+        !self.can_be_added && !matches!(self.needs, Needs::ItsSettings(_) | Needs::NewerHub)
     }
 }

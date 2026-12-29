@@ -759,7 +759,7 @@ pub fn clock_time(text: &str) -> Option<Time> {
     Time::from_hms_micro(hour, minute, second, micro).ok()
 }
 
-/// `Z`, `+01`, `+0100` or `+01:00`.
+/// `Z`, `+01`, `+0100` or `+01:00`, perhaps with seconds.
 pub fn offset_in(text: &str) -> Option<UtcOffset> {
     if text.eq_ignore_ascii_case("z") {
         return Some(UtcOffset::UTC);
@@ -776,10 +776,15 @@ pub fn offset_in(text: &str) -> Option<UtcOffset> {
     let number = |part: &str| part.parse::<i32>().ok();
     let (hours, minutes) = match digits.len() {
         2 => (number(&digits)?, 0),
-        4 => (number(&digits[..2])?, number(&digits[2..])?),
+        4 | 6 => (number(&digits[..2])?, number(&digits[2..4])?),
         _ => return None,
     };
-    UtcOffset::from_whole_seconds(sign * (hours * 3600 + minutes * 60)).ok()
+    let seconds = if digits.len() == 6 {
+        number(&digits[4..])?
+    } else {
+        0
+    };
+    UtcOffset::from_whole_seconds(sign * (hours * 3600 + minutes * 60 + seconds)).ok()
 }
 
 /// The point in time `seconds` after the beginning of 1970.
@@ -793,30 +798,55 @@ pub fn stamp_after(seconds: f64, clock: &Clock) -> Option<Stamp> {
 ///
 /// # Upstream: `homeassistant/util/dt.py::_get_timestring`
 pub fn in_words(span: Duration, units: usize) -> String {
-    let half = |rest: i64, whole: i64, length: i64| {
-        i64::from(rest * 2 > length || (rest * 2 == length && whole % 2 == 1))
-    };
-    let whole = span.whole_seconds();
-    let part = i64::from(span.subsec_microseconds());
-    let mut left = whole + half(part, whole, 1_000_000);
-    let mut words = Vec::new();
-    for (name, length) in [
-        ("year", 31_536_000),
-        ("month", 2_592_000),
+    const YEAR: i64 = 31_536_000;
+    const MONTH: i64 = 2_592_000;
+    const UNITS: [(&str, i64); 6] = [
+        ("year", YEAR),
+        ("month", MONTH),
         ("day", 86_400),
         ("hour", 3_600),
         ("minute", 60),
         ("second", 1),
-    ] {
-        if left < length || words.len() == units {
+    ];
+    // From the middle to the even one.
+    let rounded = |left: i64, length: i64| {
+        let (whole, rest) = (left / length, left % length);
+        whole + i64::from(rest * 2 > length || (rest * 2 == length && whole % 2 == 1))
+    };
+    let part = i64::from(span.subsec_microseconds());
+    let mut left = rounded(span.whole_seconds() * 1_000_000 + part, 1_000_000);
+    // The last unit is rounded first, so that 59 minutes and 40 seconds are an
+    // hour and not 60 minutes.
+    let mut rest = left;
+    let mut shown = 0;
+    for (_, length) in UNITS {
+        if rest < length {
             continue;
         }
-        let (mut count, rest) = (left / length, left % length);
-        if words.len() + 1 == units {
-            // The last one is rounded, from the middle to the even one.
-            count += half(rest, count, length);
+        shown += 1;
+        if shown == units {
+            let months = |left: i64| left % YEAR / MONTH;
+            let before = months(left);
+            left += rounded(rest, length) * length - rest;
+            // Twelve months are five days short of a year, and are one all the same.
+            if months(left) >= 12 && (before < 12 || length == MONTH) {
+                left += YEAR - left % YEAR;
+            }
+            break;
         }
-        left = rest;
+        rest %= length;
+    }
+    let mut words = Vec::new();
+    for (name, length) in UNITS {
+        if left < length || (units > 0 && words.len() == units) {
+            continue;
+        }
+        let count = if words.len() + 1 == units {
+            rounded(left, length)
+        } else {
+            left / length
+        };
+        left -= left / length * length;
         let more = if count == 1 { "" } else { "s" };
         words.push(format!("{count} {name}{more}"));
     }

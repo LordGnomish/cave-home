@@ -78,8 +78,11 @@
 //! # }
 //! ```
 
+mod address;
 #[cfg(feature = "tries")]
 pub mod tries;
+
+pub use address::counted_as;
 
 use std::fmt;
 use std::fs::{self, File};
@@ -502,6 +505,15 @@ fn write_private(path: &Path, content: &str) -> io::Result<()> {
     let mut file = cave_home_files::create(path)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()
+}
+
+/// A new password with this many groups of four characters, for a sign-in that is kept
+/// somewhere else than in a file of its own.
+///
+/// # Errors
+/// The operating system gave no random numbers.
+pub fn password(groups: usize) -> io::Result<String> {
+    new_password(groups)
 }
 
 /// A new password with this many groups.

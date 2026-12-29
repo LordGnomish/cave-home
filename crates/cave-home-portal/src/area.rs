@@ -34,11 +34,13 @@ pub enum Domain {
     Scene,
     /// A media player (speaker / TV).
     MediaPlayer,
+    /// The alarm of the house.
+    Alarm,
 }
 
 impl Domain {
     /// All domains, for exhaustive iteration in tests and auto-generation.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Light,
         Self::Switch,
         Self::Fan,
@@ -50,6 +52,7 @@ impl Domain {
         Self::BinarySensor,
         Self::Scene,
         Self::MediaPlayer,
+        Self::Alarm,
     ];
 
     /// Whether a device of this kind has a motor, or can move one, as a scene with
@@ -58,6 +61,13 @@ impl Domain {
     #[must_use]
     pub const fn has_a_motor(self) -> bool {
         matches!(self, Self::Lock | Self::Cover | Self::Scene)
+    }
+
+    /// Whether a device of this kind may take longer than others to answer. One with
+    /// a motor does, and an alarm looks at wrong codes more and more slowly.
+    #[must_use]
+    pub const fn takes_its_time(self) -> bool {
+        self.has_a_motor() || matches!(self, Self::Alarm)
     }
 
     /// Whether a domain is something the resident *controls* (vs. only reads).
@@ -74,6 +84,7 @@ impl Domain {
                 | Self::Climate
                 | Self::Scene
                 | Self::MediaPlayer
+                | Self::Alarm
         )
     }
 }

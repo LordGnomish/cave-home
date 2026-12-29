@@ -108,6 +108,34 @@ fn a_wled_strip() {
     assert!(has(seen.as_ref(), "mac:02005eaa0002"));
 }
 
+/// The keys are those that Home Assistant reads.
+#[test]
+fn a_monitor_for_the_air() {
+    let monitor = |txt: &[&str]| {
+        let host = "airgradient_02005eaa0009.local";
+        by_service(&announced(
+            "_airgradient._tcp",
+            "airgradient_02005eaa0009",
+            host,
+            80,
+            txt,
+        ))
+    };
+    let seen = monitor(&["model=I-9PSL", "serialno=02005EAA0009", "fw_ver=3.1.4"]);
+    let name = "airgradient_02005eaa0009";
+    assert_eq!(
+        short(seen.as_ref()),
+        Some((Kind::AirMonitor, name, "I-9PSL", "02005eaa0009"))
+    );
+    assert!(has(seen.as_ref(), "mac:02005eaa0009"));
+    assert_eq!(detail(seen.as_ref(), "version"), Some("3.1.4"));
+    // One that does not say which one it is goes by its name.
+    assert_eq!(
+        short(monitor(&[]).as_ref()),
+        Some((Kind::AirMonitor, name, "", name))
+    );
+}
+
 #[test]
 fn an_esphome_device() {
     let txt = [

@@ -27,8 +27,45 @@ If a device stays away because its user or its password is wrong, the log of you
 home says so, with the address of the device. After five wrong passwords your home
 takes longer to answer that address, ten seconds at most. Once you have put the
 password right, the device is in with its next try. Devices at other addresses notice
-nothing of it. Behind a bridge or a proxy all devices have one address: there a device
-that comes for the first time can take a few minutes.
+nothing of it. Behind a bridge or a proxy all devices have one address, and with IPv6
+those of one network count as one: there a device that comes for the first time can take
+a few minutes.
+
+## A garage door has its own
+
+The sign-in above is one for all: whoever has it can speak in the name of every
+device. For a lamp that is good enough. A garage door, a lock or an alarm is better
+off with a name and a password of its own:
+
+```sh
+sudo cave-home device-sign-in add garage
+```
+
+This shows a password, once. Enter `garage` as the user and that password in the
+device, and have the device called `garage` in its topics as well:
+
+| Device | Where it is called so |
+| ------ | --------------------- |
+| Tasmota | *Configure MQTT*, the field *Topic*. Leave *Full Topic* as it was |
+| ESPHome | the `name:` of the device, and `topic_prefix:` below `mqtt:` if it is there |
+| Nuki | it is called by the number that is printed on it. Make the sign-in for that: `add 3A4B5C6D` |
+| Others | the first part of its topics: `garage/state`, `garage/set`. Where it introduces itself, the part behind the kind: `homeassistant/cover/garage/config` |
+
+- Until the device signs in with it, everything goes on as before.
+- All topics that begin with `garage/` are its own then, and those with `garage` behind
+  `cmnd/`, `stat/`, `tele/`, `home/`, `homie/`, `nuki/` or `valetudo/`. If a thermometer in
+  the garage says `home/garage/temperature`, choose another name for the door.
+- From then on nobody else speaks as `garage`, or opens it by a message or by a button
+  that they announce. That goes for programs of your own as well, which send it
+  commands with the sign-in for all: have a [rule](rules.md) of your home do that.
+  All others can still hear what it says and what it is told.
+- The device says and hears what is its own, and nothing else. When somebody has got at
+  the lamp on the porch, and it has a sign-in of its own, that is all they have.
+- A bridge that speaks for many devices, such as Zigbee2MQTT, keeps the sign-in for all.
+
+`sudo cave-home device-sign-in` shows who has their own and who shares one, and
+`sudo cave-home device-sign-in remove garage` takes it away again. A password that is
+lost cannot be shown again: take it away, and make a new one.
 
 ## Who introduces itself
 
@@ -67,6 +104,16 @@ mqtt:
 
 A lock that was in your home before this line was needed stays there, so that your
 rules go on locking the door. The log says what to write each time your home starts.
+
+What opens something does it now or not at all: a lock, a valve, an alarm system,
+a door, a gate, a garage. A blind that does not say what it is counts as a gate. What
+you want of them counts for ten seconds. If it is not connected, you see an error,
+and it does not open later, when it is back and nobody stands in front of it any
+more. A device that sleeps most of the time can say in its announcement that your
+home is to wait for it, and for how many seconds: `message_expiry_interval`, next to
+`qos: 1` or `retain: true`. Closing a valve is the exception: with `qos: 1` or
+`retain: true` it hears that it is to close whenever it is back, so that no water runs
+on.
 
 A button of a remote control is an event in your home. It shows when it was
 pressed last, and a rule can wait for it. `sudo cave-home devices` shows what it
@@ -110,6 +157,22 @@ stands in `mqtt:` in Home Assistant is not used: the address and the
 sign-in of another computer, because your devices sign in to your home, and
 things that somebody has described by hand.
 
+## A device that has moved
+
+Your home knows each thing by the place at which it introduced itself first, also
+after a restart. If something else says that it is the same one, it is left out, and
+the log names both places. So the switch or the lock that your rules mean stays the one
+it was.
+
+Sometimes a device has really moved: a new program or a new name in its settings
+gives it another place. Then send an empty message to the old one, which the log
+names, and have the device introduce itself again (many do when they are switched
+off and on). It keeps its name, its room and its rules:
+
+```sh
+mosquitto_pub -h 192.0.2.7 -u home -P "the password" -r -n -t homeassistant/switch/old/config
+```
+
 ## What is not possible yet
 
 - Things that somebody has described by hand in `configuration.yaml`.
@@ -130,7 +193,9 @@ sudo journalctl -u cave-home | grep "cannot be shown"
 ```
 
 One device can have 256 things in your home, and one announcement up to 512 parts.
-What goes beyond that is left out, and the log says so.
+All that devices say about themselves takes 64 megabytes of memory at most, and a
+quarter of that for one device; an ordinary home needs a hundredth of it. What goes
+beyond that is left out, and the log says so.
 
 There is no line for a part that the device itself has marked as not needed at
 first (`enabled_by_default: false`), and it is not shown. Nor is there one for a

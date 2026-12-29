@@ -61,8 +61,10 @@ pub struct Site {
     pub origins: Origins,
     pub refusals: Refusals,
     pub energy: Option<Arc<dyn EnergySource>>,
-    /// How many codes each lock has had.
+    /// How many codes each lock and each alarm has had.
     pub codes: Codes,
+    /// Held by whoever writes on a list: two people can add the same at once.
+    pub lists: tokio::sync::Mutex<()>,
 }
 
 /// Whoever has sent a request, as far as it says.
@@ -128,6 +130,7 @@ impl Site {
             Method::POST => match path {
                 serving::SIGN_IN => self.sign_in(address, reader, &host, request).await,
                 serving::SIGN_OUT => self.sign_out(&reader, &host, request).await,
+                serving::NEW_DEVICES => self.add_device(&reader, &host, request).await,
                 serving::ACTION => self.action(reader, &host, request, Address::Home).await,
                 path if serving::list_of(path).is_some() => {
                     self.write_on_a_list(&reader, &host, request).await
@@ -388,7 +391,7 @@ async fn form(request: Request<Incoming>, cookies: &[Cookie]) -> Option<Form> {
 /// Whether there is a page at `path` that somebody can come back to from a
 /// form.
 fn has_forms(path: &str) -> bool {
-    [serving::SIGN_IN, serving::SIGN_OUT].contains(&path)
+    [serving::SIGN_IN, serving::SIGN_OUT, serving::NEW_DEVICES].contains(&path)
         || Address::of(path).is_some()
         || serving::list_of(path).is_some()
 }

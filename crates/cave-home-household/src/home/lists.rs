@@ -30,16 +30,18 @@ struct Inner {
 struct Known {
     id: String,
     entity: OwnEntity,
-    /// `None` if nobody can read it, and after the stop. Held while the file is
-    /// written.
-    list: Mutex<Option<List>>,
+    /// Held by whoever changes the list, until the disk has it.
+    turn: Mutex<()>,
+    /// `None` if nobody can read it, and after the stop. Nobody holds it for long:
+    /// whoever looks at a list does not wait for the disk.
+    list: Mutex<Option<Arc<List>>>,
 }
 
 impl Known {
     /// Show how many entries are left as the list is now. Two changes can be shown
     /// in the other order, and both show the same then.
     fn show(&self) -> Result<(), ListsError> {
-        let left = self.list.lock().as_ref().map(List::left);
+        let left = self.list.lock().as_ref().map(|list| list.left());
         let Some(left) = left else {
             return Ok(self.entity.set_available(false)?);
         };
@@ -111,7 +113,9 @@ impl Lists {
         let _ = spawn_blocking(move || {
             for known in &inner.known {
                 // It waits for whoever is writing.
+                let turn = known.turn.lock();
                 *known.list.lock() = None;
+                drop(turn);
                 // In a home that has stopped there is nothing to be done.
                 let _ = known.entity.set_available(false);
             }
@@ -167,7 +171,8 @@ impl Inner {
             known.push(Known {
                 id: config.id,
                 entity,
-                list: Mutex::new(list.ok()),
+                turn: Mutex::default(),
+                list: Mutex::new(list.ok().map(Arc::new)),
             });
         }
         let inner = Arc::new(Self {
@@ -192,8 +197,7 @@ impl Inner {
             home.add_service(add_item(), move |asked, new| {
                 change(&adds, asked.entity.unique_id, move |list, clock| {
                     if list.is_full() {
-                        let why = "the list is full — take out what is done";
-                        return Err(ControlError::Unsuitable(why.to_owned()));
+                        return Err(full());
                     }
                     list.add(new.item.clone(), new.due(clock), new.description());
                     Ok(true)
@@ -201,9 +205,12 @@ impl Inner {
             })?,
             home.add_service(update_item(), move |asked, update| {
                 change(&updates, asked.entity.unique_id, move |list, clock| {
-                    let now = clock.now();
+                    let (now, before) = (clock.now(), list.length());
                     list.update(&update.item, update.change(clock), now)
                         .map_err(missing)?;
+                    if list.is_too_long(before) {
+                        return Err(full());
+                    }
                     Ok(true)
                 })
             })?,
@@ -223,9 +230,8 @@ impl Inner {
                 async move {
                     let lists = lists.ok_or_else(gone)?;
                     let known = lists.known(&asked.entity.unique_id)?;
-                    let said = known.list.lock().as_ref().map(|list| list.said(&of));
-                    let said = said.ok_or_else(gone)?;
-                    Ok(Some(json!({ "items": said })))
+                    let list = known.list.lock().clone().ok_or_else(gone)?;
+                    Ok(Some(json!({ "items": list.said(&of) })))
                 }
             })?,
         ])
@@ -243,8 +249,9 @@ impl Inner {
         change: impl FnOnce(&mut List, &Clock) -> Result<bool, ControlError>,
     ) -> Result<(), ControlError> {
         let known = self.known(id)?;
-        let mut list = known.list.lock();
-        let mut changed = list.clone().ok_or_else(gone)?;
+        let turn = known.turn.lock();
+        let list = known.list.lock().clone().ok_or_else(gone)?;
+        let mut changed = List::clone(&list);
         if !change(&mut changed, self.home.clock())? {
             return Ok(());
         }
@@ -252,9 +259,9 @@ impl Inner {
             let why = format!("the disk of your home does not take it ({error})");
             ControlError::Unsuitable(why)
         })?;
-        *list = Some(changed);
-        // Whoever hears of the change may ask for the list.
-        drop(list);
+        *known.list.lock() = Some(Arc::new(changed));
+        // Whoever hears of the change may make another one.
+        drop(turn);
         // A home that has stopped shows nothing any more.
         self.home.bus().in_turn(&mut || drop(known.show()));
         Ok(())
@@ -282,6 +289,122 @@ fn gone() -> ControlError {
     ControlError::Unsuitable("your home does not have this list at the moment".to_owned())
 }
 
+fn full() -> ControlError {
+    ControlError::Unsuitable("the list is full — take out what is done".to_owned())
+}
+
 fn missing(Missing(name): Missing) -> ControlError {
     ControlError::Unsuitable(format!("there is no `{name}` in the list"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ListConfig, Lists, ListsConfig};
+    use cave_home_hub::{Home, HomeConfig};
+    use serde_json::json;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::mpsc::{Sender, channel};
+    use std::time::Duration;
+    use tokio::sync::oneshot;
+    use tokio::task::{JoinHandle, spawn_blocking};
+
+    type TestError = Box<dyn std::error::Error + Send + Sync>;
+
+    /// A home whose disk is slow: it has begun to write "Milk" into `todo.shopping`,
+    /// and ends when it is told, or after five seconds.
+    struct Slow {
+        folder: PathBuf,
+        home: Home,
+        lists: Lists,
+        end: Sender<()>,
+        /// Whether it was told.
+        change: JoinHandle<bool>,
+    }
+
+    impl Slow {
+        async fn new(name: &str) -> Result<Self, TestError> {
+            let name = format!("cave-home-lists-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            fs::create_dir_all(&folder)?;
+            let data_dir = folder.clone();
+            let home = Home::start(HomeConfig { data_dir })?;
+            let shopping = ListConfig {
+                id: "shopping".to_owned(),
+                name: "Shopping".to_owned(),
+            };
+            let lists = vec![shopping];
+            let lists = Lists::start(ListsConfig { lists }, home.clone()).await?;
+            let (begun, has_begun) = oneshot::channel();
+            let (end, ends) = channel();
+            let inner = lists.0.clone();
+            let change = spawn_blocking(move || {
+                let mut was_told = false;
+                let changed = inner.change("shopping", |list, _| {
+                    list.add("Milk".to_owned(), None, None);
+                    let _ = begun.send(());
+                    was_told = ends.recv_timeout(Duration::from_secs(5)).is_ok();
+                    Ok(true)
+                });
+                changed.is_ok() && was_told
+            });
+            has_begun.await?;
+            Ok(Self {
+                folder,
+                home,
+                lists,
+                end,
+                change,
+            })
+        }
+
+        /// How many entries `todo.get_items` says.
+        async fn count(&self) -> Result<Option<usize>, TestError> {
+            let services = self.home.services();
+            let data = json!({ "entity_id": "todo.shopping" });
+            let answer = services.call("todo", "get_items", Some(data), None, true);
+            let answer = answer.await?.ok_or("no answer")?;
+            Ok(answer["todo.shopping"]["items"].as_array().map(Vec::len))
+        }
+    }
+
+    /// The home has one thread for its devices, rules and pages. It is not to stand
+    /// still for as long as a slow disk needs for a list.
+    #[tokio::test]
+    async fn whoever_looks_at_a_list_does_not_wait_for_the_disk() -> Result<(), TestError> {
+        let mut slow = Slow::new("look").await?;
+        // It counts once the disk has it.
+        assert_eq!(slow.count().await?, Some(0));
+        let _ = slow.end.send(());
+        assert!(
+            (&mut slow.change).await?,
+            "somebody has waited for the disk"
+        );
+        assert_eq!(slow.count().await?, Some(1));
+        slow.lists.stop().await;
+        slow.home.stop().await?;
+        fs::remove_dir_all(&slow.folder)?;
+        Ok(())
+    }
+
+    /// What somebody has written down at the last moment is in the file, and nobody
+    /// writes into it after the stop.
+    #[tokio::test]
+    async fn the_stop_waits_for_whoever_writes() -> Result<(), TestError> {
+        let slow = Slow::new("stop").await?;
+        let inner = slow.lists.0.clone();
+        let stop = tokio::spawn(async move { slow.lists.stop().await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!stop.is_finished());
+        let _ = slow.end.send(());
+        assert!(slow.change.await?);
+        stop.await?;
+        let late = spawn_blocking(move || inner.change("shopping", |_, _| Ok(true)));
+        assert!(late.await?.is_err());
+        let text = fs::read_to_string(slow.folder.join("lists/shopping.json"))?;
+        assert!(text.contains("Milk"), "{text}");
+        slow.home.stop().await?;
+        fs::remove_dir_all(&slow.folder)?;
+        Ok(())
+    }
 }

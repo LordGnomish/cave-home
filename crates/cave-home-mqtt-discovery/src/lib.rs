@@ -96,9 +96,22 @@
 //!   device, and from the rules. If nobody listens at the topic of a command,
 //!   the device is not connected. That is an error for whoever asked, and
 //!   nothing has changed.
+//! - **How long a command counts.** A device can say it
+//!   (`message_expiry_interval`). It is told in the way it asks for (`qos`,
+//!   `retain`), so the broker can keep a command until it is back. What opens
+//!   something and does not say how long a command counts is told for ten seconds, at
+//!   `QoS` 0 and not retained, whatever it asks for: a lock, a valve, an alarm, and a
+//!   cover that does not say that it is a blind, a curtain, a shade or a shutter. No
+//!   gate opens later, when nobody stands in front of it any more. A switch or a
+//!   button that moves a gate does not say so, and is told like every other one.
+//!   Only that a valve is to close goes out as it asks for: water that runs on does
+//!   more harm than a valve that closes late.
 //! - **After a restart** of the hub things that were there before are there at
 //!   once, `unavailable` until they have introduced themselves again. The order
-//!   in which the broker hands out what it has kept does not matter. When the
+//!   in which the broker hands out what it has kept does not matter. A thing is
+//!   taken only from the topic it was announced at before, which is in a file in
+//!   the data folder. It can move after an empty message or `migrate_discovery`
+//!   at the old one. When the
 //!   hub has listened everywhere it says `online` at `homeassistant/status`, and
 //!   `offline` when it stops, and both are kept for devices that connect later.
 //!   Many devices answer by saying everything again.
@@ -135,10 +148,12 @@
 //! |------|---------|----------|
 //! | things of one device | [`MAX_ENTITIES_OF_A_DEVICE`] | the next one is left out |
 //! | things, devices with those in them | [`MAX_ENTITIES`], [`MAX_DEVICES`] | the next one is left out; those the home knows keep their place |
+//! | the memory for all announcements | about 64 MiB, a quarter of it for one device; an ordinary thing takes 13 KiB, and each word it can be set to 320 bytes | the next one is left out, and one that is there stays as it was; those the home knows have twice as much, so that they come back |
 //! | an announcement | 32 KiB for one thing, 256 KiB for a device | it is left out |
 //! | what all parts of a device have in common | 4 KiB, 16 topics that say whether they are there, 512 parts | it is left out |
 //! | what `~` puts into the topics of a thing | 64 KiB | it is left out |
 //! | any other message | 1 MiB | it is not looked at |
+//! | the time for a message | 1 second for all things that hear it, together | those that take longer than 2 milliseconds do not hear it any more, and the log names their device |
 //! | things that belong to no device | [`MAX_ENTITIES_WITHOUT_DEVICE`] | the next one is left out |
 //! | a template | 4096 bytes, 64 products, 10 000 steps, fewer the more there is to look at, 256 KiB of text; its filters can add four times what it is given, or 4 KiB, and look at 20 000 items; what goes to every item of a list has 255 bytes; a list is sorted by four names | the announcement is left out, or the message is not used |
 //! | a word that a device says of itself | 255 bytes | it is not used |
@@ -184,6 +199,7 @@ mod fields;
 mod kinds;
 mod moments;
 mod notes;
+mod origins;
 mod routes;
 mod template;
 mod text;
@@ -191,7 +207,7 @@ mod version;
 mod weight;
 mod wish;
 
-pub use adapter::{MqttDiscovery, Settings};
+pub use adapter::{MqttDiscovery, Owners, Settings};
 pub use devices::{
     MAX_DEVICES, MAX_ENTITIES, MAX_ENTITIES_OF_A_DEVICE, MAX_ENTITIES_WITHOUT_DEVICE,
 };

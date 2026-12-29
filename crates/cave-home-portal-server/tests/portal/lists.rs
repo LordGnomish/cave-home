@@ -8,6 +8,7 @@ use cave_home_automation::event_bus::{EVENT_CALL_SERVICE, Event};
 use cave_home_household::home::{ListConfig, Lists, ListsConfig};
 use cave_home_hub::TestClock;
 use cave_home_portal::label::Lang;
+use cave_home_portal::page::Problem;
 use cave_home_portal::serving::{LONGEST_ENTRY, PAGE_HEADERS};
 use cave_home_portal::words;
 use serde_json::{Value, json};
@@ -124,7 +125,8 @@ async fn what_is_on_the_list_is_not_added_again() -> TestResult {
     let (hub, lists) = start(&folder).await?;
     let mut browser = hub.signed_in("en").await?;
     for name in ["Milk", "milk", " MILK", "", "   "] {
-        send(&mut browser, &[("action", "add"), ("name", name)]).await?;
+        let answer = send(&mut browser, &[("action", "add"), ("name", name)]).await?;
+        assert_eq!(answer.leads_to(), Some(SHOPPING), "{name:?}: {answer:?}");
         let page = browser.get(SHOPPING).await?.body;
         assert!(!page.contains("role=\"alert\""), "{name:?}: {page}");
     }
@@ -135,6 +137,39 @@ async fn what_is_on_the_list_is_not_added_again() -> TestResult {
     send(&mut browser, &[("action", "add"), ("name", "Milk")]).await?;
     let expected = [("Milk".to_owned(), true), ("Milk".to_owned(), false)];
     assert_eq!(names(&hub).await?, expected);
+    lists.stop().await;
+    hub.stop().await
+}
+
+/// They do so at the same moment.
+#[tokio::test]
+async fn what_two_people_add_at_once_is_there_once() -> TestResult {
+    let folder = Scratch::new()?;
+    let (hub, lists) = start(&folder).await?;
+    let (mut ada, mut ben) = (hub.signed_in("en").await?, hub.signed_in("en").await?);
+    for number in 1..=30 {
+        let name = format!("Thing {number}");
+        let fields = [("action", "add"), ("name", &*name)];
+        tokio::try_join!(send(&mut ada, &fields), send(&mut ben, &fields))?;
+        assert_eq!(names(&hub).await?.len(), number, "{name}");
+    }
+    lists.stop().await;
+    hub.stop().await
+}
+
+/// The disk is full, say. Whoever looks after the hub finds that in the log.
+#[tokio::test]
+async fn the_log_says_why_nothing_was_written() -> TestResult {
+    let folder = Scratch::new()?;
+    let (hub, lists) = start(&folder).await?;
+    let mut browser = hub.signed_in("en").await?;
+    // A file stands where the folder of the lists belongs.
+    fs::write(folder.path().join("lists"), "")?;
+    let answer = send(&mut browser, &[("action", "add"), ("name", "Milk")]).await?;
+    assert_eq!(answer.status, Problem::Hub.status(), "{answer:?}");
+    let lines = hub.lines.all();
+    let line = lines.last().ok_or("no line")?;
+    assert!(line.contains("the disk of your home"), "{line}");
     lists.stop().await;
     hub.stop().await
 }

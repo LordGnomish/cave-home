@@ -803,3 +803,137 @@ actions test.say
 --- course
 +1 event go
 +3
+
+=== a step that is only there for some
+state input_boolean.guests off
+actions test.say
+--- rules
+- alias: Enabled
+  triggers: { trigger: event, event_type: go }
+  variables:
+    loud: "{{ trigger.event.data.loud }}"
+  actions:
+    - action: test.say
+      data: { text: by a variable }
+      enabled: "{{ loud }}"
+    - variables: { later: "{{ not loud }}" }
+    - action: test.say
+      data: { text: by a later one }
+      enabled: "{{ later }}"
+    - action: test.say
+      data: { text: by a state }
+      enabled: "{{ is_state('input_boolean.guests', 'on') }}"
+    - condition: template
+      value_template: "{{ loud }}"
+      enabled: "{{ trigger.event.data.checked }}"
+    - action: test.say
+      data: { text: end }
+--- course
++1 event go {"loud": true, "checked": true}
++1 event go {"loud": false, "checked": false}
++1 set input_boolean.guests on
++1 event go {"loud": false, "checked": true}
+
+=== what a trigger of a wait says
+state light.desk off
+actions test.say
+--- rules
+- alias: Said
+  triggers: { trigger: event, event_type: go }
+  variables: { who: the rule, when: before }
+  actions:
+    - wait_for_trigger:
+        - trigger: state
+          entity_id: light.desk
+          to: "on"
+          variables: { who: the lamp, how: "{{ trigger.to_state.state }}" }
+        - trigger: event
+          event_type: stop
+          variables: { who: the event }
+      timeout: 60
+    - action: test.say
+      data:
+        who: "{{ who }}"
+        when: "{{ when }}"
+        how: "{{ how | default('nothing') }}"
+        by: "{{ wait.trigger.platform if wait.trigger else 'nobody' }}"
+        first: "{{ trigger.platform }}"
+    - if: "{{ true }}"
+      then:
+        - wait_for_trigger:
+            trigger: event
+            event_type: inside
+            variables: { who: from inside }
+        - action: test.say
+          data: { who: "{{ who }}" }
+    - action: test.say
+      data: { who: "{{ who }}" }
+--- course
++1 event go
++1 set light.desk on
++1 event inside
++1 event go
++1 event stop
++1 event inside
++1 event go
++61 event inside
+
+=== an end that is no mistake and has an answer
+actions test.say
+--- rules
+- alias: Stop
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - variables: { answer: { a: 1 } }
+    - action: test.say
+    - stop: enough
+      error: false
+      response_variable: answer
+    - action: test.say
+--- course
++1 event go
+
+=== an end that is a mistake has no answer
+actions test.say
+--- rules
+- alias: Stop
+  triggers: { trigger: event, event_type: go }
+  actions:
+    - variables: { answer: { a: 1 } }
+    - stop: enough
+      error: true
+      response_variable: answer
+--- course
++1 event go
+
+=== an attribute does not say since when
+state climate.bath heat {"hvac_action": "heating"}
+actions test.say
+--- rules
+- alias: Since
+  triggers: { trigger: event, event_type: go }
+  conditions:
+    - condition: state
+      entity_id: climate.bath
+      attribute: hvac_action
+      state: heating
+      for: 10
+  actions: { action: test.say }
+--- course
++20 event go
+
+=== a state that another entity says has no time
+state input_select.wanted home
+state input_select.mode home
+actions test.say
+--- rules
+- alias: Since
+  triggers: { trigger: event, event_type: go }
+  conditions:
+    - condition: state
+      entity_id: input_select.mode
+      state: input_select.wanted
+      for: 10
+  actions: { action: test.say }
+--- course
++20 event go

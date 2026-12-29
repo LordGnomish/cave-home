@@ -9,7 +9,7 @@ use cave_home_hub::service::{EntityService, Field, Fields, Whom};
 use cave_home_hub::{Clock, SupportsResponse};
 use serde_json::Value;
 use time::macros::format_description;
-use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime};
+use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// What a list can do (`TodoListEntityFeature`): all but changing the order.
 pub const FEATURES: u32 = CREATE | DELETE | UPDATE | 16 | 32 | 64;
@@ -194,37 +194,37 @@ fn edit<T>(
     }
 }
 
+/// A day of a year with four figures and no sign: the file of the list has no other.
 fn day(text: &str) -> Option<Date> {
-    Date::parse(
-        text,
-        format_description!("[year]-[month padding:none]-[day padding:none]"),
-    )
-    .ok()
+    let form = format_description!("[year]-[month padding:none]-[day padding:none]");
+    let day = Date::parse(text, &form).ok();
+    day.filter(|day| day.year() > 0)
 }
 
 /// `2027-01-05 09:00:00`, also without the seconds or the time, and perhaps with how far it is
-/// from Greenwich behind it.
+/// from Greenwich behind it. A template says parts of a second as well (`now()`).
 fn moment(text: &str) -> Option<Said> {
     if let Some(day) = day(text) {
         return Some(Said::Wall(day.midnight()));
     }
-    let text = text.replacen('T', " ", 1);
-    let wall = |text: &str| {
-        let form = format_description!(
-            "[year]-[month padding:none]-[day padding:none] [hour padding:none]:[minute][optional [:[second]]]"
-        );
-        PrimitiveDateTime::parse(text, &form).ok()
-    };
-    if let Some(time) = wall(&text) {
-        return Some(Said::Wall(time));
+    let (date, clock) = text.split_once(['T', ' '])?;
+    let (clock, offset) = clock.split_at(clock.find(['Z', '+', '-']).unwrap_or(clock.len()));
+    let form = format_description!(
+        "[hour padding:none]:[minute][optional [:[second][optional [.[subsecond]]]]]"
+    );
+    let time = day(date)?.with_time(Time::parse(clock, &form).ok()?);
+    // `+03:00`, `+0300` or `+03`.
+    let form = format_description!(
+        version = 2,
+        "[offset_hour sign:mandatory][optional [[offset_minute]]]"
+    );
+    match offset {
+        "" => Some(Said::Wall(time)),
+        "Z" => Some(Said::Moment(time.assume_utc())),
+        offset => UtcOffset::parse(&offset.replacen(':', "", 1), &form)
+            .ok()
+            .map(|offset| Said::Moment(time.assume_offset(offset))),
     }
-    if let Some(time) = text.strip_suffix('Z') {
-        return wall(time).map(|time| Said::Moment(time.assume_utc()));
-    }
-    let (time, offset) = text.split_at_checked(text.len().checked_sub(6)?)?;
-    let form = format_description!("[offset_hour sign:mandatory]:[offset_minute]");
-    let offset = time::UtcOffset::parse(offset, &form).ok()?;
-    wall(time).map(|time| Said::Moment(time.assume_offset(offset)))
 }
 
 impl Said {

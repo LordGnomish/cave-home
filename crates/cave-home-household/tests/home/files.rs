@@ -29,13 +29,18 @@ async fn a_list_is_the_same_after_a_restart() -> TestResult {
         json!({ "item": "Süt", "status": "completed" }),
     )
     .await?;
+    // The first and the last day that there are.
+    for due in ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"] {
+        rig.call("add_item", json!({ "item": due, "due_datetime": due }))
+            .await?;
+    }
     let before = rig.items().await?;
     let scratch = rig.stop().await?;
     let mode = fs::metadata(scratch.file())?.permissions().mode();
     assert_eq!(mode & 0o777, 0o600, "it is nobody else's");
     let rig = Rig::with(scratch, shopping()).await?;
     assert_eq!(rig.items().await?, before);
-    assert_eq!(rig.state("todo.shopping").as_deref(), Some("1"));
+    assert_eq!(rig.state("todo.shopping").as_deref(), Some("3"));
     rig.stop().await?;
     Ok(())
 }
@@ -110,6 +115,31 @@ async fn what_the_disk_does_not_take_is_not_in_the_list() -> TestResult {
     Ok(())
 }
 
+/// A full disk has its room back.
+#[tokio::test]
+async fn nothing_is_left_of_a_file_that_did_not_come_to_its_end() -> TestResult {
+    let rig = Rig::new().await?;
+    // A folder stands where the file belongs.
+    fs::create_dir_all(rig.scratch.file())?;
+    let failed = rig.call("add_item", json!({ "item": "Milk" })).await;
+    assert!(failed.is_err());
+    let folder = rig.scratch.path().join("lists");
+    let files = || -> std::io::Result<Vec<_>> {
+        let files = fs::read_dir(&folder)?;
+        files.map(|one| Ok(one?.file_name())).collect()
+    };
+    assert_eq!(files()?, ["shopping.json"]);
+    // What a loss of power has left there is in nobody's way. A copy of the home does
+    // not have files with such a name.
+    fs::remove_dir(rig.scratch.file())?;
+    fs::write(folder.join(".shopping.json.unfinished"), "{")?;
+    rig.call("add_item", json!({ "item": "Milk" })).await?;
+    assert_eq!(files()?, ["shopping.json"]);
+    assert_eq!(rig.items().await?.len(), 1);
+    rig.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn nothing_changes_after_the_stop() -> TestResult {
     let rig = Rig::new().await?;
@@ -176,6 +206,17 @@ async fn a_full_list_takes_no_more() -> TestResult {
         let rig = Rig::with(scratch, shopping()).await?;
         let full = rig.call("add_item", json!({ "item": "b" })).await;
         assert!(full.is_err_and(|error| error.contains("full")));
+        // A longer text needs room as well. Whatever else happens to an entry does not.
+        let longer = json!({ "item": "1", "description": format!("{about}x") });
+        let longer = rig.call("update_item", longer).await;
+        let has_room = about.is_empty();
+        assert_eq!(longer.is_ok(), has_room, "{longer:?}");
+        for change in [
+            json!({ "item": "1", "status": "completed" }),
+            json!({ "item": "1", "description": null }),
+        ] {
+            rig.call("update_item", change).await?;
+        }
         rig.call("remove_item", json!({ "item": "0" })).await?;
         rig.call("add_item", json!({ "item": "b" })).await?;
         assert_eq!(rig.items().await?.len(), count);

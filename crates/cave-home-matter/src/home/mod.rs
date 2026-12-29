@@ -29,8 +29,8 @@
 //!
 //! # What the home gets
 //!
-//! What Home Assistant shows of such a device, release 2026.5.2
-//! (`components/matter`, Apache-2.0): the domains, classes, units, names and
+//! What Home Assistant shows of such a device (`components/matter`,
+//! Apache-2.0; `parity.manifest.toml` says in which release): the domains, classes, units, names and
 //! unique ids are those of its integration.
 //!
 //! | the device has | in the home |
@@ -39,7 +39,8 @@
 //! | power, voltage, current, energy | `sensor` in W, V, A and kWh |
 //! | a button | `event`, whose state is the time of the last press |
 //! | contact, movement, water, smoke | `binary_sensor` |
-//! | temperature, humidity, light, battery, air | `sensor` |
+//! | temperature, humidity, light, battery, air, soil | `sensor` |
+//! | a garage door, a gate, a roof window | `cover` |
 //! | a blind, a lock, a thermostat | `cover`, `lock`, `climate` |
 //! | others behind it (a bridge) | a device for each of them |
 //!
@@ -66,9 +67,11 @@
 //! device is taken, and [`NewDevice::warning`] says that nobody here knows its
 //! maker. A device that contradicts itself is not taken.
 
+mod closures;
 mod keeper;
 mod kinds;
 mod member;
+mod names;
 mod picture;
 mod states;
 mod tell;

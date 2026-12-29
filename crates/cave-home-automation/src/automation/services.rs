@@ -5,7 +5,7 @@
 //! start of the home, as its text says (`initial_state`). Home Assistant
 //! remembers it (`RestoreEntity`); nothing here writes it down.
 //!
-//! # Upstream: `homeassistant/components/automation/__init__.py::async_setup`
+//! # Upstream: `homeassistant/components/automation/services.py`
 
 use std::sync::{Arc, Weak};
 

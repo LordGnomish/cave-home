@@ -13,6 +13,8 @@
 //! as often as it likes, so the password is long: 24 characters, each drawn
 //! evenly from 19, are 101.9 bits.
 //!
+//! A single device can have its own instead (`src/own_sign_ins.rs`).
+//!
 //! Whoever has typed another name and another password into their lamps already
 //! can put those into the file instead.
 

@@ -33,12 +33,12 @@ linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 
 [ratios]
-# Counted, not estimated: 21 entries under [[mapped]], 12 under [[unmapped]].
-fill_ratio          = 0.64
-fill_ratio_basis    = "21 [[mapped]] of 33 [[mapped]] + [[unmapped]] entries in this file"
+# Counted, not estimated: 22 entries under [[mapped]], 12 under [[unmapped]].
+fill_ratio          = 0.65
+fill_ratio_basis    = "22 [[mapped]] of 34 [[mapped]] + [[unmapped]] entries in this file"
 test_port_ratio     = 0.0   # the tests are written for this crate
 adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
-honest_ratio        = 1.00  # 0.64 / (0.64 + (1-0.64)*(1-1.00))
+honest_ratio        = 1.00  # 0.65 / (0.65 + (1-0.65)*(1-1.00))
 
 # ---- mapped (implemented and tested) -----------------------------------------
 
@@ -91,7 +91,7 @@ spec = "A button calls the service of the home for it, if the page offers it at 
 ours = "src/action.rs::carry_out, src/refusal.rs::{Refusal,Refusals}"
 
 [[mapped]]
-spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position, a temperature, a mode, a programme, how fast, how loud, a source. The code of a lock goes from the form into the call and nowhere else; after five that have not moved the lock it takes one a minute, whoever types it. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of blinds and as many of garages, 24 of lights, 15 of locks, 192 of thermostats, 192 of fans and 288 of players. The page says since when a device is as it is once that has changed: a start of the home is no change. The stream of the page has the device, what belongs to it, and nothing else"
+spec = "The page of a device, and a call with a value: brightness, a white, a colour, an effect, a position, a temperature, a mode, a programme, how fast, how loud, a source. The code of a lock goes from the form into the call and nowhere else; after five that have not moved the lock it takes one a minute, whoever types it, and so does an alarm of another maker that five have not turned off. It is asked for by the names Home Assistant has for the services, and only for what the page offers at this moment. A test compares that with what the home takes, for 256 kinds of blinds and as many of garages, 24 of lights, 15 of locks, 192 of thermostats, 192 of fans and 288 of players. The page says since when a device is as it is once that has changed: a start of the home is no change. The stream of the page has the device, what belongs to it, and nothing else"
 ours = "src/device.rs::Device, src/wish.rs::carry_out, src/codes.rs::Codes, src/changes.rs::Changes, src/site/device.rs"
 
 [[mapped]]
@@ -125,6 +125,10 @@ ours = "src/streams.rs::Streams, src/events.rs::Events"
 [[mapped]]
 spec = "What the person at the hub reads, in the words of the home and with nothing of the household's in it"
 ours = "src/words.rs, src/error.rs, src/settings.rs::Log, docs/ui-language.md"
+
+[[mapped]]
+spec = "An address for devices that only send, such as a weather station: a form, without a sign-in, at a path that nobody can guess (Deliveries, `/api/webhook/` as in Home Assistant). Without somebody who listens there is none. Of each device it takes so many in a minute, and it knows so many devices (src/limits.rs). Whoever asks there gets the answer for a page that does not exist, and the listener is told"
+ours = "src/deliveries.rs, src/door.rs::Door::answer"
 
 # ---- unmapped (not in this crate) --------------------------------------------
 

@@ -2,7 +2,7 @@
 //! The files of the lists. Nothing here deletes one.
 
 use super::item::List;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -34,19 +34,26 @@ impl Shelf {
     }
 
     /// Write the list `id` so that whoever reads it finds the whole one, or the
-    /// one from before.
+    /// one from before. It is on the disk then, whatever happens to the power.
     pub fn write(&self, id: &str, list: &List) -> io::Result<()> {
         let bytes = list.to_bytes()?;
         cave_home_files::create_folder(&self.0)?;
         let path = self.file(id);
-        let new = path.with_extension("new");
+        // A copy of the home does not have files with such a name.
+        let new = self.0.join(format!(".{id}.json.unfinished"));
         match fs::remove_file(&new) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
         let mut file = cave_home_files::create(&new)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(&new, path)
+        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+        let written = written.and_then(|()| fs::rename(&new, path));
+        if let Err(error) = written {
+            // A full disk needs the room.
+            let _ = fs::remove_file(&new);
+            return Err(error);
+        }
+        // The new name is on the disk as well.
+        File::open(&self.0)?.sync_all()
     }
 }

@@ -4,6 +4,7 @@
 //! others), so a page can do what a rule can.
 
 use crate::days::cut;
+use crate::refusal::Refusal;
 use crate::view::moment;
 use cave_home_hub::{Clock, Home};
 use cave_home_portal::moment::Moment;
@@ -91,7 +92,7 @@ impl List {
         &self,
         home: &Home,
         field: impl Fn(&str) -> Option<&'f str>,
-    ) -> Result<(), Problem> {
+    ) -> Result<(), Refusal> {
         let wish = field(field::ACTION).and_then(ListWish::from_word);
         let wish = wish.ok_or(Problem::OldPage)?;
         let items = self.items(home).await.ok_or(Problem::Hub)?;
@@ -100,7 +101,7 @@ impl List {
             ListWish::Add => {
                 let name = field(field::NAME).ok_or(Problem::OldPage)?.trim();
                 if name.chars().count() > LONGEST_ENTRY {
-                    return Err(Problem::OldPage);
+                    return Err(Problem::OldPage.into());
                 }
                 let small = name.to_lowercase();
                 let is_there = items.iter().any(|item| {
@@ -133,7 +134,8 @@ impl List {
         data["entity_id"] = json!(self.entity);
         let services = home.services();
         let done = services.call(DOMAIN, service, Some(data), None, false);
-        done.await.map(drop).map_err(|_| Problem::Hub)
+        let done = done.await.map(drop);
+        done.map_err(|error| Refusal::because(Problem::Hub, &error))
     }
 }
 

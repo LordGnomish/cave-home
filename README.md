@@ -73,6 +73,7 @@ on a page of its own.
 | Heat pumps of Viessmann | `vicare:` | a simulated service and bus, also with what two real ones have said |
 | Garden with OpenSprinkler | `opensprinkler:` | a simulated controller |
 | The weather in the garden, from a station of Ecowitt | `ecowitt:` | simulated messages, three of them from the tests of `aioecowitt` |
+| The air in the rooms, from monitors of AirGradient | `airgradient:` | simulated monitors; Home Assistant has read the same answers |
 | Inverters, batteries and meters with SunSpec | `sunspec:` | simulated devices |
 | Wallboxes, by way of a running evcc | `evcc:` | a simulated evcc |
 | Microinverters, by way of an OpenDTU | `opendtu:` | a simulated OpenDTU |
@@ -108,7 +109,6 @@ whatever you write into the settings.
 | Cameras: zones and clips | `cave-home-camera` | no |
 | Voice: what a sentence means | `cave-home-voice` | no |
 | Voice assistant | `cave-home-jarvis` | no; it neither hears nor speaks |
-| Air quality | `cave-home-air-quality` | no |
 | Music in several rooms | `cave-home-audio-mass` | no |
 | … Mopidy | `cave-home-audio-mopidy` | no |
 | … Snapcast | `cave-home-audio-snapcast` | no |

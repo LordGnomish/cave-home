@@ -7,14 +7,21 @@
 # + actions), scripts, scenes, templates (Jinja → minijinja), and the
 # config-entries scaffold. Everything else is enumerated under
 # [[unmapped]] for Phase 1b or later.
+#
+# The release stands here and in Cargo.toml, and in no comment. When it was
+# raised on 2026-12-24, every function of the files named below was compared with
+# the one before, and a running Home Assistant of that release was asked the same
+# as this crate: all courses in tests/rules/courses, all templates in
+# tests/rules/answers, and the 783 moments of tests/rules/sun_conditions.txt with
+# 24 conditions each, with 80 more from the days on which the sun does not rise or
+# not set.
 
 [crate]
 name             = "cave-home-automation"
 upstream_repo    = "home-assistant/core"
-upstream_release = "2026.5.2"
-upstream_sha     = "456202325ac48549bd3c895dc3e69ecd3e2ba6a4"
+upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant"
-ported_at        = "2026-05-16"
+ported_at        = "2026-12-24"
 linux_min_kernel = "7.1"
 rust_min_version = "1.85"
 license_upstream = "Apache-2.0"
@@ -179,11 +186,11 @@ upstream = "homeassistant/exceptions.py::ServiceNotFound"
 ours     = "src/error.rs::HassError::ServiceNotFound"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py::AutomationEntity"
+upstream = "homeassistant/components/automation/entity.py::AutomationEntity"
 ours     = "src/automation/engine.rs::Automation"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py::async_setup"
+upstream = "homeassistant/components/automation/services.py"
 ours     = "src/automation/engine.rs::AutomationEngine::register"
 
 [[mapped]]
@@ -219,35 +226,35 @@ upstream = "homeassistant/components/homeassistant/triggers/homeassistant.py"
 ours     = "src/automation/triggers.rs::HassStartTrigger"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::async_template"
+upstream = "homeassistant/helpers/condition/conditions.py::async_template"
 ours     = "src/automation/conditions.rs::Condition::Template"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::async_state"
+upstream = "homeassistant/helpers/condition/conditions.py::async_state"
 ours     = "src/automation/conditions.rs::Condition::State"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::async_numeric_state"
+upstream = "homeassistant/helpers/condition/conditions.py::async_numeric_state"
 ours     = "src/automation/conditions.rs::Condition::NumericState"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::time (times of day, on some days of the week)"
+upstream = "homeassistant/helpers/condition/conditions.py::time (times of day, on some days of the week)"
 ours     = "src/automation/conditions.rs::Condition::{Time,Weekday}"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::state with for_period"
+upstream = "homeassistant/helpers/condition/conditions.py::state with for_period"
 ours     = "src/automation/conditions.rs::Condition::Lasting"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::AndConditionChecker"
+upstream = "homeassistant/helpers/condition/conditions.py::AndConditionChecker"
 ours     = "src/automation/conditions.rs::Condition::And"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::OrConditionChecker"
+upstream = "homeassistant/helpers/condition/conditions.py::OrConditionChecker"
 ours     = "src/automation/conditions.rs::Condition::Or"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::NotConditionChecker"
+upstream = "homeassistant/helpers/condition/conditions.py::NotConditionChecker"
 ours     = "src/automation/conditions.rs::Condition::Not"
 
 [[mapped]]
@@ -347,15 +354,15 @@ upstream = "homeassistant/helpers/script.py::SCRIPT_MODE_SINGLE"
 ours     = "src/automation/rule.rs::Rule::take_place"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py::{async_turn_off,async_will_remove_from_hass} (what is running stops)"
+upstream = "homeassistant/components/automation/entity.py::{async_turn_off,async_will_remove_from_hass} (what is running stops)"
 ours     = "src/automation/rule.rs::Rule::{turn_off,retire}"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py::async_trigger (skip_condition)"
+upstream = "homeassistant/components/automation/entity.py::async_trigger (skip_condition)"
 ours     = "src/automation/engine.rs::AutomationEngine::run_manual"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py::EVENT_AUTOMATION_TRIGGERED (name and entity_id)"
+upstream = "homeassistant/components/automation/entity.py::EVENT_AUTOMATION_TRIGGERED (name and entity_id)"
 ours     = "src/automation/rule.rs::Beginner; rules that follow each other are told one after the other and not one inside the other"
 
 [[mapped]]
@@ -563,11 +570,11 @@ upstream = "homeassistant/helpers/script_variables.py::ScriptRunVariables, Scrip
 ours     = "src/script/scope.rs::Scope, src/script/run.rs::asked"
 
 [[mapped]]
-upstream = "homeassistant/helpers/trigger.py::{EntityTriggerBase,async_initialize_triggers}, and the triggers of light, binary_sensor, climate, lock and others that go from one state to another"
+upstream = "homeassistant/helpers/trigger::{EntityTriggerBase,async_initialize_triggers}, and the triggers of light, binary_sensor, climate, lock and others that go from one state to another"
 ours     = "src/automation/watch.rs::{Attached,Entities}, src/rules/domains.rs::TRIGGERS"
 
 [[mapped]]
-upstream = "homeassistant/helpers/condition.py::EntityConditionBase, and the conditions of the same integrations"
+upstream = "homeassistant/helpers/condition/entity_condition.py::EntityConditionBase, and the conditions of the same integrations"
 ours     = "src/automation/checks.rs::Moment::entities_are, src/rules/domains.rs::CONDITIONS"
 
 [[mapped]]
@@ -579,7 +586,7 @@ upstream = "homeassistant/components/homeassistant/triggers/homeassistant.py"
 ours     = "src/automation/watch.rs::Eye::Home; the home fires the events"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py::{AutomationEntity,async_setup} — an entity for each rule, automation.turn_on, turn_off, toggle, trigger"
+upstream = "homeassistant/components/automation/entity.py::{AutomationEntity,async_setup} — an entity for each rule, automation.turn_on, turn_off, toggle, trigger"
 ours     = "src/automation/rule.rs::Rule::show, src/automation/services.rs"
 
 [[mapped]]
@@ -595,20 +602,32 @@ upstream = "homeassistant/helpers/template/render_info.py::RenderInfo, helpers/e
 ours     = "src/template/seen.rs, src/automation/watch.rs::Watch::ask_every_minute"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py::AutomationEntity — a change of its state for each run, which rules can look at"
-ours     = "src/automation/cause.rs, src/automation/watch.rs::is_about_a_run — a deliberate difference: there a rule for every change, or two rules for each other's entities, start themselves without an end (asked of release 2026.5.2); here a rule for every change does not hear of runs, and what follows from a run does not start the same rule again"
+upstream = "homeassistant/components/automation/entity.py::AutomationEntity — a change of its state for each run, which rules can look at"
+ours     = "src/automation/cause.rs, src/automation/watch.rs::is_about_a_run — a deliberate difference: there a rule for every change, or two rules for each other's entities, start themselves without an end; here a rule for every change does not hear of runs, and what follows from a run does not start the same rule again"
 
 [[mapped]]
 upstream = "homeassistant/helpers/template/render_info.py::{ALL_STATES_RATE_LIMIT,DOMAIN_STATES_RATE_LIMIT}, homeassistant/helpers/ratelimit.py"
 ours     = "src/automation/watch.rs::Watch::is_too_soon — once a second for both; there it is a minute for a template over all states"
 
 [[mapped]]
-upstream = "homeassistant/components/automation/__init__.py — rules that start each other by way of what they switch"
+upstream = "homeassistant/components/automation/entity.py — rules that start each other by way of what they switch"
 ours     = "src/automation/circles.rs — a deliberate difference: there they go on for ever; here a rule that has started itself 20 times in a row by the same entity or event, each time within 10 seconds, does not listen to that for a second, and then once to what it said last, and after thirty of these rests in a row for a minute each; not through a scene or a sensor that follows the lamp, and not when a rule waits for a second or more in between"
 
 [[mapped]]
 upstream = "homeassistant/helpers/script.py::Script.async_run — the recursion that is not allowed in the modes restart and queued"
 ours     = "src/automation/rule.rs::Rule::is_behind_itself, for `automation.trigger`"
+
+[[mapped]]
+upstream = "homeassistant/helpers/trigger/entity_trigger.py::_backwards_compatible_behavior, and the triggers that have another name since release 2026.12 (vacuum.docked is vacuum.returned_to_dock)"
+ours     = "src/rules/domains.rs::RENAMED — a deliberate difference: Home Assistant refuses the older names, here they mean the same, so that a file that worked goes on"
+
+[[mapped]]
+upstream = "homeassistant/helpers/template/extensions/collection.py::shuffle with a seed"
+ours     = "src/template/lists.rs — the same seed gives the same order, but not the one that Python gives"
+
+[[mapped]]
+upstream = "homeassistant/components/sun/condition.py::sun on days without a sunrise or a sunset"
+ours     = "src/automation/places.rs::is_met_by_the_sun — a deliberate difference: `after: sunset` with `before: sunrise` holds in the polar night; there it never does"
 
 # ---- unmapped (NOT in this crate; tagged for follow-up) ---------------------
 
@@ -656,9 +675,9 @@ priority = "phase-1b"
 note     = "There is no conversation, and nobody asks a rule for an answer. The first is refused, the second noted."
 
 [[unmapped]]
-area     = "The events of Home Assistant that nothing here sends (automation_reloaded, script_started, scene_reloaded, those of the registries and the users), and `source` in automation_triggered"
+area     = "The events of Home Assistant that nothing here sends (automation_reloaded, script_started, scene_reloaded, those of the registries and the users)"
 priority = "phase-1b"
-note     = "The reader refuses a trigger for one of them by its name (`SILENT_EVENTS` in src/rules/triggers.rs). Whoever begins to send one takes it off that list. `source` is a description of the trigger in words, which triggers do not have."
+note     = "The reader refuses a trigger for one of them by its name (`SILENT_EVENTS` in src/rules/triggers.rs). Whoever begins to send one takes it off that list."
 
 [[unmapped]]
 area     = "homeassistant/helpers/target.py (floor_id, label_id, exclude, and a device_id that is written out)"
@@ -678,7 +697,7 @@ note     = "The operators are calls of `src/template/python.rs` (`src/template/o
 [[unmapped]]
 area     = "triggers mqtt, webhook, tag, conversation, geo_location, persistent_notification; the triggers and conditions of kinds of entities that go by a number (`…_changed`, `…_crossed_threshold`) or by what a device can do (alarm_control_panel.armed_away)"
 priority = "phase-1b"
-note     = "They need parts of a home that rules do not reach yet, or more than states before and after; device is listed below."
+note     = "Of the kinds in the `triggers.yaml` files of the release 75 of 210 are there, and of those in `conditions.yaml` 74 of 162. The others are refused by name. Not there are the numbers, doors, windows and covers by their kind, what a button or an event says, zones and the sun by the new names, and others. They need parts of a home that rules do not reach yet, or more than states before and after; device is listed below."
 
 [[unmapped]]
 area     = "homeassistant/util/yaml/loader.py tags (!include, !secret, !input) and merge keys (<<)"
@@ -721,7 +740,7 @@ priority = "phase-1b"
 note     = "Device-friendly trigger/condition/action layer — needs the device-registry crate first."
 
 [[unmapped]]
-area     = "homeassistant/components/automation/__init__.py::AutomationEntity.async_added_to_hass — a rule that somebody has turned off is off after a restart"
+area     = "homeassistant/components/automation/entity.py::AutomationEntity.async_added_to_hass — a rule that somebody has turned off is off after a restart"
 priority = "phase-1b"
 note     = "It is on again, as its text says. The file of the home has no place for it yet, and an older program could not read one with it."
 
@@ -923,7 +942,7 @@ designed_for = "The times of a day and of a week in nine time zones, against som
 ours         = "src/clock/times.rs::tests"
 
 [[spec_test]]
-designed_for = "The sun: a year over six places as astral 2.2 has it, and 16000 answers of the sun condition of release 2026.5.2"
+designed_for = "The sun: a year over six places as astral 2.2 has it, and 20000 answers of the sun condition"
 ours         = "tests/sun/main.rs, tests/rules/sun.rs"
 
 [[spec_test]]
@@ -931,11 +950,11 @@ designed_for = "Zones from a text, rules that name them, and what a person is to
 ours         = "tests/rules/zones.rs"
 
 [[spec_test]]
-designed_for = "Rules of our own and courses of events, 129 rules, with the calls that release 2026.5.2 makes in them (tests/tools/upstream.py)"
+designed_for = "Rules of our own and courses of events, 145 rules, with the calls that Home Assistant makes in them (tests/tools/upstream.py)"
 ours         = "tests/rules/courses.rs"
 
 [[spec_test]]
-designed_for = "What some 300 templates give in release 2026.5.2 (tests/tools/answers.py)"
+designed_for = "What some 330 templates give in Home Assistant (tests/tools/answers.py)"
 ours         = "tests/rules/functions.rs"
 
 [[spec_test]]
@@ -987,5 +1006,5 @@ designed_for = "Any text has an answer, and nothing a person wrote is left out w
 ours         = "tests/rules/any_text.rs"
 
 [[spec_test]]
-designed_for = "conditions/template and triggers/template: templates give the answers of release 2026.5.2, which was asked with the same states"
+designed_for = "conditions/template and triggers/template: templates give the answers of Home Assistant, which was asked with the same states"
 ours         = "tests/rules/templates.rs"

@@ -14,6 +14,7 @@ mod ending;
 mod lights;
 mod limits;
 mod log;
+mod newer;
 mod pairing;
 mod places;
 mod quiet;

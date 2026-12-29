@@ -6,7 +6,7 @@
 //! Python class is 4 kLOC and most of it is HTTP plumbing that lives in
 //! cave-home-portal in our port.
 //!
-//! # Upstream: `home-assistant/core@456202325ac4:homeassistant/config_entries.py`
+//! # Upstream: `homeassistant/config_entries.py`
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use crate::error::{HassError, HassResult};
 
 /// Lifecycle states of a [`ConfigEntry`].
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/config_entries.py::ConfigEntryState`
+/// # Upstream: `homeassistant/config_entries.py::ConfigEntryState`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigEntryState {
@@ -52,7 +52,7 @@ pub enum ConfigEntrySource {
 
 /// A single config entry — a configured instance of an integration.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/config_entries.py::ConfigEntry`
+/// # Upstream: `homeassistant/config_entries.py::ConfigEntry`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigEntry {
     pub entry_id: String,
@@ -90,7 +90,7 @@ impl ConfigEntry {
 
 /// A step in a config flow returned by [`ConfigFlowHandler::step`].
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/data_entry_flow.py::FlowResult`
+/// # Upstream: `homeassistant/data_entry_flow.py::FlowResult`
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FlowResult {
@@ -108,7 +108,7 @@ pub enum FlowResult {
 
 /// Trait implemented by per-integration config flow handlers.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/config_entries.py::ConfigFlow`
+/// # Upstream: `homeassistant/config_entries.py::ConfigFlow`
 #[async_trait]
 pub trait ConfigFlowHandler: Send + Sync {
     /// Domain this flow handles — must match the eventual entry's `domain`.
@@ -123,7 +123,7 @@ pub trait ConfigFlowHandler: Send + Sync {
 
 /// The collection of all known config entries.
 ///
-/// # Upstream: `home-assistant/core@456202325ac4:homeassistant/config_entries.py::ConfigEntries`
+/// # Upstream: `homeassistant/config_entries.py::ConfigEntries`
 #[derive(Debug, Default)]
 pub struct ConfigEntries {
     by_id: RwLock<HashMap<String, ConfigEntry>>,
@@ -138,7 +138,7 @@ impl ConfigEntries {
 
     /// Add a new entry.
     ///
-    /// # Upstream: `home-assistant/core@456202325ac4:homeassistant/config_entries.py::ConfigEntries.async_add`
+    /// # Upstream: `homeassistant/config_entries.py::ConfigEntries.async_add`
     pub fn add(&self, entry: ConfigEntry) {
         self.by_domain
             .write()

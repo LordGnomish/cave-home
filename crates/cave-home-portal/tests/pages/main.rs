@@ -13,6 +13,7 @@ mod device;
 mod energy;
 mod entrances;
 mod fan;
+mod guard;
 mod home;
 mod html;
 mod list;
@@ -209,7 +210,23 @@ fn devices_with_a_page() -> Vec<(Domain, Option<EntityState>)> {
             Domain::Lock,
             Some(EntityState::on_off("jammed").with_string("code_format", r"^\d{4}$")),
         ),
+        (Domain::Alarm, Some(house_alarm("disarmed"))),
+        (Domain::Alarm, Some(house_alarm("unknown"))),
+        (Domain::Alarm, Some(house_alarm("pending"))),
     ]
+}
+
+/// An alarm with all of its ways and a code of digits, while two things are open.
+fn house_alarm(state: &str) -> EntityState {
+    alarm_with(state, 63.0, "number", &["Ding-11", "Ding-12"])
+}
+
+fn alarm_with(state: &str, features: f64, format: &str, open: &[&str]) -> EntityState {
+    EntityState::on_off(state)
+        .with_number("supported_features", features)
+        .with_string("code_format", format)
+        .with_string("code_arm_required", "yes")
+        .with_list("open", open.iter().copied())
 }
 
 const fn pages(theme: &Theme, lang: Lang) -> Pages<'_> {

@@ -121,6 +121,7 @@ pub mod cluster;
 pub mod control;
 pub mod dashboard;
 pub mod energy;
+mod guard;
 mod html;
 pub mod hue;
 mod icon;
