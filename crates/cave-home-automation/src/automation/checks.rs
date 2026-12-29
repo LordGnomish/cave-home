@@ -49,7 +49,8 @@ impl<'m> Moment<'m> {
                     tracing::warn!(
                         target: "cave_home_automation::conditions",
                         %error,
-                        "a condition has no answer and counts as not met"
+                        "a condition has no answer and counts as not met — look at how it is \
+                         written"
                     );
                     return None;
                 }
@@ -177,7 +178,7 @@ impl<'m> Moment<'m> {
 
     /// The time of day that `text` is, or that the entity says that it names.
     ///
-    /// # Upstream: `homeassistant/helpers/condition.py::time`
+    /// # Upstream: `homeassistant/helpers/condition/conditions.py::time`
     fn time_of(&self, text: &str) -> HassResult<time::Time> {
         if let Some(time) = time_of_day(text) {
             return Ok(time);
@@ -191,7 +192,7 @@ impl<'m> Moment<'m> {
         time.ok_or_else(|| HassError::ConditionError(format!("`{text}` says no time")))
     }
 
-    /// # Upstream: `homeassistant/helpers/condition.py::EntityConditionBase`
+    /// # Upstream: `homeassistant/helpers/condition/entity_condition.py::EntityConditionBase`
     fn entities_are(
         &self,
         aim: &Aim,
@@ -330,7 +331,7 @@ pub fn is_helper(text: &str) -> bool {
 
 /// What the number of an entity is measured by.
 ///
-/// # Upstream: `homeassistant/helpers/condition.py::async_numeric_state`
+/// # Upstream: `homeassistant/helpers/condition/conditions.py::async_numeric_state`
 #[derive(Clone, Copy)]
 pub struct Measure<'m> {
     pub attribute: Option<&'m str>,
@@ -473,6 +474,16 @@ pub fn is_enabled(
     variables: &Variables,
 ) -> HassResult<bool> {
     let given = Template::limited(enabled, home.clone()).value(variables)?;
+    Ok(Value::from_serialize(given).is_true())
+}
+
+/// The same for a step of a run, which knows the states of the home.
+pub fn is_step_enabled(
+    enabled: &str,
+    home: &Arc<StateMachine>,
+    variables: &Variables,
+) -> HassResult<bool> {
+    let given = Template::new(enabled, home.clone()).value(variables)?;
     Ok(Value::from_serialize(given).is_true())
 }
 

@@ -57,6 +57,16 @@ fn a_counter_that_says_nothing_for_a_while_has_not_counted_everything_anew() {
         hour(5, 2.0, 12_349.0, 12_351.0),
     ];
     assert!(is_near(&counted(&long), &[1.0, 0.0, 0.0, 0.0, 4.0, 2.0]));
+    // It is back with a little less.
+    let less = [before, hour(1, 12_340.0, 0.0, 12_340.0)];
+    assert!(is_near(&counted(&less), &[1.0, 0.0]));
+    // Or it is a new one, that has not come as far as the one before.
+    let new = [
+        before,
+        hour(48, 300.0, 0.0, 300.0),
+        hour(49, 301.0, 0.0, 301.0),
+    ];
+    assert!(is_near(&counted(&new), &[1.0, 300.0, 1.0]));
     // One that may run backwards says so in the one hour and in the other.
     let backwards = [
         before,
@@ -98,6 +108,31 @@ fn after_a_pause_a_step_may_be_larger() {
     };
     assert!(is_near(&counted(&after(150.0)), &[1.0, 150.0]));
     assert!(is_near(&counted(&after(6000.0)), &[1.0, 0.0]));
+}
+
+/// The meter of the grid operator, which tells once a day or once a week, is looked at
+/// every minute all the same.
+#[test]
+fn a_counter_that_tells_seldom_has_counted_all_the_time() {
+    let after_a_day = |growth: f64| {
+        let mut hours = vec![hour(0, 1.0, 999.0, 1000.0)];
+        hours.extend((1..24).map(|at| hour(at, 0.0, 1000.0, 1000.0)));
+        hours.push(hour(24, growth, 1000.0, 1000.0 + growth));
+        counted(&hours).split_off(23)
+    };
+    assert!(is_near(&after_a_day(130.0), &[0.0, 130.0]));
+    // That is no day of a house, and one that tells each hour has had an hour for it.
+    assert!(is_near(&after_a_day(6000.0), &[0.0, 0.0]));
+    let mut hours: Vec<Hour> = (0..24_i32)
+        .map(|at| hour(at.into(), 1.0, f64::from(1000 + at), f64::from(1001 + at)))
+        .collect();
+    hours.push(hour(24, 130.0, 1024.0, 1154.0));
+    assert!(is_near(&counted(&hours).split_off(23), &[1.0, 0.0]));
+    // One that says 0 all night and is back where it was has not counted all of it.
+    let mut night = vec![hour(0, 1.0, 799.0, 800.0), hour(1, 0.0, 0.0, 800.0)];
+    night.extend((2..11).map(|at| hour(at, 0.0, 0.0, 0.0)));
+    night.push(hour(11, 801.0, 0.0, 801.0));
+    assert!(is_near(&counted(&night).split_off(10), &[0.0, 1.0]));
 }
 
 /// Every hour from `from` to `to`, each of them known.

@@ -613,8 +613,8 @@ fn what_was_taken_for_one_device_becomes_two() -> TestResult {
     home.devices()
         .tell_apart(&BTreeSet::from([identity("b")]))?;
     assert_eq!(home.devices().list().len(), 1);
-    home.devices().tell_apart(&both)?;
-    home.devices().tell_apart(&both)?;
+    assert!(home.devices().tell_apart(&both)?);
+    assert!(!home.devices().tell_apart(&both)?);
     let alone = |id: &str| DeviceInfo {
         identifiers: vec![identity(id)],
         ..DeviceInfo::default()

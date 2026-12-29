@@ -5,7 +5,7 @@
 //! everybody who gets a message: a group is a thing of its own with an id, which
 //! says what its members are together, and passes on to them what it is asked
 //! for. Groups are written as in the `configuration.yaml` of Home Assistant and
-//! behave as they do there, release 2026.5.2.
+//! behave as they do there; `parity.manifest.toml` says in which release.
 //!
 //! # What there is
 //!
@@ -15,6 +15,8 @@
 //! | `light:` and others with `platform: group` | a lamp, a plug, a blind, a fan, a lock, a player, a valve, a button, an event, something that is on or off |
 //! | `sensor:` with `platform: group` | the least, the most, the mean, the sum of several numbers, and six others |
 //! | `notify:` with `platform: group` | an action that writes to several people |
+//!
+//! `calendar:` with `platform: group` is a part of cave-home-calendar.
 //!
 //! `group.set` and `group.remove` make and change groups of the first kind while
 //! the home runs. What they have done ends with the home.
@@ -28,8 +30,9 @@
 //!
 //! # What is different from Home Assistant
 //!
-//! - A group cannot be in itself, also not through others. There it changes for
-//!   ever, or not at all.
+//! - A group cannot be in itself, also not through others, and there are at most
+//!   twenty in one another. There a call for one like that is an error, or as
+//!   soon as there are some eighty.
 //! - A member that cannot do what the group is asked for is left out. There the
 //!   whole call is an error in some cases.
 //! - `media_player.volume_up` makes each player louder from where it is. There
@@ -47,8 +50,8 @@ mod asks;
 mod combine;
 mod config;
 mod messages;
+mod nested;
 mod running;
-mod units;
 
 pub use config::{Config, PLATFORM, platform, sections};
 pub use running::Groups;

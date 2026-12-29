@@ -1,0 +1,54 @@
+# cave-home-tries — parity manifest.
+#
+# How often somebody may try a code at a door, and how long somebody waits.
+# First-party: there is no upstream for it, and nothing was ported. What is here
+# was in cave-home-lock, cave-home-portal-server and cave-home-freeathome before.
+
+[crate]
+name             = "cave-home-tries"
+upstream_repo    = "none"
+port_method      = "first-party"
+upstream_license = "n/a"
+adr              = "ADR-016, ADR-050"
+spec_sources     = [
+    "docs/adr/ADR-016-lock.md — what opens a door is critical for safety",
+    "docs/adr/ADR-050-rattle-in-steps.md — what decides stands apart from what talks, and is to be proved",
+    "docs/devices/nuki.md — what a household is told about its code",
+]
+ported_at        = "2026-12-28"
+linux_min_kernel = "7.1"
+rust_min_version = "1.85"
+
+[ratios]
+# Counted, not estimated: 4 entries under [[mapped]], 2 under [[unmapped]].
+fill_ratio          = 0.67
+fill_ratio_basis    = "4 [[mapped]] of 6 [[mapped]] + [[unmapped]] entries in this file"
+test_port_ratio     = 0.0   # the tests are written for this program
+adr_justified_ratio = 1.00  # every [[unmapped]] entry has a priority and a note
+honest_ratio        = 1.00  # 0.67 / (0.67 + (1-0.67)*(1-1.00))
+
+[[mapped]]
+spec = "A code of 4 to 12 digits that no log shows, compared to the end wherever it differs first; after as many wrong ones in a row as are allowed none is right"
+ours = "src/code.rs"
+
+[[mapped]]
+spec = "A keypad: after too many wrong codes in a row no code is right for a while, the right one included. What is no code is no try, and nobody waits longer because of what others type meanwhile"
+ours = "src/keypad.rs"
+
+[[mapped]]
+spec = "The codes that the page sends to a lock which does not say whether one was wrong: so many in a row, and then one in each pause, until it has moved or has had none for long enough"
+ours = "src/in_a_row.rs"
+
+[[mapped]]
+spec = "Pauses that are twice as long each time, up to a longest one"
+ours = "src/pauses.rs"
+
+[[unmapped]]
+area     = "Who waits after wrong passwords, and the other waits of the home that get longer"
+priority = "deferred"
+note     = "How long a pause is comes from here in cave-home-sign-in and cave-home-alarm (src/tries.rs, src/home/tries.rs). When one begins and when it is forgotten stands in both, and most adapters have a few lines of their own. They can move here one at a time."
+
+[[unmapped]]
+area     = "The proof of what the functions promise"
+priority = "deferred"
+note     = "ADR-050: for now tests hold it. A proof needs the compiler of Rattle in CI."

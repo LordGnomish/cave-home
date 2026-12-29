@@ -36,26 +36,40 @@ impl Hour {
 /// that no house can have made since the counter was heard last is what it says
 /// more than the hour before, or more than it ever said, and nothing if that cannot
 /// be either: the device has another unit now.
+///
+/// Many are looked at every minute and tell once a day. For all of that day they can
+/// have counted, if they say more than ever.
 #[must_use]
 pub fn steps(hours: &[Hour]) -> BTreeMap<i64, f64> {
     let mut before: Option<&Hour> = None;
     // The most it has said, and when.
     let mut peak: Option<&Hour> = None;
+    // The end of the hour in which it said something new last.
+    let mut told = i64::MAX;
     let mut steps = BTreeMap::new();
     for hour in hours {
-        let since = |known: &Hour| hour.start + HOUR - known.end();
-        let is_possible = |step: f64, since: i64| step.abs() <= possible(since / 1000);
-        let step = if is_possible(hour.growth, before.map_or(HOUR, since)) {
+        let is_possible =
+            |step: f64, since: i64| step.abs() <= possible((hour.start + HOUR - since) / 1000);
+        let step = if is_possible(hour.growth, before.map_or(hour.start, Hour::end)) {
             hour.growth
         } else {
-            let more = |known: &Hour| {
+            let more = |known: &Hour, since: i64| {
                 let step = hour.largest - known.largest;
-                (step >= 0.0 && is_possible(step, since(known))).then_some(step)
+                (step >= 0.0 && is_possible(step, since)).then_some(step)
             };
-            let more = before.and_then(more).or_else(|| peak.and_then(more));
+            let more = before
+                .and_then(|before| more(before, before.end()))
+                .or_else(|| peak.and_then(|peak| more(peak, told.min(peak.end()))));
             more.unwrap_or_default()
         };
         steps.insert(hour.start, step);
+        let is_the_same = |known: &Hour| {
+            let says = [hour.smallest, hour.largest];
+            says.iter().all(|one| one.total_cmp(&known.largest).is_eq())
+        };
+        if !before.is_some_and(is_the_same) {
+            told = hour.end();
+        }
         before = Some(hour);
         if peak.is_none_or(|peak| hour.largest >= peak.largest) {
             peak = before;

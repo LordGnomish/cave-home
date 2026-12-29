@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The state and the attributes of an entity, from what its device has said, as
 //! Home Assistant shows them (`components/matter`, and `state_attributes` and
-//! `capability_attributes` of the domains, release 2026.5.2).
+//! `capability_attributes` of the domains).
 
+use super::closures;
 use super::kinds::{Kind, Measure, ON_OFF_LIGHT, Shows, When};
 use super::picture::{COMMANDS, FEATURES, Picture};
-use super::tell::{CAN_UNBOLT, MODES, has_time, levels, rounded};
+use super::tell::{
+    CAN_UNBOLT, HAS_PRESETS, has_no_power, has_one_goal, has_time, levels, mode, modes, presets,
+    rounded,
+};
 use crate::tlv::Value as Said;
 use cave_home_hub::Attributes;
+use cave_home_hub::command::HvacMode;
 use cave_home_hub::feature::climate::{
-    TARGET_TEMPERATURE, TARGET_TEMPERATURE_RANGE, TURN_OFF, TURN_ON,
+    PRESET_MODE, TARGET_TEMPERATURE, TARGET_TEMPERATURE_RANGE, TURN_OFF, TURN_ON,
 };
-use cave_home_hub::feature::cover::{CLOSE, OPEN, SET_POSITION, SET_TILT_POSITION, STOP};
+use cave_home_hub::feature::cover::{
+    CLOSE, CLOSE_TILT, OPEN, OPEN_TILT, SET_POSITION, SET_TILT_POSITION, STOP, STOP_TILT,
+};
 use cave_home_hub::feature::light::TRANSITION;
 use cave_home_hub::feature::lock;
 use serde_json::{Value, json};
@@ -46,6 +53,7 @@ pub fn shown(picture: &Picture, endpoint: u16, kind: &Kind) -> Shown {
         }
         Shows::Switch => (value.and_then(Said::truth).map(on_off), Attributes::new()),
         Shows::Cover => cover(picture, endpoint),
+        Shows::Closure => closures::shown(picture, endpoint),
         Shows::Lock => {
             let state = value.and_then(Said::number::<u8>);
             let state = state.and_then(|state| match state {
@@ -104,6 +112,10 @@ pub fn shown(picture: &Picture, endpoint: u16, kind: &Kind) -> Shown {
     if let Some(class) = kind.class {
         attributes.insert("device_class".to_owned(), json!(class));
     }
+    if kind.key == "RainSensor" {
+        // Not in Home Assistant. By its class it would be a leak.
+        attributes.insert("danger".to_owned(), json!(false));
+    }
     (state, attributes)
 }
 
@@ -139,6 +151,7 @@ fn measured(value: &Said, measure: Measure) -> Option<String> {
             float((lux * 10.0).round_ties_even() / 10.0)
         }
         Measure::Plain => float(value.measure()?),
+        Measure::Whole => value.number::<i64>()?.to_string(),
     })
 }
 
@@ -183,7 +196,10 @@ fn light(picture: &Picture, endpoint: u16, is_on: bool) -> Attributes {
             Some(2) => Some("color_temp"),
             _ => None,
         };
-        said.filter(|mode| modes.contains(mode))
+        // A lamp may not know it, or say something nobody knows.
+        said.map_or(Some("unknown"), |mode| {
+            modes.contains(&mode).then_some(mode)
+        })
     } else {
         modes.first().copied()
     };
@@ -199,7 +215,7 @@ fn light(picture: &Picture, endpoint: u16, is_on: bool) -> Attributes {
         let level = picture.number::<u8>(endpoint, LEVEL, 0).filter(|_| is_on);
         let (least, most) = levels(picture, endpoint);
         let brightness = level.map(|level| {
-            let part = (f64::from(level) - least) / (most - least).max(1.0);
+            let part = (f64::from(level) - least) / (most - least);
             rounded::<u8>((part * 255.0).clamp(0.0, 255.0))
         });
         attributes.extend(named([("brightness", json!(brightness))]));
@@ -238,7 +254,51 @@ fn light(picture: &Picture, endpoint: u16, is_on: bool) -> Attributes {
     attributes
 }
 
+/// The features of a blind: it goes up and down, its slats turn, and whether
+/// it knows how far.
+const LIFTS: u32 = 0x01;
+const TILTS: u32 = 0x02;
+const KNOWS_LIFT: u32 = 0x04;
+const KNOWS_TILT: u32 = 0x10;
+
+/// Whether a blind is where it is to go. `None` if nobody can tell.
+fn is_there(picture: &Picture, endpoint: u16, features: u32) -> Option<bool> {
+    let number = |attribute| picture.number::<u16>(endpoint, COVERING, attribute);
+    let mut is_there = None;
+    // Where it is, and where it is to go.
+    for (moves, knows, now, goal) in [(LIFTS, KNOWS_LIFT, 14, 11), (TILTS, KNOWS_TILT, 15, 12)] {
+        if features & moves == 0 {
+            continue;
+        }
+        let both = number(now).zip(number(goal));
+        let (now, goal) = both.filter(|_| features & knows != 0)?;
+        if now != goal {
+            return Some(false);
+        }
+        is_there = Some(true);
+    }
+    is_there
+}
+
+/// What every cover says besides where it is: what it can do, whether it is closed, and
+/// what is open and closed for its slats.
+pub fn of_a_cover(features: u32, is_closed: Option<bool>) -> Attributes {
+    let mut attributes = named([
+        ("supported_features", json!(features)),
+        ("is_closed", json!(is_closed)),
+    ]);
+    if features & SET_TILT_POSITION != 0 {
+        attributes.extend(named([
+            ("open_tilt_position", json!(100)),
+            ("closed_tilt_positions", json!([0])),
+        ]));
+    }
+    attributes
+}
+
 fn cover(picture: &Picture, endpoint: u16) -> Shown {
+    // A module of WAGO for a blind that is set to a shutter without slats.
+    const WAGO_KIND: u32 = 0x1534_0005;
     let number = |attribute| picture.number::<u16>(endpoint, COVERING, attribute);
     // The device counts how far it is closed, in hundredths of a percent.
     let open = |attribute| {
@@ -246,36 +306,57 @@ fn cover(picture: &Picture, endpoint: u16) -> Shown {
         Some(100 - closed / 100)
     };
     let (lift, tilt) = (open(14), open(15));
+    let features: u32 = picture
+        .number(endpoint, COVERING, FEATURES)
+        .unwrap_or_default();
+    let only_tilts = features & (LIFTS | TILTS) == TILTS;
+    let is_shutter = number(WAGO_KIND) == Some(0);
+    let shown = if only_tilts { tilt } else { lift };
+    let rests = || shown.map(|open| if open == 0 { "closed" } else { "open" });
+    // Some say for ever that they move.
+    let is_there = is_there(picture, endpoint, features) == Some(true);
     let state = match number(10).map(|moves| moves & 0x3) {
-        Some(1) => Some("opening"),
-        Some(2) => Some("closing"),
-        Some(_) => lift.map(|lift| if lift == 0 { "closed" } else { "open" }),
+        Some(1) if !is_there => Some("opening"),
+        Some(2) if !is_there => Some("closing"),
+        Some(_) => rests(),
         None => None,
     };
     let class = match number(0) {
-        Some(0..=3) => "shade",
-        Some(5) => "curtain",
-        Some(7 | 8) => "blind",
-        _ => "awning",
+        _ if is_shutter => Some("shutter"),
+        Some(0..=3) => Some("shade"),
+        Some(4) => Some("curtain"),
+        Some(5) => Some("awning"),
+        Some(6) => Some("shutter"),
+        Some(7 | 8) => Some("blind"),
+        _ => None,
     };
     let accepted = picture.get(endpoint, COVERING, COMMANDS);
     let accepted = accepted.and_then(Said::items).unwrap_or_default();
     let can = |number: u32| accepted.contains(&Said::from(number));
-    let mut features = OPEN | CLOSE | STOP;
-    for (number, feature) in [(5, SET_POSITION), (8, SET_TILT_POSITION)] {
-        if can(number) {
-            features |= feature;
-        }
+    let mut all = if only_tilts {
+        OPEN_TILT | CLOSE_TILT | STOP_TILT
+    } else {
+        OPEN | CLOSE | STOP
+    };
+    if can(5) && !only_tilts {
+        all |= SET_POSITION;
     }
-    let mut attributes = named([
-        ("device_class", json!(class)),
-        ("supported_features", json!(features)),
-    ]);
-    for (name, attribute, value) in [
-        ("current_position", 14, lift),
-        ("current_tilt_position", 15, tilt),
+    // Some take the command and have no slats.
+    if can(8) && features & TILTS != 0 {
+        all |= SET_TILT_POSITION;
+    }
+    if is_shutter {
+        all &= !(OPEN_TILT | CLOSE_TILT | STOP_TILT | SET_TILT_POSITION);
+    }
+    let mut attributes = of_a_cover(all, shown.map(|open| open == 0));
+    if let Some(class) = class {
+        attributes.insert("device_class".to_owned(), json!(class));
+    }
+    for (name, attribute, value, is_shown) in [
+        ("current_position", 14, lift, !only_tilts),
+        ("current_tilt_position", 15, tilt, !is_shutter),
     ] {
-        if picture.get(endpoint, COVERING, attribute).is_some() {
+        if is_shown && picture.get(endpoint, COVERING, attribute).is_some() {
             attributes.insert(name.to_owned(), json!(value));
         }
     }
@@ -292,42 +373,33 @@ fn climate(picture: &Picture, endpoint: u16) -> Shown {
     let features: u32 = picture
         .number(endpoint, THERMOSTAT, FEATURES)
         .unwrap_or_default();
-    let is_off = picture.get(endpoint, 0x06, 0) == Some(&Said::Bool(false));
-    let mode = number(0x1C).map(|mode| match mode {
-        _ if is_off => "off",
-        1 => "heat_cool",
-        // Cooling, and cooling ahead of time.
-        3 | 6 => "cool",
-        // Heating, and heating in an emergency.
-        4 | 5 => "heat",
-        7 => "fan_only",
-        8 => "dry",
-        _ => "off",
-    });
-    let running = number(0x29).filter(|running| *running != 0 && !is_off);
+    let mode = mode(picture, endpoint).map(HvacMode::word);
+    let running = number(0x29).filter(|_| !has_no_power(picture, endpoint));
     let action = running.map(|running| match running {
         heats if heats & 0x09 != 0 => "heating",
         cools if cools & 0x12 != 0 => "cooling",
         blows if blows & 0x64 != 0 => "fan",
+        0 if mode != Some("off") => "idle",
         _ => "off",
     });
     let is_cool = mode == Some("cool");
     let is_both = mode == Some("heat_cool");
-    let modes = MODES
-        .iter()
-        .filter(|(_, _, needs)| features & needs == *needs);
-    let modes: Vec<&str> = modes.map(|(_, mode, _)| mode.word()).collect();
-    let single = degrees(if is_cool { 0x11 } else { 0x12 }).filter(|_| !is_both);
+    let modes: Vec<&str> = modes(picture, endpoint)
+        .map(|(_, mode)| mode.word())
+        .collect();
+    let has_range = features & 0x20 != 0 && !has_one_goal(picture);
+    let single = degrees(if is_cool { 0x11 } else { 0x12 }).filter(|_| !(is_both && has_range));
     let least = degrees(if is_cool { 5 } else { 3 }).unwrap_or(7.0);
     let most = degrees(if is_cool || is_both { 6 } else { 4 }).unwrap_or(35.0);
-    let has_range = features & 0x20 != 0;
     let range = if has_range {
         TARGET_TEMPERATURE_RANGE
     } else {
         0
     };
     let on = if modes.len() > 1 { TURN_ON } else { 0 };
-    let can = TARGET_TEMPERATURE | range | TURN_OFF | on;
+    let has_presets = features & HAS_PRESETS != 0;
+    let preset = if has_presets { PRESET_MODE } else { 0 };
+    let can = TARGET_TEMPERATURE | range | TURN_OFF | on | preset;
     let humidity = picture.number::<i32>(endpoint, 0x405, 0);
     let mut attributes = named([
         ("hvac_modes", json!(modes)),
@@ -335,6 +407,7 @@ fn climate(picture: &Picture, endpoint: u16) -> Shown {
         ("max_temp", json!(most)),
         ("current_temperature", json!(degrees(0))),
         ("temperature", json!(single)),
+        ("temperature_unit", json!("°C")),
         ("supported_features", json!(can)),
     ]);
     if has_range {
@@ -343,6 +416,23 @@ fn climate(picture: &Picture, endpoint: u16) -> Shown {
         attributes.extend(named([
             ("target_temp_high", json!(high)),
             ("target_temp_low", json!(low)),
+        ]));
+    }
+    if has_presets {
+        let presets = presets(picture, endpoint);
+        let active = picture.get(endpoint, THERMOSTAT, 0x4E);
+        let is_active = |preset: &&(String, Said)| Some(&preset.1) == active;
+        let active = presets.iter().rev().find(is_active);
+        let active = active.map_or("none", |(name, _)| name);
+        let mut names: Vec<&String> = Vec::new();
+        for (name, _) in &presets {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        attributes.extend(named([
+            ("preset_modes", json!(names)),
+            ("preset_mode", json!(active)),
         ]));
     }
     if let Some(action) = action {

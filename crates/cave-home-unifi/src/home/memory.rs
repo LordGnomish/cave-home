@@ -150,7 +150,7 @@ impl Memory {
             Err(error) => tracing::warn!(
                 target: "cave_home_unifi",
                 "what your home has to remember of your UniFi console cannot be saved in `{}` \
-                 ({error})",
+                 ({error}) — make room on the disk, and make the folder writable for cave-home",
                 self.path.display()
             ),
         }

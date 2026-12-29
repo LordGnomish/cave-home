@@ -3,7 +3,7 @@
 //! on which the clocks are turned, and when somebody sets the clock.
 //!
 //! The behaviour is that of `components/homeassistant/triggers/time.py`,
-//! `time_pattern.py` and `helpers/event.py` of release 2026.5.2.
+//! `time_pattern.py` and `helpers/event.py`.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

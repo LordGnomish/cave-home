@@ -48,7 +48,7 @@ ours = "src/tls.rs, src/home/stored.rs"
 
 [[mapped]]
 spec = "A connection that is made again with growing pauses, everything asked for again, what is said meanwhile put on top, repeated values told from presses"
-ours = "src/home/connection.rs, src/reconnect.rs"
+ours = "src/home/connection.rs; cave-home-tries, src/pauses.rs"
 
 [[mapped]]
 spec = "Channels as entities with the domains, classes, units and attributes of Home Assistant"

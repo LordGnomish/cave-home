@@ -19,6 +19,7 @@
 
 #[path = "../address/mod.rs"]
 mod address;
+mod alarm;
 mod announced;
 mod browser;
 mod by_hand;
@@ -30,6 +31,7 @@ mod helpers;
 mod light_strip;
 mod log;
 mod matter;
+mod new_devices;
 #[path = "../ports/mod.rs"]
 mod ports;
 mod program;

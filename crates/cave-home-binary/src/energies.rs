@@ -156,7 +156,7 @@ fn counted(
     let all = history.statistics(&ids, from - SHORTLY_BEFORE, to, Period::Hour, zone);
     let counter = |(id, rows): (Arc<str>, Vec<Statistics>)| {
         let hours = in_kwh(&history.descriptions(&id), &rows);
-        let first = hours.first()?.start;
+        let (first, last) = (hours.first()?.start, hours.last()?);
         let begins = (first >= from && !is_new(&hours)).then(|| {
             let before = history.statistics(&[&id], from - LONG_BEFORE, first, Period::Day, zone);
             let is_first = before.iter().all(|(_, days)| days.is_empty());
@@ -165,11 +165,19 @@ fn counted(
         let mut steps = steps(&hours);
         // The first one can begin before the time does.
         steps.retain(|start, _| start + HOUR > from);
+        let heard = match Heard::of(&hours, to) {
+            // The house takes from the grid at night as well, whether its meter says so
+            // or not.
+            Heard::Asleep if house.part_of(&id) == Some(Part::Grid) => {
+                Heard::Last(last.start + last.known_for)
+            }
+            heard => heard,
+        };
         Some((
             id.to_string(),
             Counter {
                 steps,
-                heard: Heard::of(&hours, to),
+                heard,
                 begins: begins.flatten().filter(|begins| *begins > from),
             },
         ))
@@ -232,14 +240,23 @@ fn shown(
         let is_alone = firsts.any(|(first, _)| *first < since);
         if is_alone { since + HOUR } else { since }
     });
+    // One that was heard last before the first hour was over is not known. The others go
+    // on without it.
+    let is_gone = |id: &String, at: i64| {
+        let begin = since.filter(|_| is_needed(id)).unwrap_or(first);
+        at < begin + HOUR
+    };
     let silent = |(id, counter): (&String, &Counter)| match counter.heard {
-        Heard::Last(at) if at >= first => Some((part_of(id)?, at)),
+        Heard::Last(at) if !is_gone(id, at) => Some((part_of(id)?, at)),
         _ => None,
     };
     let until = needed().filter_map(silent).map(|(_, at)| at).min();
 
     let mut measured = Measured::new();
     for (id, counter) in counters {
+        if matches!(counter.heard, Heard::Last(at) if is_gone(id, at)) {
+            continue;
+        }
         let mut steps = counter.steps.clone();
         if is_needed(id) {
             steps.retain(|start, _| {
@@ -806,6 +823,59 @@ mod tests {
         Ok(())
     }
 
+    /// The Wi-Fi is off from ten to six, and the meter at the grid is silent with it.
+    /// What the house takes meanwhile is not nothing: nobody knows it before the morning.
+    #[tokio::test]
+    async fn a_meter_at_the_grid_never_sleeps() -> TestResult {
+        let begin = datetime!(2026-06-08 00:00 +2);
+        let mut changes = told("out", &in_unit("kWh"), &[(begin, "5")]);
+        changes.extend(told("roof", &in_unit("kWh"), &[(begin, "100")]));
+        for day in 0..5_i64 {
+            let on = |hour: i64| begin + Duration::hours(day * 24 + hour);
+            let says = [500 + 10 * day, 508 + 10 * day].map(|kwh| kwh.to_string());
+            let [morning, noon] = &says;
+            let day = [
+                (on(6), &**morning),
+                (on(12), &**noon),
+                (on(22), "unavailable"),
+            ];
+            changes.extend(told("in", &in_unit("kWh"), &day));
+        }
+        changes.sort_by_key(|change| change.at);
+        let since_ten = [(page::Part::Grid, When::Hour(22))];
+        for (now, used, missing, silent) in [
+            (
+                datetime!(2026-06-11 23:50 +2),
+                Some(10.0),
+                &[][..],
+                &since_ten[..],
+            ),
+            (
+                datetime!(2026-06-12 02:20 +2),
+                None,
+                &[page::Part::Grid][..],
+                &[][..],
+            ),
+            (datetime!(2026-06-12 07:00 +2), Some(2.0), &[][..], &[][..]),
+        ] {
+            let place = Place::new()?;
+            let until: Vec<Change> = changes
+                .iter()
+                .filter(|one| one.at <= millis(now))
+                .cloned()
+                .collect();
+            let page = asked(known_until(&place, &until, now)?, now, Time::Today).await?;
+            assert_eq!(
+                (&page.missing[..], &page.silent[..]),
+                (missing, silent),
+                "{now}"
+            );
+            assert_eq!(page.used.is_some(), used.is_some(), "{page:?}");
+            assert!(used.is_none_or(|used| is(page.used, used)), "{page:?}");
+        }
+        Ok(())
+    }
+
     /// A battery that has counted nothing before was not there before. One that has
     /// counted for years was, and nobody knew it.
     #[tokio::test]
@@ -851,6 +921,143 @@ mod tests {
             assert_eq!(page.columns[0].grid > 0.0, since.is_none(), "{page:?}");
         }
         Ok(())
+    }
+
+    /// An inverter that counts each day anew begins at 0 as well. It was there before, and
+    /// nobody knows what it has made.
+    #[tokio::test]
+    async fn a_counter_of_the_day_is_not_new_because_it_begins_at_nothing() -> TestResult {
+        let place = Place::new()?;
+        let roof = told(
+            "roof",
+            &in_unit("kWh"),
+            &[
+                (datetime!(2026-06-10 06:00 +2), "0"),
+                (datetime!(2026-06-10 18:00 +2), "9"),
+                (datetime!(2026-06-11 06:00 +2), "0"),
+                (datetime!(2026-06-11 18:00 +2), "8"),
+            ],
+        );
+        let now = datetime!(2026-06-12 02:20 +2);
+        let page = asked(a_day_with(&place, &roof, now)?, now, Time::Week).await?;
+        let on_the_tenth = When::Day {
+            day: 10,
+            weekday: 2,
+        };
+        assert_eq!(page.since, Some(on_the_tenth), "{page:?}");
+        assert!(is(page.sun, 17.0), "{page:?}");
+        Ok(())
+    }
+
+    /// It was away for a week. The home has known it before, so nobody has to wait for it.
+    #[tokio::test]
+    async fn a_counter_that_was_away_for_days_is_not_new_to_the_home() -> TestResult {
+        let place = Place::new()?;
+        let roof = told(
+            "roof",
+            &in_unit("kWh"),
+            &[
+                (datetime!(2026-06-02 06:00 +2), "100"),
+                (datetime!(2026-06-03 06:00 +2), "unavailable"),
+                (datetime!(2026-06-10 10:00 +2), "130"),
+            ],
+        );
+        let now = datetime!(2026-06-12 15:20 +2);
+        let page = asked(a_day_with(&place, &roof, now)?, now, Time::Week).await?;
+        assert_eq!(page.since, None, "{page:?}");
+        assert!(is(page.sun, 30.0) && page.columns[0].grid > 0.0, "{page:?}");
+        Ok(())
+    }
+
+    /// Nothing adds up if one falls silent before the first hour is over. Then that one is
+    /// not known, and what the others say is there.
+    #[tokio::test]
+    async fn who_falls_silent_at_once_is_alone_in_that() -> TestResult {
+        let now = datetime!(2026-06-12 13:20 +2);
+        let begin = datetime!(2026-06-08 00:00 +2);
+        let at_night = datetime!(2026-06-12 00:30 +2);
+        let on_the_ninth = datetime!(2026-06-09 12:00 +2);
+        for (time, gone) in [(Time::Today, at_night), (Time::Week, on_the_ninth)] {
+            let place = Place::new()?;
+            let mut changes = told(
+                "roof",
+                &in_unit("kWh"),
+                &[(begin, "100"), (gone, "unavailable")],
+            );
+            // The home knows the battery since the 10th, and all of them count from then on.
+            let battery = (datetime!(2026-06-10 10:00 +2), "310");
+            for id in ["battery_out", "battery_in"] {
+                changes.extend(told(id, &in_unit("kWh"), &[battery]));
+            }
+            let mut house = house();
+            house.batteries = vec![Battery {
+                given: Some("sensor.battery_out".to_owned()),
+                taken: Some("sensor.battery_in".to_owned()),
+                ..Battery::default()
+            }];
+            let memory = Memory::default();
+            memory.counts_with(Some(house));
+            memory.is_now(Some(a_day_with(&place, &changes, now)?));
+            let source = Energies::new(memory, clock("Europe/Berlin", now)?);
+            let page = source.energies(time).await.ok_or("nothing")?;
+            assert_eq!(page.missing, [page::Part::Sun], "{page:?}");
+            assert_eq!((page.used, &page.silent[..]), (None, &[][..]));
+            assert!(page.from_grid.is_some_and(|kwh| kwh > 6.0), "{page:?}");
+        }
+        Ok(())
+    }
+
+    /// Of two roofs that fall silent the page says the earlier time, once. A roof of which
+    /// one counter is not known is not known, and nobody asks since when.
+    #[test]
+    fn a_part_that_is_silent_is_named_once() {
+        let mut house = house();
+        house.roofs.push(Roof {
+            power: "sensor.power_2".to_owned(),
+            energy: Some("sensor.roof_2".to_owned()),
+        });
+        let hour = |at: i64| When::Hour(u8::try_from(at / HOUR).unwrap_or(u8::MAX));
+        let part = |at: i64| Stretch {
+            start: at * HOUR,
+            end: (at + 1) * HOUR,
+            when: hour(at * HOUR),
+        };
+        let parts: Vec<Stretch> = (0..24).map(part).collect();
+        let known = |(id, heard): (&str, Heard)| {
+            let counter = Counter {
+                steps: (0..8).map(|at| (at * HOUR, 1.0)).collect(),
+                heard,
+                begins: None,
+            };
+            (id.to_owned(), counter)
+        };
+        let all = [
+            ("sensor.in", Heard::Now),
+            ("sensor.out", Heard::Now),
+            ("sensor.roof", Heard::Last(10 * HOUR)),
+            ("sensor.roof_2", Heard::Last(8 * HOUR)),
+        ];
+        let mut counters: BTreeMap<String, Counter> = all.into_iter().map(known).collect();
+        let page = shown(&counters, &house, &parts, hour);
+        assert_eq!(page.silent, [(page::Part::Sun, When::Hour(8))]);
+        assert_eq!(page.missing, []);
+        counters.remove("sensor.roof_2");
+        let page = shown(&counters, &house, &parts, hour);
+        assert_eq!((page.silent, page.missing), (vec![], vec![page::Part::Sun]));
+        // The car has its own time, whenever the others begin to count.
+        house.roofs.clear();
+        house.cars = vec![Car {
+            power: "sensor.wallbox_power".to_owned(),
+            energy: Some("sensor.wallbox".to_owned()),
+        }];
+        let wallbox = known(("sensor.wallbox", Heard::Last(3 * HOUR)));
+        counters.extend([wallbox]);
+        if let Some(grid) = counters.get_mut("sensor.in") {
+            grid.begins = Some(5 * HOUR);
+        }
+        let page = shown(&counters, &house, &parts, hour);
+        assert_eq!(page.silent, [(page::Part::Car, When::Hour(3))]);
+        assert!(is(page.cars, 8.0) && is(page.from_grid, 2.0), "{page:?}");
     }
 
     /// The car is not needed to know what the house has taken.

@@ -1169,3 +1169,209 @@ actions test.say
 +3 set light.b on
 +0.1 set light.a off
 +5
+
+=== the names of release 2026.12
+state binary_sensor.remote off {"device_class": "battery"}
+state binary_sensor.shaking off {"device_class": "vibration"}
+state lawn_mower.garden mowing
+state schedule.heating off
+state update.lamp off
+state vacuum.robot cleaning
+actions test.say
+--- rules
+- alias: Names
+  mode: parallel
+  triggers:
+    - trigger: battery.became_low
+      target: { entity_id: binary_sensor.remote }
+    - trigger: battery.no_longer_low
+      target: { entity_id: binary_sensor.remote }
+    - trigger: vibration.detected
+      target: { entity_id: binary_sensor.shaking }
+    - trigger: vibration.cleared
+      target: { entity_id: binary_sensor.shaking }
+    - trigger: lawn_mower.became_idle
+      target: { entity_id: lawn_mower.garden }
+    - trigger: lawn_mower.returned_to_dock
+      target: { entity_id: lawn_mower.garden }
+    - trigger: schedule.block_ended
+      target: { entity_id: schedule.heating }
+    - trigger: update.became_available
+      target: { entity_id: update.lamp }
+    - trigger: vacuum.returned_to_dock
+      target: { entity_id: vacuum.robot }
+  actions:
+    - action: test.say
+      data:
+        name: "{{ trigger.platform }}"
+        idle: >-
+          {{ is_state('lawn_mower.garden', 'idle') }}
+    - condition: lawn_mower.is_idle
+      target: { entity_id: lawn_mower.garden }
+    - condition: vibration.is_detected
+      target: { entity_id: binary_sensor.shaking }
+    - condition: not
+      conditions:
+        - condition: vibration.is_not_detected
+          target: { entity_id: binary_sensor.shaking }
+    - action: test.say
+      data: { name: idle and shaking }
+--- course
++1 set binary_sensor.remote on {"device_class": "battery"}
++1 set binary_sensor.remote off {"device_class": "battery"}
++1 set binary_sensor.shaking on {"device_class": "vibration"}
++1 set lawn_mower.garden idle
++1 set binary_sensor.shaking off {"device_class": "vibration"}
++1 set lawn_mower.garden docked
++1 set schedule.heating on
++1 set schedule.heating off
++1 set update.lamp on
++1 set vacuum.robot docked
+
+=== each of them, the first and all
+state light.a off
+state light.b off
+state light.c unavailable
+actions test.say
+--- rules
+- alias: Which
+  mode: parallel
+  triggers:
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      id: nothing
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      options: { behavior: each }
+      id: each
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      options: { behavior: any }
+      id: any
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      options: { behavior: first }
+      id: first
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      options: { behavior: all }
+      id: all
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      options: { behavior: last }
+      id: last
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      options: { behavior: all, for: 10 }
+      id: all for a while
+    - trigger: light.turned_on
+      target: { entity_id: [light.a, light.b, light.c] }
+      options: { behavior: first, for: 10 }
+      id: first for a while
+  actions:
+    - action: test.say
+      data: { id: "{{ trigger.id }}", by: "{{ trigger.entity_id }}" }
+--- course
++1 set light.a on
++5 set light.b on
++5 set light.a off
++5 set light.a on
++20 set light.c off
++1 set light.c on
++5 set light.b unavailable
++20 set light.b on
+
+=== a note is for whoever reads the rule
+state light.desk off
+actions test.say
+--- rules
+- alias: Notes
+  triggers:
+    - trigger: state
+      entity_id: light.desk
+      note: The one at the window.
+    - trigger: light.turned_off
+      note: |
+        More than
+        one line.
+      target: { entity_id: light.desk }
+  conditions:
+    - condition: state
+      entity_id: light.desk
+      state: ["on", "off"]
+      note: Not when it has no power.
+    - or:
+        - "{{ true }}"
+      note: Always.
+  actions:
+    - note: Say it.
+      action: test.say
+      data: { id: "{{ trigger.idx }}" }
+    - choose:
+        - note: Only by day.
+          conditions: "{{ is_state('light.desk', 'on') }}"
+          sequence:
+            - action: test.say
+              data: { id: chosen }
+      note: This or that.
+    - if: "{{ true }}"
+      then:
+        - delay: 1
+          note: A moment.
+        - variables: { a: 1 }
+          note: One.
+        - stop: enough
+          note: The end.
+      note: Then.
+--- course
++1 set light.desk on
++5 set light.desk off
+
+=== both halves of the hour that comes twice
+zone Europe/Berlin
+start 2025-10-25T23:50:00+00:00
+actions test.say
+--- rules
+- alias: Twice
+  mode: parallel
+  triggers:
+    - { trigger: time_pattern, hours: 2, minutes: 30 }
+    - { trigger: time_pattern, hours: 2, minutes: 15, seconds: 10 }
+    - { trigger: time_pattern, minutes: "/20" }
+    - { trigger: time, at: "02:45:00" }
+  actions: { action: test.say, data: { id: "{{ trigger.idx }}", at: "{{ now().isoformat() }}" } }
+--- course
++11000
+
+=== what a rule says about its start
+state light.desk off
+state sensor.bath 20
+actions test.say
+--- rules
+- id: "4711"
+  alias: Desk
+  triggers:
+    - { trigger: state, entity_id: light.desk }
+    - { trigger: numeric_state, entity_id: sensor.bath, above: 25 }
+    - { trigger: event, event_type: go }
+    - { trigger: time, at: "12:00:10" }
+    - { trigger: time_pattern, seconds: 20 }
+    - { trigger: template, value_template: "{{ is_state('light.desk', 'on') }}" }
+    - { trigger: light.turned_off, target: { entity_id: light.desk } }
+    - { trigger: homeassistant, event: start }
+  actions: { variables: { a: 1 } }
+- alias: Hears
+  mode: parallel
+  triggers: { trigger: event, event_type: automation_triggered, event_data: { name: Desk } }
+  actions:
+    - action: test.say
+      data:
+        source: "{{ trigger.event.data.source }}"
+        item_id: "{{ trigger.event.data.item_id }}!"
+        entity_id: "{{ trigger.event.data.entity_id }}"
+--- course
++1 set light.desk on
++1 set light.desk off
++1 set sensor.bath 30
++1 event go
++20 call automation.trigger {"entity_id": "automation.desk"}

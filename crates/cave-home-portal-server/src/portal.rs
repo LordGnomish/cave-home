@@ -17,14 +17,14 @@ use crate::origin::Origins;
 use crate::refusal::Refusals;
 use crate::register::Register;
 use crate::sessions::Sessions;
-use crate::settings::{DeviceAccess, HubAddress, Log, PortalConfig};
+use crate::settings::{DeviceAccess, HubAddress, Log, NewDevices, PortalConfig};
 use crate::sign_in::SignIn;
 use crate::site::Site;
 use crate::socket;
 use crate::streams::Streams;
-use crate::tries::Tries;
 use crate::words;
 use cave_home_hub::{Event, Home, ListenerHandle};
+use cave_home_sign_in::tries::{Rule, Tries};
 use std::fmt;
 use std::future::{Future, ready};
 use std::io;
@@ -53,6 +53,7 @@ pub struct PreparedPortal {
     kept: Kept,
     entrance: Entrance,
     energy: Option<Arc<dyn EnergySource>>,
+    new_devices: NewDevices,
 }
 
 /// The running Portal.
@@ -96,6 +97,7 @@ impl PreparedPortal {
             kept,
             entrance: Entrance::default(),
             energy: None,
+            new_devices: NewDevices::default(),
         })
     }
 
@@ -103,6 +105,15 @@ impl PreparedPortal {
     /// any name.
     pub fn with_entrance(self, entrance: Entrance) -> Self {
         Self { entrance, ..self }
+    }
+
+    /// Have its page about new devices show what this says. Without it the page says
+    /// that nobody looks for any.
+    pub fn with_new_devices(self, new_devices: NewDevices) -> Self {
+        Self {
+            new_devices,
+            ..self
+        }
     }
 
     /// Have a page about the energy of the home, as `energy` knows it.
@@ -146,6 +157,7 @@ impl PreparedPortal {
             kept,
             entrance,
             energy,
+            new_devices,
         } = self;
         let streams = Arc::new(Streams::default());
         let changes = Arc::new(Changes::default());
@@ -164,7 +176,7 @@ impl PreparedPortal {
             site: Arc::new(Site {
                 name,
                 sessions,
-                tries: Tries::new(log.clone()),
+                tries: tries_of_people(log.clone()),
                 origins: Origins::new(log.clone()),
                 refusals: Refusals::new(log.clone()),
                 codes: Codes::default(),
@@ -172,6 +184,7 @@ impl PreparedPortal {
                 hub_address: HubAddress::new(device_sign_in.address),
                 device_name: device_sign_in.name,
                 password_file: device_sign_in.password_file,
+                new_devices,
                 home,
                 changes,
                 streams,
@@ -402,6 +415,13 @@ impl Keeper {
     async fn save(&self) {
         self.site.register.save((self.today)()).await;
     }
+}
+
+/// The passwords that are tried on the page. The log hears of the wrong ones.
+fn tries_of_people(log: Log) -> Tries {
+    Tries::new(Rule::PEOPLE, move |address, times| {
+        log.line(&words::could_not_sign_in(address, times));
+    })
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ fn files() -> Vec<String> {
         theme: &Theme::cave_home_default(),
         lang: Lang::En,
         form_token: "",
+        alarms: &[],
         refused: None,
     }
     .home(&HomeView {
@@ -33,6 +34,7 @@ fn files() -> Vec<String> {
             name: "",
             password_file: "",
         },
+        has_calendars: false,
     });
     page.split('"')
         .filter(|value| value.starts_with("/assets/"))

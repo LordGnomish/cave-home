@@ -2,6 +2,7 @@
 //! The code that a household has chosen for unlocking from the home.
 
 use crate::lock::Lock;
+use crate::log::Log;
 use crate::support::{FRONT_DOOR, Hub, Scratch, TestError, TestResult, error};
 use cave_home_lock::LockCode;
 use cave_home_lock::home::{NukiConfig, Unlocking};
@@ -80,13 +81,17 @@ async fn a_door_can_be_locked_where_nobody_unlocks_it() -> TestResult {
     };
     let hub = Hub::with(&scratch, config).await?;
     let mut lock = Lock::at(&hub).await?;
+    let (log, _listening) = Log::new();
     for service in ["lock.unlock", "lock.open", "nuki.lock_n_go"] {
         let said = error(
             hub.call(service, FRONT_DOOR, json!({ "code": "4711" }))
                 .await,
         );
-        assert!(said.contains("does not unlock this door"), "{said}");
+        assert!(said.ends_with("the device cannot do that"), "{said}");
     }
+    // Where to change that is in the log.
+    let hint = "your home does not unlock this door — look into the settings of your locks";
+    assert_eq!(log.lines(), [hint; 3]);
     let asked = hub.asks("lock.lock", json!({}));
     assert_eq!(lock.is_told().await?, "2");
     lock.tells("commandResponse", "0").await?;

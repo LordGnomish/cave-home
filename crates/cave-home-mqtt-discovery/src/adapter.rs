@@ -145,7 +145,7 @@ impl MqttDiscovery {
         if let Err(error) = &ended {
             tracing::error!(
                 target: "cave_home_mqtt_discovery",
-                "the devices that introduce themselves ended: {error}"
+                "the devices that introduce themselves ended: {error} — start your home again"
             );
         }
         ended.is_err()

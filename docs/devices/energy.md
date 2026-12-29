@@ -79,7 +79,8 @@ the month, all of them count from then on, and the page says since when. A new
 battery that begins at 0 cuts nothing, and neither does the car.
 
 If a part says nothing any more by day, the page names it with the hour, and adds
-nothing up after that. An inverter that is away every night is asleep.
+nothing up after that. An inverter that is away every night is asleep. The meter at
+the grid never is: what you take meanwhile is there when it speaks again.
 
 A part without a counter is named there, and so is one whose sensor does not say that it counts:
 its `state_class` has to be `total` or `total_increasing`. Without the grid, the

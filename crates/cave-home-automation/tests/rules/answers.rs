@@ -56,8 +56,7 @@ async fn a_number_that_is_not_there_does_not_meet_a_limit() -> TestResult {
 }
 
 /// A condition that cannot be answered is not met; the rule goes on with the
-/// next option, the default actions or the `else` (`helpers/script.py` of
-/// release 2026.5.2, `_test_conditions`).
+/// next option, the default actions or the `else` (`helpers/script.py`, `_test_conditions`).
 #[tokio::test]
 async fn a_condition_without_an_answer_is_not_met() -> TestResult {
     let mut home = Home::with(&["heating.on", "heating.off", "heating.default"])?;
@@ -106,8 +105,7 @@ fn is(entity_id: &str, state: &str) -> Condition {
 /// `or` is met as soon as one of its parts is, `and` is not as soon as one is
 /// not, and `not` is not as soon as one is. A part without an answer counts
 /// only when none of the others decides (`OrConditionChecker`,
-/// `AndConditionChecker` and `NotConditionChecker` in `helpers/condition.py`
-/// of release 2026.5.2).
+/// `AndConditionChecker` and `NotConditionChecker` in `helpers/condition/conditions.py`).
 #[tokio::test]
 async fn a_part_without_an_answer_counts_only_if_no_other_decides() -> TestResult {
     let home = Home::with(&[])?;
