@@ -11,6 +11,7 @@
 use crate::automations::FILE_NAME as RULES;
 use crate::certificate;
 use crate::config::{ConfigLayer, Layer, LogLevel, NodeRole};
+use crate::messaging::SIGN_INS;
 use cave_home_configuration::FILE_NAME as SETTINGS;
 use cave_home_portal::label::Lang;
 use std::fmt;
@@ -277,6 +278,7 @@ pub fn parse(argv: &[String]) -> Result<Command, ParseError> {
         "unifi" => parse_unifi(rest),
         "vicare" => parse_vicare(rest),
         "zigbee" => parse_zigbee(rest),
+        SIGN_INS => parse_sign_ins(rest),
         "history" => parse_history(rest),
         "status" => no_args(rest, Command::Status),
         "version" => no_args(rest, Command::Version),
@@ -664,6 +666,45 @@ fn parse_vicare(rest: &[String]) -> Result<Command, ParseError> {
     }
     Ok(Command::Vicare {
         what,
+        flags: Box::new(flags),
+    })
+}
+
+/// What a person wants of the sign-ins of single devices.
+fn parse_sign_ins(rest: &[String]) -> Result<Command, ParseError> {
+    let mut flags = ConfigLayer::empty(Layer::Flags);
+    let mut words = Vec::new();
+    let mut it = rest.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            flag if is_help_flag(flag) => {
+                return Ok(Command::Help {
+                    topic: Some(SIGN_INS.to_string()),
+                });
+            }
+            "--data-dir" => flags.data_dir = Some(take(&mut it, arg)?),
+            other if other.starts_with('-') => {
+                return Err(ParseError::UnknownFlag(other.to_string()));
+            }
+            other => words.push(other.to_string()),
+        }
+    }
+    let known: Vec<&str> = words.iter().map(String::as_str).collect();
+    match *known {
+        [] => words.push("list".to_string()),
+        ["add" | "remove", _] => {}
+        ["add" | "remove"] => return Err(ParseError::MissingArgument("name of the device")),
+        ["add" | "remove", _, more, ..] => {
+            return Err(ParseError::UnexpectedArgument(more.to_string()));
+        }
+        [other, ..] => {
+            return Err(ParseError::UnknownCommand(format!("{SIGN_INS} {other}")));
+        }
+    }
+    Ok(Command::Order {
+        to: SIGN_INS,
+        words,
+        asks: &[],
         flags: Box::new(flags),
     })
 }
@@ -1299,6 +1340,30 @@ cave-home vicare — the account with the maker of your heat pump, Viessmann
                          you say otherwise)
 ";
 
+/// The page about the sign-ins of single devices.
+const SIGN_INS_PAGE: &str = "\
+cave-home device-sign-in — give a device a name and a password of its own
+
+  All your devices can share one name and one password. A garage door or a lock
+  is better off with its own: nobody else can then speak in its name, whatever
+  another device in your home does. The home has to run while you use these
+  commands, and they are for the user it runs as: if the system started your
+  home, put `sudo` in front.
+
+  device-sign-in                  show which devices have their own, and which
+                                  share one
+  device-sign-in add <name>       make one for a device, and show it once. The
+                                  device has to be called the same in its topics
+  device-sign-in remove <name>    take it away again
+
+  Options:
+    --data-dir <path>    where your home's data is (/var/lib/cave-home unless
+                         you say otherwise)
+
+  A program that speaks for many devices, such as Zigbee2MQTT, keeps the one
+  that is shared.
+";
+
 /// The page about Zigbee devices.
 const ZIGBEE_PAGE: &str = "\
 cave-home zigbee — let Zigbee devices join your home, or remove them
@@ -1385,6 +1450,7 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("unifi") => UNIFI_PAGE.to_string(),
         Some("vicare") => VICARE_PAGE.to_string(),
         Some("zigbee") => ZIGBEE_PAGE.to_string(),
+        Some(SIGN_INS) => SIGN_INS_PAGE.to_string(),
         Some("history") => HISTORY_PAGE.to_string(),
         Some("server" | "serve") => role_page(ServeRole::Server),
         Some("agent") => role_page(ServeRole::Agent),
@@ -1434,6 +1500,7 @@ cave-home — your home, in one place
     check-config       look for mistakes in the settings of your home
     certificate        have your phones trust your home
     found              see which new devices your home has found
+    device-sign-in     give a device a name and a password of its own
     hue pair           make your Hue bridge a part of your home
     hue find           show the Hue bridges in your network
     hue forget         have your home forget a Hue bridge
@@ -1949,6 +2016,34 @@ mod tests {
                 Some(ParseError::UnexpectedArgument("lamp".to_string()))
             );
         }
+    }
+
+    #[test]
+    fn what_a_person_wants_of_the_sign_ins_goes_to_the_home() -> TestResult {
+        let parsed = |words: &[&str]| parse(&argv(&[&["device-sign-in"], words].concat()));
+        for (words, expected) in [
+            (&[][..], &["list"][..]),
+            (&["add", "garage"], &["add", "garage"]),
+            (&["remove", "garage"], &["remove", "garage"]),
+        ] {
+            let order = Command::Order {
+                to: "device-sign-in",
+                words: argv(expected),
+                asks: &[],
+                flags: Box::new(ConfigLayer::empty(Layer::Flags)),
+            };
+            assert_eq!(parsed(words)?, order);
+        }
+        for words in [&["add"][..], &["remove"]] {
+            let error = parsed(words).err();
+            assert!(matches!(error, Some(ParseError::MissingArgument(_))));
+        }
+        let error = parsed(&["add", "garage", "door"]).err();
+        assert_eq!(error, Some(ParseError::UnexpectedArgument("door".into())));
+        let error = parsed(&["show"]).err();
+        let unknown = ParseError::UnknownCommand("device-sign-in show".into());
+        assert_eq!(error, Some(unknown));
+        Ok(())
     }
 
     #[test]
@@ -2556,7 +2651,7 @@ mod tests {
 
     #[test]
     fn every_command_shows_a_page_of_its_own_when_it_is_asked_for_help() -> TestResult {
-        let commands: [(&[&str], &str); 33] = [
+        let commands: [(&[&str], &str); 35] = [
             (&["run"], "run"),
             (&["devices"], "devices"),
             (&["check-automations"], "check-automations"),
@@ -2576,6 +2671,8 @@ mod tests {
             (&["vicare", "sign-in"], "vicare"),
             (&["zigbee"], "zigbee"),
             (&["zigbee", "join"], "zigbee"),
+            (&["device-sign-in"], "device-sign-in"),
+            (&["device-sign-in", "add"], "device-sign-in"),
             (&["server"], "server"),
             (&["serve"], "server"),
             (&["agent"], "agent"),
@@ -2625,6 +2722,7 @@ mod tests {
             Some("unifi"),
             Some("vicare"),
             Some("zigbee"),
+            Some("device-sign-in"),
             Some("server"),
             Some("agent"),
             Some("etcd"),

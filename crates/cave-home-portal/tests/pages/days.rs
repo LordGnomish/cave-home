@@ -281,6 +281,7 @@ fn a_home_with_a_calendar_has_the_way_to_the_page() -> TestResult {
                 has_energy: false,
                 device_sign_in: DEVICE_SIGN_IN,
                 has_calendars,
+                lists: &[],
             });
             let page = html::document(&page)?;
             let links: Vec<_> = page

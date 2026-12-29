@@ -3,7 +3,7 @@
 //! it keeps its cookies, says where a form comes from, follows nothing by
 //! itself, and has a stream for each open page.
 
-use crate::program::SignIn;
+use crate::program::{Program, SignIn};
 use crate::support::{TestError, TestResult, within};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -206,6 +206,12 @@ impl Phone {
         Ok(())
     }
 
+    /// It, once somebody has signed in at `home` with it.
+    pub async fn signed_in(mut self, home: &Program) -> Result<Self, TestError> {
+        self.sign_in(&home.for_people()?).await?;
+        Ok(self)
+    }
+
     /// The page of the home, for somebody who is signed in.
     pub async fn home(&mut self) -> Result<String, TestError> {
         let answer = self.open("/").await?;
@@ -224,6 +230,16 @@ impl Phone {
         let answer = self.send("/action", fields).await?;
         assert_eq!(answer.leads_to(), Some("/"), "{answer:?}");
         Ok(())
+    }
+
+    /// Press the button that adds the device `id`, on the page about new devices.
+    /// Returns that page as it is then.
+    pub async fn add(&mut self, id: &str) -> Result<String, TestError> {
+        let page = self.open("/new-devices").await?;
+        let fields = [("entity", id), ("action", "add"), ("token", page.token()?)];
+        let answer = self.send("/new-devices", fields).await?;
+        assert_eq!(answer.leads_to(), Some("/new-devices"), "{answer:?}");
+        Ok(self.open("/new-devices").await?.body)
     }
 
     /// Open the page and leave it open: it hears what happens in the home.

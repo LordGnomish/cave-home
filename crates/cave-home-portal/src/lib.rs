@@ -103,6 +103,7 @@
 //!         password_file: "device-sign-in.txt",
 //!     },
 //!     has_calendars: false,
+//!     lists: &[],
 //! });
 //! assert!(html.contains("Lamba"));
 //! assert!(html.contains("Kapat"), "a lamp that is on can be switched off");
@@ -120,6 +121,7 @@ pub mod cluster;
 pub mod control;
 pub mod dashboard;
 pub mod energy;
+mod guard;
 mod html;
 pub mod hue;
 mod icon;

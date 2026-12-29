@@ -138,7 +138,7 @@ impl Event {
 }
 
 /// The beginning of `text`, with a mark if that is not all of it.
-fn cut(text: &str) -> String {
+pub fn cut(text: &str) -> String {
     match text.char_indices().nth(LONGEST) {
         Some((end, _)) => format!("{}…", text.get(..end).unwrap_or_default().trim_end()),
         None => text.to_owned(),

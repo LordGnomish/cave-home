@@ -35,9 +35,20 @@ How to have it look in one network only, or not at all, stands in
 ## On the page of your home
 
 At the end of the page of your home, "New devices" shows the same without technical
-words, for everybody who can sign in there. It only shows them: a device that has your
-hub in its own settings comes by itself, and for the others somebody needs the command
-above.
+words, for everybody who can sign in there. A light strip with WLED and a Hue bridge
+have an "Add" button; for the bridge, press the big button on it first. Nothing is added
+before somebody has pressed "Add". A device that has your hub in its own settings comes
+by itself, and for the others somebody still needs the command above.
+
+What was added there stands in a file of its own, `added-devices.yaml`, next to
+`configuration.yaml`, which your home never changes. It has a line for each device:
+
+- To take a device out again, delete its line, and start your home again. A Hue bridge
+  has no line: `sudo cave-home hue forget` is for it.
+- You can move a line into `configuration.yaml`. If a device stands in both files, the
+  one in `configuration.yaml` counts, and the log says so.
+- `sudo cave-home check-config` reads both, and says in which of them something is
+  wrong. A mistake in one of them leaves the other as it is.
 
 ## What it can find
 

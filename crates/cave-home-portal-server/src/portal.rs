@@ -180,6 +180,7 @@ impl PreparedPortal {
                 origins: Origins::new(log.clone()),
                 refusals: Refusals::new(log.clone()),
                 codes: Codes::default(),
+                lists: tokio::sync::Mutex::default(),
                 sign_in,
                 hub_address: HubAddress::new(device_sign_in.address),
                 device_name: device_sign_in.name,

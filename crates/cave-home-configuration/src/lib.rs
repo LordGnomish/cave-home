@@ -71,6 +71,7 @@ use problem::{FileName, shown};
 use std::fmt::{self, Debug, Formatter};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use yaml::Kind;
 
 /// The name of the file, the one it has in Home Assistant.
 pub const FILE_NAME: &str = "configuration.yaml";
@@ -148,15 +149,34 @@ impl Configuration {
                 return Err(vec![Problem::new(&place, why.of_the_home())]);
             }
         };
+        Self::of(files, read).map(Some)
+    }
+
+    /// What [`read_as`](Self::read_as) would make of the file `name` in `folder` if
+    /// it had this `text`: for a program that is about to write it.
+    ///
+    /// # Errors
+    /// Those of [`read`](Self::read) about what stands in it.
+    pub fn of_text(folder: &Path, name: &str, text: &str) -> Result<Self, Vec<Problem>> {
+        let mut files = Files::new(folder);
+        let file = Arc::new(FileName {
+            name: name.to_owned(),
+            number: 0,
+        });
+        let read = yaml::read(&mut files, &file, &folder.join(name), text, Kind::Home);
+        Self::of(files, read)
+    }
+
+    fn of(files: Files, read: yaml::Read) -> Result<Self, Vec<Problem>> {
         if !read.problems.is_empty() {
             return Err(read.problems);
         }
         let secrets = files.secrets();
-        Ok(Some(Self {
+        Ok(Self {
             sections: read.sections,
             files: files.opened,
             hiding: Hiding::of(secrets, files.variables),
-        }))
+        })
     }
 
     /// The same, and [`without_secrets`](Self::without_secrets) knows those of

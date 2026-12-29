@@ -121,13 +121,29 @@ impl Tasmota {
     /// # Errors
     /// [`LocalClientError::Closed`]: the broker has been stopped already.
     pub async fn start(client: LocalClient, home: Home) -> Result<Self, LocalClientError> {
+        Self::start_with(client, home, |_: &str, _: &str, _: bool| true).await
+    }
+
+    /// The same, where not every device can say that it is every other one. The MAC
+    /// address is who a device is, and it says that itself. `can_have` is asked with the
+    /// topic of a device, the address, and whether the one with this address is there
+    /// under another topic at this moment.
+    ///
+    /// # Errors
+    /// [`LocalClientError::Closed`]: the broker has been stopped already.
+    pub async fn start_with(
+        client: LocalClient,
+        home: Home,
+        can_have: impl Fn(&str, &str, bool) -> bool + Send + 'static,
+    ) -> Result<Self, LocalClientError> {
         let full_topic = FullTopic::default();
         for filter in full_topic.filters() {
             client.subscribe(&filter).await?;
         }
         let (orders, waiting) = mpsc::channel(WAITING_ORDERS);
         let (stop, stopped) = oneshot::channel();
-        let devices = Devices::new(full_topic, home, orders);
+        let mut devices = Devices::new(full_topic, home, orders);
+        devices.can_have = Box::new(can_have);
         Ok(Self {
             stop,
             running: tokio::spawn(run(client, devices, waiting, stopped)),

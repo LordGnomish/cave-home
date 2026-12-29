@@ -242,7 +242,7 @@ fn other_devices_have_the_button_of_their_tile_and_no_more() -> TestResult {
     for domain in Domain::ALL {
         let has_a_page_of_its_own = matches!(
             domain,
-            Domain::Light | Domain::Cover | Domain::Fan | Domain::MediaPlayer
+            Domain::Light | Domain::Cover | Domain::Fan | Domain::MediaPlayer | Domain::Alarm
         );
         if has_a_page_of_its_own {
             continue;

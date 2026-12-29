@@ -4,9 +4,9 @@
 //! The household's devices connect to it on the address of `--device-bind`, over
 //! plain TCP on the port of `--device-port` and encrypted on another one
 //! ([`DeviceSettings`](crate::configuration::DeviceSettings)), and sign in with the
-//! one [`SignIn`] of the home. Nobody connects without it, and whoever has it
-//! may send and receive everything: there are no rights for single devices
-//! yet.
+//! one [`SignIn`] of the home, or with one of their own ([`OwnSignIns`]). Nobody
+//! connects without. Whoever has the one that is shared may send and receive
+//! everything but in the name of those that have their own.
 //!
 //! This is [`Component::Broker`](crate::Component::Broker) of the bring-up
 //! plan ([`crate::bootstrap`]). It starts after the control plane and stops
@@ -19,10 +19,13 @@
 //! port.
 
 use crate::configuration::Unencrypted;
+use crate::orders::{Orders, Taking};
+use crate::own_sign_ins::OwnSignIns;
 use crate::sign_in::SignIn;
-use cave_home_mqtt::broker::auth::{AclAction, Authenticator};
+use cave_home_mqtt::broker::auth::Authenticator;
 use cave_home_mqtt::broker::{Broker, BrokerConfig};
 use cave_home_mqtt::runtime::{LocalClient, Server};
+use std::fmt::Write as _;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,6 +54,11 @@ pub(crate) struct Ports {
 /// Device messaging, running.
 pub(crate) struct Messaging {
     server: Arc<Server>,
+    own: Arc<OwnSignIns>,
+    /// Writes them down.
+    keeping: JoinHandle<()>,
+    /// Commands about them reach the home as long as this is there.
+    taking: Option<Taking>,
     /// The accept loop.
     serving: JoinHandle<io::Result<()>>,
     /// How that has ended, if it has before the stop.
@@ -59,7 +67,13 @@ pub(crate) struct Messaging {
 
 /// Clients of device messaging inside this program.
 #[derive(Clone)]
-pub struct Clients(Arc<Server>);
+pub struct Clients {
+    server: Arc<Server>,
+    own: Arc<OwnSignIns>,
+}
+
+/// To whom an order for the sign-ins of single devices goes.
+pub const SIGN_INS: &str = "device-sign-in";
 
 impl Clients {
     /// A client for the part of the program that is called `name`. It needs no
@@ -68,25 +82,97 @@ impl Clients {
     /// # Errors
     /// Another part has this name.
     pub(crate) async fn client(&self, name: &str) -> io::Result<LocalClient> {
-        let client = self.0.local_client(name).await;
+        let client = self.server.local_client(name).await;
         client.map_err(io::Error::other)
+    }
+
+    /// The device whose topic `topic` is, if it has a sign-in of its own and uses it.
+    pub(crate) fn owner(&self, topic: &str) -> Option<String> {
+        self.own.owner(topic)
+    }
+
+    /// Whether the Tasmota `called` in its topics can be the one with this hardware
+    /// address ([`OwnSignIns::can_have`]).
+    pub(crate) fn can_have(&self, called: &str, address: &str, is_elsewhere: bool) -> bool {
+        let address = address.replace(':', "");
+        self.own.can_have(called, &address, is_elsewhere)
+    }
+
+    /// Do what `words` say about the sign-ins of single devices.
+    fn follow(&self, words: &[String]) -> Result<String, String> {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        match *words {
+            ["list"] => Ok(self.list()),
+            ["add", name] => {
+                let password = self.own.add(name)?;
+                Ok(format!(
+                    "Enter this in the settings of the device. It is not shown again.\n\n  \
+                     User:     {name}\n  Password: {password}\n\n\
+                     The device has to be called `{name}` in its topics as well: with Tasmota \
+                     that is the field `Topic`, with ESPHome the name of the device. From the \
+                     first time on that it signs in like this, only this device speaks as \
+                     `{name}`."
+                ))
+            }
+            ["remove", name] => {
+                self.own.remove(name)?;
+                self.server.send_away(name);
+                Ok(format!(
+                    "`{name}` cannot sign in any more. It gets in with the sign-in that all \
+                     devices share, or with a new one of its own."
+                ))
+            }
+            _ => Err("Your home does not understand this command.".to_owned()),
+        }
+    }
+
+    /// Which devices have a sign-in of their own, and which share one.
+    fn list(&self) -> String {
+        let own = self.own.list();
+        let connected = self.server.connected();
+        let mut text = "Devices with a sign-in of their own:\n".to_owned();
+        for device in &own {
+            let is_there = connected
+                .iter()
+                .any(|(_, name)| name.as_ref() == Some(&device.name));
+            let how = match (device.is_used, is_there) {
+                (_, true) => "connected",
+                (true, false) => "not connected",
+                (false, false) => "has not used it yet",
+            };
+            let _ = writeln!(text, "  {} ({how})", device.name);
+        }
+        if own.is_empty() {
+            text.push_str("  none\n");
+        }
+        text.push_str("\nConnected with the sign-in that all others share:\n");
+        let has_own =
+            |name: &Option<String>| own.iter().any(|own| Some(&own.name) == name.as_ref());
+        let sharing: Vec<_> = connected
+            .iter()
+            .filter(|(_, name)| !has_own(name))
+            .collect();
+        for (client, _) in &sharing {
+            // A device can call itself anything.
+            let client: String = client.escape_debug().take(64).collect();
+            let _ = writeln!(text, "  {client}");
+        }
+        if sharing.is_empty() {
+            text.push_str("  none\n");
+        }
+        text.trim_end().to_owned()
     }
 }
 
-/// Where a lock of Nuki listens to what it is to do. Only the home itself tells
-/// it, and no device has to.
-const FOR_THE_HOME: [&str; 3] = ["nuki/+/lockAction", "nuki/+/lock", "nuki/+/unlock"];
-
 impl Messaging {
-    /// Take devices on `ports` that sign in with `sign_in`.
-    pub(crate) fn start(ports: Ports, sign_in: &SignIn) -> Self {
+    /// Take devices on `ports` that sign in with `sign_in`, or with one of `own`.
+    pub(crate) fn start(ports: Ports, sign_in: &SignIn, own: OwnSignIns) -> Self {
+        let own = Arc::new(own);
         let mut auth = Authenticator::default();
         auth.set_anonymous(false);
         auth.add_user(sign_in.name(), sign_in.password().as_bytes());
         auth.set_default_allow(true);
-        for topic in FOR_THE_HOME {
-            auth.deny(sign_in.name(), AclAction::Publish, topic);
-        }
+        auth.ask(own.clone());
         let server = Arc::new(Server::new(Broker::new(BrokerConfig::default(), auth)));
         let accepting = server.clone();
         let serving = tokio::spawn(async move {
@@ -110,8 +196,12 @@ impl Messaging {
             };
             tokio::try_join!(plain, encrypted).map(|_| ())
         });
+        let keep = own.clone();
         Self {
             server,
+            keeping: tokio::spawn(async move { keep.keep().await }),
+            own,
+            taking: None,
             serving,
             ended: None,
         }
@@ -119,7 +209,19 @@ impl Messaging {
 
     /// The way in for the parts of the program that speak to the devices.
     pub(crate) fn clients(&self) -> Clients {
-        Clients(self.server.clone())
+        Clients {
+            server: self.server.clone(),
+            own: self.own.clone(),
+        }
+    }
+
+    /// Take the `orders` about the sign-ins of single devices.
+    pub(crate) fn take(&mut self, orders: &Orders) {
+        let clients = self.clients();
+        self.taking = Some(orders.take_for(SIGN_INS, move |words, _| {
+            let clients = clients.clone();
+            async move { clients.follow(&words) }
+        }));
     }
 
     /// Wait until the listening socket cannot be used any more. As long as it
@@ -140,10 +242,18 @@ impl Messaging {
     pub(crate) async fn stop(self) -> io::Result<()> {
         let Self {
             server,
+            own,
+            keeping,
+            taking,
             serving,
             ended,
         } = self;
+        drop(taking);
         server.stop().await;
+        keeping.abort();
+        // One that is being written is written in full.
+        let _ = keeping.await;
+        own.keep_what_is_new();
         let ended = match ended {
             Some(ended) => ended,
             None => serving.await,

@@ -138,6 +138,43 @@ async fn every_reason_is_said_once_with_its_topic() -> TestResult {
     hub.stop().await
 }
 
+/// The garage has a sign-in that nobody else has, and a lamp says something about it.
+#[tokio::test]
+async fn a_thing_with_topics_of_somebody_else_is_named() -> TestResult {
+    let scratch = Scratch::new()?;
+    let (log, _guard) = Log::new();
+    let mut hub = Hub::without_adapter(&scratch, Arc::new(broker()))?;
+    let owner = |topic: &str| topic.starts_with("garage/").then(|| "garage".to_owned());
+    let owners = cave_home_mqtt_discovery::Owners::new(owner);
+    hub.listen_with(Settings {
+        owners,
+        ..Settings::default()
+    })
+    .await?;
+    let device = hub.device("porch").await?;
+    let there = json!({ "topic": "garage/there" });
+    for (name, value) in [
+        ("command_topic", json!("garage/set")),
+        ("availability", json!([there])),
+        ("availability", there.clone()),
+    ] {
+        let mut says = json!({ "command_topic": "porch/set", "name": "Porch" });
+        says[name] = value;
+        let topic = format!("homeassistant/switch/{name}/config");
+        device.say(&topic, says).await?;
+        let expected = line(
+            &topic,
+            "it names topics of another device, and one of the two has a sign-in of its own — \
+             have the device called the same in all of its topics, or give it the sign-in that \
+             all others share",
+        );
+        assert_eq!(log.take(1).await?, [expected]);
+        device.say(&topic, "").await?;
+    }
+    assert_eq!(hub.ids(), [""; 0]);
+    hub.stop().await
+}
+
 /// No lock that somebody has was ever recorded, so one is in the home only when
 /// somebody asks for it.
 #[tokio::test]

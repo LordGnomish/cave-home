@@ -27,7 +27,7 @@ pub enum Done {
     Removed,
 }
 
-/// Do what `form` asks for on `page`. `codes` are those that the locks have had.
+/// Do what `form` asks for on `page`. `codes` are those that the locks and alarms have had.
 ///
 /// # Errors
 /// Why it was not done.

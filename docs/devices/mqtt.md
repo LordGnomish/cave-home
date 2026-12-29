@@ -27,8 +27,45 @@ If a device stays away because its user or its password is wrong, the log of you
 home says so, with the address of the device. After five wrong passwords your home
 takes longer to answer that address, ten seconds at most. Once you have put the
 password right, the device is in with its next try. Devices at other addresses notice
-nothing of it. Behind a bridge or a proxy all devices have one address: there a device
-that comes for the first time can take a few minutes.
+nothing of it. Behind a bridge or a proxy all devices have one address, and with IPv6
+those of one network count as one: there a device that comes for the first time can take
+a few minutes.
+
+## A garage door has its own
+
+The sign-in above is one for all: whoever has it can speak in the name of every
+device. For a lamp that is good enough. A garage door, a lock or an alarm is better
+off with a name and a password of its own:
+
+```sh
+sudo cave-home device-sign-in add garage
+```
+
+This shows a password, once. Enter `garage` as the user and that password in the
+device, and have the device called `garage` in its topics as well:
+
+| Device | Where it is called so |
+| ------ | --------------------- |
+| Tasmota | *Configure MQTT*, the field *Topic*. Leave *Full Topic* as it was |
+| ESPHome | the `name:` of the device, and `topic_prefix:` below `mqtt:` if it is there |
+| Nuki | it is called by the number that is printed on it. Make the sign-in for that: `add 3A4B5C6D` |
+| Others | the first part of its topics: `garage/state`, `garage/set`. Where it introduces itself, the part behind the kind: `homeassistant/cover/garage/config` |
+
+- Until the device signs in with it, everything goes on as before.
+- All topics that begin with `garage/` are its own then, and those with `garage` behind
+  `cmnd/`, `stat/`, `tele/`, `home/`, `homie/`, `nuki/` or `valetudo/`. If a thermometer in
+  the garage says `home/garage/temperature`, choose another name for the door.
+- From then on nobody else speaks as `garage`, or opens it by a message or by a button
+  that they announce. That goes for programs of your own as well, which send it
+  commands with the sign-in for all: have a [rule](rules.md) of your home do that.
+  All others can still hear what it says and what it is told.
+- The device says and hears what is its own, and nothing else. When somebody has got at
+  the lamp on the porch, and it has a sign-in of its own, that is all they have.
+- A bridge that speaks for many devices, such as Zigbee2MQTT, keeps the sign-in for all.
+
+`sudo cave-home device-sign-in` shows who has their own and who shares one, and
+`sudo cave-home device-sign-in remove garage` takes it away again. A password that is
+lost cannot be shown again: take it away, and make a new one.
 
 ## Who introduces itself
 

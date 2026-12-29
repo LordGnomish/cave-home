@@ -14,6 +14,7 @@
 //! from the warmest to the coldest one the light has.
 
 use crate::area::Domain;
+use crate::guard;
 use crate::label::{Lang, Phrase};
 use crate::palette::Colour;
 use crate::player::{self, Volume};
@@ -59,6 +60,14 @@ pub enum Control {
         is_of_digits: bool,
         /// What the lock can be asked for with it.
         actions: Vec<ActionKind>,
+    },
+    /// An alarm: what it can be asked for, and whether each of it needs the code.
+    Alarm {
+        /// Whether the code has digits alone, `None` if nothing needs one.
+        is_of_digits: Option<bool>,
+        actions: Vec<(ActionKind, bool)>,
+        /// What is still open.
+        open: Vec<String>,
     },
     /// How fast a fan is, from 1 to 100, or 0 when it is off.
     Speed(Option<u8>),
@@ -144,6 +153,9 @@ pub enum Wish {
     /// its own ([`crate::serving::field::CODE`]) and not in here, so that
     /// nobody prints it with this.
     WithCode(ActionKind),
+    /// An alarm, turned on or off, and whether it needs its code for that. The code
+    /// is where that of a lock is.
+    Alarm(ActionKind, bool),
 }
 
 /// How far a garage is open that is open a little, in percent: a cat comes in, and
@@ -261,6 +273,7 @@ pub fn controls(domain: Domain, state: &EntityState) -> Vec<Control> {
         Domain::Light => of_a_light(state),
         Domain::Cover => of_a_cover(state),
         Domain::Lock => of_a_lock(state).into_iter().collect(),
+        Domain::Alarm => vec![of_an_alarm(state)],
         Domain::Climate => of_a_thermostat(state),
         Domain::Fan => of_a_fan(state),
         Domain::MediaPlayer => of_a_player(state),
@@ -522,6 +535,20 @@ fn of_a_lock(state: &EntityState) -> Option<Control> {
     })
 }
 
+fn of_an_alarm(state: &EntityState) -> Control {
+    let actions = guard::next_actions(state).into_iter();
+    let actions = actions.map(|kind| (kind, guard::needs_a_code(state, kind)));
+    let actions: Vec<_> = actions.collect();
+    let needs_a_code = actions.iter().any(|(_, needs)| *needs);
+    let format = state.text("code_format").unwrap_or_default();
+    let is_of_digits = needs_a_code.then(|| format == "number" || is_of_digits(format));
+    Control::Alarm {
+        is_of_digits,
+        actions,
+        open: guard::open(state).to_vec(),
+    }
+}
+
 /// Whether what fits `format`, a regular expression, has digits alone for sure.
 /// Only then a phone may show its number keys, which have no letters.
 fn is_of_digits(format: &str) -> bool {
@@ -611,6 +638,11 @@ impl Wish {
                 let mut actions = actions.iter().copied();
                 let wanted = actions.find(|action| action.word() == word);
                 wanted.map(Self::WithCode)
+            }
+            Control::Alarm { actions, .. } => {
+                let mut actions = actions.iter();
+                let wanted = actions.find(|(kind, _)| kind.word() == word);
+                wanted.map(|(kind, needs)| Self::Alarm(*kind, *needs))
             }
             Control::Speed(_) if word == SPEED => percent(1).map(Self::Speed),
             Control::Speeds { all, .. } if word == SPEED => {

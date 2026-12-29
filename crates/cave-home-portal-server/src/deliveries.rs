@@ -20,8 +20,8 @@
 
 use crate::answer::{self, Answer};
 use crate::form::Form;
-use crate::guests::counted_as;
 use crate::limits::{DELIVERIES_IN_A_MINUTE, DELIVERING_DEVICES, KNOWN_DEVICE};
+use cave_home_sign_in::counted_as;
 use hyper::body::Incoming;
 use hyper::{Method, Request, StatusCode};
 use parking_lot::Mutex;
