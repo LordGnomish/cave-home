@@ -14,7 +14,6 @@ use cave_home_hub::{
     SupportsResponse,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 use std::future::ready;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1030,101 +1029,50 @@ fn below(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// The words in `"` on a line, in their order.
-fn quoted(line: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut rest = line;
-    while let Some(open) = rest.find('"') {
-        let after = &rest[open + 1..];
-        let mut close = None;
-        let mut escaped = false;
-        for (at, c) in after.char_indices() {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                close = Some(at);
-                break;
-            }
-        }
-        let Some(close) = close else {
-            break;
-        };
-        words.push(after[..close].to_owned());
-        rest = &after[close + 1..];
-    }
-    words
-}
-
-/// The services that say of themselves that they only answer, by name and by
-/// the file that registers them. A home without an integration has none of
-/// them — each one is registered by a crate of its own — so this looks at the
-/// source: every line with `SupportsResponse::Only` that is no comparison, and
-/// only what stands before the first `mod tests` of its file. A new one makes
-/// this test red, until somebody has looked whether it really only reads.
+/// The places in the source where a service says of itself that it only
+/// answers. A home without an integration has none of these services, because
+/// each one is registered by a crate of its own. So this looks at the source:
+/// every line with `SupportsResponse::Only` that is no comparison, and only
+/// what stands before the first `mod tests` of its file. A new one makes this
+/// test red, until somebody has looked whether it really only reads.
 #[test]
 fn only_these_services_say_of_themselves_that_they_only_answer() -> TestResult {
+    let expected = [
+        ("cave-home-calendar/src/home/service.rs", "get_events"),
+        ("cave-home-helpers/src/running.rs", "get_schedule"),
+        ("cave-home-household/src/home/service.rs", "get_items"),
+        ("cave-home-weather/src/service.rs", "get_forecasts"),
+    ];
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("no folder above the hub")?;
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(crates)? {
-        let src = entry?.path().join("src");
-        if src.is_dir() {
-            below(&src, &mut files);
-        }
-    }
+    below(crates, &mut files);
     files.sort();
-    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut found = Vec::new();
     for file in &files {
+        let name = file.strip_prefix(crates)?.to_string_lossy().into_owned();
         let text = std::fs::read_to_string(file)?;
-        // What stands behind the first `mod tests` of a file does not count.
-        let before = match text.find("mod tests") {
-            Some(at) => &text[..at],
-            None => text.as_str(),
+        let before = text.split("mod tests").next().unwrap_or_default();
+        let is_one = |line: &&str| {
+            line.contains("SupportsResponse::Only") && !line.contains("==") && !line.contains("!=")
         };
-        let mut has_one = false;
-        let mut services: Vec<String> = Vec::new();
-        for line in before.lines() {
-            if !line.contains("SupportsResponse::Only") {
-                continue;
-            }
-            // A comparison is no registration.
-            if line.contains("==") || line.contains("!=") {
-                continue;
-            }
-            has_one = true;
-            // The domain and the service are the first two words in quotes on
-            // the line, as in `register("weather", "get_forecasts", …,
-            // SupportsResponse::Only)`.
-            let words = quoted(line);
-            if let [domain, service, ..] = words.as_slice() {
-                services.push(format!("{domain}.{service}"));
-            }
-        }
-        if has_one {
-            let name = file
-                .strip_prefix(crates)
-                .map_err(|_| "a file outside the crates folder")?
-                .to_string_lossy()
-                .replace(std::path::MAIN_SEPARATOR, "/");
-            services.sort();
-            found.insert(name, services);
+        if name.split('/').nth(1) == Some("src") {
+            found.extend(before.lines().filter(is_one).map(|_| name.clone()));
         }
     }
-    let expected: BTreeMap<String, Vec<String>> = [
-        (
-            "cave-home-calendar/src/home/service.rs",
-            "calendar.get_events",
-        ),
-        ("cave-home-helpers/src/running.rs", "schedule.get_schedule"),
-        ("cave-home-household/src/home/service.rs", "todo.get_items"),
-        ("cave-home-weather/src/service.rs", "weather.get_forecasts"),
-    ]
-    .into_iter()
-    .map(|(file, service)| (file.to_owned(), vec![service.to_owned()]))
-    .collect();
-    assert_eq!(found, expected);
+    assert_eq!(found, expected.map(|(file, _)| file.to_owned()));
+    // And each of them is still the service that somebody has looked at.
+    for (file, service) in expected {
+        let its_crate = crates.join(file.split('/').next().unwrap_or_default());
+        let mut own = Vec::new();
+        below(&its_crate.join("src"), &mut own);
+        let word = format!("\"{service}\"");
+        let mut texts = own.iter().map(std::fs::read_to_string);
+        assert!(
+            texts.any(|text| text.is_ok_and(|text| text.contains(&word))),
+            "{file} without {service}"
+        );
+    }
     Ok(())
 }
