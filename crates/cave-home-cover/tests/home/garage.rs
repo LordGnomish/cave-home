@@ -287,6 +287,146 @@ async fn something_in_the_way_is_said() -> TestResult {
     house.stop().await
 }
 
+/// While the door closes, the way may become "not known". Nothing is said
+/// until the door has arrived.
+#[tokio::test]
+async fn a_way_that_is_not_known_while_the_door_closes_says_nothing() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.is("obstruct", 0);
+    house.wants("cover.close_cover").await?;
+    assert_eq!(house.device.orders(), [CLOSE]);
+    // The door is on its way down, and the way is not known any more. The
+    // distance is the mark that the home has seen this answer.
+    house.device.is("door", 3);
+    house.device.is("obstruct", 7);
+    house.device.is("dist", 42);
+    house
+        .until_state("sensor.garage_door_distance", "42")
+        .await?;
+    // Nothing is said while the door is still on its way.
+    assert_eq!(state(&house.home, ID), "closing");
+    assert_eq!(state(&house.home, PROBLEM), "off");
+    assert!(attribute(&house.home, PROBLEM, "reason").is_null());
+    // It arrives, and still nothing is said.
+    house.device.is("door", 0);
+    house.until_state(ID, "closed").await?;
+    assert_eq!(state(&house.home, PROBLEM), "off");
+    assert!(attribute(&house.home, PROBLEM, "reason").is_null());
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.stop().await
+}
+
+/// The device says the value does not count, and says 0: nobody knows whether
+/// the way is clear, so no order to close goes out.
+#[tokio::test]
+async fn a_clear_value_that_does_not_count_is_not_known() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.is("obstruct", 0);
+    house.device.is("obstruct_valid", 0);
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("cannot tell"), "{said}");
+    assert!(!said.contains("in the way"), "{said}");
+    assert_eq!(house.device.orders(), [""; 0]);
+    house.stop().await
+}
+
+/// The device says the value does not count, and says 1.
+#[tokio::test]
+async fn a_blocked_value_that_does_not_count_is_not_known() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.is("obstruct", 1);
+    house.device.is("obstruct_valid", 0);
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("cannot tell"), "{said}");
+    assert!(!said.contains("in the way"), "{said}");
+    assert_eq!(house.device.orders(), [""; 0]);
+    house.stop().await
+}
+
+/// A value that is neither 0 nor 1 is no answer at all.
+#[tokio::test]
+async fn a_value_that_is_neither_zero_nor_one_is_not_known() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.is("obstruct", 7);
+    house.device.is("obstruct_valid", 1);
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("cannot tell"), "{said}");
+    assert_eq!(house.device.orders(), [""; 0]);
+    house.stop().await
+}
+
+/// Opening is never refused because of the way.
+#[tokio::test]
+async fn an_open_order_goes_out_when_the_way_is_not_known() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("obstruct", 1);
+    house.device.is("obstruct_valid", 0);
+    house.wants("cover.open_cover").await?;
+    assert_eq!(house.device.orders(), [OPEN]);
+    house.stop().await
+}
+
+/// When the value counts again, the door closes.
+#[tokio::test]
+async fn the_door_closes_when_the_value_counts_again() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.is("obstruct", 0);
+    house.device.is("obstruct_valid", 0);
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("cannot tell"), "{said}");
+    assert_eq!(house.device.orders(), [""; 0]);
+    house.device.is("obstruct_valid", 1);
+    house.wants("cover.close_cover").await?;
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.device.is("door", 0);
+    house.until_state(ID, "closed").await?;
+    house.stop().await
+}
+
+/// A device that says nothing of obstruct closes as it always did.
+#[tokio::test]
+async fn a_device_without_an_obstruct_sensor_closes_as_today() -> TestResult {
+    let house = House::start().await?;
+    house.device.forgets("obstruct");
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.wants("cover.close_cover").await?;
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.device.is("door", 0);
+    house.until_state(ID, "closed").await?;
+    house.stop().await
+}
+
+/// Without `obstruct_valid` the value counts, as it does today: 1 is blocked,
+/// and 0 is clear.
+#[tokio::test]
+async fn obstruct_without_obstruct_valid_counts_as_today() -> TestResult {
+    let house = House::start().await?;
+    house.device.is("door", 1);
+    house.until_state(ID, "open").await?;
+    house.device.forgets("obstruct_valid");
+    house.device.is("obstruct", 1);
+    let said = refused(&house.home, "cover.close_cover", ID).await?;
+    assert!(said.contains("in the way"), "{said}");
+    assert_eq!(house.device.orders(), [""; 0]);
+    house.device.is("obstruct", 0);
+    house.wants("cover.close_cover").await?;
+    assert_eq!(house.device.orders(), [CLOSE]);
+    house.device.is("door", 0);
+    house.until_state(ID, "closed").await?;
+    house.stop().await
+}
+
 /// Somebody drives through while the door goes up.
 #[tokio::test]
 async fn a_car_below_a_door_that_opens_is_no_problem() -> TestResult {

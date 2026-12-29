@@ -2,7 +2,7 @@
 //! The device from the start of the home to its stop, and the way to its door.
 
 use super::line::{Failed, Line, Order};
-use super::things::{Door, PLATFORM, Said, things};
+use super::things::{Door, PLATFORM, Said, Way, things};
 use super::{GarageConfig, GarageError, GarageStatus};
 use crate::LOG;
 use crate::shown::Shown;
@@ -239,7 +239,7 @@ impl Known {
             return None;
         }
         // Whoever drives through below a door that opens does not stop it.
-        let is_blocked = order == Order::Close && said.is_blocked == Some(true);
+        let is_blocked = order == Order::Close && said.way == Way::Blocked;
         if !is_blocked && Instant::now() < until {
             return None;
         }
@@ -313,8 +313,20 @@ impl Shared {
                  again when it stands still",
             ));
         }
-        if order == Order::Close && said.is_blocked == Some(true) {
-            return Err(no("something is in the way of the door"));
+        // An order to close goes out only when the way is known to be clear.
+        // A device without the sensor closes as it always did; whether that
+        // is safe is decided later.
+        if order == Order::Close {
+            match said.way {
+                Way::Blocked => return Err(no("something is in the way of the door")),
+                Way::Unknown => {
+                    return Err(no(
+                        "your OpenGarage cannot tell whether the way is clear — look at the door \
+                         before you close it",
+                    ));
+                }
+                Way::Clear | Way::NoSensor => {}
+            }
         }
         // From here on the door may move, whether anybody hears of it or not:
         // the answer can be lost, and whoever has asked may not wait for it.
