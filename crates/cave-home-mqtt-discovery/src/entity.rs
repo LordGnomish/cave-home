@@ -173,10 +173,11 @@ impl Way {
     ///
     /// What opens something is told for a moment, whatever is said about `qos` and
     /// `retain`: with either of them the broker keeps an order for a device that is
-    /// away, and a door would open when nobody expects it any more. A device that
+    /// away, and a door would open when nobody expects it any more. The same goes for
+    /// a lawn mower that is to start. A device that
     /// knows better how long its orders count, one that sleeps for example, says it.
     fn of(self, thing: &Thing, wish: &Wish) -> Self {
-        if self.counts_for.is_some() || !thing.opens_something(wish) {
+        if self.counts_for.is_some() || !thing.is_for_now(wish) {
             return self;
         }
         Self {

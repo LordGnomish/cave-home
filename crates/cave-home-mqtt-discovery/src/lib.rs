@@ -103,9 +103,10 @@
 //!   (`message_expiry_interval`). It is told in the way it asks for (`qos`,
 //!   `retain`), so the broker can keep a command until it is back. What opens
 //!   something and does not say how long a command counts is told for ten seconds, at
-//!   `QoS` 0 and not retained, whatever it asks for: a lock, a valve, an alarm, and a
-//!   cover that does not say that it is a blind, a curtain, a shade or a shutter. No
-//!   gate opens later, when nobody stands in front of it any more. A switch or a
+//!   `QoS` 0 and not retained, whatever it asks for: a lock, a valve, an alarm, a
+//!   lawn mower that is to start, and a cover that does not say that it is a blind, a
+//!   curtain, a shade or a shutter. No gate opens later, when nobody stands in front
+//!   of it any more. A switch, a scene or a
 //!   button that moves a gate does not say so, and is told like every other one.
 //!   Only that a valve is to close goes out as it asks for: water that runs on does
 //!   more harm than a valve that closes late.
