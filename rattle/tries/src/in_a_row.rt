@@ -5,7 +5,6 @@
 //! that did not work until the lock has moved. After some of them it takes one
 //! now and then, whoever types it.
 
-use core::marker::Model;
 use core::time::Duration;
 
 ghost { from Rattle.core.specs.Numbers.Int.Duration use nanos };
@@ -22,11 +21,6 @@ pub struct LockRule {
     pub count_for: Duration,
 }
 
-impl Model for LockRule {
-    ghost Value = { specs.Rule };
-    ghost LockRule = { λ in_a_row pause count_for. specs.rule in_a_row (nanos pause) (nanos count_for) };
-}
-
 /// The codes that one lock has had.
 ///
 /// Whoever asks says when that is: as the time since a moment that stays the
@@ -39,17 +33,12 @@ pub struct CodesInARow {
     last: Duration,
 }
 
-impl Model for CodesInARow {
-    ghost Value = { specs.Row };
-    ghost CodesInARow = { λ codes last. specs.codes_at codes (nanos last) };
-}
-
 impl CodesInARow {
     /// A lock that has had none, at `now`.
     #[must_use]
     #[total]
     pub const fn new(now: Duration) -> Self
-        ensures { result ≡ specs.codes_at 0 (nanos now) }
+        ensures { specs.row_of result ≡ specs.codes_at 0 (nanos now) }
     {
         Self {
             codes: 0,
@@ -75,8 +64,13 @@ impl CodesInARow {
     #[must_use]
     #[total]
     pub fn takes_one(&mut self, now: Duration, has_moved: bool, rule: &LockRule) -> bool
-        ensures answer { result ≡ specs.takes rule.now self.old (nanos now) has_moved }
-        ensures state { self.new ≡ specs.after rule.now self.old (nanos now) has_moved }
+        ensures answer {
+            result ≡ specs.takes (specs.rule_of rule.now) (specs.row_of self.old) (nanos now) has_moved
+        }
+        ensures state {
+            specs.row_of self.new
+                ≡ specs.after (specs.rule_of rule.now) (specs.row_of self.old) (nanos now) has_moved
+        }
     {
         let since = now.saturating_sub(self.last);
         let is_new = has_moved || since >= rule.count_for;

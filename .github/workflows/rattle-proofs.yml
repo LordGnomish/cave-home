@@ -90,11 +90,11 @@ jobs:
           install --mode 755 compiler/rattle upstream/rattle/build/rattle
 
       # The logic and the library of Rattle are proved once, and not for each change.
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: before
         with:
           path: ~/.cache/rattle-proofs
-          key: proofs-${{ env.COMPILER }}-${{ hashFiles('rattle/**') }}
-          restore-keys: proofs-${{ env.COMPILER }}-
+          key: proofs-${{ env.COMPILER }}
 
       - name: prove it
         working-directory: rattle
@@ -106,6 +106,12 @@ jobs:
         if: failure()
         working-directory: rattle
         run: bazel run //tries:tries.dev
+
+      - uses: actions/cache/save@v6
+        if: always() && steps.before.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/rattle-proofs
+          key: proofs-${{ env.COMPILER }}
 
   rust:
     name: the script that makes Rust of it

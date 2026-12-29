@@ -8,8 +8,8 @@ RULES is the folder rattle/, ANTT the folder antt/ of github.com/anthropics/ratt
 PROGRAM the checker built from it (`cargo build --release -p antt`).
 
 It reads the rules (`specs/`) and the sentences about them (`proofs/`). That the program
-keeps the rules is for the compiler of Rattle, so the files that speak of its goals are
-left out here: `proofs/Lib.antt` and `proofs/Invariants.antt`.
+keeps the rules is for the compiler of Rattle, so the files that speak of the program are
+left out here: `Lib.antt` and `Invariants.antt` of `proofs/`, and `specs/Seen.antt`.
 """
 
 import json
@@ -18,7 +18,8 @@ import subprocess
 import sys
 import tempfile
 
-OF_THE_COMPILER = {"Lib.antt", "Invariants.antt"}
+OF_THE_COMPILER = {"Lib", "Invariants"}
+SEEN = "Seen"
 
 
 def modules(files):
@@ -37,10 +38,13 @@ def lay_out(crates, antt, project):
         folder = source / crate.name
         folder.mkdir()
         (source / f"{crate.name}.antt").write_text("pub mod specs\npub mod proofs\n")
-        (source / crate.name / "specs.antt").write_text((crate / "specs/Lib.antt").read_text())
-        proofs = [one for one in sorted((crate / "proofs").glob("*.antt")) if one.name not in OF_THE_COMPILER]
-        (source / crate.name / "proofs.antt").write_text(modules(proofs))
-        specs = [one for one in sorted((crate / "specs").glob("*.antt")) if one.name != "Lib.antt"]
+        lines = (crate / "specs/Lib.antt").read_text().splitlines(keepends=True)
+        of_the_program = (f"pub mod {SEEN}", f"pub from {SEEN} use")
+        rules = [line for line in lines if not line.startswith(of_the_program)]
+        (folder / "specs.antt").write_text("".join(rules))
+        proofs = [one for one in sorted((crate / "proofs").glob("*.antt")) if one.stem not in OF_THE_COMPILER]
+        (folder / "proofs.antt").write_text(modules(proofs))
+        specs = [one for one in sorted((crate / "specs").glob("*.antt")) if one.stem not in ("Lib", SEEN)]
         for kind, files in (("specs", specs), ("proofs", proofs)):
             (folder / kind).mkdir()
             for file in files:
