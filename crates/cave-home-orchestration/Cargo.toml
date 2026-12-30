@@ -13,17 +13,24 @@ upstream    = "k3s-io/k3s"
 port-method = "behavioural reimplementation (spec/contract-based; ADR-034 records the divergence from ADR-004's line-by-line target + the module-by-module convergence plan)"
 role        = "decision-core"
 
+[features]
+# The encryption of secrets at rest, and with it every library of others. It is on
+# wherever the home is built. The Rattle lane has no feature on, so it compiles the
+# rest of this crate.
+default            = ["secrets-encryption"]
+secrets-encryption = ["dep:aes-gcm", "dep:hkdf", "dep:ml-kem", "dep:rand", "dep:sha2", "dep:zeroize"]
+
 [dependencies]
 # secrets_encryption only. The rest of the crate is std-only pure logic; these
 # pull in NO async / network / OS-service surface — just the PQC envelope
 # primitives. cave-home keeps its own crypto deps (no cave-runtime cave-core
 # dependency — strict cave-runtime ↔ cave-home isolation, ADR-033).
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
-hkdf    = "0.12"
-ml-kem  = { version = "0.3", default-features = false, features = ["zeroize"] }
-rand    = "0.8"
-sha2    = "0.10"
-zeroize = { version = "1", features = ["derive"] }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"], optional = true }
+hkdf    = { version = "0.12", optional = true }
+ml-kem  = { version = "0.3", default-features = false, features = ["zeroize"], optional = true }
+rand    = { version = "0.8", optional = true }
+sha2    = { version = "0.10", optional = true }
+zeroize = { version = "1", features = ["derive"], optional = true }
 
 [lints]
 workspace = true

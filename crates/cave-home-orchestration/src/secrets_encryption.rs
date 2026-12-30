@@ -56,12 +56,21 @@
 //! wiring, persisting the keyring to the datastore, and the controller that
 //! drives a cluster-wide re-encrypt. This crate decides; the runtime executes.
 //!
+//! All but [`metrics`] stands behind the feature `secrets-encryption`, which is on
+//! by default: it is what needs libraries of others.
+//!
 //! This is **infrastructure**, hidden from end users (Charter §6.3, ADR-007).
 
+#[cfg(feature = "secrets-encryption")]
 pub mod encryption_config;
+#[cfg(feature = "secrets-encryption")]
 pub mod envelope;
+#[cfg(feature = "secrets-encryption")]
 pub mod keyring;
 pub mod metrics;
+#[cfg(feature = "secrets-encryption")]
 pub mod provider;
+#[cfg(feature = "secrets-encryption")]
 pub mod status;
+#[cfg(feature = "secrets-encryption")]
 pub mod transformer;
