@@ -25,6 +25,7 @@ cave-home-lock
 cave-home-mobile
 cave-home-node-discovery
 cave-home-notify
+cave-home-orchestration
 cave-home-sign-in
 cave-home-solar-evcc
 cave-home-solar-forecast
@@ -70,7 +71,6 @@ not cave-home-lighting-wled: needs serde, serde_json
 not cave-home-matter: needs aes, async-trait, ccm and 13 more
 not cave-home-mqtt: needs bytes, thiserror, rustix
 not cave-home-mqtt-discovery: needs cave-home-hub, cave-home-mqtt, minijinja and 6 more
-not cave-home-orchestration: needs aes-gcm, hkdf, ml-kem and 3 more
 not cave-home-pool: is empty
 not cave-home-portal: takes files into the program that lie outside src
 not cave-home-portal-server: needs cave-home-hub, cave-home-portal, cave-home-tls and 12 more
