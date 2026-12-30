@@ -161,12 +161,12 @@ fn parse_name(name: &[u8]) -> Option<UserInfo> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod client;
 
-    /// The CA-signed client certificate fixture: Subject
-    /// `O=system:masters, O=dev, CN=alice`.
-    const CLIENT_DER: &[u8] = include_bytes!("../tests/fixtures/client.der");
+#[cfg(test)]
+mod tests {
+    use super::client::CLIENT_DER;
+    use super::*;
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

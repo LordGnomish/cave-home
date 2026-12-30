@@ -339,16 +339,16 @@ fn unknown(directive: &str) -> Status {
 }
 
 #[cfg(test)]
+mod cases;
+
+#[cfg(test)]
 mod tests {
     use super::apply_strategic_patch;
+    use super::cases::CASES;
     use crate::json::Value;
     use std::time::{Duration, Instant};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-    /// A resource, what is there, a patch, and what is there then. Each of them
-    /// is what a kube-apiserver 1.38.0 makes of it, without the defaults it adds.
-    const CASES: [(&str, &str, &str, &str); 25] = include!("strategic/cases.in");
 
     #[test]
     fn a_patch_does_what_it_does_in_kubernetes() -> TestResult {
