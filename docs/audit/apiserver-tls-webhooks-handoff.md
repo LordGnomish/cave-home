@@ -24,9 +24,10 @@
   `serve_tls_stream`, `TlsServer`, `load_certs`/`load_private_key`, `ring_provider`.
 - `src/authn.rs` — `RequestHeaderAuthenticator`.
 - `src/http.rs` — `Headers::get_all` / `Headers::remove_all`.
-- `tests/fixtures/{ca,server,client}.{crt,key}` + `client.der` — locally
+- `tests/fixtures/{ca,server,client}.{crt,key}` — locally
   generated, 100-yr self-signed; client subject `O=system:masters,O=dev,CN=alice`,
   leaf EKUs set (server=serverAuth, client=clientAuth, required by webpki).
+  `src/x509/client.rs` is `client.crt` as DER.
 
 ## Gotchas for the next ray
 - **`unsafe_code = "forbid"`** is workspace-wide; rustls/ring are deps (fine),

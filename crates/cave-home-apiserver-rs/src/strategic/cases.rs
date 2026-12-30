@@ -1,4 +1,8 @@
-[
+// SPDX-License-Identifier: Apache-2.0
+
+/// A resource, what is there, a patch, and what is there then. Each of them
+/// is what a kube-apiserver 1.38.0 makes of it, without the defaults it adds.
+pub const CASES: [(&str, &str, &str, &str); 25] = [
     (
         "deployments",
         r#"{"spec":{"selector":{"matchLabels":{"a":"b"}},"template":{"metadata":{"labels":{"a":"b"}},"spec":{"containers":[{"args":["x","y"],"env":[{"name":"A","value":"1"},{"name":"B","value":"2"}],"image":"w:1","name":"web","ports":[{"containerPort":80},{"containerPort":81}]},{"image":"s:1","name":"side"}]}}}}"#,
@@ -149,4 +153,4 @@
         r#"{"metadata":{"finalizers":["example.org/b","example.org/c"]}}"#,
         r#"{"metadata":{"finalizers":["example.org/a","example.org/b","example.org/c"]}}"#,
     ),
-]
+];

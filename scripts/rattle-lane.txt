@@ -2,6 +2,7 @@
 # Every crate stands here. The first ones are compiled by Rattle as they are; what a
 # crate puts behind a feature is not part of that. The others come after "not", with
 # the reason. scripts/rattle-lane.py reads this.
+cave-home-apiserver-rs
 cave-home-audio-mass
 cave-home-audio-mopidy
 cave-home-audio-snapcast
@@ -25,6 +26,7 @@ cave-home-lock
 cave-home-mobile
 cave-home-node-discovery
 cave-home-notify
+cave-home-portal
 cave-home-sign-in
 cave-home-solar-evcc
 cave-home-solar-forecast
@@ -40,7 +42,6 @@ cave-home-voice
 cave-home-wellness
 not cave-home-air-quality: needs cave-home-hub, cave-home-energy, serde_json and 3 more
 not cave-home-alarm: needs cave-home-hub, cave-home-configuration, cave-home-core and 7 more
-not cave-home-apiserver-rs: uses include! and include_bytes!, which Rattle does not know
 not cave-home-automation: needs async-trait, fancy-regex, futures and 11 more
 not cave-home-backup: needs cave-home-hub, age, jiff and 8 more
 not cave-home-binary: needs tokio, cave-home-orchestration, cave-home-apiserver-rs and 38 more
@@ -72,7 +73,6 @@ not cave-home-mqtt: needs bytes, thiserror, rustix
 not cave-home-mqtt-discovery: needs cave-home-hub, cave-home-mqtt, minijinja and 6 more
 not cave-home-orchestration: needs aes-gcm, hkdf, ml-kem and 3 more
 not cave-home-pool: is empty
-not cave-home-portal: takes files into the program that lie outside src
 not cave-home-portal-server: needs cave-home-hub, cave-home-portal, cave-home-tls and 12 more
 not cave-home-presence: needs cave-home-automation, cave-home-hub, parking_lot and 5 more
 not cave-home-scheduler-rs: needs async-trait, parking_lot, thiserror and 1 more

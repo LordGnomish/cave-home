@@ -48,7 +48,7 @@ pub const TIME_FOR_A_HEAD: Duration = Duration::from_secs(10);
 /// The page of a home with 200 lamps has 160 KB. At 7 KB a second, which is a
 /// phone at the edge of its network, it is there after 23 seconds. The script
 /// of the page waits for it as long as this (cave-home-portal,
-/// `assets/portal.js`).
+/// `src/assets/portal.js`).
 pub const TIME_FOR_AN_ANSWER: Duration = Duration::from_secs(30);
 
 /// How long the hub waits for a browser to be done when the hub has answered
@@ -84,7 +84,7 @@ pub const KNOWN_DEVICE: Duration = Duration::from_secs(11 * 60);
 /// respond.
 ///
 /// The script of the page waits ten seconds for an answer
-/// (cave-home-portal, `assets/portal.js`), and has to hear this one.
+/// (cave-home-portal, `src/assets/portal.js`), and has to hear this one.
 pub const TIME_FOR_A_DEVICE: Duration = Duration::from_secs(8);
 
 /// The same for a device with a motor, which may answer when it is there. A lock
@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn the_script_of_the_page_hears_that_a_device_does_not_respond() -> TestResult {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let path = path.join("../cave-home-portal/assets/portal.js");
+        let path = path.join("../cave-home-portal/src/assets/portal.js");
         let script = std::fs::read_to_string(path)?;
         for (name, time) in [
             ("const inTime = ", TIME_FOR_A_DEVICE),

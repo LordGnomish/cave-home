@@ -436,9 +436,9 @@ impl File {
 
 const CSS: &str = "text/css; charset=utf-8";
 
-const STYLE_SHEET: &str = include_str!("../assets/portal.css");
-const SCRIPT: &str = include_str!("../assets/portal.js");
-const ICON: &str = include_str!("../assets/icon.svg");
+const STYLE_SHEET: &str = include_str!("assets/portal.css");
+const SCRIPT: &str = include_str!("assets/portal.js");
+const ICON: &str = include_str!("assets/icon.svg");
 
 const STYLE_SHEET_VERSION: u64 = version(STYLE_SHEET);
 const SCRIPT_VERSION: u64 = version(SCRIPT);
