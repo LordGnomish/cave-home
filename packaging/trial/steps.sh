@@ -105,8 +105,6 @@ package_version() { dpkg-query --show --showformat '${Version}' cave-home; }
 # The phone and the devices are in a network of their own, with one way out:
 # the computer of the home. So they reach what others in a home reach.
 the_network() {
-    tcpdump -i any -n -w /tmp/packets -U "arp or host 198.51.100.2" >/dev/null 2>&1 &
-    sleep 2
     ip netns add home
     ip link add to-home type veth peer name eth0 netns home
     ip address add 198.51.100.1/24 dev to-home
@@ -219,6 +217,7 @@ a_short_one() {
 # --- Up to the restart of the computer ---------------------------------------
 
 before_the_restart() {
+    tcpdump -i any -n -w /tmp/packets -U "arp or host 198.51.100.2" >/dev/null 2>&1 &
     soon systemctl is-system-running --wait
     local downloads=/home/anna/Downloads
     sudo --user anna mkdir "$downloads"
