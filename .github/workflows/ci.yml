@@ -16,12 +16,17 @@ concurrency:
 # pins a specific version. If a clippy/rustc release breaks us, we fix
 # code, not the toolchain.
 
+permissions:
+  contents: read
+
 jobs:
   fmt:
     name: cargo fmt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: install rust stable
         run: rustup update stable && rustup default stable
       - name: cargo fmt --check
@@ -32,6 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: install rust stable
         run: rustup update stable && rustup default stable
       - name: the tests of the scripts
@@ -60,6 +67,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: install rust stable
         run: rustup update stable && rustup default stable && rustup component add clippy
       - name: cargo clippy
@@ -76,12 +85,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: install rust stable
         run: rustup update stable && rustup default stable
       - name: cargo check
         run: cargo check --workspace --all-targets --locked
       - name: cargo check (cave-home-mqtt, feature runtime)
         run: cargo check -p cave-home-mqtt --all-targets --features runtime --locked
+      # What nobody builds is broken before somebody needs it. Some parts are
+      # behind switches that the program does not set: gRPC, PostgreSQL and
+      # MySQL of kine, the connection to a container runtime, TLS of the API
+      # server (ADR-051). The gRPC code of kine is written by protoc.
+      - name: cargo check, with every switch on
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --no-install-recommends protobuf-compiler
+          cargo check --workspace --all-targets --all-features --locked
 
   test:
     name: cargo test
@@ -92,6 +112,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: install rust stable
         run: rustup update stable && rustup default stable
       # cargo starts one test program after the other, and there are more than
@@ -113,6 +135,14 @@ jobs:
       # the feature.
       - name: cargo test (cave-home-mqtt, feature runtime)
         run: cargo nextest run -p cave-home-mqtt --all-targets --features runtime --locked
+      # The parts behind switches have tests too. Those that need a server of
+      # their own say so and end.
+      - name: cargo test, the parts behind switches
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --no-install-recommends protobuf-compiler
+          cargo nextest run -p cave-home-kine-rs -p cave-home-kubelet-rs -p cave-home-apiserver-rs \
+            --all-targets --all-features --locked
       # After every test of this job. The release reads this record.
       - name: the commit of this run
         run: |

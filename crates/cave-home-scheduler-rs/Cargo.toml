@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-scheduler-rs — Kubernetes scheduler decision core; upstream: kubernetes/kubernetes (K3s-vendored); port method: behavioural reimplementation (spec/contract-based; not verbatim line-by-line) (Orchestration Phase 2, ADR-004)"
 

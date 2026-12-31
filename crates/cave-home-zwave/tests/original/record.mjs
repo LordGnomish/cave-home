@@ -6,7 +6,9 @@
 // this crate.
 //
 // With a new release of the original: change the version in package.json, then
-//   npm install --no-package-lock && node record.mjs
+//   npm install && node record.mjs
+// and with the versions of package-lock.json, as they are:
+//   npm ci && node record.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 import { CommandClass } from "@zwave-js/cc";
 import { Bytes } from "@zwave-js/shared";

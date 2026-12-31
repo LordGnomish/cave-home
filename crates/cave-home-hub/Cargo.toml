@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-hub — the running home: one event bus, one state machine, one service registry and one automation engine (those of cave-home-automation), with the registries of devices, entities and rooms of cave-home-core, kept in one file (ADR-035)"
 

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "Matter for the hub: adds devices to a home and uses them; upstream: project-chip/connectedhomeip (Apache-2.0)"
 
@@ -31,8 +30,9 @@ cave-home-files = { path = "../cave-home-files" }
 # The running home: its entities, their states and the way to ask a device.
 cave-home-hub = { path = "../cave-home-hub", optional = true }
 # The cryptography of Matter is not written here: P-256, AES-CCM, SHA-256 and
-# what is built on it come from RustCrypto. 0.13, 0.5 and 0.8 are the last ones
-# that fit the `sha2` of the workspace and Rust 1.85.
+# what is built on it come from RustCrypto. `ccm` 0.5 and `aes` 0.8 are the last
+# ones that fit the `sha2` of the workspace. `p256` has a newer `sha2` for
+# itself, and shares no type with the others.
 aes         = "0.8"
 async-trait = "0.1"
 ccm         = "0.5"
@@ -41,7 +41,7 @@ hmac        = "0.12"
 # How devices are found (DNS-SD): with a memory, on all networks of the
 # computer, and also when one of them goes and comes.
 mdns-sd     = "0.23"
-p256        = { version = "0.13", features = ["ecdsa", "ecdh"] }
+p256        = { version = "0.14", features = ["ecdsa", "ecdh"] }
 parking_lot = "0.12"
 # The digits on the box become a key.
 pbkdf2      = "0.12"

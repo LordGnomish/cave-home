@@ -1,0 +1,4 @@
+# Clippy proposes only what Rust 1.85 knows. This is no promise about which Rust
+# builds the program: that is the newest stable one (ADR-051). Without this line
+# Clippy has 581 things more to say. Taking them in is a step of its own.
+msrv = "1.85"

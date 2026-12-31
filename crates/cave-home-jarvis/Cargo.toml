@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-jarvis — local-first voice-assistant pipeline (OpenJarvis-class, clean-room): wake-word spotting (DTW keyword matcher), STT/TTS engine seams (whisper.cpp / piper-class), a self-contained local-LLM gateway (Ollama chat + tool-calling), intent dispatch into cave-home services, multi-room device context, and per-speaker voice profiles. All decisions are first-party and tested through injected audio / transport mocks; the ML model bindings are the only Phase-1b seam."
 

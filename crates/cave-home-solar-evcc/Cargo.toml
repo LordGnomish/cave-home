@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-solar-evcc — a running evcc in the home: grid, roof, battery and charge points, with their mode, limit and current; and a decision engine for charging a car from the sun"
 

@@ -130,7 +130,7 @@ impl ReqwestTransport {
     }
 
     /// The bridge base URL (no trailing slash), e.g. `https://10.0.0.5`.
-    // Not `const fn`: `String::as_str` is only const since 1.87, MSRV is 1.85.
+    // Not `const fn`: `String::as_str` is only const since 1.87 (clippy.toml).
     #[must_use]
     #[allow(clippy::missing_const_for_fn)]
     pub fn base_url(&self) -> &str {

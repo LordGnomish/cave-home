@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-wearable — sleep-system actuators (Eight Sleep, Sleep Number) + dedicated sleep wearables beyond ADR-025 wellness sensors; DEFERRED to M11+, scaffold only (ADR-031)"
 

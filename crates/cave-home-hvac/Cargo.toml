@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-hvac — heating and climate: the climate engine (modes, setpoints, hysteresis), and the heat pump of the house in the running home, over MQTT (Open3E) or by way of the API of Viessmann; upstream: home-assistant/core (climate, vicare), PyViCare, Open3E (ADR-012)"
 

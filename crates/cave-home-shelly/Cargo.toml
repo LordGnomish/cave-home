@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-shelly — Shelly devices of all generations in the home, over the network of the house: relays, dimmers, blinds, plugs, meters, thermostats and battery sensors"
 

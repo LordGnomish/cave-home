@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-hue — Philips Hue Bridge client; upstreams: home-assistant/core (hue integration, Apache-2.0) + home-assistant-libs/aiohue (Apache-2.0) + Philips Hue API v1/v2 developer-portal docs; port method: line-by-line (ADR-010)"
 

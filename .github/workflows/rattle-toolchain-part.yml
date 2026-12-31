@@ -28,13 +28,14 @@ defaults:
 
 jobs:
   part:
-    name: part ${{ inputs.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 358
     outputs:
       finished: ${{ steps.build.outputs.finished }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: room for the build
         run: |

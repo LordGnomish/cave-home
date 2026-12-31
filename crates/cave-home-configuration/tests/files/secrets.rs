@@ -298,7 +298,7 @@ fn words_that_give_nothing_away_stay_where_they_are() -> TestResult {
     let folder = Folder::with(&[
         (
             "configuration.yaml",
-            "x: [!secret name, !env_var CARGO_PKG_NAME, !env_var CARGO_PKG_RUST_VERSION]\n",
+            "x: [!secret name, !env_var CARGO_PKG_NAME, !env_var CARGO_PKG_VERSION]\n",
         ),
         (
             "secrets.yaml",
@@ -306,7 +306,7 @@ fn words_that_give_nothing_away_stay_where_they_are() -> TestResult {
         ),
     ])?;
     let home = folder.read()?;
-    let port = std::env::var("CARGO_PKG_RUST_VERSION")?;
+    let port = std::env::var("CARGO_PKG_VERSION")?;
     assert!((3..8).contains(&port.len()), "{port}");
     for (words, expected) in [
         (

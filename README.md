@@ -153,7 +153,8 @@ released yet. On an older system it may work all the same, and nobody promises
 it.
 
 **1. Build it.** On a system with `apt`, such as Debian (the second and the
-third line are for a computer without Rust):
+third line are for a computer without Rust). It is built and tested with the
+newest stable Rust, and an older one is not tried:
 
 ```sh
 sudo apt install build-essential curl git python3

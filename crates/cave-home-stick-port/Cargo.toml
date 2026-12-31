@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-stick-port — the serial port or socket to a radio stick, for Zigbee and Z-Wave (first-party, no upstream port)"
 

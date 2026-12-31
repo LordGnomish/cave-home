@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-unifi — a Ubiquiti UniFi console in the home: who is there, who rings, which door is open; the connection to Network, Protect and Access, and the adapter for the running home"
 
@@ -57,7 +56,7 @@ url         = "2"
 cave-home-automation = { path = "../cave-home-automation" }
 cave-home-unifi = { path = ".", features = ["testing"] }
 tokio    = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util", "test-util"] }
-# 0.6.5 needs a later Rust than 1.85.
+# 0.6.5 was too new for the old number of the workspace. It can come now (ADR-051).
 wiremock = ">=0.6.0, <0.6.5"
 
 [lints]

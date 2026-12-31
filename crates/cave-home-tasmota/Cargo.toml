@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-tasmota — what Tasmota devices say and understand over MQTT: topics, messages, a device that is getting known, commands. Pure logic, no network. Port method: clean-room from the public documentation; the firmware source was NOT read (ADR-036, Charter §6.1)"
 
@@ -26,7 +25,7 @@ serde_json = "1"
 thiserror  = "2"
 
 [dev-dependencies]
-# 1.12 needs a newer Rust than the workspace allows (1.85).
+# 1.12 was too new for the old number of the workspace. It can come now (ADR-051).
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 
 [lints]

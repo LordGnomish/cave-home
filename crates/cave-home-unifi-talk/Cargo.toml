@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-unifi-talk — UniFi Talk intercom/phone call-control engine (call-state machine, ring routing, schedule, call log; SIP/RTP transport deferred); port method: spec-based (ADR-009)"
 

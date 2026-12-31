@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-helpers — the things of a home that are no devices: switches, numbers, texts, times, counters, timers and weekly plans that exist only in software, scenes and scripts, written as in the YAML of Home Assistant"
 

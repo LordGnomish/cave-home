@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-water — the garden is watered: OpenSprinkler controllers in the home, and plain logic for watering and leaks (ADR-013)"
 

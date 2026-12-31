@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-knx — a KNX installation in the home: tunnels to a KNX interface over UDP and TCP, routing, the datapoint types, a knx.yaml in the way of Home Assistant, and the lights, blinds, thermostats, sensors and scenes in it (ADR-011, ADR-035)"
 

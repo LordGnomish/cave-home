@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-portal-server — sends the pages of cave-home-portal to the people of a home: their sign-in and sessions, the buttons of the devices, live events and limits (first-party, no upstream port)"
 

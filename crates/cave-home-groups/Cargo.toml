@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-groups — several things of a home as one: all lamps of a floor, the warmest of three rooms, whether any window is open, written as in the YAML of Home Assistant"
 

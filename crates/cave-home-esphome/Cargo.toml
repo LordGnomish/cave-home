@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-esphome — ESPHome devices in the home: the native API (frames, messages, plain and encrypted connections) and the adapter that shows the devices in the home and tells them what it wants. ESPHome firmware (GPL-3.0) NOT read (ADR-032)."
 
@@ -64,7 +63,7 @@ serde_json  = { version = "1", optional = true }
 # it as well.
 sha2        = { version = "0.10", optional = true }
 # The Noise protocol of the encrypted connection, with nothing but the three
-# algorithms this one uses: maintained, Apache-2.0 or MIT, Rust 1.85.
+# algorithms this one uses: maintained, Apache-2.0 or MIT.
 snow        = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"], optional = true }
 thiserror   = { version = "2", optional = true }
 tokio       = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"], optional = true }

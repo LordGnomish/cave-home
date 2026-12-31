@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-cluster — multi-node cluster lifecycle (init / join / status / destroy), K3s join-token coordination, active-passive failover; first-party, no upstream port (Charter §5 deployment-topology). Shape gated by ADR-005."
 

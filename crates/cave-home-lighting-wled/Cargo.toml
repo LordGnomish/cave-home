@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-lighting-wled — light strips with WLED in the home: what they say and understand, and the adapter that makes lights of them; reference: WLED upstream (treated as copyleft, source NOT read); port method: CLEAN-ROOM from the public documentation of its JSON API and WebSocket (ADR-014, Charter §6.1)"
 

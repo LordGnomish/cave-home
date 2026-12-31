@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-orchestration — the in-process K3s-orchestration bootstrap + component-coordination decision core (ADR-004). The control-plane wiring DECISIONS — node-role config, component dependency topo bring-up order, the bootstrap state machine, single-binary invariant, shutdown ordering — that bring apiserver/scheduler/controller-manager/kine/kubelet/proxy/cni up inside ONE binary (Charter §5). Pure logic; actual process supervision + runtime wiring are ADR-004 phase-1b. The secrets_encryption module adds the one crypto exception: a post-quantum (ML-KEM-768 + AES-256-GCM) secrets encryption-at-rest envelope (ADR-033)."
 

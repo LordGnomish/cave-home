@@ -6,6 +6,7 @@
 
 Created: 2026-12-24
 Amends: —
+Amended by: ADR-051. The first two lines of the table below are done
 Superseded by: —
 
 ## Context

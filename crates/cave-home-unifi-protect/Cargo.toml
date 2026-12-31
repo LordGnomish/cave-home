@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-unifi-protect — UniFi Protect decision brain (cameras, doorbells, smart detections, recording-mode/zone/privacy policy; rules without input or output, ADR-009)"
 

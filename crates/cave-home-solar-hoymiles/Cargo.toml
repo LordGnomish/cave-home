@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-solar-hoymiles — Hoymiles microinverters in the home, through an OpenDTU that the household runs, and what they say over the radio; OpenDTU and AhoyDTU are GPL and their source is not read: written from the public documentation (ADR-002)"
 

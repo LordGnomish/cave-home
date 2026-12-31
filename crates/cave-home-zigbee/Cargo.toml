@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-zigbee — a Zigbee 3.0 network on a Silicon Labs stick, and its devices in the home (upstream: Koenkk/zigbee2mqtt, port method: clean-room from the public documents of the CSA and Silicon Labs)"
 

@@ -124,3 +124,15 @@ fn a_share_that_is_no_point_is_refused() -> TestResult {
     assert!(hub.finish(&[0; 32], &share).is_err());
     Ok(())
 }
+
+/// Whoever has listened and knows the number of an earlier pairing could try
+/// out digits with it.
+#[test]
+fn every_pairing_has_a_number_of_its_own() -> TestResult {
+    let knowledge = knowledge()?;
+    let hub = || *Party::prover(&knowledge).share();
+    let device = || *Party::verifier(&knowledge.verifier()).share();
+    assert_ne!(hub(), hub());
+    assert_ne!(device(), device());
+    Ok(())
+}

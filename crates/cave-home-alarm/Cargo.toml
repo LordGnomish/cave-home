@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-alarm — the alarm of the house: armed at home, away, at night or on holiday, with times for leaving and entering and a code, as the platform `manual` of Home Assistant (ADR-018)"
 

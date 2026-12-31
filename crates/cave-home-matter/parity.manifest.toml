@@ -17,7 +17,6 @@ upstream_repo    = "project-chip/connectedhomeip, home-assistant/core, matter-js
 upstream_release = "project-chip/connectedhomeip v1.6.1.0, home-assistant/core 2026.12.3, matter-js/matterjs-server 1.6.2, matter-js/matter.js 0.18.2"
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
-rust_min         = "1.85"
 
 [[upstream]]
 repo    = "project-chip/connectedhomeip"

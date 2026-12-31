@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-automation — Home Assistant core port; the heart of cave-home (state machine, event bus, service registry, automation engine, scripts, scenes, templates, config entries) — upstream: home-assistant/core, port method: line-by-line"
 
@@ -32,7 +31,7 @@ futures     = "0.3"
 # of Home Assistant are written for. Only `src/rules/yaml.rs` knows it.
 granit-parser = { version = "3", default-features = false, features = ["std"] }
 # The time zones of the world. `time` knows none, and nothing else in the
-# workspace does. Pure Rust, kept up, for Rust 1.85; it reads the files of the
+# workspace does. Pure Rust, kept up; it reads the files of the
 # system and brings a copy for a system without them. Only `src/clock/zone.rs`
 # knows it.
 jiff        = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-always"] }

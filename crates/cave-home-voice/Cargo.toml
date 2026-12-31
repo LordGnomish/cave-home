@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-voice — local-first voice intent engine: sentence-template grammar, multilingual (EN/DE/TR) intent matching, slot extraction, and action routing (the NLU core; STT/TTS/wake-word are ML/audio-bound and deferred per ADR-024)"
 

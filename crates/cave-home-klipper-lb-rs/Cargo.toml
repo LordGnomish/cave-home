@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-klipper-lb-rs — K3s ServiceLB (svclb / klipper-lb) decision core: host-port allocation + conflict detection, svclb pod-spec construction, node selection, status ingress-IP computation; behavioural reimplementation of the documented svclb algorithm (Orchestration Phase 4, ADR-004)"
 

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-kubelet-rs — node-side pod-lifecycle decision core; behavioural reimplementation of documented kubelet algorithms (Orchestration Phase 1, ADR-004)"
 

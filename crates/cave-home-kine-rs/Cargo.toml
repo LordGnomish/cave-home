@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-kine-rs — etcd-compatible SQLite/Postgres-backed datastore (K3s's single-binary trick); upstream: k3s-io/kine; port method: spec-based behavioural reimplementation of etcd-MVCC + kine semantics (not verbatim line-by-line) (Orchestration Phase 3, ADR-004)"
 
@@ -29,7 +28,7 @@ mysql    = ["dep:mysql_async", "dep:tokio"]
 
 [dependencies]
 # Embedded, bundled SQLite — compiled into the binary, no server, one file.
-rusqlite     = { version = "0.32", features = ["bundled"], optional = true }
+rusqlite     = { version = "0.44", features = ["bundled"], optional = true }
 # etcd gRPC transport stack (all cached; pure-Rust, single-binary friendly).
 tonic        = { version = "0.12", optional = true }
 prost        = { version = "0.13", optional = true }
