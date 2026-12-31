@@ -32,7 +32,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 arch=$(dpkg-deb --field "$newer" Architecture)
 # shellcheck source=packaging/trial/debian14.sh
 . "$here/debian14.sh"
-gets curl iproute2 nano
+gets curl iproute2 nano tcpdump nftables
 
 mkdir "$folder/trial"
 cp "$here"/* "$here/../../docs/install.md" "$here/../../docs/backup.md" "$folder/trial/"

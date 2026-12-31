@@ -1,0 +1,35 @@
+# Lives only on this branch: why does the page not answer in the trial on Debian 14?
+name: look at the trial
+on:
+  push:
+    branches: [architect/look-at-the-trial]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-amd64
+          path: package
+          run-id: 52964934735
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: older-amd64
+          path: older
+          run-id: 52964934735
+          github-token: ${{ github.token }}
+      - name: a virtual machine
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq --no-install-recommends qemu-utils cloud-image-utils qemu-system-x86 >/dev/null
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - name: the trial, with a look at the network
+        run: packaging/trial/machine.sh older/*.deb package/*.deb

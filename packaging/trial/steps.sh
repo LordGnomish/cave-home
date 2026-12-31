@@ -19,6 +19,17 @@ step() { echo "--- $*"; }
 fail() {
     echo "FAILED: $*" >&2
     [ "$BASH_SUBSHELL" -gt 0 ] || journalctl --unit cave-home --lines 40 --no-pager >&2 || true
+    if [ "$BASH_SUBSHELL" -eq 0 ]; then
+        sleep 1
+        {
+            echo "=== addresses"; ip -d address; ip route; ip -n home -d address; ip -n home route; ip neigh; ip -n home neigh
+            echo "=== sockets"; ss -tanp | head -30; ip netns exec home ss -tan
+            echo "=== filters"; nft list ruleset | head -60
+            echo "=== sysctl"; sysctl -a 2>/dev/null | grep -E "conf.(all|default|to-home|en[a-z0-9]*)\.(rp_filter|arp_ignore|arp_announce|forwarding|accept_local|arp_filter)|ip_forward"
+            echo "=== services"; systemctl list-jobs --no-pager; journalctl --since "-2min" --no-pager -o short-precise | grep -v "cave-home\[" | tail -80
+            echo "=== packets"; tcpdump -n -r /tmp/packets 2>/dev/null | head -80
+        } >&2
+    fi
     exit 1
 }
 # A command that fails without it comes here too. Otherwise nobody would learn
@@ -94,6 +105,8 @@ package_version() { dpkg-query --show --showformat '${Version}' cave-home; }
 # The phone and the devices are in a network of their own, with one way out:
 # the computer of the home. So they reach what others in a home reach.
 the_network() {
+    tcpdump -i any -n -w /tmp/packets -U "arp or host 198.51.100.2" >/dev/null 2>&1 &
+    sleep 2
     ip netns add home
     ip link add to-home type veth peer name eth0 netns home
     ip address add 198.51.100.1/24 dev to-home
