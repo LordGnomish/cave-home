@@ -18,9 +18,13 @@ step() { echo "--- $*"; }
 
 fail() {
     echo "FAILED: $*" >&2
-    journalctl --unit cave-home --lines 40 --no-pager >&2 || true
+    [ "$BASH_SUBSHELL" -gt 0 ] || journalctl --unit cave-home --lines 40 --no-pager >&2 || true
     exit 1
 }
+# A command that fails without it comes here too. Otherwise nobody would learn
+# why, because the computer of the trial is gone afterwards.
+set -E
+trap 'fail "$BASH_COMMAND, in line $LINENO"' ERR
 
 same() { [ "$1" = "$2" ] || fail "$3: '$1' is not '$2'"; }
 
