@@ -45,7 +45,7 @@ if [ -n "$is_short" ]; then
     echo "=== The package starts a home and stops it."
     exit
 fi
-inside bash /trial/steps.sh before_the_restart
+inside bash /trial/steps.sh before_the_restart; exit
 before=$(boot)
 inside systemctl reboot || true
 until_it_is_up "$before"

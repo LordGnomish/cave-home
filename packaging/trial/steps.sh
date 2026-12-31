@@ -27,7 +27,12 @@ fail() {
             echo "=== filters"; nft list ruleset | head -60
             echo "=== sysctl"; sysctl -a 2>/dev/null | grep -E "conf.(all|default|to-home|en[a-z0-9]*)\.(rp_filter|arp_ignore|arp_announce|forwarding|accept_local|arp_filter)|ip_forward"
             echo "=== services"; systemctl list-jobs --no-pager; journalctl --since "-2min" --no-pager -o short-precise | grep -v "cave-home\[" | tail -80
-            echo "=== packets"; tcpdump -n -r /tmp/packets 2>/dev/null | head -80
+            echo "=== the same question once more, with the packets"
+            tcpdump -i any -n -w /tmp/packets -U "arp or host 198.51.100.2" >/dev/null 2>&1 & sleep 1
+            for one in 1 2 3; do ip netns exec home curl --silent --show-error --max-time 5 -o /dev/null -w "%{http_code} connect %{time_connect} total %{time_total}\n" "$(page)/"; done
+            curl --silent --show-error --max-time 5 -o /dev/null -w "from the computer itself: %{http_code} total %{time_total}\n" "$(page)/"
+            nstat -az 2>/dev/null | grep -E "ListenDrops|ListenOverflows|TcpExtTCPReqQFull|InAddrErrors|InNoRoutes|IPReversePath|TcpInErrs|InCsumErrors|TCPBacklogDrop|RetransSegs"
+            tcpdump -n -r /tmp/packets 2>/dev/null | head -80
         } >&2
     fi
     exit 1
@@ -217,7 +222,6 @@ a_short_one() {
 # --- Up to the restart of the computer ---------------------------------------
 
 before_the_restart() {
-    tcpdump -i any -n -w /tmp/packets -U "arp or host 198.51.100.2" >/dev/null 2>&1 &
     soon systemctl is-system-running --wait
     local downloads=/home/anna/Downloads
     sudo --user anna mkdir "$downloads"
