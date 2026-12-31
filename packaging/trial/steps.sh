@@ -95,7 +95,9 @@ package_version() { dpkg-query --show --showformat '${Version}' cave-home; }
 # the computer of the home. So they reach what others in a home reach.
 the_network() {
     ip netns add home
-    ip link add to-home type veth peer name eth0 netns home
+    # It has an address from the start. Otherwise udev gives it another one a moment
+    # later, and a phone that was quicker asks the old one until it gives up.
+    ip link add to-home address 02:00:00:00:00:01 type veth peer name eth0 netns home
     ip address add 198.51.100.1/24 dev to-home
     ip link set to-home up
     ip -n home address add 198.51.100.2/24 dev eth0
