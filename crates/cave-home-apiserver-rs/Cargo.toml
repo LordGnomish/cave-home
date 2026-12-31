@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-apiserver-rs — Kubernetes API-server decision core (GVK/GVR, REST verb semantics, optimistic concurrency, selectors, patch, admission pipeline); std-only behavioural reimplementation of the documented k8s REST contract (Orchestration, ADR-004)"
 

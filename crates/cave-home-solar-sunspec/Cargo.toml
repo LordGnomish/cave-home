@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-solar-sunspec — inverters, meters and batteries that speak SunSpec over Modbus TCP, in the home; from the public model definitions of the SunSpec Alliance and the Modbus specifications"
 

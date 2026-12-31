@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-unifi-access — UniFi Access (door locks, hub status, access events); upstream: home-assistant/core UniFi Access integration + Ubiquiti Access REST API; port method: spec-based (door/credential engine) + line-by-line (Access API shape) (ADR-009)"
 

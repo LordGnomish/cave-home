@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-free-home — Busch-Jaeger free@home domain model + datapoint engine (topology, function/pairing roles, value codec, command validation, device-kind mapping, EN/DE/TR UX). Pure logic; the way to the access point is in cave-home-freeathome. ADR-011."
 

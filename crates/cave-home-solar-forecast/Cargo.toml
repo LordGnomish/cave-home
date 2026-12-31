@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-solar-forecast — what the roofs of a house will make today and tomorrow, hour by hour, from public-domain astronomy and a clear-sky model, in the home next to what really came"
 

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-traefik-rs — ingress routing-decision core + real HTTP/HTTPS reverse-proxy & Kubernetes-Ingress runtime (K3s default; optional in cave-home); upstream: traefik/traefik (MIT); port method: spec-based behavioural reimplementation of documented routing semantics (Orchestration Phase 4, ADR-004)"
 

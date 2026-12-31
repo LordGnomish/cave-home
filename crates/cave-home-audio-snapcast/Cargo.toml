@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-audio-snapcast — multi-room synchronised-audio control brain (Snapcast control protocol); reference: badaix/snapcast (copyleft, source NOT read); port method: CLEAN-ROOM from the public protocol documentation (ADR-020, Charter §6.1)"
 

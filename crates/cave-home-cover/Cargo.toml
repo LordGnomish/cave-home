@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-cover — awnings, blinds, gates and garage doors in the home: a Somfy box (TaHoma, Connexoon, TaHoma Switch) and OpenGarage, over the network of the house (ADR-015, ADR-035)"
 

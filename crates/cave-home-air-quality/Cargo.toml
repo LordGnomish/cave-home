@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-air-quality — CO2/PM2.5/VOC/radon sensors (AirGradient; Awair, IKEA Vindriktning and Airthings are not written yet); port method: behaviour (AirGradient) + spec-based (AQI engine) (ADR-019)"
 

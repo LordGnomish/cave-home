@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-devices — the devices of a household in its home: what they say on the message broker inside the hub becomes entities and states, what the home wants becomes commands. One module for each device family, Tasmota first (ADR-035, ADR-036)"
 

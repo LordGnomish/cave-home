@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-portal — Lovelace-class dashboard: view-model, layout engine and pages (first-party, spec-informed by the Lovelace UX concept)"
 

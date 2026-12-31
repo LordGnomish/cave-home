@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-vacuum — robot vacuums in the home, without a cloud: the adapter for robots with Valetudo, at their address and over the household's broker, and the decisions about a robot that need no robot; upstreams: Hypfer/Valetudo (Apache-2.0) + home-assistant/core vacuum (Apache-2.0); ADR-017, ADR-035"
 

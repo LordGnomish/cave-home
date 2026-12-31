@@ -23,7 +23,6 @@ upstream_release = "2026.12.3"
 upstream_subpath = "homeassistant"
 ported_at        = "2026-12-24"
 linux_min_kernel = "7.1"
-rust_min_version = "1.85"
 license_upstream = "Apache-2.0"
 port_method      = "line-by-line"
 

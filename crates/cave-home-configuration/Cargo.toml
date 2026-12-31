@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-configuration — the files in which a household writes what is in its home: configuration.yaml with everything it includes, secrets and all, as sections that know their places, and what is wrong in them in plain words"
 

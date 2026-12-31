@@ -6,6 +6,7 @@
 
 Created: 2026-12-24
 Amends: ADR-033, for the copies of a home only
+Amended by: ADR-051. The workspace asks for no old Rust any more, so the condition below is met
 Superseded by: —
 
 ## Context

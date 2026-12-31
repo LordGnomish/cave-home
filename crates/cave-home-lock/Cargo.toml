@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-lock — residential door locks: the state machine, codes and words of a lock, and the adapter for locks and Openers of Nuki in the running home; port method: spec-based (state machine, public documentation of Nuki) + first-party (safety and PIN logic) (ADR-016)"
 

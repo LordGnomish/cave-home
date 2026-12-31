@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 publish           = false
 description = "cave-home-zigbee-stick — an imitated Zigbee stick with devices behind it, for the tests of cave-home (first-party, no upstream port)"

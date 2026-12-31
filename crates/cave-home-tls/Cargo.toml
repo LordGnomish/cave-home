@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-tls — the encrypted connections of a home: the certificate a household brings, the one its home makes for itself, and which of them is shown (first-party, no upstream port)"
 
@@ -19,7 +18,7 @@ cave-home-files = { path = "../cave-home-files" }
 cave-home-tls-provider = { path = "../cave-home-tls-provider" }
 
 parking_lot = "0.12"
-# Makes certificates (RFC 5280); of the rustls project. The last one for Rust 1.85.
+# Makes certificates (RFC 5280); of the rustls project. A newer one can come now (ADR-051).
 rcgen = { version = "0.14.7", default-features = false, features = ["ring", "pem", "x509-parser"] }
 # Hashes, and the random numbers of the system.
 ring = "0.17"

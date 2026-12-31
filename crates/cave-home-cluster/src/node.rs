@@ -110,7 +110,7 @@ impl Node {
 
     // Accessors return borrows of `String` fields as `&str`. These are not
     // marked `const fn`: the `&str` view of a `String` is only `const` from Rust
-    // 1.87, below this workspace's effective MSRV.
+    // 1.87, and Clippy looks with the eyes of an older one (clippy.toml).
     #[must_use]
     #[allow(clippy::missing_const_for_fn)]
     pub fn id(&self) -> &str {

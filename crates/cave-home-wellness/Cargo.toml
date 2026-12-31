@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-wellness — wearable + health-data integrations (Withings, Garmin, Fitbit, Oura); upstream: HA wellness integrations (Apache-2.0); port method: spec-based (wellness engine) + the vendor adapters are not written yet (ADR-025)"
 

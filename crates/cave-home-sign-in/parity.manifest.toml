@@ -22,7 +22,6 @@ spec_sources     = [
 ]
 ported_at        = "2026-12-23"
 linux_min_kernel = "7.1"
-rust_min_version = "1.85"
 
 [ratios]
 # Counted, not estimated: 7 entries under [[mapped]], 3 under [[unmapped]].

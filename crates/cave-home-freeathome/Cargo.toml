@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home-freeathome — a Busch-Jaeger free@home system in the home: the local API of the System Access Point (HTTPS and WebSocket), and its lamps, blinds, thermostats, sensors, doors and wall switches as entities of cave-home-hub (ADR-011, ADR-035)"
 

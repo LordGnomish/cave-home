@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-rust-version.workspace = true
 repository.workspace   = true
 description = "cave-home — the program: what runs in a home, in one process (Charter §5); the README says which crates are in it (first-party, no upstream port)"
 
