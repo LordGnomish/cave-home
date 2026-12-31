@@ -20,27 +20,27 @@ concurrency:
 
 jobs:
   one:
-    uses: ./.github/workflows/rattle-toolchain-part.yml
+    uses: $/.github/workflows/rattle-toolchain-part.yml
     with:
       part: "1"
   two:
     needs: one
     if: needs.one.outputs.finished != 'true'
-    uses: ./.github/workflows/rattle-toolchain-part.yml
+    uses: $/.github/workflows/rattle-toolchain-part.yml
     with:
       part: "2"
       before: "1"
   three:
     needs: two
     if: needs.two.outputs.finished != 'true'
-    uses: ./.github/workflows/rattle-toolchain-part.yml
+    uses: $/.github/workflows/rattle-toolchain-part.yml
     with:
       part: "3"
       before: "2"
   four:
     needs: three
     if: needs.three.outputs.finished != 'true'
-    uses: ./.github/workflows/rattle-toolchain-part.yml
+    uses: $/.github/workflows/rattle-toolchain-part.yml
     with:
       part: "4"
       before: "3"

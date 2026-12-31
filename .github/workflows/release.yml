@@ -74,7 +74,7 @@ jobs:
         run: python3 -I scripts/release-ready.py
 
   build:
-    name: build the package (${{ matrix.arch }})
+    name: build the package
     needs: ready
     runs-on: ubuntu-latest
     strategy:
@@ -187,7 +187,7 @@ jobs:
 
   # On the system the package is made for (ADR-043). This one decides.
   trial:
-    name: try the package (${{ matrix.arch }}, Debian 14)
+    name: try the package on Debian 14
     needs: build
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
@@ -227,12 +227,11 @@ jobs:
           exit "$result"
 
   # On the released Debian the package may work, without a promise. What fails
-  # here is seen and stops nothing.
+  # here is a warning on the page of the run, and stops nothing.
   without-a-promise:
-    name: see how it does without a promise (${{ matrix.arch }}, Debian 13)
+    name: see how it does on Debian 13, without a promise
     needs: build
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -250,7 +249,9 @@ jobs:
           name: older-${{ matrix.arch }}
           path: older
       - name: install, update, restart, save, remove, purge
-        run: packaging/trial/run.sh older/*.deb package/*.deb
+        run: >
+          packaging/trial/run.sh older/*.deb package/*.deb ||
+          echo "::warning title=Debian 13::The package did not pass its trial there. Nobody has promised that it does."
 
   release:
     name: draft release
@@ -258,10 +259,9 @@ jobs:
     needs: trial
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      # For the attestation: who built the files, from what, and where.
-      id-token: write
-      attestations: write
+      contents: write # the draft of the release
+      id-token: write # GitHub signs who built the files, from what, and where, so no key lies anywhere
+      attestations: write # the signed origin is kept at GitHub, where everybody can check it
     steps:
       - uses: actions/download-artifact@v8
         with:
