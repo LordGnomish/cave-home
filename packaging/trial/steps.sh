@@ -18,9 +18,13 @@ step() { echo "--- $*"; }
 
 fail() {
     echo "FAILED: $*" >&2
-    journalctl --unit cave-home --lines 40 --no-pager >&2 || true
+    [ "$BASH_SUBSHELL" -gt 0 ] || journalctl --unit cave-home --lines 40 --no-pager >&2 || true
     exit 1
 }
+# A command that fails without it comes here too. Otherwise nobody would learn
+# why, because the computer of the trial is gone afterwards.
+set -E
+trap 'fail "$BASH_COMMAND, in line $LINENO"' ERR
 
 same() { [ "$1" = "$2" ] || fail "$3: '$1' is not '$2'"; }
 
@@ -91,7 +95,9 @@ package_version() { dpkg-query --show --showformat '${Version}' cave-home; }
 # the computer of the home. So they reach what others in a home reach.
 the_network() {
     ip netns add home
-    ip link add to-home type veth peer name eth0 netns home
+    # It has an address from the start. Otherwise udev gives it another one a moment
+    # later, and a phone that was quicker asks the old one until it gives up.
+    ip link add to-home address 02:00:00:00:00:01 type veth peer name eth0 netns home
     ip address add 198.51.100.1/24 dev to-home
     ip link set to-home up
     ip -n home address add 198.51.100.2/24 dev eth0

@@ -4,6 +4,7 @@
 #![cfg(feature = "hub")]
 
 mod away;
+mod before;
 mod bridge;
 mod closures;
 mod commands;

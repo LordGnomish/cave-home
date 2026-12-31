@@ -38,6 +38,21 @@ class Trial(unittest.TestCase):
                 self.assertEqual(ran.returncode, 75, script + curl + ran.stderr)
                 self.assertIn("NOT TRIED: ", ran.stderr)
 
+    def test_a_command_that_fails_shows_what_the_home_has_said(self):
+        steps = (ROOT / "packaging/trial/steps.sh").read_text(encoding="utf-8")
+        ending = '\n"$@"\n'
+        self.assertTrue(steps.endswith(ending))
+        own = "asks() { local form; form=$(false | cat); }\nlooks() { if false; then :; fi; false || true; }\n"
+        script = self.folder / "steps.sh"
+        script.write_text(steps.removesuffix(ending).replace("cd /trial\n", "") + "\n" + own + ending, encoding="utf-8")
+        (self.folder / "journalctl").write_text("#!/bin/sh\necho 'the home has said this'\n")
+        (self.folder / "journalctl").chmod(0o755)
+        for function, code in (("asks", 1), ("looks", 0)):
+            ran = subprocess.run(["bash", script, function], env=os.environ | {"PATH": f"{self.folder}:{os.environ['PATH']}"},
+                                 capture_output=True, text=True, check=False)
+            self.assertEqual(ran.returncode, code, ran.stderr)
+            self.assertEqual("FAILED: " in ran.stderr and "the home has said this" in ran.stderr, bool(code), ran.stderr)
+
     def test_an_archive_without_the_home_is_noticed(self):
         page = (ROOT / "docs/backup.md").read_text(encoding="utf-8")
         check = page.split("## A copy from before these")[1].split("```sh\n")[1].split("```")[0]

@@ -8,7 +8,7 @@
 
 use crate::BackupError;
 use age::secrecy::ExposeSecret;
-use age::x25519::{Identity, Recipient};
+use age::x25519::{self, Identity};
 use std::fmt;
 use std::str::FromStr;
 
@@ -23,6 +23,7 @@ pub struct RecoveryKey(Identity);
 impl RecoveryKey {
     /// A new one, from the random numbers of the operating system.
     #[must_use]
+    #[expect(deprecated, reason = "another kind of key is the next step of ADR-039")]
     pub fn make() -> Self {
         Self(Identity::generate())
     }
@@ -75,7 +76,8 @@ impl FromStr for RecoveryKey {
 
 /// The half of a key that the hub keeps, and that only locks.
 #[derive(Clone)]
-pub struct Lock(pub Recipient);
+#[expect(deprecated, reason = "see `RecoveryKey::make`")]
+pub struct Lock(pub x25519::Recipient);
 
 impl fmt::Display for Lock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
