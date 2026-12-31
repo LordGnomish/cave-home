@@ -10,6 +10,7 @@ use ccm::consts::{U13, U16};
 use hkdf::Hkdf;
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
+use p256::elliptic_curve::Generate;
 use rand::RngCore;
 use rand::rngs::OsRng;
 use sha2::{Digest, Sha256};
@@ -152,12 +153,12 @@ impl fmt::Debug for KeyPair {
 impl KeyPair {
     #[must_use]
     pub fn generate() -> Self {
-        Self::new(SigningKey::random(&mut OsRng))
+        Self::new(SigningKey::generate())
     }
 
     fn new(secret: SigningKey) -> Self {
         let mut public = [0; 65];
-        public.copy_from_slice(secret.verifying_key().to_encoded_point(false).as_bytes());
+        public.copy_from_slice(secret.verifying_key().to_sec1_point(false).as_bytes());
         Self {
             secret,
             public: PublicKey(public),
